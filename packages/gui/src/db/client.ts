@@ -1,0 +1,74 @@
+import type { Session, Message, FileData, AttachmentMeta, LRDChatAPI } from '../types';
+
+function getElectron(): LRDChatAPI | undefined {
+  return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
+}
+
+function checkElectron(): LRDChatAPI {
+  const electron = getElectron();
+  if (!electron) {
+    throw new Error(
+      'LRD Chat: Electron API not available. This app requires Electron to run. ' +
+      'Start with: pnpm dev (runs both GUI + Electron)'
+    );
+  }
+  return electron;
+}
+
+export async function getAllSessions(): Promise<Session[]> {
+  const electron = checkElectron();
+  return electron.getAllSessions();
+}
+
+export async function createSession(session: {
+  id: string;
+  name: string;
+  model: string;
+  systemPrompt?: string;
+}): Promise<Session> {
+  const electron = checkElectron();
+  return electron.createSession(session.name, session.model, session.systemPrompt);
+}
+
+export async function deleteSession(id: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.deleteSession(id);
+}
+
+export async function renameSession(id: string, name: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.renameSession(id, name);
+}
+
+export async function getSession(id: string): Promise<Session | null> {
+  const electron = checkElectron();
+  return electron.getSession(id);
+}
+
+export async function getMessages(sessionId: string): Promise<Message[]> {
+  const electron = checkElectron();
+  return electron.getMessages(sessionId);
+}
+
+export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {
+  const electron = checkElectron();
+  const persisted = await electron.addMessage(message);
+  return {
+    ...message,
+    createdAt: persisted.createdAt || Date.now(),
+  };
+}
+
+export async function addAttachment(messageId: string, file: FileData): Promise<AttachmentMeta> {
+  const electron = checkElectron();
+  return electron.addAttachment(messageId, file);
+}
+
+export async function getFile(attachmentId: string): Promise<{ data: Uint8Array; mime: string }> {
+  const electron = checkElectron();
+  return electron.getFile(attachmentId);
+}
+
+export function closeDb(): void {
+  // No-op in GUI context
+}

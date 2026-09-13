@@ -1,0 +1,157 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import type { Settings, EndpointCheckResult, Model, ConnectionStatus, ApiType } from '../types';
+import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { isValidUrlFormat } from '../utils/endpoint';
+
+const defaultSettings: Settings = {
+  // Canonical default — matches SettingsPanel's reset-to-default button and
+  // the shared constant. (Previously a stray per-developer "mac-studio" value.)
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: 'You are a helpful assistant. Respond in the same language as the user.',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: DEFAULT_API_TYPE,
+};
+
+interface SettingsState extends Settings {
+  models: Model[];
+  /**
+   * Centralized reachability indicator for the AI backend. Driven by
+   * `checkBackendConnection()`; read by AppBarModelSelector for the 3-state
+   * gate. Not persisted (excluded via `partialize`).
+   */
+  connectionStatus: ConnectionStatus;
+  updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+  resetSettings: () => void;
+  /** Restore the encrypted-at-rest API key (OS keychain) into memory at startup. */
+  loadStoredApiKey: () => Promise<void>;
+  switchModel: (model: string) => void;
+  testConnection: (apiEndpoint?: string, apiKey?: string, apiType?: ApiType) => Promise<EndpointCheckResult>;
+  resetForEndpointSwitch: () => Promise<void>;
+  /**
+   * Canonical connectivity gate — single source of truth for the selector and
+   * the not-connected hint. Reuses `getAvailableModels` IPC as a
+   * side-effect-free probe (no model load/unload).
+   */
+  checkBackendConnection: () => Promise<void>;
+}
+
+export const useSettingsStore = create<SettingsState>()(
+  persist(
+    (set, get) => ({
+      ...defaultSettings,
+      models: [],
+      connectionStatus: 'disconnected',
+
+      updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => {
+        set({ [key]: value });
+        // The API key is encrypted at rest via safeStorage — never localStorage.
+        if (key === 'apiKey') {
+          const electron = window.electron;
+          if (electron) {
+            electron.saveApiKey((value as string | undefined) ?? '').catch((e) => {
+              console.error('Failed to save API key:', e);
+            });
+          }
+        }
+      },
+
+      resetSettings: () => {
+        set({ ...defaultSettings, apiKey: undefined });
+        const electron = window.electron;
+        if (electron) {
+          electron.saveApiKey('').catch((e) => {
+            console.error('Failed to clear API key:', e);
+          });
+        }
+      },
+
+      loadStoredApiKey: async () => {
+        const electron = window.electron;
+        if (!electron) return;
+        try {
+          const stored = await electron.loadApiKey();
+          // Only populate when the user hasn't already entered a key.
+          if (stored && !get().apiKey) {
+            set({ apiKey: stored });
+          }
+        } catch (e) {
+          console.error('Failed to load stored API key:', e);
+        }
+      },
+
+      // Pure state toggle — model management (load/unload) has been removed;
+      // the backend serves whichever model the selector picks per request.
+      switchModel: (model: string) => {
+        set({ selectedModel: model });
+      },
+
+      // F4 — thin store wrapper. Returns the authoritative result for ALL
+      // categorizable outcomes. Never rethrows on categorizable failures
+      // (invalid-url/unreachable/auth-required/not-compatible).
+      testConnection: async (apiEndpoint = DEFAULT_API_ENDPOINT, apiKey = '', apiType = get().apiType): Promise<EndpointCheckResult> => {
+        const electron = window.electron;
+        if (!electron) throw new Error('Electron API not available');
+        return electron.testConnection(apiEndpoint, apiKey, apiType);
+      },
+
+      // Plan §3.5 — endpoint-switch clean reset. Uses DYNAMIC imports for both
+      // cross-store reads to avoid static settingsStore↔chatStore↔sessionStore
+      // cycles at module load (this store stays import-cycle-free).
+      resetForEndpointSwitch: async (): Promise<void> => {
+        const { useSessionStore } = await import('./sessionStore');
+        const activeSessionId = useSessionStore.getState().activeSessionId;
+
+        const { useChatStore } = await import('./chatStore');
+        const cs = useChatStore.getState();
+
+        // abortSession(activeSessionId) fires the backend abort AND settles the
+        // in-flight sendMessage() Promise.race (superset of a raw abortStream).
+        if (activeSessionId) {
+          cs.abortSession(activeSessionId);
+        }
+        cs.clearChat();                       // reset display/streaming state
+        set({ selectedModel: '', connectionStatus: 'disconnected' });
+      },
+
+      // Canonical connectivity gate — reuses `getAvailableModels` as a
+      // side-effect-free probe. A stale-response guard discards a response that
+      // resolves after `apiEndpoint`/`apiKey` have changed mid-flight.
+      checkBackendConnection: async (): Promise<void> => {
+        const { apiEndpoint, apiKey, apiType } = get();
+        const electron = window.electron;
+        if (!electron || !isValidUrlFormat(apiEndpoint)) {
+          set({ connectionStatus: 'disconnected', models: [] });
+          return;
+        }
+        set({ connectionStatus: 'connecting' });
+        try {
+          const models = await electron.getAvailableModels(apiEndpoint, apiKey, apiType);
+          // Stale-response guard: a newer check (endpoint/apiKey/apiType changed
+          // mid-flight) must not be clobbered by this older response.
+          if (get().apiEndpoint !== apiEndpoint || get().apiKey !== apiKey || get().apiType !== apiType) return;
+          set({ connectionStatus: 'connected', models, selectedModel: get().selectedModel || (models.length > 0 ? models[0].id : '') });
+        } catch {
+          if (get().apiEndpoint === apiEndpoint && get().apiKey === apiKey && get().apiType === apiType) {
+            set({ connectionStatus: 'disconnected', models: [] });
+          }
+        }
+      },
+    }),
+    {
+      name: 'lrd-chat-settings',
+      // apiKey is intentionally NOT persisted here — it lives encrypted in the
+      // OS keychain (safeStorage) and is restored by loadStoredApiKey().
+      partialize: (s) => ({
+        apiEndpoint: s.apiEndpoint,
+        systemPrompt: s.systemPrompt,
+        temperature: s.temperature,
+        maxTokens: s.maxTokens,
+        selectedModel: s.selectedModel,
+        apiType: s.apiType,
+      }),
+    }
+  )
+);

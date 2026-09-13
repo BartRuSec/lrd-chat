@@ -1,0 +1,135 @@
+# LRD Chat
+
+**LRD Chat** — Local desktop AI chat client with system tray and AI endpoint integration.
+
+## Quick Start
+
+```bash
+pnpm install          # Install dependencies
+pnpm dev              # Run dev (Vite + Electron)
+pnpm build            # Build for production
+pnpm icons:generate   # Regenerate tracked platform icons
+pnpm icons:validate   # Validate icon formats and dimensions
+pnpm package:platform # Build and package the current platform
+pnpm test             # Run all tests
+```
+
+
+## Recent Changes
+
+- **2026-09-12** — Added an **Anthropic-compatible** backend, selectable via the new **API type** setting in Settings (OpenAI / Anthropic; default `openai`, backward compatible). The same endpoint URL switches request/response format and auth scheme (Anthropic: `POST /v1/messages`, `x-api-key` + `anthropic-version`; OpenAI: `/chat/completions`). All LM Studio model **load/unload** removed — model listing still works for both API types via `/v1/models`.
+- **2026-09-13** — Added **MCP (Model Context Protocol)** server management in Settings: configure **stdio** (command) or **http(s)** servers, connect/disconnect, and delete them; MCP tools are transparently invoked during chat and **tool-usage chips** appear inline in responses. See [docs/user-guide.md](docs/user-guide.md#mcp-servers) and [docs/architecture.md](docs/architecture.md#mcp-subsystem).
+- **2026-09-12** — Removed generated Vitest/Istanbul coverage reports (`packages/gui/coverage`, `packages/electron/coverage`) and the unused @vitest/coverage-v8 devDependency; `coverage/` is now gitignored.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────┐
+│                    Electron App                      │
+├──────────────────────┬──────────────────────────────┤
+│   Main Process       │   Renderer Process           │
+│   (Electron)         │   (React + Vite)             │
+│                      │                              │
+│  ┌────────────────┐  │  ┌────────────────────────┐  │
+│  │ IPC Handlers   │  │  │ React Components (MUI) │  │
+│  │ - sessions     │◄─┼──┤ - ChatWindow           │  │
+│  │ - messages     │  │  │ - Sidebar              │  │
+│  │ - ai (stream)  │  │  │ - ChatInput            │  │
+│  │ - files        │  │  │ - MessageBubble        │  │
+│  │ - mcp          │  │  │ - SettingsPanel        │  │
+│  │ - app          │  │  │ - StreamingIndicator   │  │
+│  │                │  │  │ - ModelSelector        │  │
+│  │                │  │  │ - AppBarModelSelector  │  │
+│  │                │  │  │ - SettingsPanel        │  │
+│  └────────────────┘  │  │ - ErrorBoundary        │  │
+│         ▲            │  └────────────────────────┘  │
+│         │            │         ▲                    │
+│  ┌────────────────┐  │  ┌────────────────────────┐  │
+│  │ SQLite DB      │  │  │ Zustand Stores         │  │
+│  │ (better-sqlite3)│ │  │ - chatStore            │  │
+│  └────────────────┘  │  │ - sessionStore*        │  │
+│                      │  │ - settingsStore        │  │
+│                      │  │ - uiStore              │  │
+└──────────────────────┴──────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────────────┐
+│        AI Endpoint (localhost:8000/v1)              │
+│        OpenAI-compatible (MTPLX proxy)              │
+└─────────────────────────────────────────────────────┘
+```
+
+\* `sessionStore` includes `pendingSessionId` for lazy session creation + `recoverInterruptedGenerations()` for crash recovery.
+
+## Tech Stack
+
+| Category | Technology | Version |
+|----------|------------|---------|
+| Framework | Electron | 32.x |
+| Frontend | React | 18.x |
+| UI Library | Material-UI (MUI) | 6.x |
+| Build | electron-vite | 5.x |
+| Dev Server | Vite | 5.x |
+| State | Zustand | 5.x |
+| Database | better-sqlite3 | 11.x |
+| Language | TypeScript | 5.6.x |
+| Package Manager | pnpm | workspaces |
+
+## Project Structure
+
+```
+lrd-chat/
+├── packages/
+│   ├── electron/           # Main process + preload
+│   │   ├── src/
+│   │   │   ├── main.ts     # Entry point
+│   │   │   ├── preload.ts  # contextBridge
+│   │   │   ├── types.ts    # Core types
+│   │   │   ├── ipc/        # IPC handlers
+│   │   │   └── db/         # SQLite database
+│   │   └── package.json
+│   └── gui/                # Renderer (React app)
+│       ├── src/
+│       │   ├── main.tsx    # Entry point
+│       │   ├── App.tsx     # Main app layout
+│       │   ├── components/ # React components
+│       │   ├── stores/     # Zustand stores
+│       │   ├── hooks/      # Custom hooks
+│       │   ├── types/      # GUI types
+│       │   └── test/       # Test setup
+│       └── package.json
+├── electron.vite.config.ts # electron-vite config
+├── dev.mjs                 # Dev script
+└── package.json            # Root workspace
+```
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `pnpm dev` | Run Vite + Electron (dev mode) |
+| `pnpm build` | Build everything (electron-vite) |
+| `pnpm build:release` | Generate/validate icons and compile for release |
+| `pnpm package:platform` | Package the current platform with electron-builder |
+| `pnpm icons:generate` | Generate PNG, ICO, and ICNS assets |
+| `pnpm icons:validate` | Validate all tracked icon assets |
+| `pnpm preview` | Preview build |
+| `pnpm test` | Run all tests |
+| `pnpm test:gui` | GUI unit tests |
+| `pnpm test:electron` | Electron unit tests |
+| `pnpm e2e` | E2E tests (Playwright) |
+| `pnpm typecheck` | TypeScript type checking |
+| `pnpm lint` | Lint all packages |
+
+## Tests
+
+- **Unit**: Vitest + Testing Library — 287 tests (268 GUI: 9 components, 4 stores, 3 hooks, 3 utils + 19 Electron: 2 IPC handler files)
+- **E2E**: Playwright + CDP — 7 test files, 68 tests (55 mock-based + 13 real IPC, 1 static skip)
+
+See [docs/testing.md](docs/testing.md) for details.
+
+See [docs/build-and-release.md](docs/build-and-release.md) for packaging, signing, and release procedures.
+
+## License
+
+MIT

@@ -1,0 +1,232 @@
+import { Client } from '@modelcontextprotocol/sdk/client';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrdchat/constants';
+import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
+import { withTimeout } from './timeout.js';
+import { formatToolResult } from './toolResult.js';
+import { parseCommandLine } from './parseCommandLine.js';
+
+/** Routing info for a qualified tool name. */
+export interface ToolRoute {
+  serverId: string;
+  /** The raw tool name on the server (used for routing the call). */
+  originalName: string;
+  /** Display name of the owning MCP server (shown in the GUI chips). */
+  name: string;
+}
+
+interface McpServerEntry {
+  config: McpServer;
+  client: Client | null;
+  status: McpServerStatus;
+}
+
+/** Lowercases a server name and replaces non-alphanumerics with `_`. */
+const sanitizeServerName = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '_');
+
+/**
+ * The stdio dialog stores the full command line in `command`; split it into
+ * executable + args when it contains whitespace. An explicit `args` list
+ * takes precedence over re-parsing.
+ */
+const buildStdioTransportConfig = (config: McpServer): { command: string; args: string[] } => {
+  const command = config.command ?? '';
+  const tokens = parseCommandLine(command);
+  const executable = tokens.length > 0 ? tokens[0] : command;
+  // An explicit `args` list always wins over the parsed tail of the command.
+  if (config.args && config.args.length > 0) return { command: executable, args: config.args };
+  if (tokens.length > 1) return { command: tokens[0], args: tokens.slice(1) };
+  return { command, args: [] };
+};
+
+/**
+ * Owns all MCP SDK interaction: spawning stdio servers, connecting to HTTP
+ * servers, listing tools and calling them. The singleton `mcpManager` is
+ * shared by the `mcp:*` IPC handlers and the agentic loop in `ipc/ai.ts`.
+ */
+export class McpManager {
+  private servers: Map<string, McpServerEntry> = new Map();
+
+  /**
+   * Connects (or reconnects) a single MCP server. Never throws — failures
+   * are reflected in the returned `status` (`status === 'error'`).
+   */
+  async connect(config: McpServer): Promise<McpServerStatus> {
+    const entry: McpServerEntry = this.servers.get(config.id) ?? {
+      config,
+      client: null,
+      status: { serverId: config.id, status: 'disconnected' },
+    };
+    entry.config = config;
+    entry.status = { serverId: config.id, status: 'connecting' };
+    this.servers.set(config.id, entry);
+
+    const client = new Client({ name: 'lrd-chat', version: '1.0.0' });
+    // A transport that dies mid-session (e.g. a stdio process crash) marks
+    // the entry as error so the tool bundle excludes it.
+    client.onclose = () => {
+      if (this.servers.get(config.id) === entry && entry.client === client) {
+        entry.status = { serverId: config.id, status: 'error', error: 'MCP server connection closed' };
+      }
+    };
+    client.onerror = (error: Error) => {
+      if (this.servers.get(config.id) === entry && entry.client === client) {
+        entry.status = { serverId: config.id, status: 'error', error: error.message };
+      }
+    };
+
+    try {
+      const listed = await withTimeout(
+        (async () => {
+          const transport =
+            config.type === 'stdio'
+              ? new StdioClientTransport(buildStdioTransportConfig(config))
+              : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
+                  requestInit: { headers: config.headers ?? {} },
+                });
+          await client.connect(transport);
+          return client.listTools();
+        })(),
+        MCP_CONNECT_TIMEOUT,
+        `MCP server "${config.name}" connection`,
+      );
+      entry.client = client;
+      entry.status = {
+        serverId: config.id,
+        status: 'connected',
+        tools: listed.tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema as Record<string, unknown>,
+        })),
+      };
+    } catch (error) {
+      entry.client = null;
+      try {
+        await client.close();
+      } catch {
+        // Best effort — the client/transport may already be closed.
+      }
+      entry.status = {
+        serverId: config.id,
+        status: 'error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    return entry.status;
+  }
+
+  /** Disconnects a single server (no-op for unknown ids). */
+  async disconnect(serverId: string): Promise<void> {
+    const entry = this.servers.get(serverId);
+    if (!entry) return;
+    if (entry.client) {
+      try {
+        await entry.client.close();
+      } catch {
+        // Already closed.
+      }
+    }
+    entry.client = null;
+    entry.status = { serverId, status: 'disconnected' };
+  }
+
+  /** Disconnects every known server. */
+  async disconnectAll(): Promise<void> {
+    const ids = [...this.servers.keys()];
+    for (const id of ids) {
+      await this.disconnect(id);
+    }
+  }
+
+  /**
+   * Builds the OpenAI-shaped `tools` array for the request body plus the
+   * routing map (qualified name → owning server). Only connected, enabled
+   * servers are included. Tool names are qualified as
+   * `sanitizedServerName__toolName` for uniqueness.
+   */
+  getLlmToolsBundle(): { tools: LlmTool[]; toolToServer: Map<string, ToolRoute> } {
+    const tools: LlmTool[] = [];
+    const toolToServer = new Map<string, ToolRoute>();
+    for (const entry of this.servers.values()) {
+      if (!entry.config.enabled || entry.status.status !== 'connected') continue;
+      const qualifier = sanitizeServerName(entry.config.name);
+      for (const tool of entry.status.tools ?? []) {
+        const qualified = `${qualifier}__${tool.name}`;
+        tools.push({
+          type: 'function',
+          function: {
+            name: qualified,
+            description: tool.description,
+            parameters: tool.inputSchema,
+          },
+        });
+        toolToServer.set(qualified, {
+          serverId: entry.config.id,
+          originalName: tool.name,
+          name: entry.config.name,
+        });
+      }
+    }
+    return { tools, toolToServer };
+  }
+
+  /**
+   * Calls a tool by its qualified name. Throws for unknown tools or when
+   * the owning server is no longer connected. Resolves with the formatted
+   * (capped) result string.
+   */
+  async callTool(qualifiedName: string, args: Record<string, unknown>): Promise<string> {
+    const { toolToServer } = this.getLlmToolsBundle();
+    const route = toolToServer.get(qualifiedName);
+    if (!route) throw new Error(`Unknown MCP tool: ${qualifiedName}`);
+    const client = this.servers.get(route.serverId)?.client ?? null;
+    if (!client) throw new Error(`MCP server for tool "${qualifiedName}" is not connected`);
+    // The SDK 1.30 `callTool` return is a union (standard `content` array vs
+    // a legacy `toolResult` shape) with index signatures that defeat `in`
+    // narrowing — normalize it to the fields we care about.
+    const result = (await withTimeout(
+      client.callTool({ name: route.originalName, arguments: args }),
+      MCP_TOOL_CALL_TIMEOUT,
+      `MCP tool call "${qualifiedName}"`,
+    )) as unknown as {
+      content?: Array<{ type: string; text?: string }>;
+      toolResult?: unknown;
+      isError?: boolean;
+    };
+    if (Array.isArray(result.content)) {
+      return formatToolResult({ content: result.content, isError: result.isError });
+    }
+    // Legacy compatibility shape (SDK `CompatibilityCallToolResult`) — no
+    // `content` array; serialize the raw `toolResult` value instead.
+    const value = result.toolResult;
+    const text =
+      value === undefined
+        ? ''
+        : typeof value === 'string'
+          ? value
+          : typeof value === 'object'
+            ? JSON.stringify(value)
+            : String(value);
+    return formatToolResult({
+      content: text ? [{ type: 'text', text }] : [],
+      isError: result.isError,
+    });
+  }
+
+  /** Statuses of every server known to the manager. */
+  getStatuses(): McpServerStatus[] {
+    return [...this.servers.values()].map((entry) => entry.status);
+  }
+
+  /** Display names of connected, enabled servers. */
+  getConnectedServerNames(): string[] {
+    return [...this.servers.values()]
+      .filter((entry) => entry.config.enabled && entry.status.status === 'connected')
+      .map((entry) => entry.config.name);
+  }
+}
+
+/** Single shared instance — the sole owner of MCP server state. */
+export const mcpManager = new McpManager();

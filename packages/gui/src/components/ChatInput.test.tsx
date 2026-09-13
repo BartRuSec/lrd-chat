@@ -1,0 +1,210 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import ChatInput from './ChatInput';
+
+const mockSendMessage = vi.fn(() => Promise.resolve());
+const mockStopGeneration = vi.fn();
+
+const mockChat = {
+  sendMessage: mockSendMessage,
+  stopGeneration: mockStopGeneration,
+};
+
+const mockSessionStore = {
+  activeSessionId: 's1',
+};
+
+vi.mock('../hooks/useChat', () => ({
+  useChat: () => mockChat,
+}));
+
+vi.mock('../stores/sessionStore', () => ({
+  useSessionStore: vi.fn((selector) => {
+    if (typeof selector === 'function') return selector(mockSessionStore);
+    return mockSessionStore;
+  }),
+}));
+
+describe('ChatInput', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('submit on button click', async () => {
+    const { container } = render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Hello' } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    expect(sendButton).toBeInTheDocument();
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined);
+    });
+  });
+
+  it('sends selected file as FileData alongside the message', async () => {
+    const { container } = render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'With file' } });
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File([new TextEncoder().encode('file-content')], 'note.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        'With file',
+        [
+          expect.objectContaining({
+            name: 'note.txt',
+            mimeType: 'text/plain',
+            data: expect.any(Uint8Array),
+          }),
+        ],
+      );
+    });
+  });
+
+  it('sends multiple selected files as FileData[] alongside the message', async () => {
+    const { container } = render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Two files' } });
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput.multiple).toBe(true);
+
+    const file1 = new File([new TextEncoder().encode('one')], 'one.png', { type: 'image/png' });
+    const file2 = new File([new TextEncoder().encode('two')], 'two.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file1, file2] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        'Two files',
+        [
+          expect.objectContaining({ name: 'one.png', mimeType: 'image/png', data: expect.any(Uint8Array) }),
+          expect.objectContaining({ name: 'two.txt', mimeType: 'text/plain', data: expect.any(Uint8Array) }),
+        ],
+      );
+    });
+  });
+
+  it('removes a single file chip without affecting the others', async () => {
+    const { container } = render(<ChatInput />);
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file1 = new File([new TextEncoder().encode('one')], 'one.png', { type: 'image/png' });
+    const file2 = new File([new TextEncoder().encode('two')], 'two.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file1, file2] } });
+
+    expect(screen.getByText('one.png')).toBeInTheDocument();
+    expect(screen.getByText('two.txt')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Remove one.png'));
+
+    expect(screen.queryByText('one.png')).not.toBeInTheDocument();
+    expect(screen.getByText('two.txt')).toBeInTheDocument();
+  });
+
+  it('file upload trigger works', () => {
+    const { container } = render(<ChatInput />);
+
+    const attachIcon = container.querySelector('[data-testid="AttachFileIcon"]');
+    const attachButton = attachIcon?.closest('button');
+    expect(attachButton).toBeInTheDocument();
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(attachButton!);
+  });
+
+  it('textarea accepts input', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Test message' } });
+
+    expect(textarea).toHaveValue('Test message');
+  });
+
+  it('renders Stop button when isStreaming=true', () => {
+    const { container } = render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const stopButton = container.querySelector('[aria-label="Stop generating"]');
+    expect(stopButton).toBeInTheDocument();
+  });
+
+  it('renders Send button when isStreaming=false', () => {
+    const { container } = render(<ChatInput />);
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    expect(sendButton).toBeInTheDocument();
+  });
+
+  it('Send button disabled when isStreaming=true', () => {
+    const { container } = render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    // When isStreaming=true, the Send button is replaced by the Stop button
+    // Verify Stop button is present instead
+    const stopButton = container.querySelector('[aria-label="Stop generating"]');
+    expect(stopButton).toBeInTheDocument();
+    // Verify no Send button is rendered
+    const sendIcon = container.querySelector('[data-testid="SendIcon"]');
+    expect(sendIcon).not.toBeInTheDocument();
+  });
+
+  it('textarea stays enabled and accepts input when isStreaming=true', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const textarea = screen.getByPlaceholderText('Generating...');
+    expect(textarea).not.toHaveAttribute('disabled');
+    fireEvent.change(textarea, { target: { value: 'Queued while generating' } });
+    expect(textarea).toHaveValue('Queued while generating');
+  });
+
+  it('Enter does not send when isStreaming=true', async () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const textarea = screen.getByPlaceholderText('Generating...');
+    fireEvent.change(textarea, { target: { value: 'Should not send' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('Stop button has aria-label="Stop generating"', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const stopButton = screen.getByLabelText('Stop generating');
+    expect(stopButton).toBeInTheDocument();
+  });
+
+  it('onStop callback called when stop button clicked', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const stopButton = screen.getByLabelText('Stop generating');
+    fireEvent.click(stopButton);
+
+    expect(mockStopGeneration).toHaveBeenCalled();
+  });
+
+  it('placeholder changes to "Generating..." when isStreaming', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const textarea = screen.getByPlaceholderText('Generating...');
+    expect(textarea).toBeInTheDocument();
+  });
+
+});

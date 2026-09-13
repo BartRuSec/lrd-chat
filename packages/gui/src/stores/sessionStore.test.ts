@@ -1,0 +1,710 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useSessionStore } from './sessionStore';
+import type { Session, Message } from '../types';
+
+// ChatStore is a dependency of deleteSession (abort-before-DB) and
+// recoverInterruptedGenerations (refresh active window). Mocked so we can
+// assert those contracts deterministically.
+const { mockAbortSession, mockLoadMessages } = vi.hoisted(() => ({
+  mockAbortSession: vi.fn(),
+  mockLoadMessages: vi.fn(),
+}));
+
+vi.mock('../stores/chatStore', () => ({
+  useChatStore: {
+    // Fresh Map each call so per-test `.has(id)` checks stay independent.
+    getState: () => ({
+      abortSession: mockAbortSession,
+      pendingResponses: new Map(),
+      backgroundGenerationToast: null,
+      loadMessages: mockLoadMessages,
+    }),
+    setState: vi.fn(),
+  },
+}));
+
+vi.mock('../db/client', () => ({
+  getAllSessions: vi.fn(() => Promise.resolve([])),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  createSession: vi.fn((session: any) => Promise.resolve({ ...session, createdAt: Date.now(), updatedAt: Date.now() })),
+  deleteSession: vi.fn(() => Promise.resolve()),
+  renameSession: vi.fn(() => Promise.resolve()),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  getMessages: vi.fn(() => Promise.resolve([] as any[])),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  addMessage: vi.fn((message: any) => Promise.resolve(message)),
+}));
+
+describe('Session Store', () => {
+  beforeEach(async () => {
+    await act(async () => {
+      useSessionStore.getState().loadSessions();
+    });
+  });
+
+  it('should load sessions from DB', async () => {
+    const { result } = renderHook(() => useSessionStore());
+    expect(result.current.sessions).toEqual([]);
+  });
+
+  it('should create a session', async () => {
+    let session: Session | undefined;
+    await act(async () => {
+      session = await useSessionStore.getState().createSession('Test', 'model1');
+    });
+
+    expect(session?.name).toBe('Test');
+    expect(session?.model).toBe('model1');
+    // NOTE: createSession no longer auto-sets activeSessionId (deferred creation)
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+  });
+
+  it('should delete a session', async () => {
+    const { result: state } = renderHook(() => useSessionStore());
+    let sessionId: string;
+
+    await act(async () => {
+      sessionId = (await state.current.createSession('To Delete', 'model1')).id;
+    });
+
+    await act(async () => {
+      await state.current.deleteSession(sessionId);
+    });
+
+    expect(state.current.sessions).toHaveLength(0);
+    expect(state.current.activeSessionId).toBeNull();
+  });
+
+  it('should rename a session', async () => {
+    const { result: state } = renderHook(() => useSessionStore());
+    let sessionId: string;
+
+    await act(async () => {
+      sessionId = (await state.current.createSession('Old Name', 'model1')).id;
+    });
+
+    await act(async () => {
+      await state.current.renameSession(sessionId, 'New Name');
+    });
+
+    const session = state.current.sessions.find((s) => s.id === sessionId);
+    expect(session?.name).toBe('New Name');
+  });
+
+  it('should switch active session', async () => {
+    const { result: state } = renderHook(() => useSessionStore());
+    let s1Id = '';
+    let s2Id = '';
+
+    await act(async () => {
+      s1Id = (await state.current.createSession('Session 1', 'model1')).id;
+    });
+    await act(async () => {
+      s2Id = (await state.current.createSession('Session 2', 'model2')).id;
+    });
+
+    expect(state.current.activeSessionId).toBeNull();
+
+    await act(async () => {
+      state.current.switchSession(s1Id);
+    });
+
+    expect(state.current.activeSessionId).toBe(s1Id);
+
+    await act(async () => {
+      state.current.switchSession(s2Id);
+    });
+
+    expect(state.current.activeSessionId).toBe(s2Id);
+  });
+});
+
+describe('Pending Session Detection', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    // Reset getAllSessions mock to default (return [])
+    const { getAllSessions } = await import('../db/client');
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      // Reset Zustand state to ensure clean slate
+      useSessionStore.setState({
+        sessions: [],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+      useSessionStore.getState().loadSessions();
+    });
+  });
+
+  it('should detect orphan "New Chat" sessions on loadSessions', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const mockSession: Session = {
+      id: 'orphan-1',
+      name: 'New Chat',
+      model: '',
+      systemPrompt: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBe('orphan-1');
+  });
+
+  it('should NOT detect "New Chat" if it is the active session', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const activeSession: Session = {
+      id: 'active-1',
+      name: 'New Chat',
+      model: '',
+      systemPrompt: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([activeSession]);
+
+    // Set activeSessionId first
+    await act(async () => {
+      useSessionStore.getState().switchSession('active-1');
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+  });
+
+  it('should preserve existing pendingSessionId if not null', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const existingPending = 'existing-pending';
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId(existingPending);
+    });
+
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBe(existingPending);
+  });
+
+  it('should clear pendingSessionId when renaming pending session', async () => {
+    let pendingSession: Session | undefined;
+    await act(async () => {
+      pendingSession = await useSessionStore.getState().createSession('New Chat', '');
+    });
+    expect(pendingSession).toBeDefined();
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId(pendingSession?.id ?? '');
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().renameSession(pendingSession?.id ?? '', 'My Chat');
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+    const session = useSessionStore.getState().sessions.find((s) => s.id === pendingSession?.id);
+    expect(session?.name).toBe('My Chat');
+  });
+
+  it('should clear pendingSessionId when deleting pending session', async () => {
+    let pendingSession: Session | undefined;
+    await act(async () => {
+      pendingSession = await useSessionStore.getState().createSession('New Chat', '');
+    });
+    expect(pendingSession).toBeDefined();
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId(pendingSession?.id ?? '');
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().deleteSession(pendingSession?.id ?? '');
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+    expect(useSessionStore.getState().sessions).toHaveLength(0);
+  });
+
+  it('promotePendingToActive should set activeSessionId and clear pendingSessionId', async () => {
+    let session: Session | undefined;
+    await act(async () => {
+      session = await useSessionStore.getState().createSession('New Chat', '');
+    });
+    expect(session).toBeDefined();
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId(session?.id ?? '');
+    });
+
+    await act(async () => {
+      useSessionStore.getState().promotePendingToActive();
+    });
+
+    expect(useSessionStore.getState().activeSessionId).toBe(session?.id ?? '');
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+  });
+
+  it('createSession should NOT set activeSessionId (deferred)', async () => {
+    // Reset state to clean slate
+    await act(async () => {
+      useSessionStore.setState({ activeSessionId: null, sessions: [], pendingSessionId: null });
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().createSession('New Chat', '');
+    });
+
+    // activeSessionId should remain null (or unchanged)
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+  });
+
+  it('setPendingSessionId should set the pending session ID', async () => {
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId('test-pending');
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBe('test-pending');
+
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId(null);
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+  });
+
+  it('switchSession should preserve pendingSessionId', async () => {
+    await act(async () => {
+      useSessionStore.getState().setPendingSessionId('pending-1');
+    });
+
+    await act(async () => {
+      useSessionStore.getState().switchSession('some-session');
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBe('pending-1');
+    expect(useSessionStore.getState().activeSessionId).toBe('some-session');
+  });
+
+  it('deleteSession removes session synchronously without DB refresh', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const mockSession: Session = {
+      id: 'refresh-test-1',
+      name: 'Refresh Test',
+      model: 'model1',
+      systemPrompt: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    // Mock getAllSessions to return a session with the same ID (simulating stale DB data)
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+
+    // Create the session in the store
+    await act(async () => {
+      await useSessionStore.getState().createSession('Refresh Test', 'model1');
+    });
+
+    const stateBefore = useSessionStore.getState();
+    const sessionId = stateBefore.sessions[0].id;
+
+    // Reset mock call history to isolate this test
+    (getAllSessions as ReturnType<typeof vi.fn>).mockClear();
+
+    // Delete the session
+    await act(async () => {
+      await useSessionStore.getState().deleteSession(sessionId);
+    });
+
+    // Verify the session is removed from state (synchronous set, not DB refresh)
+    expect(useSessionStore.getState().sessions).toHaveLength(0);
+    // Verify getAllSessions was NOT called (DB refresh removed)
+    expect(getAllSessions).not.toHaveBeenCalled();
+  });
+
+  it('deleteSession sets activeSessionId to null when deleting active session', async () => {
+    let sessionId = '';
+    await act(async () => {
+      sessionId = (await useSessionStore.getState().createSession('Active Session', 'model1')).id;
+    });
+
+    // Set as active
+    await act(async () => {
+      useSessionStore.getState().switchSession(sessionId);
+    });
+    expect(useSessionStore.getState().activeSessionId).toBe(sessionId);
+
+    // Delete the active session
+    await act(async () => {
+      await useSessionStore.getState().deleteSession(sessionId);
+    });
+
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+  });
+});
+
+describe('Session Recovery Edge Cases', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    // Reset getAllSessions mock to default (return [])
+    const { getAllSessions } = await import('../db/client');
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+      useSessionStore.getState().loadSessions();
+    });
+  });
+
+  it('should recover renamed sessions on loadSessions', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const renamedSession: Session = {
+      id: 'renamed-1',
+      name: 'How to bake a cake',
+      model: '',
+      systemPrompt: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([renamedSession]);
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    // Renamed session should be in the sessions list
+    expect(useSessionStore.getState().sessions).toHaveLength(1);
+    expect(useSessionStore.getState().sessions[0].name).toBe('How to bake a cake');
+    // Should NOT be treated as pending (no orphan detection for renamed sessions)
+    expect(useSessionStore.getState().pendingSessionId).toBeNull();
+  });
+
+  it('should recover session with activeSessionId preserved', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const session: Session = {
+      id: 'active-1',
+      name: 'Active Session',
+      model: '',
+      systemPrompt: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+
+    // Set activeSessionId before loadSessions (simulates reload with active session)
+    await act(async () => {
+      useSessionStore.getState().switchSession('active-1');
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().activeSessionId).toBe('active-1');
+    expect(useSessionStore.getState().sessions).toHaveLength(1);
+  });
+
+  it('should detect orphan "New Chat" while keeping normal sessions', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const sessions: Session[] = [
+      { id: 'orphan-1', name: 'New Chat', model: '', systemPrompt: '', createdAt: Date.now(), updatedAt: Date.now() },
+      { id: 'normal-1', name: 'My Chat', model: '', systemPrompt: '', createdAt: Date.now(), updatedAt: Date.now() },
+    ];
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue(sessions);
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().sessions).toHaveLength(2);
+    expect(useSessionStore.getState().pendingSessionId).toBe('orphan-1');
+  });
+});
+
+describe('createSession numbering', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('persists a "New Chat #N" name for numbered "+" sessions', async () => {
+    const { createSession } = await import('../db/client');
+    await act(async () => {
+      await useSessionStore.getState().createSession('New Chat', '', '', 3);
+    });
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ name: 'New Chat #3' }));
+  });
+
+  it('keeps the bare name when no number is given (deferred creation)', async () => {
+    const { createSession } = await import('../db/client');
+    await act(async () => {
+      await useSessionStore.getState().createSession('New Chat', '');
+    });
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ name: 'New Chat' }));
+  });
+});
+
+describe('deleteSession abort contract', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('aborts any in-flight generation before the DB delete', async () => {
+    let sessionId = '';
+    await act(async () => {
+      sessionId = (await useSessionStore.getState().createSession('Active', 'm1')).id;
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().deleteSession(sessionId);
+    });
+
+    const { deleteSession } = await import('../db/client');
+    expect(mockAbortSession).toHaveBeenCalledWith(sessionId);
+    expect(deleteSession).toHaveBeenCalledWith(sessionId);
+    // abort must precede the DB delete
+    expect(mockAbortSession.mock.invocationCallOrder[0]).toBeLessThan(
+      (deleteSession as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+    );
+  });
+});
+
+describe('recoverInterruptedGenerations', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { getAllSessions } = await import('../db/client');
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+      useSessionStore.getState().loadSessions();
+    });
+  });
+
+  it('marks a session whose last persisted message is a user message', async () => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const session: Session = { id: 's-int', name: 'Int', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'm1', sessionId: 's-int', role: 'user', content: 'hi', createdAt: 1 },
+    ]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's-int', role: 'system', content: '⏹ Generation stopped' })
+    );
+  });
+
+  it('does NOT mark a session whose last message is an assistant message', async () => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const session: Session = { id: 's-ok', name: 'Ok', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'm1', sessionId: 's-ok', role: 'user', content: 'hi', createdAt: 1 },
+      { id: 'm2', sessionId: 's-ok', role: 'assistant', content: 'hello', createdAt: 2 },
+    ]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(addMessage).not.toHaveBeenCalled();
+  });
+
+  it('does NOT mark an empty session', async () => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const session: Session = { id: 's-empty', name: 'Empty', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(addMessage).not.toHaveBeenCalled();
+  });
+
+  it('is idempotent: does NOT re-mark a session already ending in a system marker', async () => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const session: Session = { id: 's-idem', name: 'Idem', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'm1', sessionId: 's-idem', role: 'user', content: 'hi', createdAt: 1 },
+      { id: 'm2', sessionId: 's-idem', role: 'system', content: '⏹ Generation stopped', createdAt: 2 },
+    ]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(addMessage).not.toHaveBeenCalled();
+  });
+
+  it('is per-session isolated: one corrupt session does not block the others', async () => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const bad: Session = { id: 's-bad', name: 'Bad', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const good: Session = { id: 's-good', name: 'Good', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([bad, good]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+    (getMessages as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('corrupt'))
+      .mockResolvedValueOnce([
+        { id: 'm1', sessionId: 's-good', role: 'user', content: 'hi', createdAt: 1 },
+      ]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    // The good session is still marked despite the bad one failing.
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's-good', role: 'system', content: '⏹ Generation stopped' })
+    );
+  });
+
+  it('refreshes the open chat window when the active session is marked', async () => {
+    const { getAllSessions, getMessages } = await import('../db/client');
+    const session: Session = { id: 's-active', name: 'Active', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+      useSessionStore.getState().switchSession('s-active');
+    });
+    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'm1', sessionId: 's-active', role: 'user', content: 'hi', createdAt: 1 },
+    ]);
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(mockLoadMessages).toHaveBeenCalledWith('s-active');
+  });
+});
+
+describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
+  // Copy-semantics db mock — mirrors REAL IPC semantics (Critic W-1):
+  // getMessages returns a FRESH deserialized copy (.slice(), never the live
+  // array) and addMessage is an async round-trip (small delay). The mock
+  // E2E db instead returns the live _messages[sessionId] reference and
+  // mutates it synchronously, so it is structurally blind to this race and
+  // must NOT be cited as coverage for it.
+  // Pre-fix, the concurrent case below double-writes; post-fix (single-flight
+  // coalescing) it writes exactly once.
+  const IPC_DELAY_MS = 5;
+  const STOP_MARKER = '⏹ Generation stopped';
+
+  // Installs the copy-semantics implementation on the mocked db module for a
+  // single interrupted session (last message = user) and returns a getter
+  // that counts the STOP markers persisted so far.
+  const installCopySemanticsDb = async (sessionId: string): Promise<() => number> => {
+    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
+    const session: Session = { id: sessionId, name: 'Race', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const interrupted: Message[] = [
+      { id: 'm1', sessionId, role: 'user', content: 'hi', createdAt: 1 },
+    ];
+    let stored: Message[] = interrupted;
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    (getMessages as ReturnType<typeof vi.fn>).mockImplementation(async (id?: string) => {
+      await new Promise((resolve) => setTimeout(resolve, IPC_DELAY_MS)); // IPC round-trip latency
+      return stored.filter((m) => m.sessionId === (id ?? '')).slice(); // fresh deserialized copy
+    });
+    (addMessage as ReturnType<typeof vi.fn>).mockImplementation(
+      async (message: { id: string; sessionId: string; role: 'user' | 'assistant' | 'system'; content: string }) => {
+        await new Promise((resolve) => setTimeout(resolve, IPC_DELAY_MS)); // IPC round-trip latency
+        const persisted: Message = { ...message, createdAt: Date.now() };
+        stored = [...stored, persisted];
+        return persisted;
+      }
+    );
+    return () => stored.filter((m) => m.role === 'system' && m.content === STOP_MARKER).length;
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { getAllSessions } = await import('../db/client');
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+      useSessionStore.getState().loadSessions();
+    });
+  });
+
+  it('persists EXACTLY ONE stop marker when invoked concurrently twice (StrictMode double-mount, copy semantics)', async () => {
+    const countMarkers = await installCopySemanticsDb('s-race');
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    // Two concurrent chains with NO await between the invocations — the
+    // StrictMode dev double-mount shape (App mount effect runs twice before
+    // either recovery chain completes).
+    await act(async () => {
+      await Promise.all([
+        useSessionStore.getState().recoverInterruptedGenerations(),
+        useSessionStore.getState().recoverInterruptedGenerations(),
+      ]);
+    });
+
+    expect(countMarkers()).toBe(1);
+    const { addMessage } = await import('../db/client');
+    expect(addMessage).toHaveBeenCalledTimes(1);
+    expect(addMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's-race', role: 'system', content: STOP_MARKER })
+    );
+  });
+
+  it('stays idempotent under copy semantics: two awaited (sequential) runs persist exactly one marker', async () => {
+    const countMarkers = await installCopySemanticsDb('s-seq');
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+    await act(async () => {
+      await useSessionStore.getState().recoverInterruptedGenerations();
+    });
+
+    expect(countMarkers()).toBe(1);
+    const { addMessage } = await import('../db/client');
+    expect(addMessage).toHaveBeenCalledTimes(1);
+  });
+});

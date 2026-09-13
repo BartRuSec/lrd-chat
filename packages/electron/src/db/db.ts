@@ -1,0 +1,449 @@
+import Database from 'better-sqlite3';
+import * as path from 'path';
+import * as os from 'os';
+import * as fs from 'fs';
+import type { Session, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput } from '../types.js';
+
+export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'lrd-chat');
+export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
+
+/** Highest schema version created/migrated to. */
+const SCHEMA_VERSION = 4;
+
+let db: Database.Database | null = null;
+let activeDbPath: string = DB_PATH;
+
+/**
+ * Test seam — redirect the singleton to an alternate file BEFORE the first
+ * `getDb()` call (unit tests run against a temp file, never the user DB).
+ */
+export function setDbPathForTests(p: string): void {
+  if (db) throw new Error('setDbPathForTests must be called before the first getDb()');
+  activeDbPath = p;
+}
+
+export function getDb(): Database.Database {
+  if (!db) {
+    const dir = path.dirname(activeDbPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    db = new Database(activeDbPath);
+    db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
+    initSchema(db);
+  }
+  return db;
+}
+
+interface SessionRow {
+  id: string;
+  name: string;
+  model: string;
+  system_prompt: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface MessageRow {
+  id: string;
+  session_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  model: string | null;
+  created_at: number;
+}
+
+interface AttachmentMetaRow {
+  id: string;
+  messageId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+}
+
+interface McpServerRow {
+  id: string;
+  name: string;
+  type: 'stdio' | 'http';
+  command: string | null;
+  args: string | null;
+  url: string | null;
+  headers: string | null;
+  enabled: number;
+  created_at: number;
+  updated_at: number;
+}
+
+function rowToSession(row: SessionRow): Session {
+  return {
+    id: row.id,
+    name: row.name,
+    model: row.model,
+    systemPrompt: row.system_prompt ?? '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToMessage(row: MessageRow): Message {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    role: row.role,
+    content: row.content,
+    model: row.model ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToMcpServer(row: McpServerRow): McpServer {
+  let args: string[] | undefined;
+  if (row.args) {
+    try {
+      const parsed: unknown = JSON.parse(row.args);
+      if (Array.isArray(parsed)) args = parsed as string[];
+    } catch {
+      args = undefined;
+    }
+  }
+  let headers: Record<string, string> | undefined;
+  if (row.headers) {
+    try {
+      const parsed: unknown = JSON.parse(row.headers);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        headers = parsed as Record<string, string>;
+      }
+    } catch {
+      headers = undefined;
+    }
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    command: row.command ?? undefined,
+    args,
+    url: row.url ?? undefined,
+    headers,
+    enabled: row.enabled === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+const CREATE_SCHEMA_V3 = `
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    system_prompt TEXT,
+    created_at INTEGER,
+    updated_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    model TEXT,
+    created_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+    filename TEXT,
+    mime_type TEXT,
+    data BLOB,
+    size INTEGER
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
+  CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
+`;
+
+/** MCP server configurations (schema v4). */
+const MCP_SERVERS_DDL = `
+  CREATE TABLE IF NOT EXISTS mcp_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('stdio', 'http')),
+    command TEXT,
+    args TEXT,
+    url TEXT,
+    headers TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER,
+    updated_at INTEGER
+  );
+`;
+
+/** Full schema for fresh installs — v3 DDL plus `mcp_servers`. */
+const CREATE_SCHEMA_V4 = CREATE_SCHEMA_V3 + MCP_SERVERS_DDL;
+
+/**
+ * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
+ * (deleting a session used to throw an FK violation when attachments existed).
+ */
+function migrateV1ToV2(db: Database.Database): void {
+  db.exec(`
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE messages_new (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at INTEGER
+    );
+    INSERT INTO messages_new (id, session_id, role, content, created_at)
+      SELECT id, session_id, role, content, created_at FROM messages;
+    DROP TABLE messages;
+    ALTER TABLE messages_new RENAME TO messages;
+    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
+
+    CREATE TABLE attachments_new (
+      id TEXT PRIMARY KEY,
+      message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+      filename TEXT,
+      mime_type TEXT,
+      data BLOB,
+      size INTEGER
+    );
+    INSERT INTO attachments_new (id, message_id, filename, mime_type, data, size)
+      SELECT id, message_id, filename, mime_type, data, size FROM attachments;
+    DROP TABLE attachments;
+    ALTER TABLE attachments_new RENAME TO attachments;
+    CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
+    PRAGMA foreign_keys = ON;
+  `);
+  db.pragma('user_version = 2');
+}
+
+/**
+ * v2 → v3: add the nullable `model` column to messages (the per-request
+ * model that generated each assistant message). A single non-destructive
+ * ALTER TABLE — no table rebuild needed (unlike v2); legacy rows → NULL.
+ */
+function migrateV2ToV3(db: Database.Database): void {
+  db.exec('ALTER TABLE messages ADD COLUMN model TEXT;');
+  db.pragma('user_version = 3');
+}
+
+/**
+ * v3 → v4: add the `mcp_servers` table (MCP server configurations). A
+ * single non-destructive CREATE TABLE IF NOT EXISTS — existing data is
+ * untouched.
+ */
+function migrateV3ToV4(db: Database.Database): void {
+  db.exec(MCP_SERVERS_DDL);
+  db.pragma(`user_version = ${SCHEMA_VERSION}`);
+}
+
+export function initSchema(db: Database.Database): void {
+  const version = db.pragma('user_version', { simple: true }) as number;
+
+  if (version === SCHEMA_VERSION) return;
+
+  if (version === 0) {
+    // Fresh install, or a legacy v1 database (never versioned). Legacy DBs
+    // already have the tables, so migrate; fresh ones get the v3 schema.
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'messages', 'attachments')")
+      .all() as Array<{ name: string }>;
+    if (tables.length > 0) {
+      migrateV1ToV2(db);
+      migrateV2ToV3(db);
+      migrateV3ToV4(db);
+      return;
+    }
+    db.exec(CREATE_SCHEMA_V4);
+    db.pragma(`user_version = ${SCHEMA_VERSION}`);
+    return;
+  }
+
+  if (version === 1) {
+    migrateV1ToV2(db);
+    migrateV2ToV3(db);
+    migrateV3ToV4(db);
+    return;
+  }
+
+  if (version === 2) {
+    migrateV2ToV3(db);
+    migrateV3ToV4(db);
+    return;
+  }
+
+  if (version === 3) {
+    migrateV3ToV4(db);
+    return;
+  }
+
+  throw new Error(`Unsupported database schema version: ${version}`);
+}
+
+export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>): Session {
+  const now = Date.now();
+  const db = getDb();
+  const stmt = db.prepare(`
+    INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(
+    session.id,
+    session.name,
+    session.model,
+    session.systemPrompt || null,
+    now,
+    now
+  );
+  return { ...session, createdAt: now, updatedAt: now };
+}
+
+export function deleteSession(id: string): void {
+  const db = getDb();
+  // Cascades (schema v2) remove messages and their attachments in one statement.
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+}
+
+export function renameSession(id: string, name: string): void {
+  const db = getDb();
+  const stmt = db.prepare('UPDATE sessions SET name = ?, updated_at = ? WHERE id = ?');
+  stmt.run(name, Date.now(), id);
+}
+
+export function getSession(id: string): Session | null {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM sessions WHERE id = ?');
+  const row = stmt.get(id) as SessionRow | undefined;
+  return row ? rowToSession(row) : null;
+}
+
+export function getAllSessions(): Session[] {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC');
+  return (stmt.all() as SessionRow[]).map(rowToSession);
+}
+
+export function addMessage(message: Omit<Message, 'createdAt'>): Message {
+  const now = Date.now();
+  const db = getDb();
+  const stmt = db.prepare(`
+    INSERT INTO messages (id, session_id, role, content, model, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(message.id, message.sessionId, message.role, message.content, message.model ?? null, now);
+  return { ...message, createdAt: now };
+}
+
+export function getMessages(sessionId: string): Message[] {
+  const db = getDb();
+  // rowid is the stable insertion order — two rows sharing the same
+  // millisecond timestamp cannot swap.
+  const stmt = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY rowid ASC');
+  const messages = (stmt.all(sessionId) as MessageRow[]).map(rowToMessage);
+
+  const attStmt = db.prepare(`
+    SELECT a.id, a.message_id AS messageId, a.filename, a.mime_type AS mimeType, a.size
+    FROM attachments a
+    JOIN messages m ON a.message_id = m.id
+    WHERE m.session_id = ?
+    ORDER BY a.rowid ASC
+  `);
+  const rows = attStmt.all(sessionId) as AttachmentMetaRow[];
+  const byMessage = new Map<string, AttachmentMeta[]>();
+  for (const row of rows) {
+    const list = byMessage.get(row.messageId);
+    if (list) {
+      list.push({ id: row.id, messageId: row.messageId, filename: row.filename, mimeType: row.mimeType, size: row.size });
+    } else {
+      byMessage.set(row.messageId, [{ id: row.id, messageId: row.messageId, filename: row.filename, mimeType: row.mimeType, size: row.size }]);
+    }
+  }
+
+  return messages.map((m) => {
+    const attachments = byMessage.get(m.id);
+    return attachments ? { ...m, attachments } : m;
+  });
+}
+
+export function addAttachment(attachment: Omit<Attachment, 'size'>): Attachment {
+  const db = getDb();
+  const stmt = db.prepare(`
+    INSERT INTO attachments (id, message_id, filename, mime_type, data, size)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(
+    attachment.id,
+    attachment.messageId,
+    attachment.filename,
+    attachment.mimeType,
+    attachment.data,
+    attachment.data.byteLength
+  );
+  return { ...attachment, size: attachment.data.byteLength };
+}
+
+export function getFile(attachmentId: string): { data: Uint8Array; mime: string } | null {
+  const db = getDb();
+  const stmt = db.prepare('SELECT data, mime_type FROM attachments WHERE id = ?');
+  const row = stmt.get(attachmentId) as { data: Uint8Array; mime_type: string } | null;
+  if (!row) return null;
+  return { data: row.data, mime: row.mime_type };
+}
+
+export function addMcpServer(input: NewMcpServerInput): McpServer {
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const db = getDb();
+  const stmt = db.prepare(`
+    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(
+    id,
+    input.name,
+    input.type,
+    input.command ?? null,
+    input.args ? JSON.stringify(input.args) : null,
+    input.url ?? null,
+    input.headers ? JSON.stringify(input.headers) : null,
+    input.enabled ? 1 : 0,
+    now,
+    now
+  );
+  return { ...input, id, createdAt: now, updatedAt: now };
+}
+
+export function deleteMcpServer(id: string): void {
+  const db = getDb();
+  db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(id);
+}
+
+export function getAllMcpServers(): McpServer[] {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM mcp_servers ORDER BY created_at ASC, rowid ASC');
+  return (stmt.all() as McpServerRow[]).map(rowToMcpServer);
+}
+
+export function getMcpServer(id: string): McpServer | null {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM mcp_servers WHERE id = ?');
+  const row = stmt.get(id) as McpServerRow | undefined;
+  return row ? rowToMcpServer(row) : null;
+}
+
+export function setMcpServerEnabled(id: string, enabled: boolean): void {
+  const db = getDb();
+  const stmt = db.prepare('UPDATE mcp_servers SET enabled = ?, updated_at = ? WHERE id = ?');
+  stmt.run(enabled ? 1 : 0, Date.now(), id);
+}
+
+export function closeDb(): void {
+  if (db) {
+    db.close();
+    db = null;
+  }
+}

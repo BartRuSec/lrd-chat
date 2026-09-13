@@ -1,0 +1,15 @@
+.DS_Store
+node_modules
+dist
+*.db
+*.db-journal
+*.log
+out/
+build/
+release/
+!packages/electron/build/
+!packages/electron/build/icons/
+!packages/electron/build/icons/*
+test-results
+coverage/
+ctx/**

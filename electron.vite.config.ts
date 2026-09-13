@@ -1,0 +1,66 @@
+import { resolve } from 'path'
+import { defineConfig } from 'electron-vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  main: {
+    build: {
+      outDir: 'out/main',
+      lib: {
+        entry: resolve(__dirname, 'packages/electron/src/main.ts'),
+        formats: ['cjs'],
+      },
+      rollupOptions: {
+        external: ['electron'],
+      },
+    },
+    resolve: {
+      alias: {
+        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+      },
+    },
+  },
+  preload: {
+    build: {
+      outDir: 'out/preload',
+      lib: {
+        entry: resolve(__dirname, 'packages/electron/src/preload.ts'),
+        formats: ['cjs'],
+      },
+      rollupOptions: {
+        external: ['electron'],
+      },
+    },
+  },
+  renderer: {
+    root: 'packages/gui',
+    base: './',
+    publicDir: resolve(__dirname, 'packages/electron/build/icons'),
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+      rollupOptions: {
+        input: resolve(__dirname, 'packages/gui/index.html'),
+        // sessionStore is deliberately dynamic-imported in settingsStore to break
+        // the settingsStore↔chatStore↔sessionStore cycle, but it is also statically
+        // imported, so Rollup notes it won't be split into a lazy chunk. That is
+        // expected and harmless — filter out this specific warning.
+        onwarn(warning, defaultHandler) {
+          if (
+            warning.message?.includes('dynamic import will not move module') &&
+            warning.message?.includes('sessionStore')
+          ) {
+            return;
+          }
+          defaultHandler(warning);
+        },
+      },
+    },
+    resolve: {
+      alias: {
+        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+      },
+    },
+    plugins: [react()],
+  },
+})

@@ -1,0 +1,43 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+import pngToIco from 'png-to-ico';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const icons = path.join(root, 'packages/electron/build/icons');
+const source = path.join(icons, 'source.svg');
+const pngSizes = [16, 24, 32, 48, 64, 128, 256, 512];
+
+await fs.access(source);
+await fs.mkdir(icons, { recursive: true });
+
+const render = (size, background = undefined) => sharp(source).resize(size, size, { fit: 'contain' }).png({ compressionLevel: 9 }).flatten(background ? { background } : undefined);
+
+await render(32).toFile(path.join(icons, 'icon.png'));
+await render(512).toFile(path.join(icons, 'icon-transparent.png'));
+await render(512, '#ffffff').toFile(path.join(icons, 'icon-background.png'));
+await render(32).toFile(path.join(icons, 'favicon.png'));
+await Promise.all(pngSizes.map((size) => render(size).toFile(path.join(icons, `${size}x${size}.png`))));
+
+const ico = await pngToIco(pngSizes.filter((size) => [16, 24, 32, 48, 64, 128, 256].includes(size)).map((size) => path.join(icons, `${size}x${size}.png`)));
+await fs.writeFile(path.join(icons, 'windows.ico'), ico);
+
+if (process.platform === 'darwin') {
+  const iconset = path.join(icons, 'lrd-chat.iconset');
+  await fs.rm(iconset, { recursive: true, force: true });
+  await fs.mkdir(iconset);
+  for (const size of [16, 32, 128, 256, 512]) {
+    await render(size).toFile(path.join(iconset, `icon_${size}x${size}.png`));
+    await render(size * 2).toFile(path.join(iconset, `icon_${size}x${size}@2x.png`));
+  }
+  await execFileAsync('iconutil', ['-c', 'icns', iconset, '-o', path.join(icons, 'macos.icns')]);
+  await fs.rm(iconset, { recursive: true, force: true });
+} else {
+  await fs.access(path.join(icons, 'macos.icns'));
+}
+
+console.log(`Generated icons in ${path.relative(root, icons)}`);

@@ -1,0 +1,314 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrdchat/constants';
+import type { McpServer } from '../types.js';
+
+interface MockClientInstance {
+  connect: ReturnType<typeof vi.fn>;
+  listTools: ReturnType<typeof vi.fn>;
+  callTool: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  onclose: (() => void) | undefined;
+  onerror: ((error: Error) => void) | undefined;
+}
+
+
+// vi.hoisted runs before the mock factories (which are hoisted above imports).
+const { mockInstances, mockState } = vi.hoisted(() => ({
+  mockInstances: [] as unknown[],
+  mockState: {
+    connectImpl: undefined as undefined | (() => Promise<unknown>),
+    listToolsImpl: undefined as undefined | (() => Promise<unknown>),
+    callToolImpl: undefined as undefined | ((params: unknown) => Promise<unknown>),
+  },
+}));
+
+vi.mock('@modelcontextprotocol/sdk/client', () => {
+  class MockClient {
+    onclose: (() => void) | undefined;
+    onerror: ((error: Error) => void) | undefined;
+    connect = vi.fn(async (): Promise<unknown> => {
+      if (mockState.connectImpl) return mockState.connectImpl();
+      return undefined;
+    });
+    listTools = vi.fn(async (): Promise<unknown> => {
+      if (mockState.listToolsImpl) return mockState.listToolsImpl();
+      return { tools: [] };
+    });
+    callTool = vi.fn(async (params: unknown): Promise<unknown> => {
+      if (mockState.callToolImpl) return mockState.callToolImpl(params);
+      return { content: [{ type: 'text', text: 'ok' }] };
+    });
+    close = vi.fn(async () => undefined);
+    constructor(_clientInfo: unknown) {
+      mockInstances.push(this);
+    }
+  }
+  return { Client: MockClient };
+});
+
+vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
+  StdioClientTransport: vi.fn(() => ({ kind: 'stdio' })),
+}));
+
+vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
+  StreamableHTTPClientTransport: vi.fn(() => ({ kind: 'http' })),
+}));
+
+const { McpManager } = await import('./manager.js');
+const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+
+const stdioServer = (over: Partial<McpServer> = {}): McpServer => ({
+  id: 'srv-1',
+  name: 'My Server',
+  type: 'stdio',
+  command: 'node server.js',
+  enabled: true,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+
+const httpServer = (over: Partial<McpServer> = {}): McpServer => ({
+  id: 'srv-http',
+  name: 'Web',
+  type: 'http',
+  url: 'https://mcp.example.com/sse',
+  headers: { Authorization: 'Bearer token' },
+  enabled: true,
+  createdAt: 0,
+  updatedAt: 0,
+  ...over,
+});
+
+const twoToolList = (): Promise<unknown> =>
+  Promise.resolve({
+    tools: [
+      { name: 'echo', description: 'echoes input', inputSchema: { type: 'object', properties: {} } },
+      { name: 'greet', inputSchema: { type: 'object', properties: {} } },
+    ],
+  });
+
+const lastClient = (): MockClientInstance => mockInstances[mockInstances.length - 1] as MockClientInstance;
+
+describe('McpManager', () => {
+  let manager: InstanceType<typeof McpManager>;
+
+  beforeEach(() => {
+    manager = new McpManager();
+    mockInstances.length = 0;
+    mockState.connectImpl = undefined;
+    mockState.listToolsImpl = undefined;
+    mockState.callToolImpl = undefined;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('connect', () => {
+    it('stdio: builds StdioClientTransport from the parsed command line', async () => {
+      mockState.listToolsImpl = twoToolList;
+      const status = await manager.connect(stdioServer());
+      expect(StdioClientTransport).toHaveBeenCalledWith({ command: 'node', args: ['server.js'] });
+      expect(status.status).toBe('connected');
+      expect(status.tools).toHaveLength(2);
+      expect(status.tools?.[0]).toEqual({
+        name: 'echo',
+        description: 'echoes input',
+        inputSchema: { type: 'object', properties: {} },
+      });
+    });
+
+    it('stdio: explicit args take precedence over re-parsing the command', async () => {
+      await manager.connect(stdioServer({ command: 'node server.js', args: ['a.js', '--flag'] }));
+      expect(StdioClientTransport).toHaveBeenCalledWith({ command: 'node', args: ['a.js', '--flag'] });
+    });
+
+    it('http: builds StreamableHTTPClientTransport with URL + request headers', async () => {
+      await manager.connect(httpServer());
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL('https://mcp.example.com/sse'),
+        { requestInit: { headers: { Authorization: 'Bearer token' } } },
+      );
+    });
+
+    it('marks the entry as error on connect timeout', async () => {
+      vi.useFakeTimers();
+      mockState.connectImpl = () => new Promise(() => undefined); // hangs forever
+      const promise = manager.connect(stdioServer());
+      await vi.advanceTimersByTimeAsync(MCP_CONNECT_TIMEOUT);
+      const status = await promise;
+      expect(status.status).toBe('error');
+      expect(status.error).toContain('timed out after');
+      expect(lastClient().close).toHaveBeenCalled();
+    });
+
+    it('marks the entry as error when connect throws', async () => {
+      mockState.connectImpl = async () => {
+        throw new Error('spawn failed');
+      };
+      const status = await manager.connect(stdioServer());
+      expect(status.status).toBe('error');
+      expect(status.error).toBe('spawn failed');
+    });
+
+    it('sets error status when the transport dies mid-session (onerror)', async () => {
+      await manager.connect(stdioServer());
+      lastClient().onerror?.(new Error('connection reset'));
+      expect(manager.getStatuses()[0]).toMatchObject({ status: 'error', error: 'connection reset' });
+    });
+  });
+
+  describe('getLlmToolsBundle', () => {
+    it('returns empty tools + map with no connected servers', () => {
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools).toEqual([]);
+      expect(bundle.toolToServer.size).toBe(0);
+    });
+
+    it('qualifies tool names as sanitizedServerName__toolName', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ name: 'My Server' }));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools.map((t) => t.function.name)).toEqual(['my_server__echo', 'my_server__greet']);
+      expect(bundle.tools[0]).toEqual({
+        type: 'function',
+        function: {
+          name: 'my_server__echo',
+          description: 'echoes input',
+          parameters: { type: 'object', properties: {} },
+        },
+      });
+      expect(bundle.toolToServer.get('my_server__echo')).toEqual({
+        serverId: 'srv-1',
+        originalName: 'echo',
+        name: 'My Server',
+      });
+    });
+
+    it('produces unique qualified names when two servers expose the same tool', async () => {
+      mockState.listToolsImpl = () =>
+        Promise.resolve({ tools: [{ name: 'echo', inputSchema: { type: 'object' } }] });
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha' }));
+      await manager.connect(stdioServer({ id: 'b', name: 'Beta' }));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools.map((t) => t.function.name)).toEqual(['alpha__echo', 'beta__echo']);
+      expect(bundle.toolToServer.get('beta__echo')?.originalName).toBe('echo');
+    });
+
+    it('excludes disabled servers', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha', enabled: false }));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools).toEqual([]);
+    });
+
+    it('excludes servers in error status', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha' }));
+      lastClient().onerror?.(new Error('crash'));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools).toEqual([]);
+    });
+  });
+
+  describe('callTool', () => {
+    it('routes to the owning server by qualified name', async () => {
+      mockState.listToolsImpl = () =>
+        Promise.resolve({ tools: [{ name: 'echo', inputSchema: { type: 'object' } }] });
+      const beforeA = mockInstances.length;
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha' }));
+      const clientA = mockInstances[beforeA] as MockClientInstance;
+      await manager.connect(stdioServer({ id: 'b', name: 'Beta' }));
+      const clientB = lastClient();
+      clientA.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'from-alpha' }] });
+      clientB.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'from-beta' }] });
+
+      const result = await manager.callTool('alpha__echo', { msg: 'hi' });
+      expect(result).toBe('from-alpha');
+      expect(clientA.callTool).toHaveBeenCalledWith({ name: 'echo', arguments: { msg: 'hi' } });
+      expect(clientB.callTool).not.toHaveBeenCalled();
+    });
+
+    it('throws for an unknown qualified tool name', async () => {
+      await expect(manager.callTool('nobody__tool', {})).rejects.toThrow('Unknown MCP tool: nobody__tool');
+    });
+
+    it('throws when the owning server is no longer connected', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      await manager.disconnect('srv-1');
+      await expect(manager.callTool('my_server__echo', {})).rejects.toThrow('Unknown MCP tool');
+    });
+
+    it('rejects with a timeout error when the tool call hangs', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      vi.useFakeTimers();
+      mockState.callToolImpl = () => new Promise(() => undefined); // hangs forever
+      const promise = manager.callTool('my_server__echo', { a: 1 });
+      // Attach the reaction BEFORE advancing — an unhandled rejection
+      // during the fake-timer flush would leak as an unhandled error.
+      const assertion = expect(promise).rejects.toThrow('timed out after');
+      await vi.advanceTimersByTimeAsync(MCP_TOOL_CALL_TIMEOUT);
+      await assertion;
+    });
+
+    it('prefixes error results with [Tool error]', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      mockState.callToolImpl = () =>
+        Promise.resolve({ content: [{ type: 'text', text: 'bad' }], isError: true });
+      const result = await manager.callTool('my_server__echo', {});
+      expect(result).toBe('[Tool error] bad');
+    });
+
+    it('serializes legacy toolResult shapes without a content array', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      mockState.callToolImpl = () => Promise.resolve({ toolResult: { answer: 42 } });
+      const result = await manager.callTool('my_server__echo', {});
+      expect(result).toBe('{"answer":42}');
+    });
+  });
+
+  describe('disconnect / disconnectAll', () => {
+    it('disconnect closes the client and resets status', async () => {
+      await manager.connect(stdioServer());
+      const client = lastClient();
+      await manager.disconnect('srv-1');
+      expect(client.close).toHaveBeenCalled();
+      expect(manager.getStatuses()[0]).toEqual({ serverId: 'srv-1', status: 'disconnected' });
+    });
+
+    it('disconnect is a no-op for unknown ids', async () => {
+      await expect(manager.disconnect('ghost')).resolves.toBeUndefined();
+    });
+
+    it('disconnectAll closes every client', async () => {
+      await manager.connect(stdioServer({ id: 'a' }));
+      await manager.connect(stdioServer({ id: 'b' }));
+      await manager.disconnectAll();
+      for (const instance of mockInstances) {
+        expect((instance as MockClientInstance).close).toHaveBeenCalled();
+      }
+      expect(manager.getStatuses().every((s) => s.status === 'disconnected')).toBe(true);
+    });
+  });
+
+  describe('statuses', () => {
+    it('getStatuses returns one entry per known server', async () => {
+      await manager.connect(stdioServer({ id: 'a' }));
+      await manager.connect(stdioServer({ id: 'b' }));
+      expect(manager.getStatuses().map((s) => s.serverId).sort()).toEqual(['a', 'b']);
+    });
+
+    it('getConnectedServerNames returns display names of connected, enabled servers', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha' }));
+      await manager.connect(stdioServer({ id: 'b', name: 'Beta', enabled: false }));
+      expect(manager.getConnectedServerNames()).toEqual(['Alpha']);
+    });
+  });
+});

@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import { validateMcpServerInput } from './mcpValidation';
+import type { NewMcpServerInput } from '../types';
+
+const stdioBase: NewMcpServerInput = {
+  name: 'My Server',
+  type: 'stdio',
+  command: 'node /path/to/server.js --flag value',
+  enabled: true,
+};
+
+const httpBase: NewMcpServerInput = {
+  name: 'My Server',
+  type: 'http',
+  url: 'http://localhost:9000/mcp',
+  enabled: true,
+};
+
+describe('validateMcpServerInput', () => {
+  it('valid stdio input → valid with no errors', () => {
+    expect(validateMcpServerInput(stdioBase)).toEqual({ valid: true, errors: {} });
+  });
+
+  it('valid http input → valid with no errors', () => {
+    expect(validateMcpServerInput(httpBase)).toEqual({ valid: true, errors: {} });
+  });
+
+  it('empty name (whitespace) → name error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, name: '   ' });
+    expect(r.valid).toBe(false);
+    expect(r.errors.name).toBe('Name is required');
+  });
+
+  it('name longer than 64 chars (after trim) → name error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, name: 'a'.repeat(65) });
+    expect(r.valid).toBe(false);
+    expect(r.errors.name).toBe('Name must be 64 characters or fewer');
+  });
+
+  it('trims name before the length check — 64 chars with padding is valid', () => {
+    const name = ' '.repeat(5) + 'a'.repeat(64) + ' '.repeat(5);
+    expect(validateMcpServerInput({ ...stdioBase, name }).valid).toBe(true);
+  });
+
+  it('stdio without command → command error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, command: undefined });
+    expect(r.valid).toBe(false);
+    expect(r.errors.command).toBe('Command is required');
+  });
+
+  it('stdio with whitespace-only command → command error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, command: '   ' });
+    expect(r.valid).toBe(false);
+    expect(r.errors.command).toBe('Command is required');
+  });
+
+  it('http without url → url error', () => {
+    const r = validateMcpServerInput({ ...httpBase, url: undefined });
+    expect(r.valid).toBe(false);
+    expect(r.errors.url).toBe('URL is required');
+  });
+
+  it('http with malformed url → url error', () => {
+    const r = validateMcpServerInput({ ...httpBase, url: 'not a url' });
+    expect(r.valid).toBe(false);
+    expect(r.errors.url).toBe('URL is not a valid URL');
+  });
+
+  it('http with non-http(s) protocol → url error', () => {
+    const r = validateMcpServerInput({ ...httpBase, url: 'ftp://example.com/mcp' });
+    expect(r.valid).toBe(false);
+    expect(r.errors.url).toBe('URL is not a valid URL');
+  });
+});

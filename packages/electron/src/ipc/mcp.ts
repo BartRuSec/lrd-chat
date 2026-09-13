@@ -1,0 +1,87 @@
+import { ipcMain } from 'electron';
+import * as db from '../db/db.js';
+import { mcpManager } from '../mcp/manager.js';
+import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+
+export function registerMcpHandlers(): void {
+  ipcMain.handle('mcp:list', (): McpServer[] => {
+    try {
+      return db.getAllMcpServers();
+    } catch (error) {
+      throw new Error(`Failed to list MCP servers: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:add', (_event, input: NewMcpServerInput): McpServer => {
+    try {
+      const server = db.addMcpServer(input);
+      if (server.enabled) {
+        // Fire-and-forget — a failing server must not block the Add dialog;
+        // the resulting status is surfaced via `mcp:status`.
+        mcpManager.connect(server).catch((error: unknown) => {
+          console.error('Failed to connect MCP server:', error);
+        });
+      }
+      return server;
+    } catch (error) {
+      throw new Error(`Failed to add MCP server: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:delete', async (_event, id: string): Promise<void> => {
+    try {
+      await mcpManager.disconnect(id).catch(() => {
+        // Ignore — the server may not be connected.
+      });
+      db.deleteMcpServer(id);
+    } catch (error) {
+      throw new Error(`Failed to delete MCP server: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:setEnabled', async (_event, id: string, enabled: boolean): Promise<void> => {
+    try {
+      const server = db.getMcpServer(id);
+      if (!server) throw new Error(`MCP server not found: ${id}`);
+      db.setMcpServerEnabled(id, enabled);
+      if (enabled) {
+        const updated = { ...server, enabled: true };
+        mcpManager.connect(updated).catch((error: unknown) => {
+          console.error('Failed to connect MCP server:', error);
+        });
+      } else {
+        await mcpManager.disconnect(id).catch(() => {
+          // Ignore — the server may not be connected.
+        });
+      }
+    } catch (error) {
+      throw new Error(`Failed to set MCP server enabled: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:status', (): McpServerStatus[] => {
+    try {
+      return mcpManager.getStatuses();
+    } catch (error) {
+      throw new Error(`Failed to get MCP server statuses: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:connect', async (_event, id: string): Promise<McpServerStatus> => {
+    try {
+      const server = db.getMcpServer(id);
+      if (!server) throw new Error(`MCP server not found: ${id}`);
+      return await mcpManager.connect(server);
+    } catch (error) {
+      throw new Error(`Failed to connect MCP server: ${error}`);
+    }
+  });
+
+  ipcMain.handle('mcp:disconnect', async (_event, id: string): Promise<void> => {
+    try {
+      await mcpManager.disconnect(id);
+    } catch (error) {
+      throw new Error(`Failed to disconnect MCP server: ${error}`);
+    }
+  });
+}

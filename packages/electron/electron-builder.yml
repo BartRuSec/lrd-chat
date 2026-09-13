@@ -1,0 +1,31 @@
+appId: com.lrdchat.app
+productName: yaach
+directories:
+  output: release
+  buildResources: packages/electron/build
+mac:
+  category: public.app-category.utilities
+  icon: packages/electron/build/icons/macos.icns
+  hardenedRuntime: true
+  target:
+    - dmg
+    - zip
+win:
+  icon: packages/electron/build/icons/windows.ico
+  target:
+    - nsis
+    - portable
+linux:
+  icon: packages/electron/build/icons
+  target:
+    - AppImage
+    - deb
+files:
+  - out/**/*
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: "dist"
+    to: "gui/dist"
+  - from: "packages/electron/build/icons"
+    to: "icons"

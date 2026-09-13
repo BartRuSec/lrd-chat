@@ -1,0 +1,189 @@
+export interface Session {
+  id: string;
+  name: string;
+  model: string;
+  systemPrompt: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Message {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  /** The per-request model that generated this message (assistant messages; undefined for user/system rows and legacy data). */
+  model?: string;
+  createdAt: number;
+  attachments?: AttachmentMeta[];
+}
+
+export interface Attachment {
+  id: string;
+  messageId: string;
+  filename: string;
+  mimeType: string;
+  data: Uint8Array;
+  size: number;
+}
+
+/** Attachment metadata without the blob — safe to send over IPC and store on messages. */
+export interface AttachmentMeta {
+  id: string;
+  messageId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  ownedBy: string;
+  maxContextTokens?: number;
+}
+
+/** OpenAI chat-completions content part (multimodal messages). */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  /** Plain text, or content parts when the message carries attachments. */
+  content: string | ChatContentPart[];
+}
+
+/**
+ * A message in the agentic working set — a superset of `ChatMessage` that
+ * carries the tool-calling roles/blocks (OpenAI wire shape). The Anthropic
+ * wire conversion happens in `ipc/anthropic.ts`.
+ */
+export interface AgenticMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  /** Plain text, content parts, or null (an assistant tool-call round). */
+  content: string | ChatContentPart[] | null;
+  /** role 'tool': the assistant tool call this message answers. */
+  tool_call_id?: string;
+  /** role 'assistant': the tool calls requested in this message. */
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
+}
+
+/**
+ * The wire protocol of the configured backend. `openai` is the default and
+ * fully backward compatible; `anthropic` switches the request/response/SSE
+ * handling to the standard Anthropic Messages API. (Duplicated in the GUI
+ * types — the packages cannot import from each other.)
+ */
+export type ApiType = 'openai' | 'anthropic';
+
+/**
+ * Categorization of a connection-test failure. The IPC handler is the
+ * authoritative owner of the HTTP-status → errorKind mapping; the GUI only
+ * formats a received errorKind into a human-readable string.
+ */
+export type EndpointErrorKind =
+  | 'invalid-url'
+  | 'unreachable'
+  | 'not-compatible'
+  | 'auth-required'
+  | 'unknown';
+
+/** Result of the capability probe (`ai:testConnection`). */
+export interface EndpointCheckResult {
+  ok: boolean;
+  compatible?: boolean;
+  models?: Model[];
+  errorKind?: EndpointErrorKind;
+  message?: string;
+}
+
+export interface FileData {
+  name: string;
+  mimeType: string;
+  data: Uint8Array;
+}
+
+export interface StreamingChunk {
+  sessionId: string;
+  chunk: string;
+  done: boolean;
+  messageId?: string;
+}
+
+export interface ElectronAPI {
+  createSession: (name: string, model: string, systemPrompt?: string) => Promise<Session>;
+  deleteSession: (id: string) => Promise<void>;
+  renameSession: (id: string, name: string) => Promise<void>;
+  getSession: (id: string) => Promise<Session | null>;
+  getAllSessions: () => Promise<Session[]>;
+  getMessages: (sessionId: string) => Promise<Message[]>;
+  sendMessage: (sessionId: string, content: string, attachments?: Attachment[]) => AsyncIterable<string>;
+  regenerateResponse: (messageId: string) => AsyncIterable<string>;
+  addAttachment: (messageId: string, file: FileData) => Promise<void>;
+  getFile: (attachmentId: string) => Promise<{ data: Uint8Array; mime: string }>;
+  getAvailableModels: () => Promise<Model[]>;
+}
+
+// ── MCP (Model Context Protocol) ─────────────────────────────────────────────
+/** MCP transport type. (Duplicated in the GUI types — the packages cannot import from each other.) */
+export type McpTransportType = 'stdio' | 'http';
+
+/** A configured MCP server — persisted in SQLite (schema v4). */
+export interface McpServer {
+  id: string;
+  name: string;
+  type: McpTransportType;
+  /** stdio: executable to spawn. */
+  command?: string;
+  /** stdio: argument list. */
+  args?: string[];
+  /** http: endpoint URL. */
+  url?: string;
+  /** http: extra request headers. */
+  headers?: Record<string, string>;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Input for creating an MCP server (no id/timestamps — assigned by the DB layer). */
+export type NewMcpServerInput = Omit<McpServer, 'id' | 'createdAt' | 'updatedAt'>;
+
+/** Connection state of a single MCP server as tracked by the main-process manager. */
+export interface McpServerStatus {
+  serverId: string;
+  status: 'connected' | 'disconnected' | 'connecting' | 'error';
+  error?: string;
+  tools?: McpToolInfo[];
+}
+
+/** A tool exposed by an MCP server. */
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+/** OpenAI chat-completions `tools` entry — the shape injected into the request body. */
+export interface LlmTool {
+  type: 'function';
+  function: {
+    name: string;
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
+}
+
+/** Tool-call progress event sent to the renderer during agentic generation (transient, not persisted). */
+export interface ToolCallEvent {
+  sessionId: string;
+  callId: string;
+  /** Qualified tool name (`sanitizedServerName__toolName`). */
+  toolName: string;
+  /** Display name of the owning MCP server. */
+  serverName: string;
+  status: 'calling' | 'done' | 'error';
+  result?: string;
+  error?: string;
+}

@@ -1,0 +1,203 @@
+import { create } from 'zustand';
+import type { Session } from '../types';
+import * as db from '../db/client';
+import { useChatStore } from './chatStore';
+
+interface SessionState {
+  sessions: Session[];
+  activeSessionId: string | null;
+  pendingSessionId: string | null;
+  isLoading: boolean;
+  loadSessions: () => Promise<void>;
+  createSession: (name: string, model: string, systemPrompt?: string, number?: number) => Promise<Session>;
+  deleteSession: (id: string) => Promise<void>;
+  renameSession: (id: string, name: string) => Promise<void>;
+  switchSession: (id: string) => void;
+  setPendingSessionId: (id: string | null) => void;
+  promotePendingToActive: () => void;
+  setIsLoading: (loading: boolean) => void;
+  recoverInterruptedGenerations: () => Promise<void>;
+}
+
+// Single-flight guard for recoverInterruptedGenerations: holds the in-flight
+// promise so concurrent calls coalesce onto one run instead of racing the
+// per-session read-check-write loop. StrictMode (dev) double-mounts the App
+// mount effect → two concurrent calls; real IPC returns deserialized copies,
+// so both chains would otherwise snapshot last=`user` before either writes
+// and persist TWO `⏹ Generation stopped` markers (violates D-7 idempotency
+// under concurrency).
+let recoveryInFlight: Promise<void> | null = null;
+
+export const useSessionStore = create<SessionState>((set, get) => ({
+  sessions: [],
+  activeSessionId: null,
+  pendingSessionId: null,
+  isLoading: false,
+
+  loadSessions: async () => {
+    set({ isLoading: true });
+    try {
+      const sessions = await db.getAllSessions();
+      let pendingSessionId = get().pendingSessionId;
+
+      // Detect any "New Chat" session that is not the active session
+      // This recovers pending sessions lost across navigation/reload
+      if (!pendingSessionId) {
+        const orphanNewChat = sessions.find(
+          (s) => s.name === 'New Chat' && s.id !== get().activeSessionId
+        );
+        if (orphanNewChat) {
+          pendingSessionId = orphanNewChat.id;
+        }
+      }
+
+      set({ sessions, pendingSessionId, isLoading: false });
+    } catch (e) {
+      console.error('Failed to load sessions:', e);
+      set({ isLoading: false });
+    }
+  },
+
+  createSession: async (name: string, model: string, systemPrompt?: string, number?: number) => {
+    // D-5: numbered "+" sessions get "New Chat #N" — the bare 'New Chat' name
+    // is reserved for deferred (first-message) creation.
+    const finalName = typeof number === 'number' ? `${name} #${number}` : name;
+    try {
+      const session = await db.createSession({
+        id: crypto.randomUUID(),
+        name: finalName,
+        model,
+        systemPrompt: systemPrompt || '',
+      });
+      set((state) => ({
+        sessions: [session, ...state.sessions],
+        // NOTE: activeSessionId is NOT set here.
+        // For deferred creation, chatStore sets activeSessionId
+        // via switchSession after the pending session is promoted.
+        activeSessionId: state.activeSessionId,
+      }));
+      return session;
+    } catch (e) {
+      console.error('Failed to create session:', e);
+      throw e;
+    }
+  },
+
+  deleteSession: async (id: string) => {
+    // Step 1 — abort any in-flight generation BEFORE the DB delete so the
+    // post-abort persist path in sendMessage sees the session already gone
+    // (no orphaned messages, no crash on the removed row). No-op if the
+    // session is not generating.
+    useChatStore.getState().abortSession(id);
+
+    await db.deleteSession(id); // deletes messages (FK) + session row
+    set((state) => ({
+      sessions: state.sessions.filter((s) => s.id !== id),
+      activeSessionId: state.activeSessionId === id ? null : state.activeSessionId,
+      pendingSessionId: state.pendingSessionId === id ? null : state.pendingSessionId,
+    }));
+
+    // Clean up chatStore references to the deleted session.
+    const chatState = useChatStore.getState();
+    if (chatState.pendingResponses.has(id)) {
+      const newPending = new Map(chatState.pendingResponses);
+      newPending.delete(id);
+      useChatStore.setState({ pendingResponses: newPending });
+    }
+    const toast = useChatStore.getState().backgroundGenerationToast;
+    if (toast && toast.sessionId === id) {
+      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
+    }
+  },
+
+  renameSession: async (id: string, name: string) => {
+    await db.renameSession(id, name);
+    set((state) => ({
+      sessions: state.sessions.map((s) =>
+        s.id === id ? { ...s, name, updatedAt: Date.now() } : s
+      ),
+      // Clear pending if renaming the pending session
+      pendingSessionId: state.pendingSessionId === id ? null : state.pendingSessionId,
+    }));
+  },
+
+  switchSession: (id: string) => {
+    set((state) => ({
+      activeSessionId: id,
+      // Preserve pendingSessionId — user might return to it
+      pendingSessionId: state.pendingSessionId,
+    }));
+  },
+
+  setPendingSessionId: (id: string | null) => {
+    set({ pendingSessionId: id });
+  },
+
+  promotePendingToActive: () => {
+    set((state) => ({
+      activeSessionId: state.pendingSessionId,
+      pendingSessionId: null,
+    }));
+  },
+
+  setIsLoading: (isLoading: boolean) => {
+    set({ isLoading });
+  },
+
+  // Marks sessions whose last persisted message is a user message — i.e. the
+  // process died (or the stream was interrupted) mid-generation — with a
+  // system marker so they never appear to be silently waiting.
+  //
+  // Precondition: loadSessions() has already run (the merged App mount
+  // effect calls this after it resolves).
+  //
+  // Idempotent: on a second (sequential) run the last message is `system` →
+  // no duplicate marker is written.
+  //
+  // Single-flight: the last-message guard is NOT safe under concurrent runs
+  // with deserialized (copy) reads — two concurrent chains would both
+  // snapshot last=`user` before either writes → duplicate marker. A call
+  // arriving while one is in flight awaits the SAME promise (cleared in
+  // `finally`) instead of starting a new chain.
+  //
+  // Per-session isolation: one failing session must not block the others.
+  recoverInterruptedGenerations: () => {
+    if (recoveryInFlight) return recoveryInFlight;
+    recoveryInFlight = (async () => {
+      try {
+        const sessions = get().sessions; // loadSessions() has already run (merged App mount effect)
+        let markedActive = false;
+
+        for (const session of sessions) {
+          try {
+            const messages = await db.getMessages(session.id); // ORDER BY created_at ASC (db.ts)
+            if (messages.length === 0) continue; // empty session — nothing to recover
+            const last = messages[messages.length - 1];
+            if (last.role !== 'user') continue; // invariant: only interrupted generations end with user
+
+            await db.addMessage({
+              id: crypto.randomUUID(),
+              sessionId: session.id,
+              role: 'system',
+              content: '⏹ Generation stopped',
+            });
+
+            if (session.id === get().activeSessionId) markedActive = true;
+          } catch (e) {
+            // Per-session isolation: one corrupt session must not block the others.
+            console.error(`Recovery failed for session ${session.id}:`, e);
+          }
+        }
+
+        // Refresh the open chat window if its session was marked.
+        const activeId = get().activeSessionId;
+        if (markedActive && activeId) {
+          await useChatStore.getState().loadMessages(activeId);
+        }
+      } finally {
+        recoveryInFlight = null;
+      }
+    })();
+    return recoveryInFlight;
+  },
+}));
