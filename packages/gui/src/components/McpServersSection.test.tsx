@@ -9,6 +9,8 @@ const {
   mockRemoveServer,
   mockClearAddError,
   mockAddServer,
+  mockConnectServer,
+  mockClearUpdateError,
   storeRef,
 } = vi.hoisted(() => {
   const store: {
@@ -16,13 +18,22 @@ const {
     statuses: Map<string, McpServerStatus>;
     isLoading: boolean;
     addError: string | null;
-  } = { servers: [], statuses: new Map(), isLoading: false, addError: null };
+    updateError: string | null;
+  } = {
+    servers: [],
+    statuses: new Map(),
+    isLoading: false,
+    addError: null,
+    updateError: null,
+  };
   return {
     mockLoadServers: vi.fn(),
     mockSetEnabled: vi.fn(),
     mockRemoveServer: vi.fn(),
     mockClearAddError: vi.fn(),
     mockAddServer: vi.fn().mockResolvedValue(undefined),
+    mockConnectServer: vi.fn().mockResolvedValue(undefined),
+    mockClearUpdateError: vi.fn(),
     storeRef: { current: store },
   };
 });
@@ -36,6 +47,8 @@ vi.mock('../stores/mcpStore', () => ({
       removeServer: mockRemoveServer,
       clearAddError: mockClearAddError,
       addServer: mockAddServer,
+      connectServer: mockConnectServer,
+      clearUpdateError: mockClearUpdateError,
     };
     return selector ? selector(state) : state;
   },
@@ -61,12 +74,19 @@ const serverB: McpServer = {
   updatedAt: 1,
 };
 
+const errorStatus: McpServerStatus = {
+  serverId: 'a',
+  status: 'error',
+  error: 'Command not found: mcp-wrapper',
+};
+
 const resetStore = (partial: Partial<typeof storeRef.current> = {}) => {
   storeRef.current = {
     servers: [],
     statuses: new Map(),
     isLoading: false,
     addError: null,
+    updateError: null,
     ...partial,
   };
 };
@@ -133,5 +153,98 @@ describe('McpServersSection', () => {
     expect(alert).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(mockClearAddError).toHaveBeenCalled();
+  });
+
+  describe('edit + retry', () => {
+    it('renders an edit icon per server with aria-label "Edit <name>"', () => {
+      resetStore({ servers: [serverA, serverB] });
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Edit Alpha' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit Beta' })).toBeInTheDocument();
+    });
+
+    it('clicking the edit icon opens the dialog in edit mode (prefilled title)', () => {
+      resetStore({ servers: [serverA] });
+      render(<McpServersSection />);
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Alpha' }));
+      expect(screen.getByText('Edit MCP Server')).toBeInTheDocument();
+      // The prefilled Name field carries the server's value (dialog remounts
+      // with state initialized from the server prop).
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Alpha');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+
+    it('edit / delete (and retry, when in error) aria-labels resolve uniquely in one render', () => {
+      resetStore({
+        servers: [serverA],
+        statuses: new Map([['a', errorStatus]]),
+      });
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Delete Alpha' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Edit Alpha' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry Alpha' })).toBeInTheDocument();
+    });
+
+    it('renders the retry icon only for error status (not connected/disconnected/connecting)', () => {
+      const renderRow = (status: McpServerStatus) => {
+        resetStore({ servers: [serverA], statuses: new Map([['a', status]]) });
+        const view = render(<McpServersSection />);
+        expect(screen.queryByRole('button', { name: 'Retry Alpha' })).toBeNull();
+        view.unmount();
+      };
+      renderRow({ serverId: 'a', status: 'connected' });
+      renderRow({ serverId: 'a', status: 'disconnected' });
+      renderRow({ serverId: 'a', status: 'connecting' });
+
+      // and it IS rendered for error
+      resetStore({ servers: [serverA], statuses: new Map([['a', errorStatus]]) });
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Retry Alpha' })).toBeInTheDocument();
+    });
+
+    it('clicking retry calls connectServer with the server id', () => {
+      resetStore({ servers: [serverA], statuses: new Map([['a', errorStatus]]) });
+      render(<McpServersSection />);
+      fireEvent.click(screen.getByRole('button', { name: 'Retry Alpha' }));
+      expect(mockConnectServer).toHaveBeenCalledWith('a');
+    });
+
+    it('shows the inline error caption and data-status="error" dot for error status', () => {
+      resetStore({ servers: [serverA], statuses: new Map([['a', errorStatus]]) });
+      render(<McpServersSection />);
+      expect(screen.getByTestId('mcp-error-caption')).toHaveTextContent('Command not found: mcp-wrapper');
+      expect(screen.getByTestId('mcp-status-dot-a')).toHaveAttribute('data-status', 'error');
+    });
+
+    it('renders no error caption for connected or disconnected rows', () => {
+      resetStore({
+        servers: [serverA, serverB],
+        statuses: new Map([['a', { serverId: 'a', status: 'connected' }]]),
+      });
+      render(<McpServersSection />);
+      expect(screen.queryByTestId('mcp-error-caption')).not.toBeInTheDocument();
+      expect(screen.getByTestId('mcp-status-dot-a')).toHaveAttribute('data-status', 'connected');
+      expect(screen.getByTestId('mcp-status-dot-b')).toHaveAttribute('data-status', 'disconnected');
+    });
+
+    it('shows the update-error snackbar and hides it once cleared', () => {
+      resetStore({ updateError: 'Failed to update MCP server: boom' });
+      const { rerender } = render(<McpServersSection />);
+      expect(
+        screen.getByText('Failed to update MCP server: boom'),
+      ).toBeInTheDocument();
+      resetStore({});
+      rerender(<McpServersSection />);
+      expect(
+        screen.queryByText('Failed to update MCP server: boom'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('closing the update-error snackbar calls clearUpdateError', () => {
+      resetStore({ updateError: 'Failed to update MCP server: boom' });
+      render(<McpServersSection />);
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(mockClearUpdateError).toHaveBeenCalled();
+    });
   });
 });

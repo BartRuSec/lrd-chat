@@ -11,7 +11,9 @@ import {
   Typography,
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
-import type { McpServerStatus } from '../types';
+import EditIcon from '@mui/icons-material/Edit';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import type { McpServer, McpServerStatus } from '../types';
 import { useMcpStore } from '../stores/mcpStore';
 import AddMcpDialog from './AddMcpDialog';
 
@@ -26,20 +28,25 @@ const STATUS_COLORS: Record<string, string> = {
 const DISCONNECTED_FALLBACK = (serverId: string): McpServerStatus => ({ serverId, status: 'disconnected' });
 
 /**
- * MCP server management UI (list + add + enable/disable + delete).
- * SQLite is the source of truth; the store loads on mount.
+ * MCP server management UI (list + add + edit + enable/disable + delete +
+ * retry on error). SQLite is the source of truth; the store loads on mount
+ * and settles `connecting` statuses via its bounded status poll.
  */
 const McpServersSection: React.FC = () => {
   const servers = useMcpStore((s) => s.servers);
   const statuses = useMcpStore((s) => s.statuses);
   const isLoading = useMcpStore((s) => s.isLoading);
   const addError = useMcpStore((s) => s.addError);
+  const updateError = useMcpStore((s) => s.updateError);
   const loadServers = useMcpStore((s) => s.loadServers);
   const setEnabled = useMcpStore((s) => s.setEnabled);
   const removeServer = useMcpStore((s) => s.removeServer);
+  const connectServer = useMcpStore((s) => s.connectServer);
   const clearAddError = useMcpStore((s) => s.clearAddError);
+  const clearUpdateError = useMcpStore((s) => s.clearUpdateError);
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<McpServer | null>(null);
 
   useEffect(() => {
     void loadServers();
@@ -78,12 +85,15 @@ const McpServersSection: React.FC = () => {
               sx={{
                 display: 'flex',
                 alignItems: 'center',
+                flexWrap: 'wrap',
                 gap: 1,
                 py: 0.5,
               }}
             >
               <Box
                 title={status.error ?? status.status}
+                data-testid={`mcp-status-dot-${server.id}`}
+                data-status={status.status}
                 sx={{
                   width: 10,
                   height: 10,
@@ -101,6 +111,22 @@ const McpServersSection: React.FC = () => {
                 checked={server.enabled}
                 onChange={(e) => void setEnabled(server.id, e.target.checked)}
               />
+              {status.status === 'error' && (
+                <IconButton
+                  size="small"
+                  aria-label={`Retry ${server.name}`}
+                  onClick={() => void connectServer(server.id)}
+                >
+                  <RefreshIcon fontSize="small" />
+                </IconButton>
+              )}
+              <IconButton
+                size="small"
+                aria-label={`Edit ${server.name}`}
+                onClick={() => setEditing(server)}
+              >
+                <EditIcon fontSize="small" />
+              </IconButton>
               <IconButton
                 size="small"
                 aria-label={`Delete ${server.name}`}
@@ -108,16 +134,44 @@ const McpServersSection: React.FC = () => {
               >
                 <DeleteIcon fontSize="small" />
               </IconButton>
+              {status.status === 'error' && status.error && (
+                <Typography
+                  variant="caption"
+                  color="error"
+                  noWrap
+                  title={status.error}
+                  data-testid="mcp-error-caption"
+                  sx={{ flexBasis: '100%', pl: 3.5 }}
+                >
+                  {status.error}
+                </Typography>
+              )}
             </Box>
           );
-        })
-      )}
+        })      )}
 
-      <AddMcpDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
+      <AddMcpDialog
+        open={dialogOpen || editing !== null}
+        server={editing}
+        onClose={() => {
+          setDialogOpen(false);
+          setEditing(null);
+        }}
+      />
 
       <Snackbar open={addError !== null} autoHideDuration={6000} onClose={() => clearAddError()}>
         <Alert severity="error" onClose={() => clearAddError()} variant="filled">
           {addError}
+        </Alert>
+      </Snackbar>
+
+      <Snackbar
+        open={updateError !== null}
+        autoHideDuration={6000}
+        onClose={() => clearUpdateError()}
+      >
+        <Alert severity="error" onClose={() => clearUpdateError()} variant="filled">
+          {updateError}
         </Alert>
       </Snackbar>
     </Box>

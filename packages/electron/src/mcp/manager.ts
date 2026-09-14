@@ -6,6 +6,8 @@ import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { withTimeout } from './timeout.js';
 import { formatToolResult } from './toolResult.js';
 import { parseCommandLine } from './parseCommandLine.js';
+import { getAugmentedPath } from './shellEnv.js';
+import { describeMcpConnectError } from './describeError.js';
 
 /** Routing info for a qualified tool name. */
 export interface ToolRoute {
@@ -38,6 +40,22 @@ const buildStdioTransportConfig = (config: McpServer): { command: string; args: 
   if (config.args && config.args.length > 0) return { command: executable, args: config.args };
   if (tokens.length > 1) return { command: tokens[0], args: tokens.slice(1) };
   return { command, args: [] };
+};
+
+/**
+ * Builds the spawn environment for stdio transports: a copy of the process
+ * env with `PATH` replaced by the augmented user PATH (login-shell probe +
+ * static fallbacks), so bare commands (e.g. `mcp-wrapper`) resolve exactly
+ * as they do in the user's login shell. The SDK types `env` as
+ * `Record<string, string>`, so undefined values are dropped.
+ */
+const buildStdioEnv = async (): Promise<Record<string, string>> => {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  env.PATH = await getAugmentedPath();
+  return env;
 };
 
 /**
@@ -81,7 +99,10 @@ export class McpManager {
         (async () => {
           const transport =
             config.type === 'stdio'
-              ? new StdioClientTransport(buildStdioTransportConfig(config))
+              ? new StdioClientTransport({
+                  ...buildStdioTransportConfig(config),
+                  env: await buildStdioEnv(),
+                })
               : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
                   requestInit: { headers: config.headers ?? {} },
                 });
@@ -111,7 +132,7 @@ export class McpManager {
       entry.status = {
         serverId: config.id,
         status: 'error',
-        error: error instanceof Error ? error.message : String(error),
+        error: describeMcpConnectError(error, config),
       };
     }
     return entry.status;

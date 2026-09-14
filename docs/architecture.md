@@ -70,7 +70,7 @@ webPreferences: {
   - **files** (2): addAttachment, getFile (no file picker in current preload)
   - **API key** (2): loadApiKey, saveApiKey
   - **AI** (4): getAvailableModels, generateTitle, testConnection, abortStream — `streamMessage`, `getAvailableModels`, `testConnection`, and `generateTitle` accept an optional `apiType` (`'openai'` | `'anthropic'`, default `openai`) that selects the request/response format + auth scheme; the model load/unload methods (`loadModel`/`unloadModel`/`onModelLoaded`/`onModelUnloaded`) were removed
-  - **MCP** (9): `mcpList`, `mcpAdd`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke) + `onStreamToolCall`, `onStreamToolResult` (event subscribers for the agentic tool-calling loop)
+  - **MCP** (10): `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke) + `onStreamToolCall`, `onStreamToolResult` (event subscribers for the agentic tool-calling loop)
 
 ## Renderer (GUI)
 
@@ -114,6 +114,7 @@ webPreferences: {
 | `sessionStore` | Session list, active session, pending session, CRUD, switchSession, orphan detection, **`recoverInterruptedGenerations()`** (single-flight coalescing via `recoveryInFlight` module-level promise, per-session try/catch), **`deleteSession`** cleanup of pendingResponses + abort before delete |
 | `settingsStore` | apiEndpoint, **apiKey**, **apiType** (`'openai'` | `'anthropic'`, default `DEFAULT_API_TYPE` = `'openai'`), systemPrompt, temperature, maxTokens, selectedModel (**persisted via `partialize` — the seven real settings only; transient probe state excluded**), **`models: Model[]`** cache (fetched model list incl. `maxContextTokens` — feeds the context window budget), **`connectionStatus`** (`'disconnected'` \| `'connecting'` \| `'connected'`, transient, not persisted), **`checkBackendConnection()`** (connectivity gate — reuses the existing `ai:getModels` IPC as a side-effect-free probe; stale-response guard; see [AppBarModelSelector](#appbarmodelselector--model-selection-gated-on-backend-connection)) |
 | `uiStore` | sidebarOpen, theme (dark), toggleSidebar, setTheme, **settingsOpen** (settings `Dialog` state), **openSettings()**, **closeSettings()** |
+| `mcpStore` | Server list + live connection statuses (not persisted — SQLite is the source of truth). `addServer`, `removeServer`, `setEnabled`, **`updateServer`** (persisted edit via `mcp:update`), **`connectServer`** (retry), bounded **`refreshUntilSettled()`** settle-poll (1.5 s interval, ≤ 20 s cap, single-flight) wired into `loadServers()` so every action refreshes a stuck `connecting` dot, plus `updateError`/`clearUpdateError`.
 
 Pattern: `create<State>()` with selectors for granular re-renders.
 `settingsStore` uses `persist` middleware with localStorage key `lrd-chat-settings` and a **`partialize`** allow-list — only the seven real settings (`apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`) are persisted; transient `connectionStatus`/`models` are excluded.
@@ -287,6 +288,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
 | `mcp:disconnect` | renderer→main | handle | Disconnect a single MCP server |
+| `mcp:update` | renderer→main | handle | Update an MCP server's persisted config (`mcp:update`); disconnects any live connection then reconnects if enabled, returning the updated record
 | `ai:stream-tool-call` | main→renderer | send | Agentic tool call started (transient, not persisted) |
 | `ai:stream-tool-result` | main→renderer | send | Agentic tool call finished (`done` / `error`) |
 
@@ -595,19 +597,24 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 
 | File | Role |
 |------|------|
-| `packages/electron/src/mcp/manager.ts` | `McpManager` singleton — the sole owner of MCP server state. Creates stdio (`StdioClientTransport`, spawned as a child process) or HTTP (`StreamableHTTPClientTransport`) transports, connects, lists tools, and calls tools. |
+| `packages/electron/src/mcp/manager.ts` | `McpManager` singleton — the sole owner of MCP server state. Creates stdio (`StdioClientTransport`, spawned as a child process) or HTTP (`StreamableHTTPClientTransport`) transports, connects, lists tools, and calls tools. Stdio transports receive an augmented `PATH` (see `shellEnv.ts`) so bare commands resolve; connect errors route through `describeMcpConnectError()`. |
+| `packages/electron/src/mcp/shellEnv.ts` | `getAugmentedPath()` — resolves the user's real login-shell `PATH` (cached + in-flight deduped), prepends the process `PATH`, always appends static fallback dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …). Windows skips the probe. |
+| `packages/electron/src/mcp/describeError.ts` | `describeMcpConnectError()` — turns `ENOENT`/`EACCES` connect failures into friendly text ("Command not found: …", "Permission denied for …"); everything else (timeouts, transport errors, plain `Error`s, non-`Error` values) passes through unchanged.
 | `packages/electron/src/mcp/parseCommandLine.ts` | Shell-like tokenizer that splits the stdio dialog's single command-line field into executable + args. |
 | `packages/electron/src/mcp/toolResult.ts` | `formatToolResult()` — joins text blocks, prefixes `[Tool error]` for error results, caps output at `MCP_TOOL_RESULT_CAP` chars. |
 | `packages/electron/src/mcp/timeout.ts` | `withTimeout()` — `Promise.race` wrapper used for connect + tool-call timeouts. |
 | `packages/electron/src/ipc/mcp.ts` | `registerMcpHandlers()` — the `mcp:*` IPC handlers (see below). |
 | `packages/electron/src/ipc/ai.ts` | The agentic tool-calling loop (see below). |
-| `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`) + v3→v4 migration. |
+| `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) + v3→v4 migration.
 | `packages/gui/src/stores/mcpStore.ts` | GUI state for the server list (not persisted — SQLite is the source of truth). |
-| `packages/gui/src/components/McpServersSection.tsx` / `AddMcpDialog.tsx` / `ToolCallList.tsx` | Settings UI (list, add dialog, enable/disable/delete) + inline tool-usage chips. |
+| `packages/gui/src/components/McpServersSection.tsx` / `AddMcpDialog.tsx` / `ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). `AddMcpDialog` handles both add and edit modes.
 
 ### McpManager singleton (`mcpManager`)
 
 - **`connect(config)`** — builds a transport (`stdio` → `StdioClientTransport` from a spawned child process; `http` → `StreamableHTTPClientTransport` with optional headers), creates a `Client`, connects, and lists tools. Wrapped in `withTimeout(MCP_CONNECT_TIMEOUT)`. Failures never throw — the returned status becomes `'error'` (also set on mid-session transport death via `client.onclose`/`onerror`).
+
+  **PATH resolution (stdio only)** — stdio transports are spawned with an augmented `PATH` from `getAugmentedPath()`: the process `PATH` segments first (so anything that connects today keeps working), then the user's login-shell `PATH` (a cached, in-flight-deduped `login -ic` probe with a 3 s timeout and stdout validation), then a static list of common install dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, mise/cargo/bun/volta/fnm shims). This fixes the root-cause bug where a Dock/Spotlight-launched Electron has a minimal `PATH` lacking `~/.local/bin`, so a bare command like `mcp-wrapper` failed with `ENOENT` even though it works from a terminal. The probe runs at most once per process (concurrent startup connects share one in-flight promise). Windows skips the probe; the `http` branch is unchanged and never calls the probe.
+  - **Friendly errors** — a stdio connect failure is routed through `describeMcpConnectError()`, which turns the common `ENOENT`/`EACCES` cases into self-explanatory text ("Command not found: `<executable>`. Check that it is installed and available on PATH, or use its absolute path…"; "Permission denied for command: `<executable>`.") and passes everything else (timeouts, transport errors) through unchanged.
 - **`getLlmToolsBundle()`** — returns `{ tools, toolToServer }`. Only connected + enabled servers contribute. Tool names are qualified as `sanitizedServerName__toolName` (lowercased name, non-alphanumerics → `_`) for uniqueness across servers, and a route map maps each qualified name back to its owning server + raw tool name.
 - **`callTool(qualifiedName, args)`** — routes to the owning server's client, calls the tool (wrapped in `withTimeout(MCP_TOOL_CALL_TIMEOUT)`), returns the formatted/capped result string.
 - **`disconnect` / `disconnectAll`** — close clients / reset statuses. `disconnectAll` runs on `before-quit`.
@@ -643,6 +650,16 @@ Add Server → mcpStore.addServer(input)
     → db.addMcpServer() + (if enabled) mcpManager.connect()
   → mcpStore.loadServers()  [mcpList + mcpStatus]
 
+Edit Server → mcpStore.updateServer(id, input)
+  → window.electron.mcpUpdate(id, input)  [mcp:update]
+    → db.updateMcpServer() + (if enabled) mcpManager.disconnect() + mcpManager.connect()
+  → mcpStore.loadServers() + refreshUntilSettled()  [mcpList + mcpStatus, bounded settle-poll]
+
+Connect / Retry → mcpStore.connectServer(id)
+  → window.electron.mcpConnect(id)  [mcp:connect]
+    → mcpManager.connect()
+  → mcpStore.loadServers() + refreshUntilSettled()
+
 Send message → chatStore.sendMessage(sessionId, …)
   → window.electron.streamMessage(sessionId, …)  [ai:stream]
     → mcpManager.getLlmToolsBundle()
@@ -671,6 +688,8 @@ Send message → chatStore.sendMessage(sessionId, …)
 | `MCP_TOOL_CALL_TIMEOUT` | `60000` ms | a single tool call |
 | `MCP_MAX_AGENTIC_ROUNDS` | `8` | max agentic rounds |
 | `MCP_TOOL_RESULT_CAP` | `20000` chars | per-tool-result cap |
+| `MCP_SETTLE_POLL_INTERVAL_MS` | `1500` ms | interval between status polls while any server is `connecting` |
+| `MCP_SETTLE_POLL_CAP_MS` | `20000` ms | max total settle-poll duration (bounded) |
 
 ## Security
 

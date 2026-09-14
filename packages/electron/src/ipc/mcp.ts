@@ -28,6 +28,28 @@ export function registerMcpHandlers(): void {
     }
   });
 
+  ipcMain.handle('mcp:update', async (_event, id: string, input: NewMcpServerInput): Promise<McpServer> => {
+    try {
+      const updated = db.updateMcpServer(id, input);
+      if (!updated) throw new Error(`MCP server not found: ${id}`);
+      // Drop any live connection so the new config (incl. a type switch)
+      // is what gets used; then reconnect if enabled — fire-and-forget,
+      // exactly like `mcp:add`; the resulting status is surfaced via
+      // `mcp:status`.
+      await mcpManager.disconnect(id).catch(() => {
+        // Ignore — the server may not be connected.
+      });
+      if (updated.enabled) {
+        mcpManager.connect(updated).catch((error: unknown) => {
+          console.error('Failed to connect MCP server:', error);
+        });
+      }
+      return updated;
+    } catch (error) {
+      throw new Error(`Failed to update MCP server: ${error}`);
+    }
+  });
+
   ipcMain.handle('mcp:delete', async (_event, id: string): Promise<void> => {
     try {
       await mcpManager.disconnect(id).catch(() => {

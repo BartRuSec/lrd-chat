@@ -159,6 +159,65 @@ describe('mcp_servers CRUD', () => {
     db.setMcpServerEnabled(server.id, true);
     expect(db.getMcpServer(server.id)?.enabled).toBe(true);
   });
+
+  it('updateMcpServer updates all fields, bumps updatedAt, preserves createdAt', () => {
+    const created = db.addMcpServer(stdioInput({ args: ['a.js'] }));
+    const createdAt = created.createdAt;
+    const clock = Date.now() + 5000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(clock);
+    try {
+      const updated = db.updateMcpServer(created.id, {
+        name: 'Renamed',
+        type: 'stdio',
+        command: 'node new.js',
+        args: ['b.js', '--x'],
+        url: undefined,
+        headers: { H: 'v' },
+        enabled: false,
+      });
+      expect(updated).not.toBeNull();
+      expect(updated?.name).toBe('Renamed');
+      expect(updated?.command).toBe('node new.js');
+      expect(updated?.args).toEqual(['b.js', '--x']);
+      expect(updated?.headers).toEqual({ H: 'v' });
+      expect(updated?.enabled).toBe(false);
+      expect(updated?.createdAt).toBe(createdAt);
+      expect(updated?.updatedAt).toBe(clock);
+      // Re-read from the DB round-trips the JSON fields identically.
+      expect(db.getMcpServer(created.id)).toEqual(updated);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('updateMcpServer type switch stdio→http nulls command/args and sets url', () => {
+    const created = db.addMcpServer(stdioInput({ command: 'node x.js', args: ['a'] }));
+    const updated = db.updateMcpServer(created.id, {
+      name: created.name,
+      type: 'http',
+      url: 'https://mcp.example.com/sse',
+      headers: { Authorization: 'Bearer tok' },
+      enabled: true,
+    });
+    expect(updated?.type).toBe('http');
+    expect(updated?.command).toBeUndefined();
+    expect(updated?.args).toBeUndefined();
+    expect(updated?.url).toBe('https://mcp.example.com/sse');
+    expect(updated?.headers).toEqual({ Authorization: 'Bearer tok' });
+  });
+
+  it('updateMcpServer returns null for unknown ids without touching existing rows', () => {
+    const created = db.addMcpServer(stdioInput());
+    expect(db.updateMcpServer('ghost', stdioInput({ name: 'Nope' }))).toBeNull();
+    expect(db.getMcpServer(created.id)).toEqual(created);
+    expect(db.getAllMcpServers()).toHaveLength(1);
+  });
+
+  it('getAllMcpServers reflects an update', () => {
+    const created = db.addMcpServer(stdioInput({ name: 'A' }));
+    db.updateMcpServer(created.id, { ...stdioInput(), name: 'A2' });
+    expect(db.getAllMcpServers().map((srv) => srv.name)).toEqual(['A2']);
+  });
 });
 
 /** Creates a raw legacy v1 DB (unversioned tables, v1 messages layout). */

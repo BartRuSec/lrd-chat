@@ -82,6 +82,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:list'),
   mcpAdd: (input: NewMcpServerInput): Promise<McpServer> =>
     ipcRenderer.invoke('mcp:add', input),
+  mcpUpdate: (id: string, input: NewMcpServerInput): Promise<McpServer> =>
+    ipcRenderer.invoke('mcp:update', id, input),
   mcpDelete: (id: string): Promise<void> =>
     ipcRenderer.invoke('mcp:delete', id),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>

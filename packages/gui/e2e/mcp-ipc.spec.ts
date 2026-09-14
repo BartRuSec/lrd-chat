@@ -1,6 +1,7 @@
 import { test, expect, chromium } from '@playwright/test';
 import { spawn } from 'child_process';
 import { promisify } from 'util';
+import fs from 'fs';
 import path from 'path';
 import os from 'os';
 
@@ -404,5 +405,206 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
       removeResult?.();
       await deleteServer(id).catch(() => undefined);
     }
+  });
+
+  /** Add a stdio server with an arbitrary command line (unique name per run). */
+  async function addStdioServer(name: string, command: string, enabled = true): Promise<string> {
+    const id = await page.evaluate(
+      async (args: { n: string; c: string; en: boolean }) => {
+        const electron = (window as unknown as { electron: { mcpAdd: (i: object) => Promise<{ id: string }> } }).electron;
+        const server = await electron.mcpAdd({
+          name: args.n,
+          type: 'stdio',
+          command: args.c,
+          enabled: args.en,
+        });
+        return server.id;
+      },
+      { n: name, c: command, en: enabled },
+    );
+    return id;
+  }
+
+  async function connectServerById(
+    id: string,
+  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }> {
+    return page.evaluate(
+      (serverId: string) =>
+        (window as unknown as {
+          electron: {
+            mcpConnect: (id: string) => Promise<{
+              serverId: string;
+              status: string;
+              error?: string;
+              tools?: Array<{ name: string }>;
+            }>;
+          };
+        }).electron.mcpConnect(serverId),
+      id,
+    );
+  }
+
+  async function statusFor(
+    id: string,
+  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> } | undefined> {
+    const all = await page.evaluate(
+      () =>
+        (window as unknown as {
+          electron: {
+            mcpStatus: () => Promise<
+              Array<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }>
+            >;
+          };
+        }).electron.mcpStatus(),
+    );
+    return all.find((s) => s.serverId === id);
+  }
+
+  async function updateServer(id: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return page.evaluate(
+      (args: { id: string; input: Record<string, unknown> }) =>
+        (window as unknown as {
+          electron: { mcpUpdate: (id: string, input: object) => Promise<Record<string, unknown>> };
+        }).electron.mcpUpdate(args.id, args.input),
+      { id, input },
+    );
+  }
+
+  test('bare command resolves via the augmented PATH (fallback dir)', async () => {
+    test.skip(process.platform === 'win32', 'PATH probe + fallback dirs are posix-only');
+
+    // A unique bare name that is NOT on the test/electron process PATH — it
+    // can only resolve because the main process always appends the static
+    // fallback dirs (incl. ~/.local/bin) to the augmented spawn PATH.
+    const linkName = `lrd-chat-e2e-node-${RUN_SUFFIX}`;
+    const binDir = path.join(os.homedir(), '.local', 'bin');
+    const linkPath = path.join(binDir, linkName);
+    try {
+      fs.mkdirSync(binDir, { recursive: true });
+      try {
+        fs.rmSync(linkPath, { force: true });
+      } catch {
+        // no pre-existing link
+      }
+      fs.symlinkSync(process.execPath, linkPath);
+
+      const name = `bare-${RUN_SUFFIX}`;
+      const id = await addStdioServer(name, `${linkName} ${ECHO_FIXTURE}`);
+      try {
+        const status = await connectServerById(id);
+        expect(status.status).toBe('connected');
+        expect(status.tools?.[0]?.name).toBe('echo');
+      } finally {
+        await deleteServer(id);
+      }
+    } finally {
+      try {
+        fs.rmSync(linkPath, { force: true });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  });
+
+  test('absolute-path stdio connect still works (env regression guard)', async () => {
+    const name = `abs-${RUN_SUFFIX}`;
+    const id = await addStdioServer(name, `${process.execPath} ${ECHO_FIXTURE}`);
+    try {
+      const status = await connectServerById(id);
+      expect(status.status).toBe('connected');
+      expect(status.tools?.[0]?.name).toBe('echo');
+    } finally {
+      await deleteServer(id);
+    }
+  });
+
+  test('ENOENT → friendly error text in the status (describeMcpConnectError contract)', async () => {
+    const missing = `lrd-chat-definitely-not-a-command-${RUN_SUFFIX}`;
+    const name = `enoent-${RUN_SUFFIX}`;
+    const id = await addStdioServer(name, missing);
+    try {
+      const status = await connectServerById(id);
+      expect(status.status).toBe('error');
+      expect(status.error).toMatch(/^Command not found: lrd-chat-definitely-not-a-command-/);
+    } finally {
+      await deleteServer(id);
+    }
+  });
+
+  test('mcp:update via IPC → change persisted and the server reconnects (echo tool still listed)', async () => {
+    const name = `upd-${RUN_SUFFIX}`;
+    const id = await addEchoServer(name);
+    const newName = `updnm-${RUN_SUFFIX}`;
+    try {
+      const initial = await connectServerById(id);
+      expect(initial.status).toBe('connected');
+
+      const updated = await updateServer(id, {
+        name: newName,
+        type: 'stdio',
+        command: `node ${ECHO_FIXTURE}`,
+        enabled: true,
+      });
+      expect(updated.name).toBe(newName);
+
+      const servers = await listServers();
+      expect(servers).toContainEqual(expect.objectContaining({ id, name: newName }));
+
+      // The handler's fire-and-forget reconnect lands within the settle
+      // window; poll mcpStatus until the id is connected again.
+      const deadline = Date.now() + 20000;
+      let entry = await statusFor(id);
+      while (Date.now() < deadline && entry?.status !== 'connected') {
+        await sleep(1000);
+        entry = await statusFor(id);
+      }
+      expect(entry?.status, 'expected reconnected status; got: ' + JSON.stringify(entry)).toBe('connected');
+      expect(entry?.tools?.map((t) => t.name)).toContain('echo');
+    } finally {
+      await deleteServer(id);
+    }
+  });
+
+  test('mcp:update to a disabled server → status settles to disconnected (no reconnect)', async () => {
+    const name = `dis-${RUN_SUFFIX}`;
+    const id = await addEchoServer(name);
+    const newName = `disnm-${RUN_SUFFIX}`;
+    try {
+      const initial = await connectServerById(id);
+      expect(initial.status).toBe('connected');
+
+      await updateServer(id, {
+        name: newName,
+        type: 'stdio',
+        command: `node ${ECHO_FIXTURE}`,
+        enabled: false,
+      });
+
+      const servers = await listServers();
+      expect(servers).toContainEqual(expect.objectContaining({ id, enabled: false }));
+
+      // The handler's disconnect is final — never connecting/connected.
+      const deadline = Date.now() + 5000;
+      let entry = await statusFor(id);
+      while (Date.now() < deadline && (entry?.status === 'connecting' || entry?.status === 'connected')) {
+        await sleep(500);
+        entry = await statusFor(id);
+      }
+      expect(entry?.status).toBe('disconnected');
+    } finally {
+      await deleteServer(id);
+    }
+  });
+
+  test('mcp:update to an unknown id → rejects with "MCP server not found"', async () => {
+    const ghost = `ghost-${RUN_SUFFIX}`;
+    await expect(
+      updateServer(ghost, {
+        name: `ghostnm-${RUN_SUFFIX}`,
+        type: 'stdio',
+        command: `node ${ECHO_FIXTURE}`,
+        enabled: true,
+      }),
+    ).rejects.toThrow(`MCP server not found: ${ghost}`);
   });
 });

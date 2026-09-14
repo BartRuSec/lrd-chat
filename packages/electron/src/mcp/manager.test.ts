@@ -54,7 +54,14 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
   StreamableHTTPClientTransport: vi.fn(() => ({ kind: 'http' })),
 }));
 
+// The PATH probe is not exercised here — the manager always gets the plain
+// process PATH so assertions can compare against `process.env.PATH`.
+vi.mock('./shellEnv.js', () => ({
+  getAugmentedPath: vi.fn(async (): Promise<string> => process.env.PATH ?? ''),
+}));
+
 const { McpManager } = await import('./manager.js');
+const { getAugmentedPath } = await import('./shellEnv.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
 const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
@@ -100,6 +107,7 @@ describe('McpManager', () => {
     mockState.connectImpl = undefined;
     mockState.listToolsImpl = undefined;
     mockState.callToolImpl = undefined;
+    vi.mocked(getAugmentedPath).mockClear();
   });
 
   afterEach(() => {
@@ -110,7 +118,15 @@ describe('McpManager', () => {
     it('stdio: builds StdioClientTransport from the parsed command line', async () => {
       mockState.listToolsImpl = twoToolList;
       const status = await manager.connect(stdioServer());
-      expect(StdioClientTransport).toHaveBeenCalledWith({ command: 'node', args: ['server.js'] });
+      // `env` is added to the constructor argument — assert the rest with
+      // objectContaining (exact deep-equality would fail on the env key).
+      expect(StdioClientTransport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: 'node',
+          args: ['server.js'],
+          env: expect.objectContaining({ PATH: expect.stringContaining(process.env.PATH ?? '') }),
+        }),
+      );
       expect(status.status).toBe('connected');
       expect(status.tools).toHaveLength(2);
       expect(status.tools?.[0]).toEqual({
@@ -122,15 +138,33 @@ describe('McpManager', () => {
 
     it('stdio: explicit args take precedence over re-parsing the command', async () => {
       await manager.connect(stdioServer({ command: 'node server.js', args: ['a.js', '--flag'] }));
-      expect(StdioClientTransport).toHaveBeenCalledWith({ command: 'node', args: ['a.js', '--flag'] });
+      expect(StdioClientTransport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: 'node',
+          args: ['a.js', '--flag'],
+          env: expect.objectContaining({ PATH: expect.stringContaining(process.env.PATH ?? '') }),
+        }),
+      );
     });
 
-    it('http: builds StreamableHTTPClientTransport with URL + request headers', async () => {
+    it('http: builds StreamableHTTPClientTransport with URL + request headers (no PATH probe)', async () => {
       await manager.connect(httpServer());
+      // Exact match still holds — the http branch is byte-identical (no env).
       expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
         new URL('https://mcp.example.com/sse'),
         { requestInit: { headers: { Authorization: 'Bearer token' } } },
       );
+      // The env augmentation is stdio-only — http servers never probe the shell.
+      expect(getAugmentedPath).not.toHaveBeenCalled();
+    });
+
+    it('ENOENT → status error carries the friendly "Command not found" text', async () => {
+      mockState.connectImpl = async () => {
+        throw Object.assign(new Error('spawn nope ENOENT'), { code: 'ENOENT' });
+      };
+      const status = await manager.connect(stdioServer({ command: 'nope -c x.yaml' }));
+      expect(status.status).toBe('error');
+      expect(status.error).toMatch(/^Command not found: nope\./);
     });
 
     it('marks the entry as error on connect timeout', async () => {
@@ -157,6 +191,22 @@ describe('McpManager', () => {
       await manager.connect(stdioServer());
       lastClient().onerror?.(new Error('connection reset'));
       expect(manager.getStatuses()[0]).toMatchObject({ status: 'error', error: 'connection reset' });
+    });
+
+    it('reconnect with a changed config reuses the entry (edit → reconnect)', async () => {
+      mockState.listToolsImpl = () =>
+        Promise.resolve({ tools: [{ name: 'echo', inputSchema: { type: 'object' } }] });
+      await manager.connect(stdioServer({ id: 'srv-1', name: 'A', command: 'node a.js' }));
+      expect(manager.getStatuses()).toHaveLength(1);
+
+      mockState.listToolsImpl = () =>
+        Promise.resolve({ tools: [{ name: 'greet', inputSchema: { type: 'object' } }] });
+      await manager.connect(stdioServer({ id: 'srv-1', name: 'A', command: 'node b.js' }));
+
+      // Exactly one status entry, connected, with the NEW config's tools.
+      expect(manager.getStatuses()).toHaveLength(1);
+      expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'connected' });
+      expect(manager.getStatuses()[0].tools?.map((t) => t.name)).toEqual(['greet']);
     });
   });
 

@@ -252,6 +252,7 @@ export interface LRDChatAPI {
   // MCP (Model Context Protocol) server management.
   mcpList: () => Promise<McpServer[]>;
   mcpAdd: (input: NewMcpServerInput) => Promise<McpServer>;
+  mcpUpdate: (id: string, input: NewMcpServerInput) => Promise<McpServer>;
   mcpDelete: (id: string) => Promise<void>;
   mcpSetEnabled: (id: string, enabled: boolean) => Promise<void>;
   mcpStatus: () => Promise<McpServerStatus[]>;

@@ -17,3 +17,7 @@ export const MCP_TOOL_CALL_TIMEOUT = 60000;
 export const MCP_MAX_AGENTIC_ROUNDS = 8;
 /** Maximum characters of a single tool result fed back to the model. */
 export const MCP_TOOL_RESULT_CAP = 20000;
+/** GUI status polling while any server status is `connecting`. */
+export const MCP_SETTLE_POLL_INTERVAL_MS = 1500;
+/** Maximum duration of a GUI status settle-poll (bounded, single-flight). */
+export const MCP_SETTLE_POLL_CAP_MS = 20000;

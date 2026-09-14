@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 /**
  * E2E spec — MCP server management UI (mock window.electron).
  *
- * Verifies the full add / list / toggle / delete / validation / error
+ * Verifies the full add / list / edit / toggle / delete / validation / error
  * surface of the MCP settings section through an injected
  * window.electron mock (no real MCP processes involved):
  *
@@ -16,18 +16,24 @@ import { test, expect } from '@playwright/test';
  *  7. Empty list → "No MCP servers configured"
  *  8. Add rejected by IPC → error snackbar
  *  9. Dialog type toggle switches Command ↔ URL fields
+ * 10. Edit server → prefilled dialog, mcpUpdate called, row renamed
+ * 11. Stuck yellow (connecting) → green without user action (settle-poll)
+ * 12. Error state → visible error caption + Retry → reconnect path
+ * 13. Edit rejected by IPC → dialog stays open + error snackbar
  */
 
 /**
  * Configurable mock electron script.
  *
  * Settable via the flag snippet (appended per-test after this script):
- *  __mcpServers   — initial server list
- *  __mcpStatus    — initial status list
- *  __mcpAddError  — when non-null, mcpAdd rejects with this message
+ *  __mcpServers    — initial server list
+ *  __mcpStatus     — initial status list
+ *  __mcpAddError   — when non-null, mcpAdd rejects with this message
+ *  __mcpUpdateError — when non-null, mcpUpdate rejects with this message
  *
  * Observable from tests via page.evaluate:
  *  __setEnabledCalls — [{ id, enabled }] recorded by mcpSetEnabled
+ *  __mcpUpdateCalls  — [{ id, input }] recorded by mcpUpdate
  *  __mcpServers.length — current list size
  */
 const MOCK_ELECTRON_SCRIPT = `
@@ -47,6 +53,8 @@ window.electron = {
   __mcpServers: [],
   __mcpStatus: [],
   __mcpAddError: null,
+  __mcpUpdateError: null,
+  __mcpUpdateCalls: [],
   __setEnabledCalls: [],
 
   // ── Sessions (minimal — app boots with an empty history) ──
@@ -96,7 +104,7 @@ window.electron = {
   onStreamThinking(cb) { this._thinkingCallbacks.push(cb); return () => { this._thinkingCallbacks = this._thinkingCallbacks.filter(c => c !== cb); }; },
   onStreamThinkingDone(cb) { this._thinkingDoneCallbacks.push(cb); return () => { this._thinkingDoneCallbacks = this._thinkingDoneCallbacks.filter(c => c !== cb); }; },
   onModelLoaded(cb) { this._modelLoadedCallbacks.push(cb); return () => { this._modelLoadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
-  onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelUnloadedCallbacks.filter(c => c !== cb); }; },
+  onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
   onStreamToolCall(cb) { this._toolCallCallbacks.push(cb); return () => { this._toolCallCallbacks = this._toolCallCallbacks.filter(c => c !== cb); }; },
   onStreamToolResult(cb) { this._toolResultCallbacks.push(cb); return () => { this._toolResultCallbacks = this._toolResultCallbacks.filter(c => c !== cb); }; },
 
@@ -129,6 +137,16 @@ window.electron = {
     });
     return Promise.resolve(server);
   },
+  mcpUpdate(id, input) {
+    if (this.__mcpUpdateError) return Promise.reject(new Error(this.__mcpUpdateError));
+    this.__mcpUpdateCalls.push({ id, input: { ...input } });
+    const s = this.__mcpServers.find(x => x.id === id);
+    if (s) Object.assign(s, input, { updatedAt: Date.now() });
+    const st = this.__mcpStatus.find(x => x.serverId === id);
+    if (st) { st.status = 'connecting'; delete st.tools; delete st.error; }
+    else this.__mcpStatus.push({ serverId: id, status: 'connecting' });
+    return Promise.resolve(this.__mcpServers.find(x => x.id === id) || null);
+  },
   mcpDelete(id) {
     this.__mcpServers = this.__mcpServers.filter(s => s.id !== id);
     this.__mcpStatus = this.__mcpStatus.filter(s => s.serverId !== id);
@@ -142,13 +160,15 @@ window.electron = {
   },
   mcpConnect(id) {
     const st = this.__mcpStatus.find(s => s.serverId === id);
-    return Promise.resolve(st || { serverId: id, status: 'disconnected' });
+    if (st) { st.status = 'connecting'; delete st.tools; delete st.error; }
+    else this.__mcpStatus.push({ serverId: id, status: 'connecting' });
+    return Promise.resolve(st || { serverId: id, status: 'connecting' });
   },
   mcpDisconnect(id) { return Promise.resolve(); },
 };
 `;
 
-/** Seed a deterministic server + status pair. */
+/** Seed a deterministic server + status pair (connected). */
 const SEED_SNIPPET = `
 window.electron.__mcpServers.push({
   id: 'srv-seed-1',
@@ -166,19 +186,62 @@ window.electron.__mcpStatus.push({
 });
 `;
 
+/** Seed the server in the stuck-yellow (connecting) state. */
+const CONNECTING_SNIPPET = `
+window.electron.__mcpServers.push({
+  id: 'srv-seed-1',
+  name: 'Seeded',
+  type: 'stdio',
+  command: 'node seeded.js',
+  enabled: true,
+  createdAt: 1,
+  updatedAt: 1,
+});
+window.electron.__mcpStatus.push({
+  serverId: 'srv-seed-1',
+  status: 'connecting',
+});
+`;
+
+/** Seed the server in the error state with a visible message. */
+const ERROR_SNIPPET = `
+window.electron.__mcpServers.push({
+  id: 'srv-seed-1',
+  name: 'Seeded',
+  type: 'stdio',
+  command: 'mcp-wrapper',
+  enabled: true,
+  createdAt: 1,
+  updatedAt: 1,
+});
+window.electron.__mcpStatus.push({
+  serverId: 'srv-seed-1',
+  status: 'error',
+  error: 'Command not found: mcp-wrapper. Check that it is installed and available on PATH.',
+});
+`;
+
 /** Reject every mcpAdd with the given message. */
 const ADD_ERROR_SNIPPET = (message: string) => `
 window.electron.__mcpAddError = ${JSON.stringify(message)};
 `;
 
+/** Reject every mcpUpdate with the given message. */
+const UPDATE_ERROR_SNIPPET = (message: string) => `
+window.electron.__mcpUpdateError = ${JSON.stringify(message)};
+`;
+
 test.describe('MCP server management (mock)', () => {
   async function setupPage(
     page: import('@playwright/test').Page,
-    opts?: { seed?: boolean; addError?: string },
+    opts?: { seed?: boolean; addError?: string; updateError?: string; connecting?: boolean; error?: boolean },
   ) {
     let snippet = '';
     if (opts?.seed) snippet += SEED_SNIPPET;
+    if (opts?.connecting) snippet += CONNECTING_SNIPPET;
+    if (opts?.error) snippet += ERROR_SNIPPET;
     if (opts?.addError) snippet += ADD_ERROR_SNIPPET(opts.addError);
+    if (opts?.updateError) snippet += UPDATE_ERROR_SNIPPET(opts.updateError);
     await page.addInitScript(MOCK_ELECTRON_SCRIPT + snippet);
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -314,5 +377,105 @@ test.describe('MCP server management (mock)', () => {
 
     await expect(page.getByLabel('URL')).toBeVisible();
     await expect(page.getByLabel('Command')).toHaveCount(0);
+  });
+
+  test('edit server → prefilled dialog, mcpUpdate called, row renamed', async ({ page }) => {
+    await setupPage(page, { seed: true });
+    await openMcpSection(page);
+    await expect(page.getByText('Seeded')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Seeded' }).click();
+    await expect(page.getByText('Edit MCP Server')).toBeVisible({ timeout: 5000 });
+    // Prefilled from the server record
+    await expect(page.getByLabel('Name')).toHaveValue('Seeded');
+    await expect(page.getByLabel('Command')).toHaveValue('node seeded.js');
+
+    await page.getByLabel('Name').fill('Renamed');
+    await page.getByRole('button', { name: 'Save' }).click();
+
+    // The mock's mcpUpdate set the status to `connecting` — the row text
+    // updates immediately (server reload) while the settle-poll keeps the
+    // dot amber until the status settles. No user action required.
+    await expect(page.getByText('Renamed')).toBeVisible({ timeout: 5000 });
+    const dot = page.getByTestId('mcp-status-dot-srv-seed-1');
+    await expect(dot).toHaveAttribute('data-status', 'connecting');
+
+    const calls = await page.evaluate(() =>
+      (window as unknown as { electron: { __mcpUpdateCalls: Array<{ id: string; input: Record<string, unknown> }> } }).electron.__mcpUpdateCalls,
+    );
+    expect(calls).toEqual([
+      {
+        id: 'srv-seed-1',
+        input: { name: 'Renamed', type: 'stdio', command: 'node seeded.js', url: undefined, enabled: true, headers: undefined },
+      },
+    ]);
+  });
+
+  test('stuck yellow (connecting) → green without user action (settle-poll)', async ({ page }) => {
+    await setupPage(page, { connecting: true });
+    await openMcpSection(page);
+    await expect(page.getByText('Seeded')).toBeVisible();
+
+    const dot = page.getByTestId('mcp-status-dot-srv-seed-1');
+    await expect(dot).toHaveAttribute('data-status', 'connecting');
+
+    // The backend "connects" — the store's real-timer settle-poll (1.5 s
+    // interval) picks the status up on its next refresh; NO user action.
+    await page.evaluate(() => {
+      const st = (window as unknown as { electron: { __mcpStatus: Array<Record<string, unknown>> } }).electron.__mcpStatus[0];
+      st.status = 'connected';
+      st.tools = [{ name: 'echo', description: 'mock tool', inputSchema: { type: 'object' } }];
+    });
+
+    await expect(dot).toHaveAttribute('data-status', 'connected', { timeout: 10000 });
+  });
+
+  test('error state → visible error caption + Retry triggers the reconnect path', async ({ page }) => {
+    await setupPage(page, { error: true });
+    await openMcpSection(page);
+    await expect(page.getByText('Seeded')).toBeVisible();
+
+    // Red dot + inline error caption (not just a hover tooltip) + Retry icon
+    const dot = page.getByTestId('mcp-status-dot-srv-seed-1');
+    await expect(dot).toHaveAttribute('data-status', 'error');
+    await expect(page.getByTestId('mcp-error-caption')).toContainText('Command not found: mcp-wrapper');
+
+    await page.getByRole('button', { name: 'Retry Seeded' }).click();
+
+    // The reconnect path: mcpConnect ran (mock set the entry to connecting).
+    await expect(dot).toHaveAttribute('data-status', 'connecting', { timeout: 5000 });
+
+    // …and it completes: the store's settle-poll turns it green.
+    await page.evaluate(() => {
+      const st = (window as unknown as { electron: { __mcpStatus: Array<Record<string, unknown>> } }).electron.__mcpStatus[0];
+      st.status = 'connected';
+      st.tools = [{ name: 'echo', description: 'mock tool', inputSchema: { type: 'object' } }];
+    });
+    await expect(dot).toHaveAttribute('data-status', 'connected', { timeout: 10000 });
+    // Settled → the Retry icon is gone (it is only rendered in the error state).
+    await expect(page.getByRole('button', { name: 'Retry Seeded' })).toHaveCount(0);
+  });
+
+  test('edit rejected by IPC → dialog stays open + error snackbar shown', async ({ page }) => {
+    await setupPage(page, { seed: true, updateError: 'name already in use' });
+    await openMcpSection(page);
+    await expect(page.getByText('Seeded')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Seeded' }).click();
+    await expect(page.getByText('Edit MCP Server')).toBeVisible({ timeout: 5000 });
+    await page.getByLabel('Name').fill('Dup');
+    await page.getByRole('button', { name: 'Save' }).click();
+
+    // The store's updateError surfaces as a snackbar and the dialog STAYS
+    // OPEN (unlike a successful edit) so the form can be fixed. (The mock
+    // rejects with the raw message — the real IPC handler adds the
+    // "Failed to update MCP server:" prefix.)
+    await expect(page.getByText('name already in use')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('Edit MCP Server')).toBeVisible();
+
+    const calls = await page.evaluate(() =>
+      (window as unknown as { electron: { __mcpUpdateCalls: unknown[] } }).electron.__mcpUpdateCalls,
+    );
+    expect(calls).toEqual([]);
   });
 });

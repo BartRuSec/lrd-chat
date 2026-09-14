@@ -9,6 +9,7 @@ const mockIpcMain = {
 const mockDb = {
   getAllMcpServers: vi.fn(),
   addMcpServer: vi.fn(),
+  updateMcpServer: vi.fn(),
   deleteMcpServer: vi.fn(),
   getMcpServer: vi.fn(),
   setMcpServerEnabled: vi.fn(),
@@ -106,6 +107,45 @@ describe('MCP IPC handlers', () => {
     });
     const handler = getHandler('mcp:add');
     expect(() => handler?.(null, stdioInput())).toThrow('Failed to add MCP server');
+  });
+
+  it('mcp:update happy path (enabled): persists, disconnects, reconnects with the updated config', async () => {
+    const updated = server({ name: 'Renamed', command: 'node renamed.js' });
+    mockDb.updateMcpServer.mockReturnValue(updated);
+    mockMcpManager.disconnect.mockResolvedValue(undefined);
+    mockMcpManager.connect.mockResolvedValue(status());
+    const handler = getHandler('mcp:update');
+    await expect(handler?.(null, 'srv-1', stdioInput({ name: 'Renamed' }))).resolves.toEqual(updated);
+    expect(mockDb.updateMcpServer).toHaveBeenCalledWith('srv-1', stdioInput({ name: 'Renamed' }));
+    expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    expect(mockMcpManager.connect).toHaveBeenCalledWith(updated);
+  });
+
+  it('mcp:update disabled server: disconnects but does not connect', async () => {
+    const updated = server({ enabled: false });
+    mockDb.updateMcpServer.mockReturnValue(updated);
+    mockMcpManager.disconnect.mockResolvedValue(undefined);
+    const handler = getHandler('mcp:update');
+    await expect(handler?.(null, 'srv-1', stdioInput({ enabled: false }))).resolves.toEqual(updated);
+    expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    expect(mockMcpManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('mcp:update unknown id → rejects with "MCP server not found"', async () => {
+    mockDb.updateMcpServer.mockReturnValue(null);
+    const handler = getHandler('mcp:update');
+    await expect(handler?.(null, 'ghost', stdioInput())).rejects.toThrow('MCP server not found: ghost');
+    expect(mockMcpManager.connect).not.toHaveBeenCalled();
+  });
+
+  it('mcp:update wraps DB failures in a real Error', async () => {
+    mockDb.updateMcpServer.mockImplementation(() => {
+      throw new Error('update failed');
+    });
+    const handler = getHandler('mcp:update');
+    // The handler is async (it awaits the disconnect) — assert on the
+    // rejection, not a synchronous throw.
+    await expect(handler?.(null, 'srv-1', stdioInput())).rejects.toThrow('Failed to update MCP server');
   });
 
   it('mcp:delete disconnects (ignoring errors) and deletes', async () => {

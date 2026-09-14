@@ -132,10 +132,12 @@ What you see for each configured server:
 
 | Control | What it does |
 |---------|--------------|
-| Status dot | Green = connected, amber = connecting, red = error, grey = not connected (hover shows the error) |
+| Status dot | Green = connected, amber = connecting, red = error, grey = not connected. On **error**, the reason is shown inline under the row (and still on hover) |
 | Type badge | `stdio` or `http` |
 | Toggle switch | Connect (on) / disconnect (off) the server |
 | Delete icon | Remove the server from the list |
+| Edit icon (✏️) | Open the edit dialog with the server's current config prefilled |
+| Retry icon (🔄) | Shown only when the server is in **error** state — reconnects it |
 | **Add Server** | Open the add-server dialog |
 
 An empty list shows **"No MCP servers configured"**.
@@ -151,7 +153,24 @@ Click **Add Server**. Enter a **Name** (required, 1–64 characters) and choose 
 
 Click **Add**. The server connects in the background; its status dot updates to green (connected) or red (error). Enabled servers **auto-connect on startup**.
 
-> There is no edit dialog — to change a server's configuration, delete it and add it again.
+### Editing a Server
+
+Click the **Edit** icon (✏️) on a server row to open the edit dialog with its current config prefilled. Change the name, command, transport, or enable/disable state, then click **Save**. The change is persisted and — if the server is enabled — the app disconnects the old connection and reconnects automatically (the status dot goes amber while reconnecting, then green or red).
+
+> To switch a server's transport (`stdio` ↔ `http`) or change its command, edit it in place rather than deleting it — editing preserves the server's identity and reuses the same connection.
+
+### Connection Status & Retry
+
+Each server shows a **status dot** and, when it fails, a friendly reason inline under the row:
+
+| Dot color | Meaning |
+|-----------|---------|
+| Green | Connected — its tools are available to the model |
+| Amber | Connecting (still establishing the connection) |
+| Red | Error — the connection failed; the reason is shown inline |
+| Grey | Not connected (disabled) |
+
+If a server shows **error**, click the **Retry** icon (🔄) to reconnect it. A common cause is a command that isn't found on the app's `PATH` even though it works in your terminal — follow the friendly "Command not found" message, or edit the server to use the command's **absolute path**.
 
 ### Using MCP Tools in Chat
 

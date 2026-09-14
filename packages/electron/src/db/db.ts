@@ -417,6 +417,34 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
   return { ...input, id, createdAt: now, updatedAt: now };
 }
 
+/**
+ * Updates every mutable field of an MCP server (full-row UPDATE — covers
+ * type switches stdio↔http because the dialog sends the complete config).
+ * Returns the refreshed record, or `null` for unknown ids (so the IPC
+ * handler can surface a clean "not found" error).
+ */
+export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer | null {
+  const now = Date.now();
+  const db = getDb();
+  const stmt = db.prepare(`
+    UPDATE mcp_servers
+    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?
+    WHERE id = ?
+  `);
+  stmt.run(
+    input.name,
+    input.type,
+    input.command ?? null,
+    input.args ? JSON.stringify(input.args) : null,
+    input.url ?? null,
+    input.headers ? JSON.stringify(input.headers) : null,
+    input.enabled ? 1 : 0,
+    now,
+    id
+  );
+  return getMcpServer(id);
+}
+
 export function deleteMcpServer(id: string): void {
   const db = getDb();
   db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(id);
