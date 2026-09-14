@@ -95,6 +95,8 @@ When you switch sessions during AI generation:
 
 Click the **gear icon** (⚙) in the top navigation bar — next to the model selector — to open the Settings dialog. Close it with the **X** button, the **Escape** key, or by clicking outside.
 
+The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Connection** (API endpoint, API type, API key, Test connection), **Generation** (system prompt, temperature, max tokens), and **Appearance** (color skin). Each field carries its own label inside its card.
+
 ### Configuration Options
 
 | Setting | Description | Default |
@@ -149,9 +151,13 @@ Click **Add Server**. Enter a **Name** (required, 1–64 characters) and choose 
 | Transport | Field | Example |
 |-----------|-------|---------|
 | **stdio (command)** | A command line — an executable plus flags | `node /path/to/server.js --flag value` |
+| **stdio env vars** | Optional environment variables applied to the spawned process (server values win) | added via **Add variable** |
 | **http(s)** | A server URL (and optionally request headers) | `https://mcp.example.com/sse` |
+| **http(s) API key** | A per-server API key, sent as `Authorization: Bearer <key>` on every request | a hidden password field |
 
 Click **Add**. The server connects in the background; its status dot updates to green (connected) or red (error). Enabled servers **auto-connect on startup**.
+
+Each configured server shows a small **credential badge** in the list — `env: N` (stdio with env vars) or `API key` (http with a key) — so you can tell at a glance which servers carry per-server credentials. No values are displayed.
 
 ### Editing a Server
 

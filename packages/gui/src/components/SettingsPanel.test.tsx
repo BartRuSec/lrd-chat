@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useUiStore } from '../stores/uiStore';
@@ -221,7 +221,10 @@ describe('SettingsPanel', () => {
   it('renders API key field', () => {
     render(<SettingsPanel />);
 
-    expect(screen.getByLabelText('API key')).toBeInTheDocument();
+    // The keychain field's MUI label reads "API Key" — label-text matching in
+    // @testing-library/dom@10 is exact (case-sensitive), so the query uses
+    // the label's actual text.
+    expect(screen.getByLabelText('API Key')).toBeInTheDocument();
   });
 
   it('renders Test connection button', () => {
@@ -235,4 +238,53 @@ describe('SettingsPanel', () => {
 
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
   });
+  describe('section cards + label associations', () => {
+    it('renders the four bordered section cards in order', () => {
+      render(<SettingsPanel />);
+      const ids = [
+        'settings-section-mcp-servers',
+        'settings-section-connection',
+        'settings-section-generation',
+        'settings-section-appearance',
+      ];
+      for (const id of ids) {
+        expect(screen.getByTestId(id)).toBeInTheDocument();
+      }
+    });
+
+    it('renders the MCP Servers section inside the panel with the Add Server action', () => {
+      render(<SettingsPanel />);
+      const section = screen.getByTestId('settings-section-mcp-servers');
+      expect(within(section).getByRole('button', { name: 'Add Server' })).toBeInTheDocument();
+    });
+
+    it('associates the MUI "API Endpoint" label with the endpoint input', () => {
+      render(<SettingsPanel />);
+      const field = screen.getByLabelText('API Endpoint');
+      expect(field).toHaveAttribute('id', 'api-endpoint');
+      expect(field).toBe(getEndpointInput());
+    });
+
+    it('associates the MUI "API Key" label with the keychain input (id "api-key")', () => {
+      render(<SettingsPanel />);
+      const field = screen.getByLabelText('API Key');
+      expect(field).toHaveAttribute('id', 'api-key');
+      expect(field).toHaveAttribute('type', 'password');
+    });
+
+    it('associates the MUI "Max Tokens" label with the max-tokens input', () => {
+      render(<SettingsPanel />);
+      const field = screen.getByLabelText('Max Tokens');
+      expect(field).toHaveAttribute('id', 'max-tokens');
+      expect(field).toBe(getMaxTokensInput());
+    });
+
+    it('renders the System Prompt field inside the Generation section', () => {
+      render(<SettingsPanel />);
+      const section = screen.getByTestId('settings-section-generation');
+      expect(within(section).getByLabelText('System Prompt')).toBeInTheDocument();
+      expect(within(section).getByLabelText('Max Tokens')).toBeInTheDocument();
+    });
+  });
+
 });

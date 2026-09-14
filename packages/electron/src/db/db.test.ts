@@ -126,6 +126,38 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.enabled).toBe(false);
   });
 
+  it('env + apiKey round-trip through storage', () => {
+    const server = db.addMcpServer(stdioInput({ env: { FOO: 'bar' }, apiKey: 'sk-1' }));
+    const loaded = db.getMcpServer(server.id);
+    expect(loaded?.env).toEqual({ FOO: 'bar' });
+    expect(loaded?.apiKey).toBe('sk-1');
+  });
+
+  it('addMcpServer without env/apiKey loads both as undefined (legacy shape)', () => {
+    const server = db.addMcpServer(stdioInput());
+    const loaded = db.getMcpServer(server.id);
+    expect(loaded?.env).toBeUndefined();
+    expect(loaded?.apiKey).toBeUndefined();
+  });
+
+  it('updateMcpServer sets env + apiKey on an existing row', () => {
+    const created = db.addMcpServer(stdioInput());
+    const updated = db.updateMcpServer(created.id, stdioInput({ env: { A: '1' }, apiKey: 'sk-2' }));
+    expect(updated?.env).toEqual({ A: '1' });
+    expect(updated?.apiKey).toBe('sk-2');
+    const loaded = db.getMcpServer(created.id);
+    expect(loaded?.env).toEqual({ A: '1' });
+    expect(loaded?.apiKey).toBe('sk-2');
+  });
+
+  it('updateMcpServer clears env/apiKey when passed undefined (columns NULL)', () => {
+    const created = db.addMcpServer(stdioInput({ env: { A: '1' }, apiKey: 'sk-1' }));
+    db.updateMcpServer(created.id, stdioInput());
+    const loaded = db.getMcpServer(created.id);
+    expect(loaded?.env).toBeUndefined();
+    expect(loaded?.apiKey).toBeUndefined();
+  });
+
   it('omitted args/headers load as undefined', () => {
     const server = db.addMcpServer(stdioInput());
     const loaded = db.getMcpServer(server.id);
@@ -251,6 +283,35 @@ const createLegacyV1 = (file: string): InstanceType<typeof Database> => {
   return d;
 };
 
+/** Creates a raw v4 DB (v3 tables + v4-shaped mcp_servers) at user_version 4. */
+const createV4Db = (file: string): InstanceType<typeof Database> => {
+  const d = new Database(file);
+  d.exec(`
+    CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT NOT NULL,
+      system_prompt TEXT, created_at INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE messages (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      role TEXT NOT NULL, content TEXT NOT NULL, model TEXT, created_at INTEGER
+    );
+    CREATE TABLE attachments (
+      id TEXT PRIMARY KEY, message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+      filename TEXT, mime_type TEXT, data BLOB, size INTEGER
+    );
+    CREATE TABLE mcp_servers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL CHECK(type IN ('stdio', 'http')),
+      command TEXT, args TEXT, url TEXT, headers TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER, updated_at INTEGER
+    );
+  `);
+  d.pragma('user_version = 4');
+  return d;
+};
+
 /** Seeds a legacy DB at a specific user_version with the matching schema. */
 const seedVersioned = (file: string, version: number, tables: 'v1' | 'v2' | 'v3'): InstanceType<typeof Database> => {
   const d = version === 0 ? createLegacyV1(file) : new Database(file);
@@ -317,27 +378,30 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the full v4 schema including mcp_servers', () => {
+  it('creates the full v5 schema including mcp_servers with env/api_key columns', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
+    const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
+    expect(cols).toContain('env');
+    expect(cols).toContain('api_key');
     d.close();
   });
 
-  it('is a no-op when the schema is already at v4', () => {
+  it('is a no-op when the schema is already at v5', () => {
     const file = path.join(tmpDir, 'fresh2.db');
     const d = new Database(file);
     db.initSchema(d);
     db.initSchema(d); // second run must early-return without error
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     d.close();
   });
 });
 
 describe('initSchema — legacy migrations', () => {
-  it('unversioned legacy DB (v0 with tables) migrates to v4 with mcp_servers, data intact', () => {
+  it('unversioned legacy DB (v0 with tables) migrates to v5 with mcp_servers, data intact', () => {
     const file = path.join(tmpDir, 'legacy0.db');
     const d = createLegacyV1(file);
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -348,7 +412,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
     const sessions = d.prepare('SELECT id, name FROM sessions').all() as Array<{ id: string; name: string }>;
     expect(sessions).toEqual([{ id: 's1', name: 'Old Chat' }]);
@@ -357,7 +421,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v1 DB migrates to v4 with mcp_servers', () => {
+  it('v1 DB migrates to v5 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy1.db');
     const d = seedVersioned(file, 1, 'v1');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -365,13 +429,13 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
     expect((d.prepare('SELECT name FROM sessions').all() as Array<{ name: string }>)[0].name).toBe('V1 Chat');
     d.close();
   });
 
-  it('v2 DB migrates to v4 with mcp_servers', () => {
+  it('v2 DB migrates to v5 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy2.db');
     const d = seedVersioned(file, 2, 'v2');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -381,7 +445,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
     // v2→v3 added the model column
     const cols = (d.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
@@ -389,7 +453,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v3 DB migrates to v4 with mcp_servers', () => {
+  it('v3 DB migrates to v5 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy3.db');
     const d = seedVersioned(file, 3, 'v3');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -399,7 +463,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
     const msgs = d.prepare('SELECT model FROM messages').all() as Array<{ model: string }>;
     expect(msgs[0].model).toBe('gpt-4');
@@ -411,8 +475,32 @@ describe('initSchema — legacy migrations', () => {
     const d = seedVersioned(file, 3, 'v3');
     db.initSchema(d);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(4);
+    expect(userVersion(d)).toBe(5);
     expect(tableNames(d)).toContain('mcp_servers');
+    d.close();
+  });
+
+  it('v4 DB migrates to v5 adding env/api_key columns, existing row intact', () => {
+    const file = path.join(tmpDir, 'legacy4.db');
+    const d = createV4Db(file);
+    d.prepare(
+      'INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('c1', 'Legacy', 'stdio', 'node x.js', '["a"]', null, null, 1, 1, 1);
+
+    db.initSchema(d);
+
+    expect(userVersion(d)).toBe(5);
+    const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
+    expect(cols).toContain('env');
+    expect(cols).toContain('api_key');
+    const row = d
+      .prepare('SELECT name, command, args, env, api_key FROM mcp_servers WHERE id = ?')
+      .get('c1') as { name: string; command: string; args: string; env: null; api_key: null };
+    expect(row.name).toBe('Legacy');
+    expect(row.command).toBe('node x.js');
+    expect(row.args).toBe('["a"]');
+    expect(row.env).toBeNull();
+    expect(row.api_key).toBeNull();
     d.close();
   });
 

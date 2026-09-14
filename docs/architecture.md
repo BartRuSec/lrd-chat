@@ -315,10 +315,10 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 sessions (id, name, model, system_prompt, created_at, updated_at)
 messages (id, session_id → sessions.id, role, content, **model** (nullable — per-request model), created_at)
 attachments (id, message_id → messages.id, filename, mime_type, data, size)
-mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at)
+mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, created_at, updated_at)
 ```
 
-*Schema v4* — the additive `mcp_servers` table stores MCP server configurations. Fresh installs create it directly via `CREATE_SCHEMA_V4`; existing v3 databases migrate via `migrateV3ToV4()` (a non-destructive `CREATE TABLE IF NOT EXISTS`, then `user_version = 4`). Existing sessions/messages/attachments are untouched.
+*Schema v5* — the additive `mcp_servers` table stores MCP server configurations, including **per-server credentials**: `env` (JSON, same pattern as `headers`) for stdio servers' environment variables and `api_key` (plain TEXT) for http servers' API key. Fresh installs create it directly via `CREATE_SCHEMA_V5` (the v4 DDL plus two `ALTER TABLE … ADD COLUMN`); existing v4 databases migrate via `migrateV4ToV5()` (two non-destructive `ALTER TABLE … ADD COLUMN`, nullable → `undefined`). Existing sessions/messages/attachments are untouched.
 
 ### GUI DB Client
 
@@ -607,7 +607,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/ipc/ai.ts` | The agentic tool-calling loop (see below). |
 | `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) + v3→v4 migration.
 | `packages/gui/src/stores/mcpStore.ts` | GUI state for the server list (not persisted — SQLite is the source of truth). |
-| `packages/gui/src/components/McpServersSection.tsx` / `AddMcpDialog.tsx` / `ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). `AddMcpDialog` handles both add and edit modes.
+| `packages/gui/src/components/McpServersSection.tsx` / `AddMcpDialog.tsx` / `ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). Per-row credential badges (outlined chips `env: N` for stdio with env, `API key` for http with a key) — set credentials are visible at a glance without showing their values. `AddMcpDialog` handles both add and edit modes.
 
 ### McpManager singleton (`mcpManager`)
 
@@ -615,6 +615,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 
   **PATH resolution (stdio only)** — stdio transports are spawned with an augmented `PATH` from `getAugmentedPath()`: the process `PATH` segments first (so anything that connects today keeps working), then the user's login-shell `PATH` (a cached, in-flight-deduped `login -ic` probe with a 3 s timeout and stdout validation), then a static list of common install dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, mise/cargo/bun/volta/fnm shims). This fixes the root-cause bug where a Dock/Spotlight-launched Electron has a minimal `PATH` lacking `~/.local/bin`, so a bare command like `mcp-wrapper` failed with `ENOENT` even though it works from a terminal. The probe runs at most once per process (concurrent startup connects share one in-flight promise). Windows skips the probe; the `http` branch is unchanged and never calls the probe.
   - **Friendly errors** — a stdio connect failure is routed through `describeMcpConnectError()`, which turns the common `ENOENT`/`EACCES` cases into self-explanatory text ("Command not found: `<executable>`. Check that it is installed and available on PATH, or use its absolute path…"; "Permission denied for command: `<executable>`.") and passes everything else (timeouts, transport errors) through unchanged.
+  - **Per-server credentials (env + API key)** — stdio transports receive the server's own `env` overlaid on the augmented spawn env (`buildStdioEnv`, server values win, including a custom `PATH`); http transports send `Authorization: Bearer <apiKey>` (`buildHttpHeaders`), where the API key wins over any legacy custom `Authorization` header. Both are applied at connect time in `mcpManager.connect(config)`; `mcp:add` / `mcp:update` / `mcp:connect` / `mcp:setEnabled` pick them up with zero handler changes — they flow through `NewMcpServerInput`.
 - **`getLlmToolsBundle()`** — returns `{ tools, toolToServer }`. Only connected + enabled servers contribute. Tool names are qualified as `sanitizedServerName__toolName` (lowercased name, non-alphanumerics → `_`) for uniqueness across servers, and a route map maps each qualified name back to its owning server + raw tool name.
 - **`callTool(qualifiedName, args)`** — routes to the owning server's client, calls the tool (wrapped in `withTimeout(MCP_TOOL_CALL_TIMEOUT)`), returns the formatted/capped result string.
 - **`disconnect` / `disconnectAll`** — close clients / reset statuses. `disconnectAll` runs on `before-quit`.
@@ -673,7 +674,7 @@ Send message → chatStore.sendMessage(sessionId, …)
 
 `packages/electron/src/types.ts` (duplicated in `packages/gui/src/types/index.ts`):
 
-- `McpServer` — persisted config (`id`, `name`, `type: 'stdio'|'http'`, `command`/`args` for stdio, `url`/`headers` for http, `enabled`, timestamps).
+- `McpServer` — persisted config (`id`, `name`, `type: 'stdio'|'http'`, `command`/`args` for stdio, `url`/`headers` for http, `enabled`, timestamps), plus per-server credentials: `env` (stdio, environment variables applied to the spawned process) and `apiKey` (http, sent as `Authorization: Bearer <key>`).
 - `McpServerStatus` — live connection state (`connected` | `disconnected` | `connecting` | `error`), optional `error`, and listed `tools`.
 - `ToolCallEvent` — transient payload for `ai:stream-tool-call` / `ai:stream-tool-result` (`sessionId`, `callId`, qualified `toolName`, display `serverName`, `status: 'calling'|'done'|'error'`, optional `result`/`error`).
 - `LlmTool` — the OpenAI `tools[]` entry shape injected into the request body.

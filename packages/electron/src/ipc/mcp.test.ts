@@ -93,6 +93,17 @@ describe('MCP IPC handlers', () => {
     expect(mockMcpManager.connect).toHaveBeenCalledWith(added);
   });
 
+  it('mcp:add passes env + apiKey through to the DB verbatim', async () => {
+    const added = server({ env: { FOO: 'bar' }, apiKey: 'sk-1' });
+    mockDb.addMcpServer.mockReturnValue(added);
+    mockMcpManager.connect.mockResolvedValue(status());
+    const input = stdioInput({ env: { FOO: 'bar' }, apiKey: 'sk-1' });
+    const handler = getHandler('mcp:add');
+    expect(handler?.(null, input)).toEqual(added);
+    expect(mockDb.addMcpServer).toHaveBeenCalledWith(input);
+    expect(mockMcpManager.connect).toHaveBeenCalledWith(added);
+  });
+
   it('mcp:add persists but does not connect when disabled', async () => {
     const added = server({ enabled: false });
     mockDb.addMcpServer.mockReturnValue(added);

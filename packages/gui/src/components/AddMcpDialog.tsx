@@ -7,11 +7,15 @@ import {
   DialogContent,
   DialogTitle,
   FormControl,
+  IconButton,
   InputLabel,
   MenuItem,
   Select,
   TextField,
+  Typography,
 } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import DeleteIcon from '@mui/icons-material/Delete';
 import type { McpServer, McpTransportType, NewMcpServerInput } from '../types';
 import { useMcpStore } from '../stores/mcpStore';
 import { validateMcpServerInput } from '../utils/mcpValidation';
@@ -51,7 +55,11 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const [type, setType] = useState<McpTransportType>(server?.type ?? 'stdio');
   const [command, setCommand] = useState(commandFor(server));
   const [url, setUrl] = useState(server?.url ?? '');
-  const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string }>({});
+  const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(
+    server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : [],
+  );
+  const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
+  const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string; env?: string }>({});
   const [submitting, setSubmitting] = useState(false);
 
   /** Reset to the current mode's defaults (edit mode → the server's values). */
@@ -60,7 +68,17 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setType(server?.type ?? 'stdio');
     setCommand(commandFor(server));
     setUrl(server?.url ?? '');
+    setEnvRows(server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : []);
+    setApiKey(server?.apiKey ?? '');
     setErrors({});
+  };
+
+  const updateEnvRow = (index: number, field: 'key' | 'value', value: string) => {
+    setEnvRows((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  };
+
+  const removeEnvRow = (index: number) => {
+    setEnvRows((rows) => rows.filter((_, i) => i !== index));
   };
 
   const handleClose = () => {
@@ -74,6 +92,21 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     // the live store row (not the `server` prop snapshot) so a background
     // refresh between opening the dialog and saving cannot be clobbered.
     const fresh = server ? servers.find((s) => s.id === server.id) : undefined;
+    // Env rows: keys are required (trimmed), values optional; rows with an
+    // empty key are silently dropped. Duplicate keys are a dialog-level
+    // error (the rows are validated here, not in the built record).
+    const filledRows = envRows
+      .map((row) => ({ key: row.key.trim(), value: row.value }))
+      .filter((row) => row.key.length > 0);
+    let envError: string | undefined;
+    const seenKeys = new Set<string>();
+    for (const row of filledRows) {
+      if (seenKeys.has(row.key)) {
+        envError = 'Duplicate environment variable name';
+        break;
+      }
+      seenKeys.add(row.key);
+    }
     const input: NewMcpServerInput = {
       name: name.trim(),
       type,
@@ -83,10 +116,17 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       // The dialog has no headers field — preserve the existing http headers
       // so saving an edit cannot wipe them.
       headers: server && type === 'http' ? (fresh?.headers ?? server.headers) : undefined,
+      // Per-server credentials: env for stdio only, apiKey for http only —
+      // a type switch clears the other transport's field.
+      env:
+        type === 'stdio' && filledRows.length > 0
+          ? Object.fromEntries(filledRows.map((row) => [row.key, row.value]))
+          : undefined,
+      apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
     };
     const result = validateMcpServerInput(input);
-    if (!result.valid) {
-      setErrors(result.errors);
+    if (!result.valid || envError) {
+      setErrors({ ...result.errors, ...(envError ? { env: envError } : {}) });
       return;
     }
     setErrors({});
@@ -151,6 +191,66 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
               error={Boolean(errors.url)}
               helperText={errors.url}
               placeholder="https://mcp.example.com/sse"
+            />
+          )}
+
+          {type === 'stdio' && (
+            <Box
+              sx={{
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: 1,
+                p: 1.5,
+              }}
+            >
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                Environment variables
+              </Typography>
+              {envRows.map((row, i) => (
+                <Box key={i} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mb: 1 }}>
+                  <TextField
+                    size="small"
+                    value={row.key}
+                    onChange={(e) => updateEnvRow(i, 'key', e.target.value)}
+                    placeholder="NAME"
+                    inputProps={{ 'aria-label': `Env ${i + 1} key` }}
+                  />
+                  <TextField
+                    size="small"
+                    sx={{ flexGrow: 1 }}
+                    value={row.value}
+                    onChange={(e) => updateEnvRow(i, 'value', e.target.value)}
+                    placeholder="value"
+                    inputProps={{ 'aria-label': `Env ${i + 1} value` }}
+                  />
+                  <IconButton size="small" aria-label={`Remove env ${i + 1}`} onClick={() => removeEnvRow(i)}>
+                    <DeleteIcon fontSize="small" />
+                  </IconButton>
+                </Box>
+              ))}
+              <Button
+                size="small"
+                startIcon={<AddIcon />}
+                onClick={() => setEnvRows((rows) => [...rows, { key: '', value: '' }])}
+              >
+                Add variable
+              </Button>
+              {errors.env && (
+                <Typography variant="body2" color="error" data-testid="mcp-env-error">
+                  {errors.env}
+                </Typography>
+              )}
+            </Box>
+          )}
+
+          {type === 'http' && (
+            <TextField
+              label="API key"
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              helperText="Sent as Authorization: Bearer <key> on every request."
             />
           )}
         </Box>

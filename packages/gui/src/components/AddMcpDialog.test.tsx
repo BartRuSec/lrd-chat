@@ -67,6 +67,12 @@ const httpServer: McpServer = {
   updatedAt: 1,
 };
 
+const addEnvRow = (key: string, value: string) => {
+  fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+  fireEvent.change(screen.getByLabelText('Env 1 key'), { target: { value: key } });
+  fireEvent.change(screen.getByLabelText('Env 1 value'), { target: { value: value } });
+};
+
 describe('AddMcpDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -290,5 +296,196 @@ describe('AddMcpDialog', () => {
       rerender(<AddMcpDialog open onClose={() => mockOnClose()} server={editServer} />);
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Seeded');
     });
+  describe('env variables (stdio)', () => {
+    it('shows the env section only for the stdio transport', () => {
+      openDialog();
+      expect(screen.getByText('Environment variables')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add variable' })).toBeInTheDocument();
+      selectType('http(s)');
+      expect(screen.queryByText('Environment variables')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add variable' })).not.toBeInTheDocument();
+    });
+
+    it('submits a stdio server with env rows included in the input', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      addEnvRow('  API_KEY  ', '  secret ');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      expect(mockAddServer).toHaveBeenCalledWith({
+        name: 'Echo',
+        type: 'stdio',
+        command: 'node x.js',
+        url: undefined,
+        enabled: true,
+        env: { API_KEY: '  secret ' },
+      });
+    });
+
+    it('drops env rows with an empty key (they do not block submission)', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+      fireEvent.change(screen.getByLabelText('Env 1 value'), { target: { value: 'orphan' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.env).toBeUndefined();
+    });
+
+    it('duplicate env keys show the dialog error and do not submit', () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      addEnvRow('K', '1');
+      fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+      fireEvent.change(screen.getByLabelText('Env 2 key'), { target: { value: 'K' } });
+      fireEvent.change(screen.getByLabelText('Env 2 value'), { target: { value: '2' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(screen.getByTestId('mcp-env-error')).toHaveTextContent('Duplicate environment variable name');
+      expect(mockAddServer).not.toHaveBeenCalled();
+    });
+
+    it('removing an env row deletes it before submit', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      addEnvRow('K', '1');
+      fireEvent.click(screen.getByRole('button', { name: 'Remove env 1' }));
+      expect(screen.queryByLabelText('Env 1 key')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.env).toBeUndefined();
+    });
+
+    it('drops env rows with an empty key (they do not block submission)', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+      fireEvent.change(screen.getByLabelText('Env 1 value'), { target: { value: 'orphan' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.env).toBeUndefined();
+    });
   });
+
+  describe('api key (http)', () => {
+    it('shows the API key field only for the http transport', () => {
+      openDialog();
+      expect(screen.queryByLabelText('API key')).not.toBeInTheDocument();
+      selectType('http(s)');
+      expect(screen.getByLabelText('API key')).toBeInTheDocument();
+    });
+
+    it('submits a http server with the apiKey included in the input', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'http://beta:9000/mcp' } });
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: '  sk-123 ' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      expect(mockAddServer).toHaveBeenCalledWith({
+        name: 'Beta',
+        type: 'http',
+        command: undefined,
+        url: 'http://beta:9000/mcp',
+        enabled: true,
+        apiKey: 'sk-123',
+      } satisfies NewMcpServerInput);
+    });
+
+    it('an empty (whitespace) apiKey is trimmed away from the input', async () => {
+      openDialog();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'http://beta:9000/mcp' } });
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: '   ' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.apiKey).toBeUndefined();
+    });
+  });
+
+  describe('edit mode credentials', () => {
+    const stdioWithEnv: McpServer = {
+      ...editServer,
+      id: 'srv-env',
+      env: { HOST: '127.0.0.1', PORT: '8000' },
+    };
+
+    const httpWithKey: McpServer = {
+      ...httpServer,
+      apiKey: 'sk-seed',
+    };
+
+    it('prefills env rows from the stdio server record', () => {
+      storeState.servers = [stdioWithEnv];
+      openDialog(stdioWithEnv);
+      expect((screen.getByLabelText('Env 1 key') as HTMLInputElement).value).toBe('HOST');
+      expect((screen.getByLabelText('Env 1 value') as HTMLInputElement).value).toBe('127.0.0.1');
+      expect((screen.getByLabelText('Env 2 key') as HTMLInputElement).value).toBe('PORT');
+      expect((screen.getByLabelText('Env 2 value') as HTMLInputElement).value).toBe('8000');
+    });
+
+    it('persists env on save in edit mode', async () => {
+      storeState.servers = [stdioWithEnv];
+      openDialog(stdioWithEnv);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.env).toEqual({ HOST: '127.0.0.1', PORT: '8000' });
+    });
+
+    it('prefills and persists the apiKey for an http server', async () => {
+      storeState.servers = [httpWithKey];
+      openDialog(httpWithKey);
+      expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('sk-seed');
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-new' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.apiKey).toBe('sk-new');
+      expect(input.headers).toEqual({ Authorization: 'Bearer x' }); // still preserved
+    });
+
+    it('clearing the env rows in edit mode submits env: undefined (column reset)', async () => {
+      storeState.servers = [stdioWithEnv];
+      openDialog(stdioWithEnv);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove env 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Remove env 1' }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.env).toBeUndefined();
+    });
+  });
+
+});
+
 });

@@ -8,7 +8,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -70,6 +70,8 @@ interface McpServerRow {
   args: string | null;
   url: string | null;
   headers: string | null;
+  env: string | null;
+  api_key: string | null;
   enabled: number;
   created_at: number;
   updated_at: number;
@@ -118,6 +120,17 @@ function rowToMcpServer(row: McpServerRow): McpServer {
       headers = undefined;
     }
   }
+  let env: Record<string, string> | undefined;
+  if (row.env) {
+    try {
+      const parsed: unknown = JSON.parse(row.env);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        env = parsed as Record<string, string>;
+      }
+    } catch {
+      env = undefined;
+    }
+  }
   return {
     id: row.id,
     name: row.name,
@@ -126,6 +139,8 @@ function rowToMcpServer(row: McpServerRow): McpServer {
     args,
     url: row.url ?? undefined,
     headers,
+    env,
+    apiKey: row.api_key ?? undefined,
     enabled: row.enabled === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -184,6 +199,18 @@ const MCP_SERVERS_DDL = `
 const CREATE_SCHEMA_V4 = CREATE_SCHEMA_V3 + MCP_SERVERS_DDL;
 
 /**
+ * v4 → v5 migration: add the two nullable per-server credential columns to
+ * `mcp_servers` — `env` (JSON, same pattern as `headers`) and `api_key`.
+ */
+const MCP_SERVERS_V5_MIGRATION = `
+  ALTER TABLE mcp_servers ADD COLUMN env TEXT;
+  ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;
+`;
+
+/** Full schema for fresh installs at v5. */
+const CREATE_SCHEMA_V5 = CREATE_SCHEMA_V4 + MCP_SERVERS_V5_MIGRATION;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -238,7 +265,17 @@ function migrateV2ToV3(db: Database.Database): void {
  */
 function migrateV3ToV4(db: Database.Database): void {
   db.exec(MCP_SERVERS_DDL);
-  db.pragma(`user_version = ${SCHEMA_VERSION}`);
+  db.pragma('user_version = 4');
+}
+
+/**
+ * v4 → v5: add the nullable `env` (JSON) and `api_key` columns to
+ * `mcp_servers` (per-server credentials). Non-destructive ALTER TABLE —
+ * existing rows → NULL → `undefined`.
+ */
+function migrateV4ToV5(db: Database.Database): void {
+  db.exec(MCP_SERVERS_V5_MIGRATION);
+  db.pragma('user_version = 5');
 }
 
 export function initSchema(db: Database.Database): void {
@@ -256,9 +293,10 @@ export function initSchema(db: Database.Database): void {
       migrateV1ToV2(db);
       migrateV2ToV3(db);
       migrateV3ToV4(db);
+      migrateV4ToV5(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V4);
+    db.exec(CREATE_SCHEMA_V5);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -267,17 +305,25 @@ export function initSchema(db: Database.Database): void {
     migrateV1ToV2(db);
     migrateV2ToV3(db);
     migrateV3ToV4(db);
+    migrateV4ToV5(db);
     return;
   }
 
   if (version === 2) {
     migrateV2ToV3(db);
     migrateV3ToV4(db);
+    migrateV4ToV5(db);
     return;
   }
 
   if (version === 3) {
     migrateV3ToV4(db);
+    migrateV4ToV5(db);
+    return;
+  }
+
+  if (version === 4) {
+    migrateV4ToV5(db);
     return;
   }
 
@@ -399,8 +445,8 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
   const id = crypto.randomUUID();
   const db = getDb();
   const stmt = db.prepare(`
-    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
@@ -412,7 +458,9 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
     input.headers ? JSON.stringify(input.headers) : null,
     input.enabled ? 1 : 0,
     now,
-    now
+    now,
+    input.env ? JSON.stringify(input.env) : null,
+    input.apiKey ?? null
   );
   return { ...input, id, createdAt: now, updatedAt: now };
 }
@@ -428,7 +476,7 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE mcp_servers
-    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?
+    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?
     WHERE id = ?
   `);
   stmt.run(
@@ -440,6 +488,8 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
     input.headers ? JSON.stringify(input.headers) : null,
     input.enabled ? 1 : 0,
     now,
+    input.env ? JSON.stringify(input.env) : null,
+    input.apiKey ?? null,
     id
   );
   return getMcpServer(id);

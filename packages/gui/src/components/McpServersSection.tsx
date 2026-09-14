@@ -16,6 +16,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import type { McpServer, McpServerStatus } from '../types';
 import { useMcpStore } from '../stores/mcpStore';
 import AddMcpDialog from './AddMcpDialog';
+import SettingsSection from './SettingsSection';
 
 /** Status dot colors — gray for anything not yet connected. */
 const STATUS_COLORS: Record<string, string> = {
@@ -54,21 +55,15 @@ const McpServersSection: React.FC = () => {
 
   return (
     <Box>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          mb: 1,
-        }}
+      <SettingsSection
+        title="MCP Servers"
+        action={
+          <Button variant="outlined" size="small" onClick={() => setDialogOpen(true)}>
+            Add Server
+          </Button>
+        }
       >
-        <Typography variant="h6">MCP Servers</Typography>
-        <Button variant="outlined" size="small" onClick={() => setDialogOpen(true)}>
-          Add Server
-        </Button>
-      </Box>
-
-      {isLoading && servers.length === 0 ? (
+        {isLoading && servers.length === 0 ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
           <CircularProgress size={24} />
         </Box>
@@ -106,6 +101,22 @@ const McpServersSection: React.FC = () => {
                 {server.name}
               </Typography>
               <Chip label={server.type} size="small" variant="outlined" />
+              {server.env && Object.keys(server.env).length > 0 && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`env: ${Object.keys(server.env).length}`}
+                  data-testid={`mcp-env-badge-${server.id}`}
+                />
+              )}
+              {server.apiKey && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label="API key"
+                  data-testid={`mcp-apikey-badge-${server.id}`}
+                />
+              )}
               <Switch
                 size="small"
                 checked={server.enabled}
@@ -148,7 +159,9 @@ const McpServersSection: React.FC = () => {
               )}
             </Box>
           );
-        })      )}
+        })
+        )}
+      </SettingsSection>
 
       <AddMcpDialog
         open={dialogOpen || editing !== null}

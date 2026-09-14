@@ -158,6 +158,45 @@ describe('McpManager', () => {
       expect(getAugmentedPath).not.toHaveBeenCalled();
     });
 
+    it('stdio: overlays server env vars over the base env (process keys preserved)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      const status = await manager.connect(stdioServer({ env: { FOO: 'bar' } }));
+      const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
+      const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };
+      // The server's vars are merged over the base env — process keys stay,
+      // and the augmented PATH (plain process PATH in this mock) is present.
+      expect(arg.env).toEqual(
+        expect.objectContaining({
+          FOO: 'bar',
+          PATH: expect.stringContaining(process.env.PATH ?? ''),
+        }),
+      );
+      expect(status.status).toBe('connected');
+    });
+
+    it('stdio: a server env PATH overrides the augmented PATH', async () => {
+      await manager.connect(stdioServer({ env: { PATH: '/custom/bin' } }));
+      const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
+      const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };
+      expect(arg.env.PATH).toBe('/custom/bin');
+    });
+
+    it('http: apiKey becomes the Authorization Bearer header (no legacy headers)', async () => {
+      await manager.connect(httpServer({ headers: undefined, apiKey: 'sk-123' }));
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL('https://mcp.example.com/sse'),
+        { requestInit: { headers: { Authorization: 'Bearer sk-123' } } },
+      );
+    });
+
+    it('http: apiKey wins over a legacy custom Authorization header', async () => {
+      await manager.connect(httpServer({ headers: { Authorization: 'Bearer old' }, apiKey: 'sk-new' }));
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL('https://mcp.example.com/sse'),
+        { requestInit: { headers: { Authorization: 'Bearer sk-new' } } },
+      );
+    });
+
     it('ENOENT → status error carries the friendly "Command not found" text', async () => {
       mockState.connectImpl = async () => {
         throw Object.assign(new Error('spawn nope ENOENT'), { code: 'ENOENT' });

@@ -46,16 +46,31 @@ const buildStdioTransportConfig = (config: McpServer): { command: string; args: 
  * Builds the spawn environment for stdio transports: a copy of the process
  * env with `PATH` replaced by the augmented user PATH (login-shell probe +
  * static fallbacks), so bare commands (e.g. `mcp-wrapper`) resolve exactly
- * as they do in the user's login shell. The SDK types `env` as
- * `Record<string, string>`, so undefined values are dropped.
+ * as they do in the user's login shell. The server's own `config.env` is
+ * then overlaid — server values **win**, including a custom `PATH`. The SDK
+ * types `env` as `Record<string, string>`, so undefined values are dropped.
  */
-const buildStdioEnv = async (): Promise<Record<string, string>> => {
+const buildStdioEnv = async (config: McpServer): Promise<Record<string, string>> => {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value;
   }
   env.PATH = await getAugmentedPath();
+  for (const [key, value] of Object.entries(config.env ?? {})) env[key] = value;
   return env;
+};
+
+/**
+ * Builds the request headers for http transports: the server's custom
+ * `headers` plus, when set, `Authorization: Bearer <apiKey>` — the API key
+ * wins over any legacy custom `Authorization` header.
+ */
+const buildHttpHeaders = (config: McpServer): Record<string, string> => {
+  const headers: Record<string, string> = {
+    ...(config.headers ?? {}),
+    ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+  };
+  return headers;
 };
 
 /**
@@ -101,10 +116,10 @@ export class McpManager {
             config.type === 'stdio'
               ? new StdioClientTransport({
                   ...buildStdioTransportConfig(config),
-                  env: await buildStdioEnv(),
+                  env: await buildStdioEnv(config),
                 })
               : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
-                  requestInit: { headers: config.headers ?? {} },
+                  requestInit: { headers: buildHttpHeaders(config) },
                 });
           await client.connect(transport);
           return client.listTools();

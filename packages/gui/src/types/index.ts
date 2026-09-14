@@ -145,7 +145,7 @@ export interface PendingResponseEntry {
 /** MCP transport type. (Duplicated in electron/src/types.ts — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
 
-/** A configured MCP server — persisted in SQLite (schema v4). */
+/** A configured MCP server — persisted in SQLite (schema v5). */
 export interface McpServer {
   id: string;
   name: string;
@@ -158,6 +158,10 @@ export interface McpServer {
   url?: string;
   /** http: extra request headers. */
   headers?: Record<string, string>;
+  /** stdio: environment variables applied to the spawned process (merged over the base env — server values win). */
+  env?: Record<string, string>;
+  /** http: API key — sent as `Authorization: Bearer <apiKey>` on every request. */
+  apiKey?: string;
   enabled: boolean;
   createdAt: number;
   updatedAt: number;

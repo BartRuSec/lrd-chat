@@ -6,7 +6,6 @@ import {
   Slider,
   Button,
   Paper,
-  Divider,
   Alert,
   Snackbar,
   CircularProgress,
@@ -26,6 +25,7 @@ import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { THEME_SKIN_LABELS, THEME_SKINS } from '../theme';
 import { useUiStore } from '../stores/uiStore';
 import McpServersSection from './McpServersSection';
+import SettingsSection from './SettingsSection';
 import type { ThemeSkin } from '../types';
 
 const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same language as the user.';
@@ -162,161 +162,150 @@ const SettingsPanel: React.FC = () => {
         <Typography variant="h6">Settings</Typography>
       </Box>
 
-      <Divider sx={{ mb: 3 }} />
+      <McpServersSection />
 
-      <Box sx={{ mb: 3 }}>
-        <McpServersSection />
-      </Box>
-      <Divider sx={{ mb: 3 }} />
-
-      <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
-        Appearance
-      </Typography>
-      <FormControl fullWidth size="small" sx={{ mb: 3 }}>
-        <InputLabel id="theme-skin-label">Color skin</InputLabel>
-        <Select
-          labelId="theme-skin-label"
-          id="theme-skin"
-          value={themeSkin}
-          label="Color skin"
-          onChange={(event) => setThemeSkin(event.target.value as ThemeSkin)}
-          inputProps={{ 'aria-label': 'Color skin' }}
-        >
-          {THEME_SKINS.map((skin) => (
-            <MenuItem key={skin} value={skin}>{THEME_SKIN_LABELS[skin]}</MenuItem>
-          ))}
-        </Select>
-      </FormControl>
-
-      <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-        API Endpoint
-      </Typography>
-      <TextField
-        fullWidth
-        value={localEndpoint}
-        onChange={(e) => setLocalEndpoint(e.target.value)}
-        onBlur={async () => {
-          const saved = handleSaveOnBlur();
-          if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
-            setSnackbar((prev) => ({ ...prev, open: false }));
-            try {
-              await resetForEndpointSwitch();
-              void checkBackendConnection();
-            } catch (e) {
-              console.error('Failed to reset state after endpoint switch:', e);
+      <SettingsSection title="Connection">
+        <TextField
+          fullWidth
+          label="API Endpoint"
+          id="api-endpoint"
+          value={localEndpoint}
+          onChange={(e) => setLocalEndpoint(e.target.value)}
+          onBlur={async () => {
+            const saved = handleSaveOnBlur();
+            if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
+              setSnackbar((prev) => ({ ...prev, open: false }));
+              try {
+                await resetForEndpointSwitch();
+                void checkBackendConnection();
+              } catch (e) {
+                console.error('Failed to reset state after endpoint switch:', e);
+              }
             }
-          }
-        }}
-        variant="outlined"
-        size="small"
-        inputProps={{ id: 'api-endpoint' }}
-        sx={{ mb: 3 }}
-        aria-label="API endpoint"
-        aria-describedby="api-endpoint-help"
-        error={fieldErrors.endpoint}
-        helperText={fieldErrors.endpoint ? formatEndpointError('invalid-url') : 'e.g. http://localhost:8000/v1'}
-      />
-    
-      <FormControl fullWidth size="small" sx={{ mb: 3 }}>
-        <InputLabel id="api-type-label">API type</InputLabel>
-        <Select
-          labelId="api-type-label"
-          id="api-type"
-          value={apiType}
-          label="API type"
-          onChange={(event) => handleApiTypeChange(event.target.value as ApiType)}
-          inputProps={{ 'aria-label': 'API type' }}
-        >
-          <MenuItem value="openai">OpenAI</MenuItem>
-          <MenuItem value="anthropic">Anthropic</MenuItem>
-        </Select>
-      </FormControl>
-
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 3 }}>
-        <Button
+          }}
           variant="outlined"
-          onClick={handleTest}
-          disabled={isTesting}
-          aria-label="Test connection"
-          startIcon={isTesting ? <CircularProgress size={16} /> : <CheckCircleIcon />}
-        >
-          {isTesting ? 'Testing…' : 'Test connection'}
-        </Button>
-      </Box>
+          size="small"
+          sx={{ mb: 2 }}
+          aria-describedby="api-endpoint-help"
+          error={fieldErrors.endpoint}
+          helperText={fieldErrors.endpoint ? formatEndpointError('invalid-url') : 'e.g. http://localhost:8000/v1'}
+        />
 
-      {lastCheck && !lastCheck.ok && lastCheck.errorKind && (
-        <Alert severity="error" sx={{ mb: 3 }} aria-live="polite">
-          {formatEndpointError(lastCheck.errorKind)}
-        </Alert>
-      )}
-      <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-        API Key / Bearer Token
-      </Typography>
-      <TextField
-        fullWidth
-        value={localApiKey}
-        onChange={(e) => setLocalApiKey(e.target.value)}
-        variant="outlined"
-        size="small"
-        inputProps={{
-          id: 'api-key',
-          type: 'password',
-          autoComplete: 'off',
-          spellCheck: false,
-        }}
-        sx={{ mb: 1 }}
-        aria-label="API key"
-        aria-describedby="api-key-help"
-      />
-      <Typography variant="caption" id="api-key-help" color="text.secondary">
-        Encrypted in your OS keychain; never shown or logged.
-      </Typography>
+        <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+          <InputLabel id="api-type-label">API type</InputLabel>
+          <Select
+            labelId="api-type-label"
+            id="api-type"
+            value={apiType}
+            label="API type"
+            onChange={(event) => handleApiTypeChange(event.target.value as ApiType)}
+            inputProps={{ 'aria-label': 'API type' }}
+          >
+            <MenuItem value="openai">OpenAI</MenuItem>
+            <MenuItem value="anthropic">Anthropic</MenuItem>
+          </Select>
+        </FormControl>
 
-      <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-        System Prompt
-      </Typography>
-      <TextField
-        fullWidth
-        value={localSystemPrompt}
-        onChange={(e) => setLocalSystemPrompt(e.target.value)}
-        variant="outlined"
-        size="small"
-        multiline
-        minRows={3}
-        maxRows={6}
-        sx={{ mb: 3 }}
-      />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+          <Button
+            variant="outlined"
+            onClick={handleTest}
+            disabled={isTesting}
+            aria-label="Test connection"
+            startIcon={isTesting ? <CircularProgress size={16} /> : <CheckCircleIcon />}
+          >
+            {isTesting ? 'Testing…' : 'Test connection'}
+          </Button>
+        </Box>
 
-      <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-        Temperature: {temperature}
-      </Typography>
-      <Slider
-        value={temperature}
-        onChange={(_, value) => updateSetting('temperature', value as number)}
-        min={0}
-        max={1}
-        step={0.1}
-        marks
-        valueLabelDisplay="auto"
-        sx={{ mb: 3 }}
-      />
+        {lastCheck && !lastCheck.ok && lastCheck.errorKind && (
+          <Alert severity="error" sx={{ mb: 2 }} aria-live="polite">
+            {formatEndpointError(lastCheck.errorKind)}
+          </Alert>
+        )}
 
-      <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-        Max Tokens
-      </Typography>
-      <TextField
-        fullWidth
-        type="number"
-        value={localMaxTokens}
-        onChange={(e) => setLocalMaxTokens(Number(e.target.value))}
-        onBlur={handleSaveOnBlur}
-        variant="outlined"
-        size="small"
-        inputProps={{ id: 'max-tokens', min: 1, max: 8192 }}
-        sx={{ mb: 3 }}
-        error={fieldErrors.maxTokens}
-        helperText={fieldErrors.maxTokens ? 'Enter a value between 1 and 8192' : undefined}
-      />
+        <TextField
+          fullWidth
+          label="API Key"
+          id="api-key"
+          value={localApiKey}
+          onChange={(e) => setLocalApiKey(e.target.value)}
+          variant="outlined"
+          size="small"
+          inputProps={{
+            type: 'password',
+            autoComplete: 'off',
+            spellCheck: false,
+          }}
+          sx={{ mb: 2 }}
+          aria-describedby="api-key-help"
+          helperText="Encrypted in your OS keychain; never shown or logged."
+        />
+      </SettingsSection>
+
+      <SettingsSection title="Generation">
+        <TextField
+          fullWidth
+          label="System Prompt"
+          value={localSystemPrompt}
+          onChange={(e) => setLocalSystemPrompt(e.target.value)}
+          variant="outlined"
+          size="small"
+          multiline
+          minRows={3}
+          maxRows={6}
+          sx={{ mb: 2 }}
+        />
+
+        <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
+          Temperature: {temperature}
+        </Typography>
+        <Slider
+          value={temperature}
+          onChange={(_, value) => updateSetting('temperature', value as number)}
+          min={0}
+          max={1}
+          step={0.1}
+          marks
+          valueLabelDisplay="auto"
+          sx={{ mb: 2 }}
+        />
+
+        <TextField
+          fullWidth
+          label="Max Tokens"
+          id="max-tokens"
+          type="number"
+          value={localMaxTokens}
+          onChange={(e) => setLocalMaxTokens(Number(e.target.value))}
+          onBlur={handleSaveOnBlur}
+          variant="outlined"
+          size="small"
+          inputProps={{ min: 1, max: 8192 }}
+          sx={{ mb: 2 }}
+          error={fieldErrors.maxTokens}
+          helperText={fieldErrors.maxTokens ? 'Enter a value between 1 and 8192' : undefined}
+        />
+      </SettingsSection>
+
+      <SettingsSection title="Appearance">
+        <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+          <InputLabel id="theme-skin-label">Color skin</InputLabel>
+          <Select
+            labelId="theme-skin-label"
+            id="theme-skin"
+            value={themeSkin}
+            label="Color skin"
+            onChange={(event) => setThemeSkin(event.target.value as ThemeSkin)}
+            inputProps={{ 'aria-label': 'Color skin' }}
+          >
+            {THEME_SKINS.map((skin) => (
+              <MenuItem key={skin} value={skin}>{THEME_SKIN_LABELS[skin]}</MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      </SettingsSection>
+
 
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>

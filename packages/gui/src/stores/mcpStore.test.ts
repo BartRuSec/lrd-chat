@@ -110,6 +110,26 @@ describe('mcpStore', () => {
     expect(useMcpStore.getState().addError).toBe('Duplicate server name');
   });
 
+  it('addServer passes env (stdio) and apiKey (http) fields through to mcpAdd verbatim', async () => {
+    mockMcpAdd.mockResolvedValue(server);
+    mockMcpList.mockResolvedValue([server]);
+    mockMcpStatus.mockResolvedValue([]);
+
+    const input: NewMcpServerInput = {
+      name: 'Echo',
+      type: 'stdio',
+      command: 'node echo.js',
+      env: { KEY: 'value' },
+      apiKey: 'sk-x',
+      enabled: true,
+    };
+    await act(async () => {
+      await useMcpStore.getState().addServer(input);
+    });
+
+    expect(mockMcpAdd).toHaveBeenCalledWith(input);
+  });
+
   it('removeServer deletes via IPC and reloads', async () => {
     mockMcpDelete.mockResolvedValue(undefined);
     mockMcpList.mockResolvedValue([]);
