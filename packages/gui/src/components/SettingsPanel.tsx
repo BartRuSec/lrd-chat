@@ -205,7 +205,23 @@ const SettingsPanel: React.FC = () => {
             <MenuItem value="anthropic">Anthropic</MenuItem>
           </Select>
         </FormControl>
-
+        <TextField
+          fullWidth
+          label="API Key"
+          id="api-key"
+          value={localApiKey}
+          onChange={(e) => setLocalApiKey(e.target.value)}
+          variant="outlined"
+          size="small"
+          inputProps={{
+            type: 'password',
+            autoComplete: 'off',
+            spellCheck: false,
+          }}
+          sx={{ mb: 2 }}
+          aria-describedby="api-key-help"
+          helperText="Encrypted in your OS keychain; never shown or logged."
+        />
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
           <Button
             variant="outlined"
@@ -224,23 +240,7 @@ const SettingsPanel: React.FC = () => {
           </Alert>
         )}
 
-        <TextField
-          fullWidth
-          label="API Key"
-          id="api-key"
-          value={localApiKey}
-          onChange={(e) => setLocalApiKey(e.target.value)}
-          variant="outlined"
-          size="small"
-          inputProps={{
-            type: 'password',
-            autoComplete: 'off',
-            spellCheck: false,
-          }}
-          sx={{ mb: 2 }}
-          aria-describedby="api-key-help"
-          helperText="Encrypted in your OS keychain; never shown or logged."
-        />
+       
       </SettingsSection>
 
       <SettingsSection title="Generation">

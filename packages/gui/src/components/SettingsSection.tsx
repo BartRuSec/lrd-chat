@@ -36,9 +36,13 @@ const SettingsSection: React.FC<SettingsSectionProps> = ({ title, action, childr
           alignItems: 'center',
           justifyContent: 'space-between',
           mb: 1,
+
         }}
       >
-        <Typography variant="h6">{title}</Typography>
+        <Typography variant="h6" color="text.secondary">
+          {title}
+        </Typography>
+        
         {action}
       </Box>
       {children}
