@@ -251,6 +251,61 @@ describe('newest-turn survival', () => {
     expect(parts.some((p) => p.type === 'text' && p.text?.includes('omitted'))).toBe(true);
   });
 
+  it('does not mutate the message it was given', () => {
+    const original: ChatMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'q' },
+        { type: 'text', text: 'y'.repeat(100_000) },
+      ],
+    };
+    const snapshot = JSON.parse(JSON.stringify(original));
+    fitMessageToBudget(original, 1000);
+    expect(original).toEqual(snapshot);
+  });
+
+  it('is idempotent — fitting twice does not truncate twice', () => {
+    const msg: ChatMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'q' },
+        { type: 'text', text: 'y'.repeat(100_000) },
+      ],
+    };
+    const once = fitMessageToBudget(msg, 1000);
+    const twice = fitMessageToBudget(once, 1000);
+    expect(twice).toEqual(once);
+  });
+
+  it('leaves short parts alone and cuts only what is oversized', () => {
+    const shortLabel = '[File: notes.txt — text/plain, 12 B]';
+    const msg: ChatMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'question' },
+        { type: 'text', text: shortLabel },
+        { type: 'text', text: 'z'.repeat(100_000) },
+      ],
+    };
+    const fitted = fitMessageToBudget(msg, 2000);
+    const parts = fitted.content as Array<{ type: string; text: string }>;
+    // Short parts must survive verbatim: truncating them to a tiny share
+    // would make them longer than the original once the marker is appended.
+    expect(parts[0].text).toBe('question');
+    expect(parts[1].text).toBe(shortLabel);
+    expect(parts[2].text).toContain('truncated');
+    expect(estimateMessageTokens(fitted)).toBeLessThanOrEqual(2000);
+  });
+
+  it('stays within budget with many text parts each carrying a marker', () => {
+    const content = Array.from({ length: 6 }, (_, i) => ({
+      type: 'text' as const,
+      text: `part-${i}-${'w'.repeat(30_000)}`,
+    }));
+    const fitted = fitMessageToBudget({ role: 'user', content }, 3000);
+    expect(estimateMessageTokens(fitted)).toBeLessThanOrEqual(3000);
+  });
+
   it('leaves a message that already fits untouched', () => {
     const msg: ChatMessage = { role: 'user', content: 'tiny' };
     expect(fitMessageToBudget(msg, 4096)).toBe(msg);

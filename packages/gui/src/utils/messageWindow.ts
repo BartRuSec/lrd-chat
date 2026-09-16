@@ -78,31 +78,64 @@ export const fitMessageToBudget = (msg: ChatMessage, budget: number): ChatMessag
   }
 
   const imageCost = images * IMAGE_TOKEN_ESTIMATE;
-  const textParts = kept.filter((p): p is Extract<ChatContentPart, { type: 'text' }> => p.type === 'text');
   const textBudget = usable - imageCost;
 
   if (textBudget <= 0) {
     // Even the images alone blow the budget; keep one and a marker so the
     // turn still says something rather than vanishing.
-    const firstText = textParts[0]?.text ?? '';
+    const firstText = kept.find((p) => p.type === 'text');
     return {
       ...msg,
       content: [
-        { type: 'text', text: truncateForModel(firstText, charBudget(usable)) },
+        {
+          type: 'text',
+          text: truncateForModel(firstText?.type === 'text' ? firstText.text : '', charBudget(usable)),
+        },
         { type: 'text', text: '[Attachments omitted — context budget exceeded]' },
       ],
     };
   }
 
-  const totalTextChars = textParts.reduce((sum, p) => sum + p.text.length, 0);
-  const allowedChars = charBudget(textBudget);
+  const textIndexes = kept.reduce<number[]>((acc, part, i) => {
+    if (part.type === 'text') acc.push(i);
+    return acc;
+  }, []);
+  const totalTextChars = textIndexes.reduce((sum, i) => {
+    const part = kept[i];
+    return sum + (part.type === 'text' ? part.text.length : 0);
+  }, 0);
+  // One marker allowance per part that may be truncated, not one overall.
+  const allowedChars = Math.max(
+    usable * 4 - imageCost * 4 - MARKER_RESERVE_CHARS * Math.max(textIndexes.length, 1),
+    1,
+  );
+
   if (totalTextChars > allowedChars) {
-    for (const part of textParts) {
-      const share = Math.max(
-        Math.floor((part.text.length / totalTextChars) * allowedChars) - MARKER_RESERVE_CHARS,
-        1,
-      );
-      part.text = truncateForModel(part.text, share);
+    // Max-min fair allocation: hand out the budget shortest-part-first, so a
+    // short label keeps all of its characters and only the oversized parts
+    // are cut. A purely proportional share would give an 8-char label a
+    // 1-char quota and then append a 30-char marker to it — longer than the
+    // original, and unreadable.
+    const byLength = [...textIndexes].sort((a, b) => {
+      const left = kept[a];
+      const right = kept[b];
+      const la = left.type === 'text' ? left.text.length : 0;
+      const lb = right.type === 'text' ? right.text.length : 0;
+      return la - lb;
+    });
+    let remaining = allowedChars;
+    let pending = byLength.length;
+    for (const i of byLength) {
+      const part = kept[i];
+      if (part.type !== 'text') continue;
+      const share = Math.max(Math.floor(remaining / pending), 1);
+      if (part.text.length <= share) {
+        remaining -= part.text.length;
+      } else {
+        kept[i] = { ...part, text: truncateForModel(part.text, share) };
+        remaining -= share;
+      }
+      pending -= 1;
     }
   }
 
