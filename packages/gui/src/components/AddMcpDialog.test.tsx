@@ -206,6 +206,30 @@ describe('AddMcpDialog', () => {
       expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('node seeded.js');
     });
 
+    it('prefills attachment access from the server being edited', () => {
+      // Without this the switch would read ON for a server the user had
+      // barred, and saving would silently re-grant access to their files.
+      const barred = { ...editServer, allowAttachments: false };
+      storeState.servers = [barred];
+      openDialog(barred);
+      expect(screen.getByLabelText('Use for attachments')).not.toBeChecked();
+    });
+
+    it('treats a server predating the setting as allowed', () => {
+      storeState.servers = [editServer];
+      openDialog(editServer);
+      expect(screen.getByLabelText('Use for attachments')).toBeChecked();
+    });
+
+    it('saving a barred server keeps it barred', async () => {
+      const barred = { ...editServer, allowAttachments: false };
+      storeState.servers = [barred];
+      openDialog(barred);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalled());
+      expect(mockUpdateServer.mock.calls[0][1]).toMatchObject({ allowAttachments: false });
+    });
+
     it('prefills the command field with command + args joined', () => {
       storeState.servers = [editServerWithArgs];
       openDialog(editServerWithArgs);
