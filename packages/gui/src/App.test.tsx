@@ -133,12 +133,32 @@ describe('App', () => {
     expect(settingsIcon).toBeInTheDocument();
   });
 
-  it('renders the accessible LRD Chat logo beside the title', async () => {
+  it('renders the accessible LRD Chat logo', async () => {
     const App = (await import('./App')).default;
     render(<App />);
 
     expect(screen.getByAltText('LRD Chat logo').getAttribute('src')).toMatch(/icon\.png$/);
-    expect(screen.getByText('LRD Chat')).toBeInTheDocument();
+    expect(screen.queryByText('LRD Chat')).toBeNull();
+  });
+
+  it('renders the top-bar controls (model selector, theme toggle, settings)', async () => {
+    const App = (await import('./App')).default;
+    render(<App />);
+
+    expect(screen.getByTestId('model-selector')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch to white mode' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+  });
+
+  it('renders the session list as a left column preceding the chat window in DOM order', async () => {
+    const App = (await import('./App')).default;
+    render(<App />);
+
+    const sidebar = screen.getByTestId('sidebar');
+    const chatWindow = screen.getByTestId('chat-window');
+    expect(sidebar).toBeInTheDocument();
+    expect(chatWindow).toBeInTheDocument();
+    expect(sidebar.compareDocumentPosition(chatWindow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('clicking the Settings icon calls openSettings', async () => {

@@ -283,8 +283,8 @@ pnpm --filter lrd-chat-gui e2e:ui
 | Hooks | 3 | 20 | Vitest + renderHook |
 | IPC handlers (Electron) | 2 | 19 | Vitest + vi.mock |
 | Utils | 3 | 40 | Vitest (incl. `messageWindow.ts` — token estimation, budget, context window; `endpoint.ts`; `naming.ts`) |
-| E2E | 9 | 86 (1 static skip) | Playwright mock profile (offline; shared `helpers/mock-electron.ts`, canned AI response) |
-| **Total** | **28** | **287 unit (268 GUI + 19 Electron) + 86 E2E** | |
+| E2E | 9 | 87 (1 static skip) | Playwright mock profile (offline; shared `helpers/mock-electron.ts`, canned AI response) |
+| **Total** | **28** | **287 unit (268 GUI + 19 Electron) + 87 E2E** | |
 
 ## Mocking
 
@@ -340,9 +340,9 @@ Key points:
 
 ### Skipped Tests
 
-- **`model-selector.spec.ts`** — 1 test statically skipped (init-script ordering makes the unreachable-state assertion unreliable). This is the sole static skip across all 86 E2E tests.
+- **`model-selector.spec.ts`** — 1 test statically skipped (init-script ordering makes the unreachable-state assertion unreliable). This is the sole static skip across all 87 E2E tests.
 
-**Overall E2E composition:** 86 tests = 85 active + 1 static skip. The suite is fully offline (single mock profile) and requires **no** live backend.
+**Overall E2E composition:** 87 tests = 86 active + 1 static skip. The suite is fully offline (single mock profile) and requires **no** live backend.
 
 ### Per-Request Model E2E Tests
 

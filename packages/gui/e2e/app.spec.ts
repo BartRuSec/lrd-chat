@@ -45,8 +45,9 @@ test.describe('LRD Chat GUI E2E', () => {
   // ── Existing tests (1-9) ──────────────────────────────────────────────────
 
   test('app loads and shows empty state', async ({ page }) => {
+    await expect(page).toHaveTitle('LRD Chat');
     const content = await page.evaluate(() => document.body.innerText);
-  expect(content).toContain('LRD Chat');
+    expect(content).not.toContain('LRD Chat');
     expect(content).toContain('Start a conversation');
     expect(content).toContain('Send a message to begin');
   });
@@ -417,5 +418,30 @@ test.describe('LRD Chat GUI E2E', () => {
     }, idB!);
     const allBContent = dbMessagesB.map((m) => m.content).join('\n');
     expect(allBContent).not.toContain('Rapid switch test');
+  });
+
+  // ── Layout A + title scenarios (rearrange-layout-tray-title) ─────────────
+
+  test('session list sits in a top-left column with the chat to its right', async ({ page }) => {
+    const newChatBtn = page.getByRole('button', { name: 'New chat', exact: true });
+    const textarea = page.getByRole('textbox', { name: 'Type a message...' });
+
+    await expect(newChatBtn).toBeVisible();
+    await expect(textarea).toBeVisible();
+
+    const newChatBox = (await newChatBtn.boundingBox())!;
+    const textboxBox = (await textarea.boundingBox())!;
+    expect(newChatBox.x).toBeLessThan(textboxBox.x);
+  });
+
+  test('settings panel display is unchanged (open/close via gear)', async ({ page }) => {
+    const gear = page.getByRole('button', { name: 'Settings' });
+    await gear.click();
+    // Stable locator against the REAL SettingsPanel DOM (not the unit-test mock).
+    await expect(page.getByLabel('API Endpoint')).toBeVisible();
+
+    await gear.click();
+    // Conditional render removes the <aside> from the DOM — toBeHidden passes when detached.
+    await expect(page.getByLabel('API Endpoint')).toBeHidden();
   });
 });

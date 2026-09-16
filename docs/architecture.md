@@ -46,6 +46,10 @@ The system tray (icon + menu) was **removed entirely** by the `model-in-header-r
 - **`preload.ts`** — `minimizeToTray()` / `quit()` methods removed (27 → 25 exposed methods).
 - **`app:minimizeToTray` / `app:quit`** IPC channels removed (no GUI callers — grep-verified).
 
+### App Title
+
+There is **no system tray** (see [System Tray Removed and Quit-on-Close](#system-tray-removed-and-quit-on-close)); the window/document title comes from the static `<title>LRD Chat</title>` in `packages/gui/index.html`. Electron uses the document title as the window title — there is no `win.setTitle` / `document.title` handling in source.
+
 ### WebPreferences
 
 ```typescript
@@ -95,7 +99,7 @@ webPreferences: {
 
 | Component | Description |
 |-----------|-------------|
-| `App.tsx` | Main layout (AppBar, Sidebar, ChatWindow) — imports components from `./components/`; **gear `IconButton` (aria-label "Settings") opens a MUI `Dialog` hosting `SettingsPanel`** (state in `uiStore.settingsOpen`); **connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]`** fires `checkBackendConnection()` (startup auto-attempt + re-attempt whenever the saved endpoint/key changes) |
+| `App.tsx` | **Layout A** — the session-list column (`Sidebar`) is a full-height vertical column pinned to the top-left; the chat sits to its right; the **AppBar is narrowed by the sidebar's width** and spans only the chat + settings region. This is a **purely presentational restructure** (root `Box` is now a `row` — no store/IPC/DB changes); the top bar keeps the logo `<img>` but **no longer renders the "LRD Chat" text**. Gear `IconButton` (aria-label "Settings") opens a MUI `Dialog` hosting `SettingsPanel` (state in `uiStore.settingsOpen`); **connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]`** fires `checkBackendConnection()` (startup auto-attempt + re-attempt whenever the saved endpoint/key changes) |
 | `Sidebar` | Session list, create/rename/delete dialogs, always-creates on "+", **inline title editing** (clickable name → TextField), **generating badge** (SyncAltIcon for active session), **background streaming badge** (blue SyncAltIcon), **pending response badge** (green dot), **deleteSession before clearChat** for active session deletion |
 | `ChatWindow` | Message display, scroll-to-bottom, delegates to ChatInput, **simplified background toast** (click → switch session, message already persisted), **pending response indicator** (green bar for non-error toasts), **handleToastClick** cleans up `pendingResponses` entry |
 | `ChatInput` | Message form, send on Enter, file attachment, **Stop button** (F3) during streaming, **textarea stays enabled** (focus preserved) during streaming — **only the send action is gated** (Enter + button) |

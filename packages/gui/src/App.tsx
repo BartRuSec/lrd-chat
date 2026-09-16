@@ -1,8 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Box, AppBar, Toolbar, IconButton, Typography, Paper,
-  useTheme, useMediaQuery, Snackbar, Alert, Tooltip,
-} from '@mui/material';
+import { Box, AppBar, Toolbar, IconButton, Paper, useTheme, useMediaQuery, Snackbar, Alert, Tooltip } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import SettingsIcon from '@mui/icons-material/Settings';
 import LightModeIcon from '@mui/icons-material/LightMode';
@@ -76,108 +73,110 @@ const App: React.FC = () => {
   }, [activeSessionId, loadMessages]);
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden' }}>
-      <AppBar
-        position="static"
-        color="default"
+    <Box sx={{ display: 'flex', flexDirection: 'row', height: '100vh', width: '100vw', overflow: 'hidden', position: 'relative' }}>
+      {/* Left: session-list column — full height, top-left. FIRST child of root. */}
+      <Box
         sx={{
-          height: `${APPBAR_HEIGHT}px`,
-          boxShadow: 'none',
-          borderBottom: 1,
-          borderColor: 'divider',
-          flexShrink: 0,
-        }}
-      >
-        <Toolbar
-          sx={{
-            height: `${APPBAR_HEIGHT}px`,
-            minHeight: `${APPBAR_HEIGHT}px !important`,
-            px: { xs: 1, sm: 1.5 },
-            gap: 0.5,
-          }}
-        >
-          <IconButton
-            color="inherit"
-            edge="start"
-            onClick={toggleSidebar}
-            aria-label="Open chats"
-            sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
-          >
-            <MenuIcon fontSize="small" />
-          </IconButton>
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 0.75,
-              flexShrink: 0,
-            }}
-          >
-            <Box
-              component="img"
-              src={APP_ICON_URL}
-              alt="LRD Chat logo"
-              sx={{ width: { xs: 20, sm: 22 }, height: { xs: 20, sm: 22 }, objectFit: 'contain' }}
-            />
-            <Typography variant="h6" noWrap component="div" sx={{ letterSpacing: '-0.02em' }}>
-              LRD Chat
-            </Typography>
-          </Box>
-          <Box sx={{ flexGrow: 1 }} />
-          <AppBarModelSelector onSwitchError={setModelLoadError} />
-          <Tooltip title={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}>
-            <IconButton
-              color="inherit"
-              aria-label={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}
-              onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
-            >
-              {themeMode === 'dark' ? <LightModeIcon fontSize="small" /> : <DarkModeIcon fontSize="small" />}
-            </IconButton>
-          </Tooltip>
-          <IconButton
-            color={settingsOpen ? 'primary' : 'inherit'}
-            aria-label="Settings"
-            onClick={() => (settingsOpen ? closeSettings() : openSettings())}
-          >
-            <SettingsIcon fontSize="small" />
-          </IconButton>
-        </Toolbar>
-      </AppBar>
-      <Box sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden', position: 'relative' }}>
-        <Box sx={{
           width: DRAWER_WIDTH,
           flexShrink: 0,
-           borderRight: 1,
-           borderColor: 'divider',
-           backgroundColor: 'background.paper',
+          borderRight: 1,
+          borderColor: 'divider',
+          backgroundColor: 'background.paper',
           display: isMobile ? (sidebarOpen ? 'block' : 'none') : 'block',
-        }}>
-          <Sidebar />
-        </Box>
-        <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-         <Paper sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 0 }}>
-           <ChatWindow onSendError={setSendError} onModelLoadError={setModelLoadError} />
-         </Paper>
-         </Box>
-        {settingsOpen && (
-          <Box
-            component="aside"
-            aria-label="Settings panel"
+        }}
+      >
+        <Sidebar />
+      </Box>
+      <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
+        <AppBar
+          position="static"
+          color="default"
+          sx={{
+            height: `${APPBAR_HEIGHT}px`,
+            boxShadow: 'none',
+            borderBottom: 1,
+            borderColor: 'divider',
+            flexShrink: 0,
+          }}
+        >
+          <Toolbar
             sx={{
-              width: { xs: '100%', sm: SETTINGS_WIDTH },
-              flexShrink: 0,
-              borderLeft: 1,
-              borderColor: 'divider',
-              backgroundColor: 'background.paper',
-              overflow: 'hidden',
-              position: { xs: 'absolute', sm: 'relative' },
-              inset: { xs: 0, sm: 'auto' },
-              zIndex: 2,
+              height: `${APPBAR_HEIGHT}px`,
+              minHeight: `${APPBAR_HEIGHT}px !important`,
+              px: { xs: 1, sm: 1.5 },
+              gap: 0.5,
             }}
           >
-            <SettingsPanel />
+            <IconButton
+              color="inherit"
+              edge="start"
+              onClick={toggleSidebar}
+              aria-label="Open chats"
+              sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
+            >
+              <MenuIcon fontSize="small" />
+            </IconButton>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.75,
+                flexShrink: 0,
+              }}
+            >
+              <Box
+                component="img"
+                src={APP_ICON_URL}
+                alt="LRD Chat logo"
+                sx={{ width: { xs: 20, sm: 22 }, height: { xs: 20, sm: 22 }, objectFit: 'contain' }}
+              />
+            </Box>
+            <Box sx={{ flexGrow: 1 }} />
+            <AppBarModelSelector onSwitchError={setModelLoadError} />
+            <Tooltip title={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}>
+              <IconButton
+                color="inherit"
+                aria-label={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}
+                onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
+              >
+                {themeMode === 'dark' ? <LightModeIcon fontSize="small" /> : <DarkModeIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
+            <IconButton
+              color={settingsOpen ? 'primary' : 'inherit'}
+              aria-label="Settings"
+              onClick={() => (settingsOpen ? closeSettings() : openSettings())}
+            >
+              <SettingsIcon fontSize="small" />
+            </IconButton>
+          </Toolbar>
+        </AppBar>
+        <Box sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden', position: 'relative' }}>
+          <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <Paper sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 0 }}>
+              <ChatWindow onSendError={setSendError} onModelLoadError={setModelLoadError} />
+            </Paper>
           </Box>
-        )}
+          {settingsOpen && (
+            <Box
+              component="aside"
+              aria-label="Settings panel"
+              sx={{
+                width: { xs: '100%', sm: SETTINGS_WIDTH },
+                flexShrink: 0,
+                borderLeft: 1,
+                borderColor: 'divider',
+                backgroundColor: 'background.paper',
+                overflow: 'hidden',
+                position: { xs: 'absolute', sm: 'relative' },
+                inset: { xs: 0, sm: 'auto' },
+                zIndex: 2,
+              }}
+            >
+              <SettingsPanel />
+            </Box>
+          )}
+        </Box>
       </Box>
       <Snackbar open={!!sendError} autoHideDuration={6000} onClose={() => setSendError(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
         <Alert severity="error" onClose={() => setSendError(null)} sx={{ width: '100%' }}>{sendError}</Alert>
