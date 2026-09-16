@@ -1,7 +1,10 @@
-import type { ChatMessage } from '../types';
-import { IMAGE_TOKEN_ESTIMATE } from './contentParts';
+import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrdchat/constants';
+import type { ChatContentPart, ChatMessage } from '../types';
+import { IMAGE_TOKEN_ESTIMATE, truncateForModel } from './contentParts';
 
 export const DEFAULT_CONTEXT_TOKENS = 8192;
+/** Head-room for the `…[truncated N of M chars]` marker appended past the cap. */
+const MARKER_RESERVE_CHARS = 64;
 export const MIN_INPUT_BUDGET = 1024;
 
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
@@ -23,6 +26,87 @@ export const computeInputBudget = (
 ): number => {
   const budget = ctx - Math.min(maxOutput, ctx / 2);
   return Math.max(budget, Math.min(MIN_INPUT_BUDGET, ctx));
+};
+
+/**
+ * Shrinks one message to fit `budget` tokens **without ever emptying it**.
+ *
+ * Used for the newest turn, which must reach the model even when it is too
+ * big on its own: dropping it made the model answer as if the user had asked
+ * nothing at all. Images are capped as well as text — at a flat
+ * IMAGE_TOKEN_ESTIMATE apiece, a handful of them can exhaust the budget with
+ * no text to truncate.
+ */
+export const fitMessageToBudget = (msg: ChatMessage, budget: number): ChatMessage => {
+  const usable = Math.max(budget - 4, 1);
+  // The truncation marker is appended *after* the cap, so reserve room for it
+  // or the fitted message ends up over budget by exactly the marker.
+  const charBudget = (tokens: number): number => Math.max(tokens * 4 - MARKER_RESERVE_CHARS, 1);
+
+  if (typeof msg.content === 'string') {
+    if (estimateMessageTokens(msg) <= budget) return msg;
+    return { ...msg, content: truncateForModel(msg.content, charBudget(usable)) };
+  }
+
+  if (estimateMessageTokens(msg) <= budget) return msg;
+
+  const maxImages = Math.max(
+    1,
+    Math.min(ATTACHMENT_MAX_INLINE_IMAGES, Math.floor(usable / IMAGE_TOKEN_ESTIMATE / 2)),
+  );
+
+  const kept: ChatContentPart[] = [];
+  let images = 0;
+  let omitted = 0;
+  for (const part of msg.content) {
+    if (part.type === 'image_url') {
+      if (images < maxImages) {
+        kept.push(part);
+        images += 1;
+      } else {
+        omitted += 1;
+      }
+    } else {
+      kept.push(part);
+    }
+  }
+  if (omitted > 0) {
+    kept.push({
+      type: 'text',
+      text: `[${omitted} image(s) omitted — context budget exceeded]`,
+    });
+  }
+
+  const imageCost = images * IMAGE_TOKEN_ESTIMATE;
+  const textParts = kept.filter((p): p is Extract<ChatContentPart, { type: 'text' }> => p.type === 'text');
+  const textBudget = usable - imageCost;
+
+  if (textBudget <= 0) {
+    // Even the images alone blow the budget; keep one and a marker so the
+    // turn still says something rather than vanishing.
+    const firstText = textParts[0]?.text ?? '';
+    return {
+      ...msg,
+      content: [
+        { type: 'text', text: truncateForModel(firstText, charBudget(usable)) },
+        { type: 'text', text: '[Attachments omitted — context budget exceeded]' },
+      ],
+    };
+  }
+
+  const totalTextChars = textParts.reduce((sum, p) => sum + p.text.length, 0);
+  const allowedChars = charBudget(textBudget);
+  if (totalTextChars > allowedChars) {
+    for (const part of textParts) {
+      const share = Math.max(
+        Math.floor((part.text.length / totalTextChars) * allowedChars) - MARKER_RESERVE_CHARS,
+        1,
+      );
+      part.text = truncateForModel(part.text, share);
+    }
+  }
+
+  return { ...msg, content: kept };
 };
 
 export interface BuildWindowResult {
@@ -57,6 +141,16 @@ export const buildContextWindow = (
     const cost = estimateMessageTokens(msg);
 
     if (used + cost > availableForMessages) {
+      if (window.length === 0) {
+        // Nothing admitted yet, so this *is* the newest message. Dropping it
+        // would leave a system-only request and the model would answer as if
+        // the user had asked nothing; shrink it to fit instead.
+        const fitted = fitMessageToBudget(msg, availableForMessages);
+        window.unshift(fitted);
+        used = estimateMessageTokens(fitted);
+        trimmedCount = i;
+        break;
+      }
       // Skip this message and all older ones (the loop goes newest→oldest,
       // so `i` is now the oldest included; break keeps everything newer).
       trimmedCount = i + 1;

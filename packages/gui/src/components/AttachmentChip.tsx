@@ -2,12 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { AttachmentMeta } from '../types';
+import { formatBytes } from '../utils/contentParts';
 
-export const formatBytes = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
+export { formatBytes };
 
 interface AttachmentChipProps {
   attachment: AttachmentMeta;

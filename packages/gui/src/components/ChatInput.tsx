@@ -3,6 +3,7 @@ import { Box, TextField, IconButton, Paper } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import { mimeFromFilename } from '@lrdchat/constants';
 import { useChat } from '../hooks/useChat';
 import type { FileData } from '../types';
 
@@ -31,7 +32,7 @@ const [inputValue, setInputValue] = useState('');
       reader.onload = () =>
         resolve({
           name: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          mimeType: mimeFromFilename(file.name, file.type),
           data: new Uint8Array(reader.result as ArrayBuffer),
         });
       reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
@@ -39,7 +40,7 @@ const [inputValue, setInputValue] = useState('');
     });
 
   const handleSend = async () => {
-    if (!inputValue.trim() || isSending || isStreaming) return;
+    if ((!inputValue.trim() && attachmentFiles.length === 0) || isSending || isStreaming) return;
 
     const text = inputValue.trim();
     const pendingFiles = attachmentFiles;
@@ -66,7 +67,8 @@ const [inputValue, setInputValue] = useState('');
   };
 
   // Send button disabled when: already sending or streaming
-  const canSend = inputValue.trim() && !isSending && !isStreaming;
+  const canSend =
+    (inputValue.trim().length > 0 || attachmentFiles.length > 0) && !isSending && !isStreaming;
   const isDisabled = isStreaming;
 
   return (

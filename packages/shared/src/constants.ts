@@ -21,3 +21,85 @@ export const MCP_TOOL_RESULT_CAP = 20000;
 export const MCP_SETTLE_POLL_INTERVAL_MS = 1500;
 /** Maximum duration of a GUI status settle-poll (bounded, single-flight). */
 export const MCP_SETTLE_POLL_CAP_MS = 20000;
+
+// ── Attachments ──────────────────────────────────────────────────────────────
+/**
+ * Extension → MIME map, used when the browser reports an empty or generic
+ * type. Chromium leaves `File.type` empty for `.md` and many source formats,
+ * which used to make those attachments indistinguishable from binaries.
+ */
+export const ATTACHMENT_EXTENSION_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.heic': 'image/heic',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.log': 'text/plain',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.css': 'text/css',
+  '.xml': 'application/xml',
+  '.yaml': 'application/yaml',
+  '.yml': 'application/yaml',
+  '.json': 'application/json',
+  '.ndjson': 'application/x-ndjson',
+  '.js': 'application/javascript',
+  '.mjs': 'application/javascript',
+  '.cjs': 'application/javascript',
+  '.jsx': 'application/javascript',
+  '.ts': 'application/typescript',
+  '.tsx': 'application/typescript',
+  '.py': 'text/x-python',
+  '.rb': 'text/plain',
+  '.go': 'text/plain',
+  '.rs': 'text/plain',
+  '.java': 'text/plain',
+  '.c': 'text/plain',
+  '.h': 'text/plain',
+  '.cpp': 'text/plain',
+  '.sh': 'application/x-sh',
+  '.zsh': 'application/x-sh',
+  '.sql': 'text/plain',
+  '.toml': 'text/plain',
+  '.ini': 'text/plain',
+  '.env': 'text/plain',
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.rtf': 'application/rtf',
+  '.odt': 'application/vnd.oasis.opendocument.text',
+  '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  '.epub': 'application/epub+zip',
+  '.zip': 'application/zip',
+};
+
+/**
+ * Resolves a MIME type from a filename. A specific type reported by the
+ * browser always wins; the extension map only fills in for an empty or
+ * `application/octet-stream` value.
+ */
+export const mimeFromFilename = (filename: string, reported?: string): string => {
+  if (reported && reported !== 'application/octet-stream') return reported;
+  const dot = filename.lastIndexOf('.');
+  const ext = dot >= 0 ? filename.slice(dot).toLowerCase() : '';
+  return ATTACHMENT_EXTENSION_MIME[ext] ?? reported ?? 'application/octet-stream';
+};
+
+/** Maximum characters of a single attachment's text fed to the model. */
+export const ATTACHMENT_TEXT_CHAR_CAP = 12000;
+/** Maximum inline images kept in one turn when the context budget is tight. */
+export const ATTACHMENT_MAX_INLINE_IMAGES = 4;

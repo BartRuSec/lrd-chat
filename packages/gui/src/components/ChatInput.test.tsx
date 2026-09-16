@@ -74,6 +74,47 @@ describe('ChatInput', () => {
     });
   });
 
+  it('sends an attachment with no typed message', async () => {
+    const { container } = render(<ChatInput />);
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File([new TextEncoder().encode('%PDF-1.4')], 'doc.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(sendButton!.disabled).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        '',
+        [expect.objectContaining({ name: 'doc.pdf', mimeType: 'application/pdf' })],
+      );
+    });
+  });
+
+  it('infers the mime type from the extension when the browser reports none', async () => {
+    const { container } = render(<ChatInput />);
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    // Chromium leaves File.type empty for .md, which used to make it a binary.
+    const file = new File([new TextEncoder().encode('# Title')], 'readme.md', { type: '' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        '',
+        [expect.objectContaining({ name: 'readme.md', mimeType: 'text/markdown' })],
+      );
+    });
+  });
+
   it('sends multiple selected files as FileData[] alongside the message', async () => {
     const { container } = render(<ChatInput />);
 

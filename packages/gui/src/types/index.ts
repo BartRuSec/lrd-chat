@@ -73,6 +73,12 @@ export interface Settings {
    * legacy persisted settings without this field merge to `openai`.
    */
   apiType: ApiType;
+  /**
+   * Context window of the selected model, in tokens. The backend's /models
+   * response does not report it, so without this the app assumes 8192 and
+   * silently wastes most of a large-context model. Unset → DEFAULT_CONTEXT_TOKENS.
+   */
+  contextTokens?: number;
   // Optional bearer token / API key for hosted OpenAI-compatible backends.
   // Held in memory only; at rest it is encrypted with the OS keychain
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.

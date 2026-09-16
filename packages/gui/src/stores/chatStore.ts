@@ -17,7 +17,11 @@ import { useSessionStore } from './sessionStore';
 import { useSettingsStore } from './settingsStore';
 import { isNewChatName } from '../utils/naming';
 import { buildContextWindow } from '../utils/messageWindow';
-import { buildContentParts, buildStoredContentParts } from '../utils/contentParts';
+import {
+  buildContentParts,
+  buildStoredContentParts,
+  type PreparedAttachment,
+} from '../utils/contentParts';
 
 /** Pending-response and toast entries auto-resolve after this TTL. */
 const INDICATOR_TTL_MS = 5 * 60 * 1000;
@@ -164,7 +168,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     }
 
-    if (!content.trim() || !activeSessionId) return;
+    if ((!content.trim() && !attachments?.length) || !activeSessionId) return;
 
     const settings = useSettingsStore.getState();
     const electron = window.electron;
@@ -184,22 +188,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     // (2b) Persist attachments on the user message; keep the metadata on the
     // in-memory message so the bubble can render chips immediately.
+    // Each file is paired with its row explicitly rather than zipping two
+    // arrays by index: a failed persist would otherwise shift the pairing and
+    // mis-attribute extracted text to the wrong attachment.
+    const paired: Array<{ file: FileData; meta: AttachmentMeta | null }> = [];
     if (attachments && attachments.length > 0) {
-      const metas: AttachmentMeta[] = [];
       for (const file of attachments) {
         try {
-          metas.push(await db.addAttachment(userId, file));
+          paired.push({ file, meta: await db.addAttachment(userId, file) });
         } catch (e) {
           console.error('Failed to persist attachment:', e);
+          paired.push({ file, meta: null });
         }
       }
-      if (metas.length > 0) {
-        const attached = metas;
+      const attached = paired.map((p) => p.meta).filter((m): m is AttachmentMeta => m !== null);
+      if (attached.length > 0) {
         set((state) => ({
           messages: state.messages.map((m) => (m.id === userId ? { ...m, attachments: attached } : m)),
         }));
       }
     }
+    const attachmentIds = paired.map((p) => p.meta?.id ?? null);
 
     // (3) Reset display state for this request (incl. stale tool chips).
     set({ streamingText: '', isThinking: false, isLoading: true, toolCalls: [] });
@@ -307,15 +316,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // multimodal content parts: images → image_url data URLs, text-like
     // files → embedded text (see utils/contentParts).
     let history: ChatMessage[];
+    // Filled by the main process in Phase 2 (`files:prepare`): extracted text
+    // and on-disk paths, keyed by attachment id.
+    const prepared = new Map<string, PreparedAttachment>();
     try {
       const dbMessages = await db.getMessages(activeSessionId);
       history = [];
       for (const m of dbMessages) {
         if (m.role !== 'user' && m.role !== 'assistant') continue;
         if (m.id === userId) {
-          history.push({ role: m.role, content: buildContentParts(content.trim(), attachments) });
+          history.push({
+            role: m.role,
+            content: buildContentParts(content.trim(), attachments, prepared, attachmentIds),
+          });
         } else if (m.attachments && m.attachments.length > 0) {
-          history.push({ role: m.role, content: await buildStoredContentParts(m, (id) => db.getFile(id)) });
+          history.push({
+            role: m.role,
+            content: await buildStoredContentParts(m, (id) => db.getFile(id), prepared),
+          });
         } else {
           history.push({ role: m.role, content: m.content });
         }
@@ -326,12 +344,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
         .map((m) => ({ role: m.role, content: m.content }));
     }
     if (history.length === 0) {
-      history = [{ role: 'user', content: buildContentParts(content.trim(), attachments) }];
+      history = [
+        { role: 'user', content: buildContentParts(content.trim(), attachments, prepared, attachmentIds) },
+      ];
     }
     const { window: contextWindow } = buildContextWindow(
       settings.systemPrompt,
       history,
-      settings.models.find((m) => m.id === settings.selectedModel || m.name === settings.selectedModel)?.maxContextTokens,
+      settings.contextTokens ??
+        settings.models.find(
+          (m) => m.id === settings.selectedModel || m.name === settings.selectedModel,
+        )?.maxContextTokens,
       settings.maxTokens,
     );
     electron.streamMessage(

@@ -22,6 +22,7 @@ import { normalizeEndpoint, formatEndpointError } from '../utils/endpoint';
 import { validateAllSettings } from '../utils/settingsValidation';
 import type { FieldErrors } from '../utils/settingsValidation';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { DEFAULT_CONTEXT_TOKENS } from '../utils/messageWindow';
 import { THEME_SKIN_LABELS, THEME_SKINS } from '../theme';
 import { useUiStore } from '../stores/uiStore';
 import McpServersSection from './McpServersSection';
@@ -37,6 +38,7 @@ const SettingsPanel: React.FC = () => {
     systemPrompt,
     temperature,
     maxTokens,
+    contextTokens,
     apiType,
     updateSetting,
     resetSettings,
@@ -59,6 +61,7 @@ const SettingsPanel: React.FC = () => {
   }
   const [localSystemPrompt, setLocalSystemPrompt] = useState(systemPrompt);
   const [localMaxTokens, setLocalMaxTokens] = useState(maxTokens);
+  const [localContextTokens, setLocalContextTokens] = useState(contextTokens ?? DEFAULT_CONTEXT_TOKENS);
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
@@ -132,6 +135,7 @@ const SettingsPanel: React.FC = () => {
     if (apiKey) updateSetting('apiKey', localApiKey);
     updateSetting('systemPrompt', localSystemPrompt);
     updateSetting('maxTokens', localMaxTokens);
+    updateSetting('contextTokens', localContextTokens);
     // selectedModel is already persisted through the store — no action needed.
     return true;
   };
@@ -142,6 +146,7 @@ const SettingsPanel: React.FC = () => {
     setLocalApiKey('');
     setLocalSystemPrompt(DEFAULT_SYSTEM_PROMPT);
     setLocalMaxTokens(4096);
+    setLocalContextTokens(DEFAULT_CONTEXT_TOKENS);
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
     openSnackbar('Settings reset to defaults', 'success');
@@ -285,6 +290,21 @@ const SettingsPanel: React.FC = () => {
           sx={{ mb: 2 }}
           error={fieldErrors.maxTokens}
           helperText={fieldErrors.maxTokens ? 'Enter a value between 1 and 8192' : undefined}
+        />
+
+        <TextField
+          fullWidth
+          label="Context Window (tokens)"
+          id="context-tokens"
+          type="number"
+          value={localContextTokens}
+          onChange={(e) => setLocalContextTokens(Number(e.target.value))}
+          onBlur={handleSaveOnBlur}
+          variant="outlined"
+          size="small"
+          inputProps={{ min: 1024 }}
+          sx={{ mb: 2 }}
+          helperText="The model's context size. The backend does not report it, so set it here to avoid wasting context."
         />
       </SettingsSection>
 

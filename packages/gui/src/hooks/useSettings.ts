@@ -6,6 +6,7 @@ export const useSettings = () => {
   const systemPrompt = useSettingsStore((s) => s.systemPrompt);
   const temperature = useSettingsStore((s) => s.temperature);
   const maxTokens = useSettingsStore((s) => s.maxTokens);
+  const contextTokens = useSettingsStore((s) => s.contextTokens);
   const selectedModel = useSettingsStore((s) => s.selectedModel);
   const apiType = useSettingsStore((s) => s.apiType);
   const connectionStatus = useSettingsStore((s) => s.connectionStatus);
@@ -22,6 +23,7 @@ export const useSettings = () => {
     systemPrompt,
     temperature,
     maxTokens,
+    contextTokens,
     selectedModel,
     apiType,
     connectionStatus,

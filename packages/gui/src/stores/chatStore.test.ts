@@ -558,48 +558,65 @@ describe('Chat Store — attachments to the model', () => {
     const p = useChatStore.getState().sendMessage('read this', [txt]);
     await flush();
 
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
-      'test-session',
-      [
-        { role: 'system', content: 'You are helpful' },
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: 'read this' },
-            { type: 'text', text: '[File: notes.txt]\nhello file' },
-          ],
-        },
-      ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
-    );
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    expect(messages[0]).toEqual({ role: 'system', content: 'You are helpful' });
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    expect(parts[0]).toEqual({ type: 'text', text: 'read this' });
+    expect(parts[1].text).toContain('notes.txt');
+    expect(parts[1].text).toContain('hello file');
 
     h.fireDone('test-session', 'ok');
     await p;
   });
 
-  it('keeps plain-string content when all attachments are unsupported types', async () => {
+  it('still represents a file whose DB row failed to persist', async () => {
     const h = createStreamMock();
-    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+    const txt: FileData = { name: 'notes.txt', mimeType: 'text/plain', data: new TextEncoder().encode('body') };
+    vi.mocked(db.addAttachment).mockRejectedValueOnce(new Error('disk full'));
 
-    const p = useChatStore.getState().sendMessage('look at this', [pdf]);
+    const p = useChatStore.getState().sendMessage('read this', [txt]);
     await flush();
 
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
-      'test-session',
-      [
-        { role: 'system', content: 'You are helpful' },
-        { role: 'user', content: 'look at this' },
-      ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
-    );
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    // A swallowed persist error must not turn into a dropped attachment.
+    expect(parts[1].text).toContain('notes.txt');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('sends an attachment with no accompanying text', async () => {
+    const h = createStreamMock();
+    const pdf: FileData = { name: 'only.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('', [pdf]);
+    await flush();
+
+    expect(h.electron.streamMessage).toHaveBeenCalled();
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[messages.length - 1].content as Array<{ type: string; text: string }>;
+    expect(parts[0].text).toContain('only.pdf');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('announces an unreadable binary instead of silently dropping it', async () => {
+    const h = createStreamMock();
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF-1.4') };
+
+    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
+    await flush();
+
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    expect(Array.isArray(parts)).toBe(true);
+    expect(parts[0]).toEqual({ type: 'text', text: 'summarize' });
+    // The model must be told a file arrived — the old behaviour dropped it and
+    // the model answered "I received no attachment".
+    expect(parts[1].text).toContain('doc.pdf');
+    expect(parts[1].text).toContain('application/pdf');
 
     h.fireDone('test-session', 'ok');
     await p;

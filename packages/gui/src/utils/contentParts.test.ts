@@ -4,9 +4,12 @@ import {
   isTextLikeMime,
   uint8ToBase64,
   toDataUrl,
-  fileToContentPart,
+  fileToContentParts,
   buildContentParts,
   buildStoredContentParts,
+  truncateForModel,
+  formatBytes,
+  type PreparedAttachment,
 } from './contentParts';
 import type { FileData } from '../types';
 
@@ -54,22 +57,103 @@ describe('isTextLikeMime', () => {
   });
 });
 
-describe('fileToContentPart', () => {
+describe('fileToContentParts', () => {
   it('maps images to image_url data-URL parts', () => {
-    expect(fileToContentPart(imgFile)).toEqual({
-      type: 'image_url',
-      image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('img-bytes'))}` },
+    expect(fileToContentParts(imgFile)).toEqual([
+      {
+        type: 'image_url',
+        image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('img-bytes'))}` },
+      },
+    ]);
+  });
+
+  it('maps text files to a labeled text part carrying the content', () => {
+    const [part] = fileToContentParts(txtFile);
+    expect(part).toMatchObject({ type: 'text' });
+    expect((part as { text: string }).text).toContain('hello file');
+    expect((part as { text: string }).text).toContain('notes.txt');
+  });
+
+  it('never returns an empty array — a binary is announced, not dropped', () => {
+    for (const file of [pdfFile, binFile, imgFile, txtFile, jsonFile]) {
+      expect(fileToContentParts(file).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('describes an unreadable binary with filename, mime and size', () => {
+    const [part] = fileToContentParts(pdfFile);
+    const text = (part as { text: string }).text;
+    expect(text).toContain('doc.pdf');
+    expect(text).toContain('application/pdf');
+    expect(text).toContain(formatBytes(pdfFile.data.byteLength));
+    expect(text).toContain('Content not included');
+  });
+
+  it('adds the on-disk path when one is known', () => {
+    const prepared: PreparedAttachment = { id: 'a1', localPath: '/Users/b/Downloads/doc.pdf' };
+    const text = (fileToContentParts(pdfFile, prepared)[0] as { text: string }).text;
+    expect(text).toContain('On disk at: /Users/b/Downloads/doc.pdf');
+  });
+
+  it('replaces the placeholder with extracted text and drops the path', () => {
+    const prepared: PreparedAttachment = {
+      id: 'a1',
+      extractedText: 'the real contract text',
+      extractedBy: 'tika__Extract_Text_from_Document',
+    };
+    const text = (fileToContentParts(pdfFile, prepared)[0] as { text: string }).text;
+    expect(text).toContain('the real contract text');
+    expect(text).toContain('tika__Extract_Text_from_Document');
+    expect(text).not.toContain('On disk at:');
+  });
+
+  it('sends OCR text alongside the image, image first', () => {
+    const parts = fileToContentParts(imgFile, {
+      id: 'a1',
+      extractedText: 'scanned words',
+      extractedBy: 'ocr__recognize',
     });
+    expect(parts).toHaveLength(2);
+    expect(parts[0].type).toBe('image_url');
+    expect((parts[1] as { text: string }).text).toContain('scanned words');
   });
 
-  it('maps text files to a labeled text part', () => {
-    expect(fileToContentPart(txtFile)).toEqual({ type: 'text', text: '[File: notes.txt]\nhello file' });
-    expect(fileToContentPart(jsonFile)).toEqual({ type: 'text', text: '[File: data.json]\n{"a":1}' });
+  it('reports an extraction failure as a fact', () => {
+    const text = (fileToContentParts(pdfFile, { id: 'a1', error: 'server disconnected' })[0] as { text: string }).text;
+    expect(text).toContain('Extraction failed: server disconnected.');
   });
 
-  it('returns null for unsupported file types', () => {
-    expect(fileToContentPart(pdfFile)).toBeNull();
-    expect(fileToContentPart(binFile)).toBeNull();
+  it('never issues an instruction to the model', () => {
+    const cases: Array<[FileData, PreparedAttachment | undefined]> = [
+      [pdfFile, undefined],
+      [pdfFile, { id: 'a', localPath: '/tmp/doc.pdf' }],
+      [binFile, { id: 'a', localPath: '/tmp/blob.bin', error: 'no handler' }],
+      [txtFile, { id: 'a', localPath: '/tmp/notes.txt' }],
+      [imgFile, { id: 'a', localPath: '/tmp/cat.png' }],
+    ];
+    const forbidden = /\bcall it\b|\bcall them\b|\byou (?:should|must|may|can)\b|if you have a tool|\bplease\b/i;
+    for (const [file, prepared] of cases) {
+      for (const part of fileToContentParts(file, prepared)) {
+        if (part.type === 'text') expect(part.text).not.toMatch(forbidden);
+      }
+    }
+  });
+
+  it('flags a truncated inline copy when the whole file is on disk', () => {
+    const big: FileData = { name: 'huge.log', mimeType: 'text/plain', data: enc('x'.repeat(20000)) };
+    const text = (fileToContentParts(big, { id: 'a1', localPath: '/tmp/huge.log' })[0] as { text: string }).text;
+    expect(text).toContain('truncated');
+    expect(text).toContain('the file on disk is complete');
+  });
+});
+
+describe('truncateForModel', () => {
+  it('leaves short text alone', () => {
+    expect(truncateForModel('short', 100)).toBe('short');
+  });
+
+  it('marks how much was cut', () => {
+    expect(truncateForModel('abcdefghij', 4)).toBe('abcd\n…[truncated 6 of 10 chars]');
   });
 });
 
@@ -81,23 +165,44 @@ describe('buildContentParts', () => {
   });
 
   it('puts the text part first, then file parts', () => {
-    expect(buildContentParts('describe', [imgFile, txtFile])).toEqual([
-      { type: 'text', text: 'describe' },
-      { type: 'image_url', image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('img-bytes'))}` } },
-      { type: 'text', text: '[File: notes.txt]\nhello file' },
-    ]);
+    const parts = buildContentParts('describe', [imgFile, txtFile]) as Array<{ type: string; text?: string }>;
+    expect(parts[0]).toEqual({ type: 'text', text: 'describe' });
+    expect(parts[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('img-bytes'))}` },
+    });
+    expect(parts[2].text).toContain('hello file');
   });
 
   it('omits an empty text part', () => {
     expect(buildContentParts('', [imgFile])).toEqual([
       { type: 'image_url', image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('img-bytes'))}` } },
     ]);
-    expect(buildContentParts('   ', [mdFile])).toEqual([{ type: 'text', text: '[File: readme.md]\n# Title' }]);
+    const md = buildContentParts('   ', [mdFile]) as Array<{ type: string; text: string }>;
+    expect(md).toHaveLength(1);
+    expect(md[0].text).toContain('# Title');
   });
 
-  it('skips unsupported files and falls back to the plain string when nothing survives', () => {
-    expect(buildContentParts('only pdf', [pdfFile])).toBe('only pdf');
-    expect(buildContentParts('', [pdfFile])).toBe('');
+  it('returns parts — not a bare string — when a binary is the only attachment', () => {
+    const parts = buildContentParts('only pdf', [pdfFile]) as Array<{ type: string; text: string }>;
+    expect(Array.isArray(parts)).toBe(true);
+    expect(parts[0].text).toBe('only pdf');
+    expect(parts[1].text).toContain('doc.pdf');
+
+    const noText = buildContentParts('', [pdfFile]) as Array<{ type: string; text: string }>;
+    expect(noText).toHaveLength(1);
+    expect(noText[0].text).toContain('doc.pdf');
+  });
+
+  it('applies prepared data by attachment id, not by position', () => {
+    const prepared = new Map<string, PreparedAttachment>([
+      ['id-pdf', { id: 'id-pdf', extractedText: 'extracted!', extractedBy: 'tika__X' }],
+    ]);
+    const parts = buildContentParts('q', [txtFile, pdfFile], prepared, [null, 'id-pdf']) as Array<{
+      type: string;
+      text: string;
+    }>;
+    expect(parts[2].text).toContain('extracted!');
   });
 });
 
@@ -118,6 +223,7 @@ describe('buildStoredContentParts', () => {
       { type: 'text', text: 'old question' },
       { type: 'image_url', image_url: { url: `data:image/png;base64,${uint8ToBase64(enc('stored-img'))}` } },
     ]);
+    // 'a-pdf' had no blob, so it contributes nothing — the image survives.
   });
 
   it('skips attachments whose blob is missing or unreadable', async () => {
@@ -141,12 +247,19 @@ describe('buildStoredContentParts', () => {
     expect(result).toBe('plain');
   });
 
-  it('falls back to plain text when all files are unsupported', async () => {
-    const result = await buildStoredContentParts(
+  it('keeps a prior-turn binary addressable — filename, mime and path survive', async () => {
+    const prepared = new Map<string, PreparedAttachment>([
+      ['a1', { id: 'a1', localPath: '/Users/b/Downloads/x.pdf' }],
+    ]);
+    const result = (await buildStoredContentParts(
       { content: 'with pdf', attachments: [meta('a1', 'x.pdf', 'application/pdf')] },
       async () => ({ data: enc('%PDF'), mime: 'application/pdf' }),
-    );
-    expect(result).toBe('with pdf');
+      prepared,
+    )) as Array<{ type: string; text: string }>;
+    expect(Array.isArray(result)).toBe(true);
+    expect(result[1].text).toContain('x.pdf');
+    expect(result[1].text).toContain('application/pdf');
+    expect(result[1].text).toContain('On disk at: /Users/b/Downloads/x.pdf');
   });
 });
 

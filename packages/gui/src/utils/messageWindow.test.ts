@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrdchat/constants';
 import {
   estimateTokens,
   estimateContentTokens,
   estimateMessageTokens,
   computeInputBudget,
   buildContextWindow,
+  fitMessageToBudget,
   DEFAULT_CONTEXT_TOKENS,
   MIN_INPUT_BUDGET,
 } from './messageWindow';
@@ -143,18 +145,16 @@ describe('buildContextWindow', () => {
   it('always keeps the newest message even if it alone exceeds budget', () => {
     // The spec says "newest always kept" — but the loop logic breaks on the
     // first message that doesn't fit. Let me verify: the loop goes from
-    // newest to oldest. If the NEWEST message alone exceeds budget, it will
-    // be trimmed. This is a design decision: the floor ensures the budget is
-    // at least MIN_INPUT_BUDGET, so a single message > budget is an edge case.
-    // With ctx=8192, maxOutput=4096, budget=4096. A 20000-char message =
-    // 5000+4 = 5004 tokens > 4096. It gets trimmed.
-    // This is acceptable per the spec: "newest always kept" means the window
-    // is built newest-first, not that a single over-budget message is forced in.
-    const hugeMsg = 'x'.repeat(20000); // 5000+4 = 5004
+    // newest to oldest. The NEWEST message is never dropped outright: losing
+    // it made the model answer as if the user had asked nothing at all, so an
+    // over-budget newest turn is shrunk to fit instead.
+    const hugeMsg = 'x'.repeat(20000); // 5000+4 = 5004 > budget 4096
     const history: ChatMessage[] = [{ role: 'user', content: hugeMsg }];
     const { window, trimmedCount } = buildContextWindow(undefined, history, 8192, 4096);
-    expect(window.length).toBe(0);
-    expect(trimmedCount).toBe(1);
+    expect(window.length).toBe(1);
+    expect(String(window[0].content)).toContain('truncated');
+    expect(estimateMessageTokens(window[0])).toBeLessThanOrEqual(4096);
+    expect(trimmedCount).toBe(0);
   });
 
   it('uses DEFAULT_CONTEXT_TOKENS when maxContextTokens is undefined', () => {
@@ -187,13 +187,15 @@ describe('buildContextWindow', () => {
     expect(window[1]).toEqual(imageMsg);
   });
 
-  it('trims an image message when its estimate exceeds a small budget', () => {
-    // An over-budget image message is trimmed like any over-budget text
-    // message (nothing is forced in), mirroring the existing behavior.
+  it('keeps an over-budget image message rather than emptying the window', () => {
+    // Even when the flat image estimate alone exceeds the budget, the newest
+    // turn survives — at least one image is kept so the turn still says
+    // something.
     const imageMsg: ChatMessage = { role: 'user', content: [imagePart] }; // 1000 + 4 = 1004
     // ctx=900, maxOutput=4096 → budget = 900 - min(4096,450) = 450, floor = 900
     const { window } = buildContextWindow(undefined, [imageMsg], 900, 4096);
-    expect(window.length).toBe(0);
+    expect(window.length).toBe(1);
+    expect(Array.isArray(window[0].content)).toBe(true);
   });
 
   it('trimmedCount counts the messages that were removed', () => {
@@ -210,6 +212,58 @@ describe('buildContextWindow', () => {
     const { window, trimmedCount } = buildContextWindow(undefined, history, 8192, 4096);
     expect(window.length).toBe(1);
     expect(trimmedCount).toBe(3);
+  });
+});
+
+describe('newest-turn survival', () => {
+  const bigText = 'x'.repeat(200_000); // ~50k tokens, far over any budget
+
+  it('keeps the newest turn instead of returning a system-only window', () => {
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'older' },
+      { role: 'assistant', content: 'older reply' },
+      { role: 'user', content: bigText },
+    ];
+    const { window } = buildContextWindow('sys', history, 8192, 4096);
+    expect(window.length).toBeGreaterThan(1);
+    expect(window[0].role).toBe('system');
+    expect(window[window.length - 1].role).toBe('user');
+    expect(String(window[window.length - 1].content)).toContain('truncated');
+  });
+
+  it('never returns a system-only window for a non-empty history', () => {
+    for (const content of [bigText, 'short']) {
+      const { window } = buildContextWindow('sys', [{ role: 'user', content }], 8192, 4096);
+      expect(window.filter((m) => m.role !== 'system').length).toBeGreaterThan(0);
+    }
+  });
+
+  it('caps inline images when the turn is nothing but images', () => {
+    const img = { type: 'image_url' as const, image_url: { url: 'data:image/png;base64,AAA' } };
+    const history: ChatMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'look' }, img, img, img, img, img, img] },
+    ];
+    const { window } = buildContextWindow(undefined, history, 8192, 4096);
+    const parts = window[0].content as Array<{ type: string; text?: string }>;
+    const images = parts.filter((p) => p.type === 'image_url');
+    expect(images.length).toBeLessThanOrEqual(ATTACHMENT_MAX_INLINE_IMAGES);
+    expect(images.length).toBeGreaterThan(0);
+    expect(parts.some((p) => p.type === 'text' && p.text?.includes('omitted'))).toBe(true);
+  });
+
+  it('leaves a message that already fits untouched', () => {
+    const msg: ChatMessage = { role: 'user', content: 'tiny' };
+    expect(fitMessageToBudget(msg, 4096)).toBe(msg);
+  });
+
+  it('reports the older messages it dropped', () => {
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'a' },
+      { role: 'assistant', content: 'b' },
+      { role: 'user', content: bigText },
+    ];
+    const { trimmedCount } = buildContextWindow(undefined, history, 8192, 4096);
+    expect(trimmedCount).toBe(2);
   });
 });
 

@@ -151,6 +151,7 @@ export const useSettingsStore = create<SettingsState>()(
         maxTokens: s.maxTokens,
         selectedModel: s.selectedModel,
         apiType: s.apiType,
+        contextTokens: s.contextTokens,
       }),
     }
   )
