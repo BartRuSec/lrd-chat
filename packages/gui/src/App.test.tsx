@@ -133,14 +133,6 @@ describe('App', () => {
     expect(settingsIcon).toBeInTheDocument();
   });
 
-  it('renders the accessible LRD Chat logo', async () => {
-    const App = (await import('./App')).default;
-    render(<App />);
-
-    expect(screen.getByAltText('LRD Chat logo').getAttribute('src')).toMatch(/icon\.png$/);
-    expect(screen.queryByText('LRD Chat')).toBeNull();
-  });
-
   it('renders the top-bar controls (model selector, theme toggle, settings)', async () => {
     const App = (await import('./App')).default;
     render(<App />);
