@@ -10,11 +10,12 @@ export interface FieldErrors {
 export const validateEndpoint = (raw: string): boolean =>
   isValidUrlFormat(normalizeEndpoint(raw));
 
-/** maxTokens is valid iff it parses to an integer in [1, 8192]
- *  (NaN / empty / 0 / non-integer / out-of-range ⇒ false). */
+/** maxTokens is valid iff it parses to an integer >= 1 — there is no upper
+ *  bound; the model/backend decides what it can actually produce.
+ *  (NaN / empty / 0 / negative / non-integer ⇒ false). */
 export const isValidMaxTokens = (value: number | string): boolean => {
   const n = typeof value === 'string' ? Number(value) : value;
-  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 8192;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1;
 };
 
 /** Validate all guarded fields. `allValid` gates the whole save; `errors`

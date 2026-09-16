@@ -160,6 +160,18 @@ describe('ChatInput', () => {
     expect(screen.getByText('two.txt')).toBeInTheDocument();
   });
 
+  it('removes a file chip through an icon button, not a text label', () => {
+    const { container } = render(<ChatInput />);
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File([new TextEncoder().encode('one')], 'one.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const removeButton = screen.getByLabelText('Remove one.png');
+    expect(removeButton).not.toHaveTextContent('Close');
+    expect(removeButton.querySelector('[data-testid="CloseIcon"]')).toBeInTheDocument();
+  });
+
   it('file upload trigger works', () => {
     const { container } = render(<ChatInput />);
 

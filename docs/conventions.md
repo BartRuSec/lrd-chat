@@ -123,7 +123,7 @@ export const useChat = () => {
 The Settings dialog **autosaves on field blur** (focus loss) instead of a Save button (`packages/gui/src/components/SettingsPanel.tsx`):
 
 - **Trigger**: each field's `onBlur`. **Immediate / synchronous** — no debounce.
-- **All-or-nothing**: `handleSaveOnBlur()` runs `validateAllSettings(...)` (`packages/gui/src/utils/settingsValidation.ts`); if any guarded field (`apiEndpoint` URL, `maxTokens` int `[1,8192]`) is invalid the whole save is blocked and offending fields get a red border, and nothing is persisted until every field is valid.
+- **All-or-nothing**: `handleSaveOnBlur()` runs `validateAllSettings(...)` (`packages/gui/src/utils/settingsValidation.ts`); if any guarded field (`apiEndpoint` URL, `maxTokens` int `>= 1`, unbounded above) is invalid the whole save is blocked and offending fields get a red border, and nothing is persisted until every field is valid.
 - **Red border**: MUI `TextField` `error` prop → `aria-invalid="true"` + `helperText` (no custom CSS).
 - **Save button removed**; **Reset** kept (clears error flags).
 

@@ -61,8 +61,10 @@ const SettingsPanel: React.FC = () => {
     setLocalApiKey(apiKey || '');
   }
   const [localSystemPrompt, setLocalSystemPrompt] = useState(systemPrompt);
-  const [localMaxTokens, setLocalMaxTokens] = useState(maxTokens);
-  const [localContextTokens, setLocalContextTokens] = useState(contextTokens ?? DEFAULT_CONTEXT_TOKENS);
+  // Both token fields are held as strings so the user can clear them entirely
+  // (a numeric state would snap an emptied field back to 0).
+  const [localMaxTokens, setLocalMaxTokens] = useState(String(maxTokens));
+  const [localContextTokens, setLocalContextTokens] = useState(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
   const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
@@ -76,6 +78,10 @@ const SettingsPanel: React.FC = () => {
     endpoint: false,
     maxTokens: false,
   });
+
+  // Digits only, and no leading zeros — typing into a field showing "0" would
+  // otherwise produce values like "032638".
+  const toDigits = (value: string) => value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
 
   const openSnackbar = (message: string, severity: 'success' | 'error') => {
     setSnackbar({ open: true, message, severity });
@@ -135,8 +141,16 @@ const SettingsPanel: React.FC = () => {
     // before it resolves would otherwise unlink the encrypted key file.
     if (apiKey) updateSetting('apiKey', localApiKey);
     updateSetting('systemPrompt', localSystemPrompt);
-    updateSetting('maxTokens', localMaxTokens);
-    updateSetting('contextTokens', localContextTokens);
+    updateSetting('maxTokens', Number(localMaxTokens));
+    // contextTokens is not a guarded field: rather than blocking the save (or
+    // persisting a 0), an unparseable value snaps the field back to the stored
+    // one, so what is shown never diverges from what the app uses.
+    const ctx = Number(localContextTokens);
+    if (Number.isInteger(ctx) && ctx >= 1) {
+      updateSetting('contextTokens', ctx);
+    } else {
+      setLocalContextTokens(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
+    }
     // selectedModel is already persisted through the store — no action needed.
     return true;
   };
@@ -146,8 +160,8 @@ const SettingsPanel: React.FC = () => {
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
     setLocalApiKey('');
     setLocalSystemPrompt(DEFAULT_SYSTEM_PROMPT);
-    setLocalMaxTokens(4096);
-    setLocalContextTokens(DEFAULT_CONTEXT_TOKENS);
+    setLocalMaxTokens('4096');
+    setLocalContextTokens(String(DEFAULT_CONTEXT_TOKENS));
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
     openSnackbar('Settings reset to defaults', 'success');
@@ -283,29 +297,27 @@ const SettingsPanel: React.FC = () => {
           fullWidth
           label="Max Tokens"
           id="max-tokens"
-          type="number"
           value={localMaxTokens}
-          onChange={(e) => setLocalMaxTokens(Number(e.target.value))}
+          onChange={(e) => setLocalMaxTokens(toDigits(e.target.value))}
           onBlur={handleSaveOnBlur}
           variant="outlined"
           size="small"
-          inputProps={{ min: 1, max: 8192 }}
+          inputProps={{ inputMode: 'numeric' }}
           sx={{ mb: 2 }}
           error={fieldErrors.maxTokens}
-          helperText={fieldErrors.maxTokens ? 'Enter a value between 1 and 8192' : undefined}
+          helperText={fieldErrors.maxTokens ? 'Enter a whole number of 1 or more' : undefined}
         />
 
         <TextField
           fullWidth
           label="Context Window (tokens)"
           id="context-tokens"
-          type="number"
           value={localContextTokens}
-          onChange={(e) => setLocalContextTokens(Number(e.target.value))}
+          onChange={(e) => setLocalContextTokens(toDigits(e.target.value))}
           onBlur={handleSaveOnBlur}
           variant="outlined"
           size="small"
-          inputProps={{ min: 1024 }}
+          inputProps={{ inputMode: 'numeric' }}
           sx={{ mb: 2 }}
           helperText="The model's context size. The backend does not report it, so set it here to avoid wasting context."
         />

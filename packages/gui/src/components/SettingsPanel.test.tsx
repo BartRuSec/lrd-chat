@@ -19,6 +19,7 @@ const mockSettings = {
   systemPrompt: 'You are a helpful assistant.',
   temperature: 0.7,
   maxTokens: 4096,
+  contextTokens: 32768,
   selectedModel: '',
   apiType: 'openai' as const,
   connectionStatus: 'disconnected' as const,
@@ -146,6 +147,56 @@ describe('SettingsPanel', () => {
 
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('maxTokens', 0);
     expect(maxTokensInput).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('lets maxTokens be cleared instead of snapping back to 0', () => {
+    render(<SettingsPanel />);
+
+    const maxTokensInput = getMaxTokensInput();
+    fireEvent.change(maxTokensInput, { target: { value: '' } });
+
+    expect(maxTokensInput).toHaveValue('');
+  });
+
+  it('strips non-digits and leading zeros as maxTokens is typed', () => {
+    render(<SettingsPanel />);
+
+    const maxTokensInput = getMaxTokensInput();
+    fireEvent.change(maxTokensInput, { target: { value: '0abc32638' } });
+
+    expect(maxTokensInput).toHaveValue('32638');
+  });
+
+  it('saves a maxTokens above the old 8192 cap', () => {
+    render(<SettingsPanel />);
+
+    const maxTokensInput = getMaxTokensInput();
+    fireEvent.change(maxTokensInput, { target: { value: '131072' } });
+    fireEvent.blur(maxTokensInput);
+
+    expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 131072);
+    expect(maxTokensInput).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('skips an emptied contextTokens instead of persisting 0', () => {
+    render(<SettingsPanel />);
+
+    const contextInput = document.getElementById('context-tokens') as HTMLInputElement;
+    fireEvent.change(contextInput, { target: { value: '' } });
+    fireEvent.blur(contextInput);
+
+    expect(mockUpdateSetting).not.toHaveBeenCalledWith('contextTokens', 0);
+    expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096);
+    // The field snaps back to the stored value instead of showing an empty
+    // box while the app keeps using the old one.
+    expect(contextInput).toHaveValue(String(mockSettings.contextTokens));
+  });
+
+  it('renders both token fields as plain inputs (no number spinner)', () => {
+    render(<SettingsPanel />);
+
+    expect(getMaxTokensInput()).not.toHaveAttribute('type', 'number');
+    expect(document.getElementById('context-tokens')).not.toHaveAttribute('type', 'number');
   });
 
   it('both-valid blur saves all guarded fields', () => {

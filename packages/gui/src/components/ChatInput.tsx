@@ -1,8 +1,9 @@
 import React, { useState, useRef } from 'react';
-import { Box, TextField, IconButton, Paper } from '@mui/material';
+import { Box, TextField, IconButton, Paper, Typography } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import CloseIcon from '@mui/icons-material/Close';
 import { mimeFromFilename } from '@lrdchat/constants';
 import { useChat } from '../hooks/useChat';
 import { useChatStore } from '../stores/chatStore';
@@ -89,7 +90,7 @@ const [inputValue, setInputValue] = useState('');
          px: 0.5,
          py: 0.5,
          display: 'flex',
-         alignItems: 'center',
+         flexDirection: 'column',
          gap: 0.5,
           backgroundColor: 'background.paper',
           border: 1,
@@ -112,6 +113,47 @@ const [inputValue, setInputValue] = useState('');
         style={{ display: 'none' }}
       />
 
+      {attachmentFiles.length > 0 && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', px: 0.5, pt: 0.25 }}>
+          {attachmentFiles.map((file, index) => (
+            <Box
+              key={`${file.name}-${index}`}
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 0.25,
+                maxWidth: 200,
+                pl: 1,
+                pr: 0.25,
+                py: 0.25,
+                borderRadius: 999,
+                backgroundColor: 'action.hover',
+                border: 1,
+                borderColor: 'divider',
+              }}
+            >
+              <Typography variant="caption" noWrap sx={{ minWidth: 0, color: '#e0e0e0' }}>
+                {file.name}
+              </Typography>
+              <IconButton
+                size="small"
+                aria-label={`Remove ${file.name}`}
+                onClick={() => removePendingFile(index)}
+                sx={{
+                  p: 0.25,
+                  flexShrink: 0,
+                  color: 'text.secondary',
+                  '&:hover': { color: 'text.primary', backgroundColor: 'action.selected' },
+                }}
+              >
+                <CloseIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Box>
+          ))}
+        </Box>
+      )}
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
        <IconButton
          size="small"
         onClick={() => fileInputRef.current?.click()}
@@ -162,40 +204,6 @@ const [inputValue, setInputValue] = useState('');
         }}
       />
 
-      {attachmentFiles.length > 0 && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-          {attachmentFiles.map((file, index) => (
-            <React.Fragment key={`${file.name}-${index}`}>
-              <Box
-                sx={{
-                  backgroundColor: 'action.hover',
-                  borderRadius: 1,
-                  px: 1,
-                  py: 0.5,
-                  fontSize: '0.75rem',
-                  color: '#e0e0e0',
-                  maxWidth: 150,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {file.name}
-              </Box>
-              <IconButton
-                size="small"
-                aria-label={`Remove ${file.name}`}
-                onClick={() => removePendingFile(index)}
-                color="inherit"
-                sx={{ color: '#e0e0e0' }}
-              >
-                Close
-              </IconButton>
-            </React.Fragment>
-          ))}
-        </Box>
-      )}
-
       {/* Stop generating button (F3) */}
       {isStreaming ? (
         <IconButton
@@ -234,6 +242,7 @@ const [inputValue, setInputValue] = useState('');
            <SendIcon fontSize="small" />
         </IconButton>
       )}
+      </Box>
     </Paper>
   );
 };
