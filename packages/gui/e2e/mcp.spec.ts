@@ -165,7 +165,9 @@ test.describe('MCP server management (mock)', () => {
     await setupPage(page, { seed: true });
     await openMcpSection(page);
 
-    const checkbox = page.getByRole('checkbox');
+    // Scoped to the MCP section: the settings page has other switches now
+    // (attachment handling), so an unscoped role lookup is ambiguous.
+    const checkbox = page.getByTestId('settings-section-mcp-servers').getByRole('checkbox');
     await expect(checkbox).toBeChecked();
 
     await checkbox.click();

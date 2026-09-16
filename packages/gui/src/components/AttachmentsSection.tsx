@@ -71,7 +71,7 @@ const AttachmentsSection: React.FC = () => {
         label="Extract text automatically"
       />
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-        Runs a connected MCP tool on a file the model cannot read itself, before the message is sent.
+        Uses an available MCP tool to read a file the model cannot read itself, before the message is sent.
       </Typography>
 
       <FormControlLabel
@@ -94,7 +94,7 @@ const AttachmentsSection: React.FC = () => {
       </Typography>
       {handlers.length === 0 ? (
         <Typography variant="caption" color="text.secondary" data-testid="no-file-handlers">
-          None. Connect an MCP server that can read documents (for example Apache Tika) and it appears here.
+          None yet. Add an MCP server that can read documents (for example Apache Tika) and it appears here.
         </Typography>
       ) : (
         handlers.map((handler) => {

@@ -90,6 +90,16 @@ window.electron = {
   // Every streamMessage payload (context-window regression tests).
   __streamCalls: [],
 
+  // ── attachment scene state (settable from specs) ──
+  // What files:prepare should report back, keyed by attachment id prefix.
+  // Shapes: { extractedText, extractedBy } | { localPath } | { error } | {}
+  __preparedFixture: {},
+  // Every files:prepare request (assert ids, flags, source paths).
+  __prepareCalls: [],
+  // Every addAttachment call, with the deterministic id it was given.
+  __attachmentCalls: [],
+  __detectedHandlers: [],
+
   // ── MCP scene state (settable from specs) ──
   __mcpServers: [],
   __mcpStatus: [],
@@ -414,9 +424,30 @@ window.electron = {
     return Promise.resolve('AI: ' + String(options.userMessage).slice(0, 24));
   },
 
-  // ── attachments / API key (no-ops) ──
-  addAttachment() { return Promise.resolve(); },
+  // ── attachments / API key ──
+  addAttachment(messageId, file) {
+    const id = 'att-' + (this.__attachmentCalls.length + 1);
+    this.__attachmentCalls.push({ id, messageId, name: file.name, mimeType: file.mimeType });
+    return Promise.resolve({
+      id,
+      messageId,
+      filename: file.name,
+      mimeType: file.mimeType,
+      size: file.data.byteLength,
+    });
+  },
   getFile() { return Promise.resolve({ data: new Uint8Array(), mime: '' }); },
+  prepareAttachments(req) {
+    this.__prepareCalls.push(JSON.parse(JSON.stringify(req)));
+    return Promise.resolve(
+      req.ids.map((id) => ({ id, ...(this.__preparedFixture[id] ?? this.__preparedFixture['*'] ?? {}) })),
+    );
+  },
+  detectFileHandlers() { return Promise.resolve(this.__detectedHandlers); },
+  getPathForFile(file) { return '/fixtures/' + file.name; },
+  onStreamArtifact() { return () => {}; },
+  saveArtifact() { return Promise.resolve(true); },
+  readArtifact() { return Promise.resolve(null); },
   saveApiKey() { return Promise.resolve(); },
   loadApiKey() { return Promise.resolve(null); },
 
