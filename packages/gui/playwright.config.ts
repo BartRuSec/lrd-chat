@@ -1,12 +1,16 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/**
+ * Single e2e profile — all specs run on the deterministic in-page mock
+ * (no live backend, no Electron CDP, no SQLite). Parallel via the
+ * `--workers` CLI flag (see package.json `e2e` script).
+ */
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
-  fullyParallel: false,
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  workers: 1,
   timeout: 120000,
   use: {
     baseURL: 'http://localhost:5173',
@@ -16,7 +20,7 @@ export default defineConfig({
     navigationTimeout: 15000,
   },
   webServer: {
-    command: 'pnpm dev',
+    command: 'npx vite --port 5173 --strictPort',
     url: 'http://localhost:5173',
     reuseExistingServer: true,
     timeout: 60000,
@@ -24,9 +28,13 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'chromium',
+      name: 'mock',
+      fullyParallel: true,
       use: { ...devices['Desktop Mac'] },
     },
   ],
-  reporter: 'list',
+  reporter: [
+    ['list'],
+    ['json', { outputFile: 'test-results/e2e-report.json' }],
+  ],
 });

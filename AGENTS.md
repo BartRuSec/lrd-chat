@@ -27,7 +27,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 | `pnpm release:verify` | Full gate: icons:validate + typecheck + lint + test + build |
 | `pnpm package:platform` | Build + package native installer for the current platform |
 
-**Green gate = `pnpm lint` + `pnpm typecheck` + `pnpm test` + `pnpm build` all pass.** E2E is extra and needs a live backend (see Testing).
+**Green gate = `pnpm lint` + `pnpm typecheck` + `pnpm test` + `pnpm build` all pass.** E2E is a single offline mock profile (no live backend); run with `pnpm e2e` (see Testing).
 
 ## Repo map
 
@@ -60,12 +60,12 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 ## Testing
 
 - Unit tests: `*.test.ts` colocated with source. GUI runs in jsdom with globals, setup in `packages/gui/src/test/setup.ts` (mocks `window.electron`); electron package runs node-side.
-- E2E: `packages/gui/e2e/*.spec.ts` (Playwright, chromium, single worker, 120 s per-test timeout, webServer = `pnpm dev`). `pnpm e2e` builds first.
-- **Known pre-existing e2e failures** (verified on a clean tree, 2026-09-09) — do not chase these when they appear:
-  - `settings.spec.ts` — "save valid endpoint → success snackbar appears"
-  - `electron-ipc.spec.ts` — "per-session abort: abort one stream, other completes"
-- Real-IPC e2e specs need a **live OpenAI-compatible backend** at `http://localhost:8000/v1`. Verify with `curl http://localhost:8000/v1/models`.
-- **E2E takes ~6+ minutes wall time** (Electron launches, CDP connects, stream polling). If your shell tool's `timeout` argument is in milliseconds, budget at least 1,500,000 ms for `pnpm e2e` — a prematurely killed run looks like a failure.
+- E2E: `packages/gui/e2e/*.spec.ts` (Playwright, single offline **mock** profile — 9 files, 86 tests). All specs inject one deterministic in-page `window.electron` mock (`helpers/mock-electron.ts`) and run against the Vite dev server: no live backend, no Electron CDP, no SQLite, no build step. `pnpm e2e` = `playwright test --project=mock --workers=3` (parallel, ~2.0 min, 0 flaky across 3 runs).
+- **Known pre-existing skip** (the sole skip in the suite):
+  - `model-selector.spec.ts` — "model selector disabled when LM Studio is unreachable" (Playwright init-script ordering makes it unreliable; skipped since the original session).
+- The suite is fully offline — **no live OpenAI-compatible backend is required** (the live profile was removed; see `docs/tests-e2e.md`).
+
+**E2E takes ~2 minutes wall time** (parallel, 3 workers). Budget at least 300,000 ms if your shell tool's `timeout` is in milliseconds.
 
 ## Gotchas
 

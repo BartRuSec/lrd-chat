@@ -1,157 +1,5 @@
 import { test, expect } from '@playwright/test';
-
-/**
- * Unified E2E mock for window.electron — stream-control variant.
- *
- * Capabilities (design §6.2):
- *  – Per-session concurrent stream timers (independent intervals per streamMessage)
- *  – Per-session abortStream (clears only the target session's timer; no done/error)
- *  – generateTitle (deterministic: 'AI: ' + first 24 chars)
- *  – __timeOffset hook for auto-resolve TTL testing (Date.now patched in init script)
- *  – Response includes user content for per-session isolation assertions
- */
-const MOCK_ELECTRON_SCRIPT = `
-// ── Date.now offset hook (design §6.2 capability 4) ──
-const _originalNow = Date.now;
-Date.now = function () { return _originalNow() + (window.__timeOffset || 0); };
-
-window.electron = {
-  _sessions: [],
-  _messages: {},
-  _streamIntervals: {},
-  _streamingCallbacks: [],
-  _doneCallbacks: [],
-  _errorCallbacks: [],
-  _thinkingCallbacks: [],
-  _thinkingDoneCallbacks: [],
-  _modelLoadedCallbacks: [],
-  _modelUnloadedCallbacks: [],
-  _toolCallCallbacks: [],
-  _toolResultCallbacks: [],
-  _abortedSessionIds: new Set(),
-  __timeOffset: 0,
-
-  createSession(name, model, systemPrompt) {
-    const session = {
-      id: 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      name, model, systemPrompt: systemPrompt || '',
-      createdAt: Date.now(), updatedAt: Date.now()
-    };
-    this._sessions.push(session);
-    this._messages[session.id] = [];
-    return Promise.resolve(session);
-  },
-
-  deleteSession(id) {
-    this._sessions = this._sessions.filter(s => s.id !== id);
-    delete this._messages[id];
-    if (this._streamIntervals[id]) {
-      clearInterval(this._streamIntervals[id]);
-      delete this._streamIntervals[id];
-    }
-    return Promise.resolve();
-  },
-
-  renameSession(id, name) {
-    const session = this._sessions.find(s => s.id === id);
-    if (session) { session.name = name; session.updatedAt = Date.now(); }
-    return Promise.resolve();
-  },
-
-  getSession(id) {
-    return Promise.resolve(this._sessions.find(s => s.id === id) || null);
-  },
-
-  getAllSessions() {
-    return Promise.resolve([...this._sessions].sort((a, b) => b.updatedAt - a.updatedAt));
-  },
-
-  getMessages(sessionId) {
-    return Promise.resolve(this._messages[sessionId] || []);
-  },
-
-  addMessage(message) {
-    if (!this._messages[message.sessionId]) this._messages[message.sessionId] = [];
-    const msg = { ...message, createdAt: Date.now() };
-    this._messages[message.sessionId].push(msg);
-    return Promise.resolve(msg);
-  },
-
-  streamMessage(sessionId, messages, apiEndpoint, temperature, maxTokens, model) {
-    if (this._abortedSessionIds.has(sessionId)) return;
-
-    const lastUserMsg = [...messages].reverse().find(m => m.role === 'user');
-    const userContent = lastUserMsg ? lastUserMsg.content : '';
-    const response = 'Echo of "' + userContent + '" — simulated AI response for E2E testing.';
-    const chunks = response.split('');
-    let i = 0;
-
-    setTimeout(() => {
-      if (this._abortedSessionIds.has(sessionId)) return;
-      this._thinkingCallbacks.forEach(cb => cb({ sessionId }));
-    }, 100);
-
-    setTimeout(() => {
-      if (this._abortedSessionIds.has(sessionId)) return;
-      this._thinkingDoneCallbacks.forEach(cb => cb({ sessionId }));
-      this._streamIntervals[sessionId] = setInterval(() => {
-        if (this._abortedSessionIds.has(sessionId)) {
-          clearInterval(this._streamIntervals[sessionId]);
-          delete this._streamIntervals[sessionId];
-          return;
-        }
-        if (i < chunks.length) {
-          this._streamingCallbacks.forEach(cb => cb({ sessionId, chunk: chunks[i] }));
-          i++;
-        } else {
-          clearInterval(this._streamIntervals[sessionId]);
-          delete this._streamIntervals[sessionId];
-          this._doneCallbacks.forEach(cb => cb({ sessionId, content: response }));
-        }
-      }, 20);
-    }, 300);
-  },
-
-  abortStream(sessionId) {
-    this._abortedSessionIds.add(sessionId);
-    if (this._streamIntervals[sessionId]) {
-      clearInterval(this._streamIntervals[sessionId]);
-      delete this._streamIntervals[sessionId];
-    }
-  },
-
-  onStreamChunk(cb) { this._streamingCallbacks.push(cb); return () => { this._streamingCallbacks = this._streamingCallbacks.filter(c => c !== cb); }; },
-  onStreamDone(cb) { this._doneCallbacks.push(cb); return () => { this._doneCallbacks = this._doneCallbacks.filter(c => c !== cb); }; },
-  onStreamError(cb) { this._errorCallbacks.push(cb); return () => { this._errorCallbacks = this._errorCallbacks.filter(c => c !== cb); }; },
-  onStreamThinking(cb) { this._thinkingCallbacks.push(cb); return () => { this._thinkingCallbacks = this._thinkingCallbacks.filter(c => c !== cb); }; },
-  onStreamThinkingDone(cb) { this._thinkingDoneCallbacks.push(cb); return () => { this._thinkingDoneCallbacks = this._thinkingDoneCallbacks.filter(c => c !== cb); }; },
-  onStreamToolCall(cb) {
-    this._toolCallCallbacks.push(cb);
-    return () => { this._toolCallCallbacks = this._toolCallCallbacks.filter(c => c !== cb); };
-  },
-  onStreamToolResult(cb) {
-    this._toolResultCallbacks.push(cb);
-    return () => { this._toolResultCallbacks = this._toolResultCallbacks.filter(c => c !== cb); };
-  },
-  mcpList() { return Promise.resolve([]); },
-  mcpStatus() { return Promise.resolve([]); },
-  mcpAdd() { return Promise.resolve(null); },
-  mcpDelete() { return Promise.resolve(); },
-  mcpSetEnabled() { return Promise.resolve(); },
-  mcpConnect() { return Promise.resolve(null); },
-  mcpDisconnect() { return Promise.resolve(); },
-
-  unloadModel() { setTimeout(() => { this._modelUnloadedCallbacks.forEach(cb => cb({ success: true })); }, 100); },
-  loadModel(apiEndpoint, model) { setTimeout(() => { this._modelLoadedCallbacks.forEach(cb => cb({ success: true, model })); }, 200); },
-  onModelLoaded(cb) { this._modelLoadedCallbacks.push(cb); return () => { this._modelLoadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
-  onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelUnloadedCallbacks.filter(c => c !== cb); }; },
-
-  addAttachment() { return Promise.resolve(); },
-  getFile() { return Promise.resolve({ data: new Uint8Array(), mime: '' }); },
-  getAvailableModels() { return Promise.resolve([{ id: 'model-1', name: 'Model 1', ownedBy: 'test' }, { id: 'model-2', name: 'Model 2', ownedBy: 'test' }]); },
-  generateTitle(options) { return Promise.resolve('AI: ' + options.userMessage.slice(0, 24)); },
-};
-`;
+import { MOCK_ELECTRON_SCRIPT, CANNED_RESPONSE } from './helpers/mock-electron';
 
 /** Helper: switch session via the Zustand store hook. */
 async function switchSessionViaStore(page: import('@playwright/test').Page, sessionId: string) {
@@ -202,7 +50,7 @@ test.describe('Stream Control E2E', () => {
   // ── Existing tests (updated mock) ────────────────────────────────────────
 
   test('stop streaming button aborts generation', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -226,7 +74,7 @@ test.describe('Stream Control E2E', () => {
   });
 
   test('model loading indicator appears', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -239,7 +87,7 @@ test.describe('Stream Control E2E', () => {
 
   test('background generation toast appears on session switch', async ({ page }) => {
     // Create session 1
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
 
     // Send in session 1
@@ -252,7 +100,7 @@ test.describe('Stream Control E2E', () => {
     await expect(page.getByText(/Thinking|Generating/)).toBeVisible({ timeout: 5000 });
 
     // Create session 2 and switch to it
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
     const id2 = await getSessionIdByName(page, 'New Chat #2');
     expect(id2).toBeTruthy();
@@ -269,7 +117,7 @@ test.describe('Stream Control E2E', () => {
   });
 
   test('sidebar shows generating badge', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -286,7 +134,7 @@ test.describe('Stream Control E2E', () => {
   });
 
   test('inline title editing in sidebar', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -304,7 +152,7 @@ test.describe('Stream Control E2E', () => {
   });
 
   test('send button is disabled during streaming', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -320,7 +168,7 @@ test.describe('Stream Control E2E', () => {
   });
 
   test('send button re-enabled after streaming completes', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -342,7 +190,7 @@ test.describe('Stream Control E2E', () => {
 
   test('concurrent generation: abort one, other completes via toast', async ({ page }) => {
     // Create session A
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
     const idA = await getSessionIdByName(page, 'New Chat #1');
     expect(idA).toBeTruthy();
@@ -355,7 +203,7 @@ test.describe('Stream Control E2E', () => {
     await expect(page.getByText(/Thinking|Generating/)).toBeVisible({ timeout: 5000 });
 
     // Create session B, switch to it (A becomes background)
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
     const idB = await getSessionIdByName(page, 'New Chat #2');
     expect(idB).toBeTruthy();
@@ -396,7 +244,7 @@ test.describe('Stream Control E2E', () => {
   // ── NEW: stop → partial + marker (design §6.2) ───────────────────────────
 
   test('stop → partial content + generation stopped marker', async ({ page }) => {
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(500);
 
     const textarea = page.getByRole('textbox', { name: 'Type a message...' });
@@ -432,7 +280,6 @@ test.describe('Stream Control E2E', () => {
     // The store's abort path saves the accumulated chunks as an assistant
     // message — read it back from the mock DB (window.electron._messages) so
     // the assertion is independent of what the UI renders.
-    const fullResponse = 'Echo of "Partial content test" — simulated AI response for E2E testing.';
     const partialContent: string | null = await page.evaluate(() => {
       const electron = (window as unknown as {
         electron: { _messages: Record<string, Array<{ role: string; content: string }>> };
@@ -446,10 +293,10 @@ test.describe('Stream Control E2E', () => {
     });
 
     expect(partialContent).not.toBeNull();
-    expect(partialContent!.startsWith('Echo of "Partial content test"')).toBe(true);
+    expect(CANNED_RESPONSE.startsWith(partialContent!)).toBe(true);
     expect(partialContent!.length).toBeGreaterThan(0);
-    expect(partialContent!.length).toBeLessThan(fullResponse.length);
-    expect(partialContent).not.toBe(fullResponse);
+    expect(partialContent!.length).toBeLessThan(CANNED_RESPONSE.length);
+    expect(partialContent).not.toBe(CANNED_RESPONSE);
   });
 
   // ── NEW: background auto-resolve via time offset (design §6.2) ───────────
@@ -458,7 +305,7 @@ test.describe('Stream Control E2E', () => {
     test.setTimeout(120000); // Need ~35s total (30s interval + buffer)
 
     // Create session A
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
     const idA = await getSessionIdByName(page, 'New Chat #1');
     expect(idA).toBeTruthy();
@@ -471,7 +318,7 @@ test.describe('Stream Control E2E', () => {
     await expect(page.getByText(/Thinking|Generating/)).toBeVisible({ timeout: 5000 });
 
     // Create session B, switch to it (A becomes background)
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
     const idB = await getSessionIdByName(page, 'New Chat #2');
     expect(idB).toBeTruthy();

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
 
 /**
  * E2E spec — MCP server management UI (mock window.electron).
@@ -21,152 +22,6 @@ import { test, expect } from '@playwright/test';
  * 12. Error state → visible error caption + Retry → reconnect path
  * 13. Edit rejected by IPC → dialog stays open + error snackbar
  */
-
-/**
- * Configurable mock electron script.
- *
- * Settable via the flag snippet (appended per-test after this script):
- *  __mcpServers    — initial server list
- *  __mcpStatus     — initial status list
- *  __mcpAddError   — when non-null, mcpAdd rejects with this message
- *  __mcpUpdateError — when non-null, mcpUpdate rejects with this message
- *
- * Observable from tests via page.evaluate:
- *  __setEnabledCalls — [{ id, enabled }] recorded by mcpSetEnabled
- *  __mcpUpdateCalls  — [{ id, input }] recorded by mcpUpdate
- *  __mcpServers.length — current list size
- */
-const MOCK_ELECTRON_SCRIPT = `
-window.electron = {
-  _sessions: [],
-  _messages: {},
-  _streamingCallbacks: [],
-  _doneCallbacks: [],
-  _errorCallbacks: [],
-  _thinkingCallbacks: [],
-  _thinkingDoneCallbacks: [],
-  _modelLoadedCallbacks: [],
-  _modelUnloadedCallbacks: [],
-  _toolCallCallbacks: [],
-  _toolResultCallbacks: [],
-
-  __mcpServers: [],
-  __mcpStatus: [],
-  __mcpAddError: null,
-  __mcpUpdateError: null,
-  __mcpUpdateCalls: [],
-  __setEnabledCalls: [],
-
-  // ── Sessions (minimal — app boots with an empty history) ──
-  createSession(name, model, systemPrompt) {
-    const session = {
-      id: 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      name, model: model || '', systemPrompt: systemPrompt || '',
-      createdAt: Date.now(), updatedAt: Date.now(),
-    };
-    this._sessions.push(session);
-    this._messages[session.id] = [];
-    return Promise.resolve(session);
-  },
-  deleteSession(id) {
-    this._sessions = this._sessions.filter(s => s.id !== id);
-    return Promise.resolve();
-  },
-  renameSession(id, name) {
-    const s = this._sessions.find(x => x.id === id);
-    if (s) { s.name = name; s.updatedAt = Date.now(); }
-    return Promise.resolve();
-  },
-  getSession(id) {
-    return Promise.resolve(this._sessions.find(s => s.id === id) || null);
-  },
-  getAllSessions() {
-    return Promise.resolve([...this._sessions].sort((a, b) => b.updatedAt - a.updatedAt));
-  },
-  getMessages(sessionId) {
-    return Promise.resolve(this._messages[sessionId] || []);
-  },
-  addMessage(message) {
-    if (!this._messages[message.sessionId]) this._messages[message.sessionId] = [];
-    const msg = { ...message, createdAt: Date.now() };
-    this._messages[message.sessionId].push(msg);
-    return Promise.resolve(msg);
-  },
-  generateTitle() { return Promise.resolve(''); },
-  switchModel() { return Promise.resolve(); },
-
-  // ── Streaming (registered on mount; never fired by these tests) ──
-  streamMessage() { return Promise.resolve(); },
-  abortStream() { return Promise.resolve(); },
-  onStreamChunk(cb) { this._streamingCallbacks.push(cb); return () => { this._streamingCallbacks = this._streamingCallbacks.filter(c => c !== cb); }; },
-  onStreamDone(cb) { this._doneCallbacks.push(cb); return () => { this._doneCallbacks = this._doneCallbacks.filter(c => c !== cb); }; },
-  onStreamError(cb) { this._errorCallbacks.push(cb); return () => { this._errorCallbacks = this._errorCallbacks.filter(c => c !== cb); }; },
-  onStreamThinking(cb) { this._thinkingCallbacks.push(cb); return () => { this._thinkingCallbacks = this._thinkingCallbacks.filter(c => c !== cb); }; },
-  onStreamThinkingDone(cb) { this._thinkingDoneCallbacks.push(cb); return () => { this._thinkingDoneCallbacks = this._thinkingDoneCallbacks.filter(c => c !== cb); }; },
-  onModelLoaded(cb) { this._modelLoadedCallbacks.push(cb); return () => { this._modelLoadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
-  onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
-  onStreamToolCall(cb) { this._toolCallCallbacks.push(cb); return () => { this._toolCallCallbacks = this._toolCallCallbacks.filter(c => c !== cb); }; },
-  onStreamToolResult(cb) { this._toolResultCallbacks.push(cb); return () => { this._toolResultCallbacks = this._toolResultCallbacks.filter(c => c !== cb); }; },
-
-  // ── Model / connection (boot path) ──
-  getAvailableModels() { return Promise.resolve([]); },
-  testConnection() { return Promise.resolve({ ok: false, error: 'mock — no backend' }); },
-
-  // ── MCP ──
-  mcpList() {
-    return Promise.resolve(this.__mcpServers.map(s => ({ ...s })));
-  },
-  mcpStatus() {
-    return Promise.resolve(this.__mcpStatus.map(s => ({ ...s })));
-  },
-  mcpAdd(input) {
-    if (this.__mcpAddError) {
-      return Promise.reject(new Error(this.__mcpAddError));
-    }
-    const server = {
-      ...input,
-      id: 'srv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    this.__mcpServers.push(server);
-    this.__mcpStatus.push({
-      serverId: server.id,
-      status: 'connected',
-      tools: [{ name: 'echo', description: 'mock tool', inputSchema: { type: 'object' } }],
-    });
-    return Promise.resolve(server);
-  },
-  mcpUpdate(id, input) {
-    if (this.__mcpUpdateError) return Promise.reject(new Error(this.__mcpUpdateError));
-    this.__mcpUpdateCalls.push({ id, input: { ...input } });
-    const s = this.__mcpServers.find(x => x.id === id);
-    if (s) Object.assign(s, input, { updatedAt: Date.now() });
-    const st = this.__mcpStatus.find(x => x.serverId === id);
-    if (st) { st.status = 'connecting'; delete st.tools; delete st.error; }
-    else this.__mcpStatus.push({ serverId: id, status: 'connecting' });
-    return Promise.resolve(this.__mcpServers.find(x => x.id === id) || null);
-  },
-  mcpDelete(id) {
-    this.__mcpServers = this.__mcpServers.filter(s => s.id !== id);
-    this.__mcpStatus = this.__mcpStatus.filter(s => s.serverId !== id);
-    return Promise.resolve();
-  },
-  mcpSetEnabled(id, enabled) {
-    this.__setEnabledCalls.push({ id, enabled });
-    const s = this.__mcpServers.find(x => x.id === id);
-    if (s) s.enabled = enabled;
-    return Promise.resolve();
-  },
-  mcpConnect(id) {
-    const st = this.__mcpStatus.find(s => s.serverId === id);
-    if (st) { st.status = 'connecting'; delete st.tools; delete st.error; }
-    else this.__mcpStatus.push({ serverId: id, status: 'connecting' });
-    return Promise.resolve(st || { serverId: id, status: 'connecting' });
-  },
-  mcpDisconnect(id) { return Promise.resolve(); },
-};
-`;
 
 /** Seed a deterministic server + status pair (connected). */
 const SEED_SNIPPET = `
@@ -209,7 +64,7 @@ window.electron.__mcpServers.push({
   id: 'srv-seed-1',
   name: 'Seeded',
   type: 'stdio',
-  command: 'mcp-wrapper',
+  command: 'node mcp-wrapper.js',
   enabled: true,
   createdAt: 1,
   updatedAt: 1,

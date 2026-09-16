@@ -17,6 +17,7 @@ pnpm test             # Run all tests
 
 ## Recent Changes
 
+- **2026-09-16** — **E2E test-rationing**: collapsed the Playwright suite into a **single offline mock profile** (live profile removed). All specs now share one deterministic in-page `window.electron` mock (`packages/gui/e2e/helpers/mock-electron.ts`) that returns a canned AI response — **no live backend, no Electron CDP, no SQLite, no build step**. Result: **85 pass / 1 skip / 0 flaky**, ~2.0 min, 3 workers (3 consecutive runs). `pnpm e2e` = `playwright test --project=mock --workers=3`. See [docs/tests-e2e.md](docs/tests-e2e.md) and [docs/testing.md](docs/testing.md).
 - **2026-09-14** — Added **per-server credentials** for MCP servers: **stdio** servers can define **environment variables** applied to the spawned process (merged over the base env, server values win); **http(s)** servers can store a **per-server API key**, sent as `Authorization: Bearer <key>` on every request. Both are edited in the Add/Edit MCP server dialog (Settings → **MCP Servers** → **Add Server** / Edit icon) and stored in the existing MCP config. MCP list rows now show a credentials badge (`env: N` for stdio with env, `API key` for http with a key). The Settings dialog was reorganized into unified bordered section cards (**MCP Servers** / **Connection** / **Generation** / **Appearance**); each field carries its own label. See [docs/user-guide.md](docs/user-guide.md#mcp-servers) and [docs/architecture.md](docs/architecture.md#mcp-subsystem).
 - **2026-09-14** — Fixed stdio **MCP server connections** and added a real **edit** action. Stdio servers now spawn with an augmented `PATH` (a cached login-shell probe plus static fallback dirs) so bare commands like `mcp-wrapper` in `~/.local/bin` resolve, and connection failures show a friendly inline reason with a **Retry** button; configured servers can be edited in place (Settings → **MCP Servers** → Edit icon). See [docs/user-guide.md](docs/user-guide.md#mcp-servers) and [docs/architecture.md](docs/architecture.md#mcp-subsystem).
 - **2026-09-12** — Added an **Anthropic-compatible** backend, selectable via the new **API type** setting in Settings (OpenAI / Anthropic; default `openai`, backward compatible). The same endpoint URL switches request/response format and auth scheme (Anthropic: `POST /v1/messages`, `x-api-key` + `anthropic-version`; OpenAI: `/chat/completions`). All LM Studio model **load/unload** removed — model listing still works for both API types via `/v1/models`.
@@ -126,7 +127,7 @@ lrd-chat/
 ## Tests
 
 - **Unit**: Vitest + Testing Library — 287 tests (268 GUI: 9 components, 4 stores, 3 hooks, 3 utils + 19 Electron: 2 IPC handler files)
-- **E2E**: Playwright + CDP — 7 test files, 68 tests (55 mock-based + 13 real IPC, 1 static skip)
+- **E2E**: Playwright (offline mock profile) — 9 test files, 86 tests (all mock-based, 1 static skip)
 
 See [docs/testing.md](docs/testing.md) for details.
 

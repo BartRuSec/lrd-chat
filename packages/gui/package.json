@@ -9,8 +9,8 @@
     "test:watch": "vitest",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
-    "e2e": "pnpm -C ../.. build && playwright test",
-    "e2e:ui": "pnpm -C ../.. build && playwright test --ui"
+    "e2e": "playwright test --project=mock --workers=3",
+    "e2e:ui": "playwright test --ui"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

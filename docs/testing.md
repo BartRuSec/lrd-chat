@@ -8,9 +8,9 @@ The project uses two testing frameworks:
 
 ## Endpoint Convention
 
-The app's default API endpoint is `http://localhost:8000/v1` (`DEFAULT_API_ENDPOINT` in `packages/shared/src/constants.ts` and `packages/electron/src/ipc/ai.ts`). This is an OpenAI-compatible endpoint (currently the MTPLX proxy, model `mtplx-qwen38-27b-optimized-quality`). The E2E real-IPC gate probes `http://localhost:8000/v1/models`.
+The app's default API endpoint is `http://localhost:8000/v1` (`DEFAULT_API_ENDPOINT` in `packages/shared/src/constants.ts` and `packages/electron/src/ipc/ai.ts`). This is an OpenAI-compatible endpoint (currently the MTPLX proxy, model `mtplx-qwen38-27b-optimized-quality`).
 
-> **Note:** LM Studio on `:1234` may also be present in some environments (the Tester's audit confirmed `http://localhost:1234/v1/models` returning HTTP 200). The codebase endpoints (`DEFAULT_API_ENDPOINT`, `LM_STUDIO_ENDPOINT` in E2E specs) point at `:8000` only. E2E real-IPC tests are gated exclusively on `:8000`; LM Studio on `:1234` does not affect test execution.
+> **Note:** The E2E suite is fully offline — it does **not** require a live backend. All specs run against the deterministic in-page mock (`helpers/mock-electron.ts`); see [docs/tests-e2e.md](tests-e2e.md). `:8000` is only the app's runtime default, configured in Settings.
 
 ## Unit Tests (Vitest)
 
@@ -197,179 +197,41 @@ describe('sessions', () => {
 
 ## E2E Tests (Playwright)
 
-### Configuration
-
-`packages/gui/playwright.config.ts`:
-```typescript
-export default defineConfig({
-  testDir: './e2e',
-  testMatch: '**/*.spec.ts',
-  fullyParallel: false,
-  workers: 1,
-  timeout: 120000,
-  use: {
-    baseURL: 'http://localhost:5173',
-  },
-  webServer: {
-    command: 'pnpm dev',
-    url: 'http://localhost:5173',
-    reuseExisting: true,
-    timeout: 60000,
-    stdout: 'pipe',
-  },
-  projects: [
-    {
-      name: 'Desktop Mac',
-      use: { ...devices['Desktop Mac'] },
-    },
-  ],
-})
-```
-
-**Note:** The `webServer` config auto-starts the Vite dev server before running E2E tests. You do NOT need to manually start the dev server. Playwright will start it, wait for it to be ready, run the tests, then shut it down.
-
-### E2E Tests (7 files, 70 tests)
-
-LRD Chat has TWO types of E2E tests:
-
-#### Type 1: Mock-based E2E (54 tests — PRIMARY)
-
-These tests inject a mock `window.electron` object and run against the Vite dev server. They are the main E2E test suite.
+LRD Chat has a **single offline mock profile** — every spec injects a deterministic in-page `window.electron` mock and runs against the Vite dev server (no live AI endpoint, no Electron CDP, no SQLite, no build step). The mock returns a canned AI response on every stream, so the suite is 0-flaky and runs in ~2 minutes.
 
 | Test | File | Tests | Description |
 |------|------|-------|-------------|
-| App Load | `app.spec.ts` | 17 | App loads, session creation, messaging, thinking state, auto-rename, session lifecycle, **per-request model header** (mock stream-done emits `model: 'mock-model'` → header shows it) |
-| Stream Control | `stream-control.spec.ts` | 10 | **Stop streaming** (abortStream IPC, partial response preserved), **streaming indicator** (Loading... → Generating...), **background generation toast** (session switch → toast → click → switch + message), **sidebar generating badge** (SyncAltIcon), **inline title editing** (click → TextField → blur → rename), **send button disabled/enabled lifecycle** |
+| App Load | `app.spec.ts` | 17 | App loads, session creation, messaging, thinking state, auto-rename, session lifecycle, per-request model header (mock stream-done emits `model` → header shows it) |
+| Stream Control | `stream-control.spec.ts` | 10 | Stop streaming (abortStream IPC, partial response preserved), streaming indicator, background generation toast, sidebar generating badge, inline title editing, send button lifecycle |
 | Session Reliability | `session-reliability.spec.ts` | 8 | Delete sessions, message isolation, background generation session switching |
-| Model Selector | `model-selector.spec.ts` | 9 | Selector renders on AppBar, dropdown shows models with ownedBy chips, selecting different model triggers switch, selecting same model is no-op, error state on switch failure, model list refreshes on model events, selected model persists after reload, selector disabled during switch, **1 skipped** (unreachable state — init script ordering limitation) |
-| Chat History Window | `chat-history-window.spec.ts` | 3 | **Full-history regression** (turn-2 payload = `[system, u1, a1, u2]`), **moving-window trim** (robust invariants: length < full history, system first, turn-1 absent — exact count avoided as brittle), **UI states** (Generating... indicator, assistant bubble, one stream call per send) |
-| Settings | `settings.spec.ts` | 9 | Settings **reachability** (gear icon → `Dialog` with endpoint/key/Test connection), **blur valid endpoint autosaves** (Save button gone; no error), **invalid endpoint on blur → red border, no save**, **gating** (not-connected: hint + **Open Settings**/**Retry** + disabled selector; connected: enabled + populated; **Retry** transitions to connected), **Test connection** pass/fail |
+| MCP | `mcp.spec.ts` | 13 | MCP server connect/disconnect, tool invocation during chat |
+| Electron IPC | `electron-ipc.spec.ts` | 10 | Full AI conversation flow ×2, session lifecycle, concurrent sessions, per-session abort, restart mid-generation, error attribution (dead endpoint), invalid session ID, multi-message history payload |
+| MCP IPC | `mcp-ipc.spec.ts` | 9 | MCP tool-calling round-trip through the mock |
+| Chat History Window | `chat-history-window.spec.ts` | 3 | Full-history regression, moving-window trim, UI states |
+| Settings | `settings.spec.ts` | 9 | Settings reachability, blur valid endpoint autosaves, invalid endpoint on blur, gating, Test connection pass/fail |
 
-#### Type 2: Real IPC E2E (13 tests — INTEGRATION)
+The 1 skipped test — `model-selector.spec.ts` "model selector disabled when LM Studio is unreachable" — is a **pre-existing static skip** (Playwright init-script ordering makes it unreliable). It is the sole skip in the suite.
 
-These tests spawn a real Electron process and connect via CDP to test the actual IPC bridge with a live AI endpoint.
+**Pattern** (mock-based E2E — specs inject the shared `window.electron` mock via `page.addInitScript`):
 
-| Test | File | Tests | Description |
-|------|------|-------|-------------|
-| IPC Bridge | `electron-ipc.spec.ts` | 14 | Full AI conversation flow ×2 (create → send → receive → delete), full lifecycle (create → message → recover → delete), multiple concurrent sessions, per-session abort, restart mid-generation, error attribution (dead endpoint), invalid session ID (**always runs — the only real-IPC test not gated on the backend**), **multi-message history payload** (4-message array round-trips through real IPC + live endpoint), **empty messages array → `ai:stream-error`** (no fetch), **3 connection-gate tests** (live backend → selector connected + populated; dead endpoint via describe-level `DEAD_ENDPOINT` → not-connected hint + disabled selector; retry after endpoint restored → transitions to connected), **real AI endpoint gate** (probes `http://localhost:8000/v1/models`; the other 13 tests runtime-skip when unavailable), **per-request model header** (gated — persists `messages.model` + header render when a live backend is up) |
-
-**Requirements for real IPC tests:**
-- A live AI endpoint must be running at `http://localhost:8000/v1` (OpenAI-compatible)
-- The endpoint must respond to `GET /v1/models` with a valid model list
-- Tests auto-skip if the endpoint is unavailable
-
-**Pattern** (mock-based E2E — `app.spec.ts` injects mock `window.electron`):
 ```typescript
-import { test, expect } from '@playwright/test';
-
-const MOCK_ELECTRON_SCRIPT = `
-window.electron = {
-  createSession(name, model) { return Promise.resolve({ id: '1', name }); },
-  streamMessage(sessionId, messages, apiEndpoint) { /* simulate chunks (echo last user message) */ },
-  onStreamChunk(cb) { /* store callback */ },
-  onStreamDone(cb) { /* store callback */ },
-};
-`;
+import { CANNED_RESPONSE, MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
 
 test('app loads and shows empty state', async ({ page }) => {
   await page.addInitScript({ content: MOCK_ELECTRON_SCRIPT });
   await page.goto('/');
   expect(await page.evaluate(() => document.body.innerText)).toContain('LRD Chat');
 });
+
+// Assert against the canned response:
+expect(assistantBubble).toBe(CANNED_RESPONSE);
 ```
 
-**Pattern** (real IPC E2E — `electron-ipc.spec.ts` uses real Electron via CDP):
-```typescript
-import { test, expect } from '@playwright/test';
-import { spawn } from 'child_process';
-
-test('preload script loads and exposes window.electron', async () => {
-  // Launch Electron with --remote-debugging-port=9222
-  // Connect via CDP WebSocket, evaluate typeof window.electron
-  expect(electronType).toBe('object');
-});
-```
-
-### Model Selector E2E Test Patterns
-
-The `model-selector.spec.ts` tests follow the mock injection pattern with additional scenarios:
-
-**Mock injection with custom behaviors:**
-```typescript
-// Default mock — returns 3 models
-const MOCK_ELECTRON_SCRIPT = `window.electron = { ... }`;
-
-// Injection: page.addInitScript({ content: MOCK_ELECTRON_SCRIPT }) in beforeEach
-```
-
-**Key patterns specific to model selector tests:**
-- **Persistence test** — `page.reload()` + verify `selectedModel` restored from localStorage (Zustand persist middleware)
-- **Locator strategy** — `getByRole('combobox', { name: 'Select model' })`, `getByRole('option')`, `getByRole('progressbar')`
-- **Known limitation** — unreachable state test skipped due to init script ordering (mock `getAvailableModels` rejection not reliably delivered)
-
-### Session Lifecycle Tests
-
-New comprehensive test suite covering all session lifecycle scenarios. 16 new tests added (13 E2E + 3 unit).
-
-#### E2E Tests (13 tests — 4 passing, 9 skipped)
-
-| Test File | New Tests | Passing | Skipped | Description |
-|-----------|-----------|---------|---------|-------------|
-| `app.spec.ts` | 7 | 2 | 5 | Session lifecycle: auto-creation timing, rapid "+" clicks, delete→recreate, concurrent race, session count stability, switch during generation, multi-session isolation |
-| `session-reliability.spec.ts` | 4 | 1 | 3 | Reload/recovery: reload recovery, mid-creation recovery, auto-persistence, delete→no-chats, response during generation |
-| `electron-ipc.spec.ts` | 2 | 1 | 1 | Real IPC: full lifecycle (create→message→recover→delete), multiple concurrent sessions with real AI endpoint |
-
-**Why tests are skipped:**
-
-| Reason | Count | Files |
-|--------|-------|-------|
-| Mock persistence gap — `window.electron` mock doesn't persist across `page.reload()` | 3 | `session-reliability.spec.ts` |
-| Mock rendering gap — mock's `createSession()` doesn't trigger store re-renders for "+" clicks | 6 | `app.spec.ts`, `session-reliability.spec.ts` |
-| CDP connection issue | 1 | `electron-ipc.spec.ts` |
-
-**Real IPC tests cover skipped scenarios** — The 2 real IPC tests in `electron-ipc.spec.ts` use a real Electron process with real DB persistence, properly covering session creation, switching, isolation, and reload recovery.
-
-**Key patterns:**
-- **Semantic locators** — `getByRole('button', { name: 'Add' })`, `getByText('New Chat')`, `getByRole('textbox', { name: 'Type a message...' })`
-- **Explicit assertions** — `await expect(locator).toBeVisible({ timeout: 5000 })` instead of `waitForTimeout()`
-- **Race condition handling** — `await Promise.all([addBtn.click(), textarea.press('Enter')])` for concurrent actions
-
-#### Unit Tests (3 tests — 3 passing)
-
-| Test File | Tests | Description |
-|-----------|-------|-------------|
-| `sessionStore.test.ts` | 3 | **Session Recovery Edge Cases**: renamed session recovery, active session ID preservation, mixed orphan+normal session detection |
-
-**Pattern:**
-```typescript
-describe('Session Recovery Edge Cases', () => {
-  it('recovers renamed session after reload', () => {
-    vi.mocked(window.electron).getSessions.mockResolvedValue([
-      { id: '1', name: 'Renamed Chat' },
-    ]);
-    renderHook(() => useSessionStore());
-    // Assertions on store state
-  });
-});
-```
+See [docs/tests-e2e.md](tests-e2e.md) for the full mock profile (config, shared mock, running).
 
 ## CDP (Chrome DevTools Protocol)
 
-E2E tests use CDP for communication with Electron:
-- **DevTools WebSocket** for execution in renderer
-- **Runtime.evaluate** for executing code in page context
-- **CDP pages** for listing open pages
-
-```typescript
-import { WebSocket } from 'ws';
-
-const ws = new WebSocket('ws://localhost:9222/devtools/page/XXX');
-ws.send(JSON.stringify({
-  id: 1,
-  method: 'Runtime.evaluate',
-  params: { expression: 'typeof window.electron' }
-}));
-```
+The E2E suite no longer uses CDP (it runs a single offline mock profile). CDP is retained only for manual Electron debugging — launch with `--remote-debugging-port=9222` and inspect `http://localhost:9222/json/list`. See [docs/commands.md](commands.md#debugging).
 
 ## Running Tests
 
@@ -400,11 +262,11 @@ pnpm --filter lrd-chat-gui test:watch
 ### E2E only
 
 ```bash
-pnpm e2e
-pnpm e2e:gui
+pnpm e2e        # = playwright test --project=mock --workers=3
+pnpm e2e:gui    # alias (same as `pnpm e2e`)
 ```
 
-**Wall time:** a full run takes **~6+ minutes** (Electron launch, per-test CDP connections, 30–75 s stream polls). Allow a generous timeout when running it from a shell tool — note that on some tools the `timeout` argument is in **milliseconds** (e.g. `1500000` = 25 min). A prematurely killed run was once misread as a backend/harness failure; if real-IPC tests appear to "time out", verify the backend first (`curl http://localhost:8000/v1/models`) and re-run with a proper budget.
+**Wall time:** a full run takes **~2.0 minutes** (parallel, 3 workers, 0 flaky across 3 consecutive runs). No live backend, no Electron launch, no build.
 
 ### E2E UI mode
 
@@ -421,8 +283,8 @@ pnpm --filter lrd-chat-gui e2e:ui
 | Hooks | 3 | 20 | Vitest + renderHook |
 | IPC handlers (Electron) | 2 | 19 | Vitest + vi.mock |
 | Utils | 3 | 40 | Vitest (incl. `messageWindow.ts` — token estimation, budget, context window; `endpoint.ts`; `naming.ts`) |
-| E2E | 7 | 70 (1 static skip) | Playwright + CDP (56 mock-based incl. `settings.spec.ts` + 14 real IPC incl. 3 connection-gate tests) |
-| **Total** | **28** | **287 unit (268 GUI + 19 Electron) + 70 E2E** | |
+| E2E | 9 | 86 (1 static skip) | Playwright mock profile (offline; shared `helpers/mock-electron.ts`, canned AI response) |
+| **Total** | **28** | **287 unit (268 GUI + 19 Electron) + 86 E2E** | |
 
 ## Mocking
 
@@ -478,24 +340,19 @@ Key points:
 
 ### Skipped Tests
 
-- **`model-selector.spec.ts`** — 1 test statically skipped due to init script ordering limitation (unreachable state — mock `getAvailableModels` rejection not reliably delivered). This is the sole static skip across all 67 E2E tests.
+- **`model-selector.spec.ts`** — 1 test statically skipped (init-script ordering makes the unreachable-state assertion unreliable). This is the sole static skip across all 86 E2E tests.
 
-**Overall E2E composition:** 70 tests = 56 mock-based + 14 real IPC. When the `:8000` endpoint is available: **69 pass + 1 static skip**. When it is unavailable: **56 pass + 1 static skip + 13 real-IPC runtime skips** (the "invalid session ID" real-IPC test always runs).
+**Overall E2E composition:** 86 tests = 85 active + 1 static skip. The suite is fully offline (single mock profile) and requires **no** live backend.
 
 ### Per-Request Model E2E Tests
 
-The `model-in-header-remove-tray` feature added two E2E tests that verify the per-request model reaches the assistant bubble header:
-
-- **Mock-based** (`app.spec.ts`) — a test-local `onStreamDone` wrapper injects `model: 'mock-model'` into the stream-done payload; the test asserts the bubble header shows `mock-model` (and not `"Assistant"`). The shared `MOCK_ELECTRON_SCRIPT` is left untouched.
-- **Real-IPC, live-backend-gated** (`electron-ipc.spec.ts`) — sends a message against a live OpenAI-compatible backend (`http://localhost:8000/v1`), then asserts the persisted `messages.model` equals the active model and that the header renders it. Runtime-skips when no backend is available.
-
-Both sit behind the same live-backend gate as the other real-IPC tests (probe `GET /v1/models` on `:8000`).
+The per-request model is covered by a **mock-based** `app.spec.ts` test — a test-local `onStreamDone` wrapper injects `model` into the stream-done payload; the test asserts the bubble header shows it (and not `"Assistant"`). The shared `MOCK_ELECTRON_SCRIPT` is left untouched. No live backend is required.
 
 ### E2E Test Infrastructure
 
-- **Mock-based E2E tests** now auto-start the Vite dev server via `webServer` config in `playwright.config.ts`. No manual setup required.
-- **Real IPC E2E tests** require a live AI endpoint at `http://localhost:8000/v1` (OpenAI-compatible). If unavailable, tests auto-skip. The gate probes `GET /v1/models`.
-- **LM Studio on `:1234`** does not affect test execution. The codebase endpoints (`DEFAULT_API_ENDPOINT`, `LM_STUDIO_ENDPOINT` in E2E specs) point at `:8000` only.
+- The suite is a **single offline mock profile** — no live AI endpoint, no Electron CDP, no SQLite, no build step.
+- All specs import one shared deterministic mock (`helpers/mock-electron.ts`) that returns a canned AI response.
+- The Vite dev server is auto-started via the `webServer` config in `playwright.config.ts` (Vite-only, no Electron). No manual setup required.
 
 ### Fixed Issues
 

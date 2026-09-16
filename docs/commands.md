@@ -21,7 +21,7 @@ pnpm install
 | `pnpm test` | All tests (unit + E2E) |
 | `pnpm test:gui` | GUI unit tests (Vitest) |
 | `pnpm test:electron` | Electron unit tests (Vitest) |
-| `pnpm e2e` | E2E tests (Playwright) |
+| `pnpm e2e` | E2E tests (Playwright, single offline mock profile) |
 | `pnpm e2e:gui` | E2E GUI tests (alias) |
 | `pnpm --filter lrd-chat-gui e2e:ui` | Playwright UI mode |
 

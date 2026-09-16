@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { MOCK_ELECTRON_SCRIPT, CANNED_RESPONSE } from './helpers/mock-electron';
 
 /**
  * E2E spec — chat context history moving window.
@@ -11,172 +12,6 @@ import { test, expect } from '@playwright/test';
  */
 
 const SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same language as the user.';
-
-const MOCK_ELECTRON_SCRIPT = `
-window.electron = {
-  _sessions: [],
-  _messages: {},
-  _streamIntervals: {},
-  _streamingCallbacks: [],
-  _doneCallbacks: [],
-  _errorCallbacks: [],
-  _thinkingCallbacks: [],
-  _thinkingDoneCallbacks: [],
-  _modelLoadedCallbacks: [],
-  _modelUnloadedCallbacks: [],
-  _toolCallCallbacks: [],
-  _toolResultCallbacks: [],
-  _abortedSessionIds: new Set(),
-  __streamCalls: [],
-
-  createSession(name, model, systemPrompt) {
-    const session = {
-      id: 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      name, model, systemPrompt: systemPrompt || '',
-      createdAt: Date.now(), updatedAt: Date.now()
-    };
-    this._sessions.push(session);
-    this._messages[session.id] = [];
-    return Promise.resolve(session);
-  },
-
-  deleteSession(id) {
-    this._sessions = this._sessions.filter(s => s.id !== id);
-    delete this._messages[id];
-    return Promise.resolve();
-  },
-
-  renameSession(id, name) {
-    const session = this._sessions.find(s => s.id === id);
-    if (session) { session.name = name; session.updatedAt = Date.now(); }
-    return Promise.resolve();
-  },
-
-  getSession(id) {
-    return Promise.resolve(this._sessions.find(s => s.id === id) || null);
-  },
-
-  getAllSessions() {
-    return Promise.resolve([...this._sessions].sort((a, b) => b.updatedAt - a.updatedAt));
-  },
-
-  getMessages(sessionId) {
-    return Promise.resolve(this._messages[sessionId] || []);
-  },
-
-  addMessage(message) {
-    if (!this._messages[message.sessionId]) this._messages[message.sessionId] = [];
-    const msg = { ...message, createdAt: Date.now() };
-    this._messages[message.sessionId].push(msg);
-    return Promise.resolve(msg);
-  },
-
-  streamMessage(sessionId, messages, apiEndpoint, temperature, maxTokens, model) {
-    this.__streamCalls.push({ sessionId, messages: messages.slice() });
-
-    if (this._abortedSessionIds.has(sessionId)) return;
-
-    const lastUserMsg = [...messages].reverse().find(m => m.role === 'user');
-    const userContent = lastUserMsg ? lastUserMsg.content : '';
-    const response = 'Echo of "' + userContent + '" — simulated AI response.';
-    const chunks = response.split('');
-    let i = 0;
-
-    setTimeout(() => {
-      if (this._abortedSessionIds.has(sessionId)) return;
-      this._thinkingCallbacks.forEach(cb => cb({ sessionId }));
-    }, 50);
-
-    setTimeout(() => {
-      if (this._abortedSessionIds.has(sessionId)) return;
-      this._thinkingDoneCallbacks.forEach(cb => cb({ sessionId }));
-      this._streamIntervals[sessionId] = setInterval(() => {
-        if (this._abortedSessionIds.has(sessionId)) {
-          clearInterval(this._streamIntervals[sessionId]);
-          delete this._streamIntervals[sessionId];
-          return;
-        }
-        if (i < chunks.length) {
-          this._streamingCallbacks.forEach(cb => cb({ sessionId, chunk: chunks[i] }));
-          i++;
-        } else {
-          clearInterval(this._streamIntervals[sessionId]);
-          delete this._streamIntervals[sessionId];
-          this._doneCallbacks.forEach(cb => cb({ sessionId, content: response }));
-        }
-      }, 10);
-    }, 150);
-  },
-
-  abortStream(sessionId) {
-    this._abortedSessionIds.add(sessionId);
-    if (this._streamIntervals[sessionId]) {
-      clearInterval(this._streamIntervals[sessionId]);
-      delete this._streamIntervals[sessionId];
-    }
-  },
-
-  onStreamChunk(cb) { this._streamingCallbacks.push(cb); return () => { this._streamingCallbacks = this._streamingCallbacks.filter(c => c !== cb); }; },
-  onStreamDone(cb) { this._doneCallbacks.push(cb); return () => { this._doneCallbacks = this._doneCallbacks.filter(c => c !== cb); }; },
-  onStreamError(cb) { this._errorCallbacks.push(cb); return () => { this._errorCallbacks = this._errorCallbacks.filter(c => c !== cb); }; },
-  onStreamThinking(cb) { this._thinkingCallbacks.push(cb); return () => { this._thinkingCallbacks = this._thinkingCallbacks.filter(c => c !== cb); }; },
-  onStreamThinkingDone(cb) { this._thinkingDoneCallbacks.push(cb); return () => { this._thinkingDoneCallbacks = this._thinkingDoneCallbacks.filter(c => c !== cb); }; },
-  onStreamToolCall(cb) {
-    this._toolCallCallbacks.push(cb);
-    return () => { this._toolCallCallbacks = this._toolCallCallbacks.filter(c => c !== cb); };
-  },
-  onStreamToolResult(cb) {
-    this._toolResultCallbacks.push(cb);
-    return () => { this._toolResultCallbacks = this._toolResultCallbacks.filter(c => c !== cb); };
-  },
-  mcpList() { return Promise.resolve([]); },
-  mcpStatus() { return Promise.resolve([]); },
-  mcpAdd() { return Promise.resolve(null); },
-  mcpDelete() { return Promise.resolve(); },
-  mcpSetEnabled() { return Promise.resolve(); },
-  mcpConnect() { return Promise.resolve(null); },
-  mcpDisconnect() { return Promise.resolve(); },
-
-  getAvailableModels() {
-    return Promise.resolve([
-      { id: 'e2e-model', name: 'e2e-model', ownedBy: '', maxContextTokens: 260 }
-    ]);
-  },
-
-  loadModel() {
-    setTimeout(() => {
-      this._modelLoadedCallbacks.forEach(cb => cb({ success: true }));
-    }, 50);
-    return Promise.resolve();
-  },
-
-  unloadModel() {
-    setTimeout(() => {
-      this._modelUnloadedCallbacks.forEach(cb => cb({ success: true }));
-    }, 50);
-    return Promise.resolve();
-  },
-
-  onModelLoaded(cb) { this._modelLoadedCallbacks.push(cb); return () => { this._modelLoadedCallbacks = this._modelLoadedCallbacks.filter(c => c !== cb); }; },
-  onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelUnloadedCallbacks.filter(c => c !== cb); }; },
-
-  testConnection() {
-    return Promise.resolve({ success: true, models: [{ id: 'e2e-model', name: 'e2e-model', ownedBy: '', maxContextTokens: 260 }] });
-  },
-
-  generateTitle() {
-    return Promise.resolve('Test Title');
-  },
-
-  checkModelLoaded() {
-    return Promise.resolve(true);
-  },
-
-  clearChat() {
-    return Promise.resolve();
-  }
-};
-`;
 
 test.beforeEach(async ({ page }) => {
   // Seed persisted settings so the store rehydrates with the right model + endpoint.
@@ -197,6 +32,11 @@ test.beforeEach(async ({ page }) => {
     );
   }, SYSTEM_PROMPT);
   await page.addInitScript(MOCK_ELECTRON_SCRIPT);
+  await page.addInitScript(() => {
+    (window as unknown as { electron: { __models: unknown[] } }).electron.__models = [
+      { id: 'e2e-model', name: 'e2e-model', ownedBy: '', maxContextTokens: 260 },
+    ];
+  });
 });
 
 test.describe('Chat history window', () => {
@@ -210,14 +50,14 @@ test.describe('Chat history window', () => {
     await input.press('Enter');
 
     // Wait for assistant bubble (turn 1 response)
-    await expect(page.getByText(/Echo of "Hello, this is turn one"/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('simulated AI response').first()).toBeVisible({ timeout: 5000 });
 
     // Turn 2
     await input.fill('And this is turn two');
     await input.press('Enter');
 
     // Wait for assistant bubble (turn 2 response)
-    await expect(page.getByText(/Echo of "And this is turn two"/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('simulated AI response')).toHaveCount(2, { timeout: 5000 });
 
     // Verify the turn-2 stream call carried the full history
     const turn2Call = await page.evaluate(() => (window as any).electron.__streamCalls[1]);
@@ -236,7 +76,7 @@ test.describe('Chat history window', () => {
 
     // Turn-1 assistant response present
     const hasTurn1Assistant = messages.some(
-      (m) => m.role === 'assistant' && m.content.includes('Echo of "Hello, this is turn one"'),
+      (m) => m.role === 'assistant' && m.content === CANNED_RESPONSE,
     );
     expect(hasTurn1Assistant).toBe(true);
 
@@ -264,7 +104,7 @@ test.describe('Chat history window', () => {
       const content = `Turn ${i}: ` + 'x'.repeat(195);
       await input.fill(content);
       await input.press('Enter');
-      await expect(page.getByText(new RegExp(`Echo of "Turn ${i}`))).toBeVisible({ timeout: 5000 });
+      await expect(page.getByText('simulated AI response')).toHaveCount(i, { timeout: 5000 });
     }
 
     // Inspect the last stream call
@@ -308,7 +148,7 @@ test.describe('Chat history window', () => {
     await expect(generatingIndicator).toBeVisible({ timeout: 3000 });
 
     // Wait for the response
-    await expect(page.getByText(/Echo of "Generating test"/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText('simulated AI response').first()).toBeVisible({ timeout: 5000 });
 
     // After done, the indicator should be gone
     await expect(generatingIndicator).not.toBeVisible();

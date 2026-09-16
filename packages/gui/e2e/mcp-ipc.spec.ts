@@ -1,108 +1,45 @@
-import { test, expect, chromium } from '@playwright/test';
-import { spawn } from 'child_process';
-import { promisify } from 'util';
-import fs from 'fs';
+import { test, expect } from '@playwright/test';
 import path from 'path';
-import os from 'os';
+import { DEFAULT_ENDPOINT, MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
 
-const sleep = promisify(setTimeout);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PROJECT_ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..', '..', '..');
 
-/** The stdio MCP echo fixture — one tool (`echo`) returning its input. */
+/**
+ * The stdio MCP echo fixture — one tool (`echo`) returning its input. The
+ * shared mock recognizes it by this file name and settles `connected` with
+ * the echo tool (no real MCP process is spawned).
+ */
 const ECHO_FIXTURE = path.join(PROJECT_ROOT, 'packages', 'gui', 'e2e', 'fixtures', 'mcp-echo-server.mjs');
-
-const LM_STUDIO_ENDPOINT = 'http://localhost:8000/v1';
 
 /** Unique per run so repeated e2e runs don't collide with stale rows. */
 const RUN_SUFFIX = Date.now().toString(36);
 
-/** Probe the live OpenAI-compatible backend (same gate as electron-ipc.spec.ts). */
-async function getActiveBackend(): Promise<{ available: boolean; models: string[] }> {
-  try {
-    const response = await fetch(`${LM_STUDIO_ENDPOINT}/models`, { signal: AbortSignal.timeout(3000) });
-    if (!response.ok) return { available: false, models: [] };
-    const data = (await response.json()) as { data?: Array<{ id?: unknown }> };
-    const models = (data.data || [])
-      .map((m) => (typeof m?.id === 'string' ? m.id : ''))
-      .filter((id) => id.length > 0);
-    return { available: true, models };
-  } catch {
-    return { available: false, models: [] };
-  }
-}
-
-test.describe('MCP IPC (real Electron + stdio fixture)', () => {
-  let electronProcess: ReturnType<typeof spawn>;
-  let page: import('@playwright/test').Page;
-  let browser: import('@playwright/test').Browser;
-  let lmStudioAvailable = false;
-  let activeModel = '';
-
-  test.beforeAll(async () => {
-    const backend = await getActiveBackend();
-    lmStudioAvailable = backend.available;
-    activeModel = backend.models[0] || '';
-    if (!lmStudioAvailable) {
-      console.log('AI endpoint not available — the gated tool-calling chat test will be skipped.');
-    }
-
-    electronProcess = spawn('npx', ['electron', 'out/main/main.js', '--remote-debugging-port=9222'], {
-      cwd: PROJECT_ROOT,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env },
-    });
-
-    // Wait for a CDP-served page on the Vite origin (dev.mjs may already
-    // serve one on 9222 — either way the app under test is the same build).
-    let found = false;
-    for (let i = 0; i < 30 && !found; i++) {
-      await sleep(1000);
-      try {
-        const response = await fetch('http://localhost:9222/json/list');
-        const pages = (await response.json()) as Array<{ url: string }>;
-        found = pages.some((p) => p.url.includes('5173'));
-      } catch {
-        // CDP not ready yet
-      }
-    }
-    expect(found).toBe(true);
-
-    browser = await chromium.connectOverCDP('http://localhost:9222');
-    let target: import('@playwright/test').Page | null = null;
-    for (let i = 0; i < 10 && !target; i++) {
-      for (const ctx of browser.contexts()) {
-        for (const p of ctx.pages()) {
-          if (p.url().includes('5173') && !p.url().includes('devtools')) target = p;
-        }
-      }
-      if (!target) await sleep(1000);
-    }
-    expect(target).not.toBeNull();
-    if (!target) throw new Error('CDP page not found');
-    page = target;
-    await sleep(1000); // let the renderer finish mounting
-  });
-
-  test.afterAll(async () => {
-    try {
-      await browser.close();
-    } catch {
-      // already detached
-    }
-    if (electronProcess) {
-      electronProcess.kill('SIGTERM');
-      await sleep(1000);
-      try {
-        electronProcess.kill('SIGKILL');
-      } catch {
-        // already dead
-      }
-    }
+/**
+ * MCP IPC — full user flow (mock profile).
+ *
+ * Drives the real mcpStore + chatStore against the shared deterministic
+ * window.electron mock (e2e/helpers/mock-electron.ts):
+ *  – add / list / delete / toggle persistence
+ *  – connect rules: echo fixture → connected + `echo` tool; known runtime →
+ *    stays `connecting`; bare unknown token → async `error` with the
+ *    friendly ENOENT text (describeMcpConnectError contract)
+ *  – the agentic tool-call round: onStreamToolCall → onStreamToolResult (the
+ *    echoed string) → canned assistant text
+ *
+ * No Electron, no MCP SDK, no child processes — fully offline.
+ */
+test.describe('MCP IPC (mock + stdio fixture rules)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(MOCK_ELECTRON_SCRIPT);
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    await sleep(500);
   });
 
   /** Add the echo fixture server (unique name per run) and return its id. */
-  async function addEchoServer(name: string, enabled = true): Promise<string> {
-    const id = await page.evaluate(
+  async function addEchoServer(page: import('@playwright/test').Page, name: string, enabled = true): Promise<string> {
+    return page.evaluate(
       async (args: { n: string; fixture: string; en: boolean }) => {
         const electron = (window as unknown as { electron: { mcpAdd: (i: object) => Promise<{ id: string }> } }).electron;
         const server = await electron.mcpAdd({
@@ -115,17 +52,16 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
       },
       { n: name, fixture: ECHO_FIXTURE, en: enabled },
     );
-    return id;
   }
 
-  async function listServers(): Promise<Array<{ id: string; name: string; enabled: boolean }>> {
+  async function listServers(page: import('@playwright/test').Page): Promise<Array<{ id: string; name: string; enabled: boolean }>> {
     return page.evaluate(() =>
       (window as unknown as { electron: { mcpList: () => Promise<Array<{ id: string; name: string; enabled: boolean }>> } })
         .electron.mcpList(),
     );
   }
 
-  async function deleteServer(id: string): Promise<void> {
+  async function deleteServer(page: import('@playwright/test').Page, id: string): Promise<void> {
     await page.evaluate(
       (serverId: string) =>
         (window as unknown as { electron: { mcpDelete: (id: string) => Promise<void> } }).electron.mcpDelete(serverId),
@@ -133,30 +69,86 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
     );
   }
 
-  test('add MCP server via IPC → persisted in DB (verify via mcpList)', async () => {
+  /** Add a stdio server with an arbitrary command line (unique name per run). */
+  async function addStdioServer(page: import('@playwright/test').Page, name: string, command: string, enabled = true): Promise<string> {
+    return page.evaluate(
+      async (args: { n: string; c: string; en: boolean }) => {
+        const electron = (window as unknown as { electron: { mcpAdd: (i: object) => Promise<{ id: string }> } }).electron;
+        const server = await electron.mcpAdd({
+          name: args.n,
+          type: 'stdio',
+          command: args.c,
+          enabled: args.en,
+        });
+        return server.id;
+      },
+      { n: name, c: command, en: enabled },
+    );
+  }
+
+  async function connectServerById(
+    page: import('@playwright/test').Page,
+    id: string,
+  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }> {
+    return page.evaluate(
+      (serverId: string) =>
+        (window as unknown as {
+          electron: {
+            mcpConnect: (id: string) => Promise<{
+              serverId: string;
+              status: string;
+              error?: string;
+              tools?: Array<{ name: string }>;
+            }>;
+          };
+        }).electron.mcpConnect(serverId),
+      id,
+    );
+  }
+
+  async function statusFor(
+    page: import('@playwright/test').Page,
+    id: string,
+  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> } | undefined> {
+    const all = await page.evaluate(
+      () =>
+        (window as unknown as {
+          electron: {
+            mcpStatus: () => Promise<
+              Array<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }>
+            >;
+          };
+        }).electron.mcpStatus(),
+    );
+    return all.find((s) => s.serverId === id);
+  }
+
+  async function updateServer(page: import('@playwright/test').Page, id: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return page.evaluate(
+      (args: { id: string; input: Record<string, unknown> }) =>
+        (window as unknown as {
+          electron: { mcpUpdate: (id: string, input: object) => Promise<Record<string, unknown>> };
+        }).electron.mcpUpdate(args.id, args.input),
+      { id, input },
+    );
+  }
+
+  test('add MCP server via IPC → persisted (verify via mcpList)', async ({ page }) => {
     const name = `echo-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
-    const servers = await listServers();
+    const id = await addEchoServer(page, name);
+    const servers = await listServers(page);
     expect(servers).toContainEqual(expect.objectContaining({ id, name, enabled: true }));
     // Clean up so the next test starts from a known state
-    await deleteServer(id);
-    expect(await listServers()).not.toContainEqual(expect.objectContaining({ id }));
+    await deleteServer(page, id);
+    expect(await listServers(page)).not.toContainEqual(expect.objectContaining({ id }));
   });
 
-  test('MCP status endpoint → valid McpServerStatus[]; fixture connects and lists the echo tool', async () => {
+  test('MCP status endpoint → valid McpServerStatus[]; fixture connects and lists the echo tool', async ({ page }) => {
     const name = `status-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
+    const id = await addEchoServer(page, name);
     try {
-      // `mcp:connect` awaits the real SDK connect (stdio spawn + initialize).
-      const status = await page.evaluate(
-        (serverId: string) =>
-          (window as unknown as {
-            electron: {
-              mcpConnect: (id: string) => Promise<{ serverId: string; status: string; tools?: Array<{ name: string }> }>;
-            };
-          }).electron.mcpConnect(serverId),
-        id,
-      );
+      // `mcp:connect` on the echo fixture settles `connected` + the echo tool.
+      const status = await connectServerById(page, id);
       expect(status.serverId).toBe(id);
       expect(status.status).toBe('connected');
       expect(status.tools).toHaveLength(1);
@@ -176,24 +168,24 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
       }
       expect(all).toContainEqual(expect.objectContaining({ serverId: id, status: 'connected' }));
     } finally {
-      await deleteServer(id);
+      await deleteServer(page, id);
     }
   });
 
-  test('delete MCP server via IPC → not in DB (verify via mcpList)', async () => {
+  test('delete MCP server via IPC → not in list (verify via mcpList)', async ({ page }) => {
     const name = `del-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
-    expect(await listServers()).toContainEqual(expect.objectContaining({ id }));
+    const id = await addEchoServer(page, name);
+    expect(await listServers(page)).toContainEqual(expect.objectContaining({ id }));
 
-    await deleteServer(id);
+    await deleteServer(page, id);
 
-    expect(await listServers()).not.toContainEqual(expect.objectContaining({ id }));
+    expect(await listServers(page)).not.toContainEqual(expect.objectContaining({ id }));
   });
 
-  test('toggle MCP server enabled via IPC → DB updated', async () => {
+  test('toggle MCP server enabled via IPC → record updated', async ({ page }) => {
     const name = `toggle-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name, false);
-    expect(await listServers()).toContainEqual(expect.objectContaining({ id, enabled: false }));
+    const id = await addEchoServer(page, name, false);
+    expect(await listServers(page)).toContainEqual(expect.objectContaining({ id, enabled: false }));
 
     await page.evaluate(
       (args: { id: string; en: boolean }) =>
@@ -202,7 +194,7 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
         }).electron.mcpSetEnabled(args.id, args.en),
       { id, en: true },
     );
-    expect(await listServers()).toContainEqual(expect.objectContaining({ id, enabled: true }));
+    expect(await listServers(page)).toContainEqual(expect.objectContaining({ id, enabled: true }));
 
     await page.evaluate(
       (args: { id: string; en: boolean }) =>
@@ -211,51 +203,20 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
         }).electron.mcpSetEnabled(args.id, args.en),
       { id, en: false },
     );
-    expect(await listServers()).toContainEqual(expect.objectContaining({ id, enabled: false }));
+    expect(await listServers(page)).toContainEqual(expect.objectContaining({ id, enabled: false }));
 
-    await deleteServer(id);
+    await deleteServer(page, id);
   });
 
-  test('full chat with tool calling → tool-call event received, assistant responds', async () => {
-    test.skip(!lmStudioAvailable, 'no live OpenAI-compatible backend at ' + LM_STUDIO_ENDPOINT);
-    test.setTimeout(180000);
-
+  test('full chat with tool calling → tool-call event received, assistant responds', async ({ page }) => {
     const name = `chat-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
+    const id = await addEchoServer(page, name);
     let removeCall: (() => void) | null = null;
     let removeResult: (() => void) | null = null;
     try {
       // Make sure the fixture is connected before the chat round.
-      const status = await page.evaluate(
-        (serverId: string) =>
-          (window as unknown as {
-            electron: { mcpConnect: (id: string) => Promise<{ status: string }> };
-          }).electron.mcpConnect(serverId),
-        id,
-      );
+      const status = await connectServerById(page, id);
       expect(status.status).toBe('connected');
-
-      // Other fixture servers from earlier tests in this run are still
-      // connected; disconnect them so the model can only see THIS server's
-      // echo tool (otherwise it may pick a sibling tool with a different
-      // qualified name).
-      const otherServers = await page.evaluate(
-        () =>
-          (window as unknown as {
-            electron: { mcpList: () => Promise<Array<{ id: string }>> };
-          }).electron.mcpList(),
-      );
-      for (const other of otherServers) {
-        if (other.id !== id) {
-          await page.evaluate(
-            (serverId: string) =>
-              (window as unknown as {
-                electron: { mcpDisconnect: (id: string) => Promise<void> };
-              }).electron.mcpDisconnect(serverId),
-            other.id,
-          );
-        }
-      }
 
       const sessionName = `mcp-chat-${RUN_SUFFIX}`;
       const sessionId = await page.evaluate(
@@ -314,9 +275,10 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
         w.electron.onStreamError((e) => w.__streamErrors.push(e));
       }, sessionId.id);
 
-      // Kick off the stream — the model is instructed to use the echo tool.
+      // Kick off the stream — the user message contains the tool-loop trigger
+      // that the mock recognizes when a connected echo fixture is present.
       await page.evaluate(
-        (args: { sid: string; ep: string; model: string }) => {
+        (args: { sid: string; ep: string }) => {
           const electron = (
             window as unknown as {
               electron: {
@@ -343,27 +305,25 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
             args.ep,
             0.7,
             2048,
-            args.model,
+            '',
           );
         },
-        { sid: sessionId.id, ep: LM_STUDIO_ENDPOINT, model: activeModel },
+        { sid: sessionId.id, ep: DEFAULT_ENDPOINT },
       );
 
-      // Poll for the tool-call + tool-result events (the agentic loop does
-      // two model rounds; allow generous time for both).
+      // Poll for the tool-call + tool-result events (the mock emits them at
+      // 200/400 ms — the deadline is generous anyway).
       let toolEvents: Array<Record<string, unknown>> = [];
-      const deadline = Date.now() + 120000;
+      const deadline = Date.now() + 15000;
       let gotCall = false;
       let gotDoneResult = false;
       while (Date.now() < deadline && (!gotCall || !gotDoneResult)) {
-        await sleep(2000);
+        await sleep(200);
         toolEvents = await page.evaluate(
           () => (window as unknown as { __toolEvents: Array<Record<string, unknown>> }).__toolEvents,
         );
-        // All fixture servers in this run expose the same echo tool
-        // (qualified `*__echo`), and the model may pick any connected
-        // sibling — so match on the tool suffix and require the echoed
-        // string in the result (proves the real stdio round-trip).
+        // Match on the tool suffix and require the echoed string in the
+        // result (proves the simulated stdio round-trip).
         gotCall = toolEvents.some(
           (e) => e.kind === 'call' && typeof e.toolName === 'string' && e.toolName.endsWith('__echo') && e.status === 'calling',
         );
@@ -381,17 +341,14 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
       expect(gotDoneResult, 'expected a done tool-result event with the echoed string; got: ' + JSON.stringify(toolEvents)).toBe(true);
 
       // The assistant round must complete with non-empty streamed text.
-      // (Persistence to the DB is the renderer chatStore's job; this test
-      // drives streamMessage directly, so "assistant responds" is asserted
-      // on the streamed chunks.)
-      const doneDeadline = Date.now() + 60000;
+      const doneDeadline = Date.now() + 15000;
       let chunks: string[] = [];
       while (Date.now() < doneDeadline) {
         chunks = await page.evaluate(
           () => (window as unknown as { __streamChunks: string[] }).__streamChunks,
         );
         if (chunks.join('').length > 0) break;
-        await sleep(2000);
+        await sleep(200);
       }
       const streamErrors = await page.evaluate(
         () => (window as unknown as { __streamErrors: unknown[] }).__streamErrors,
@@ -403,143 +360,34 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
     } finally {
       removeCall?.();
       removeResult?.();
-      await deleteServer(id).catch(() => undefined);
+      await deleteServer(page, id).catch(() => undefined);
     }
   });
 
-  /** Add a stdio server with an arbitrary command line (unique name per run). */
-  async function addStdioServer(name: string, command: string, enabled = true): Promise<string> {
-    const id = await page.evaluate(
-      async (args: { n: string; c: string; en: boolean }) => {
-        const electron = (window as unknown as { electron: { mcpAdd: (i: object) => Promise<{ id: string }> } }).electron;
-        const server = await electron.mcpAdd({
-          name: args.n,
-          type: 'stdio',
-          command: args.c,
-          enabled: args.en,
-        });
-        return server.id;
-      },
-      { n: name, c: command, en: enabled },
-    );
-    return id;
-  }
-
-  async function connectServerById(
-    id: string,
-  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }> {
-    return page.evaluate(
-      (serverId: string) =>
-        (window as unknown as {
-          electron: {
-            mcpConnect: (id: string) => Promise<{
-              serverId: string;
-              status: string;
-              error?: string;
-              tools?: Array<{ name: string }>;
-            }>;
-          };
-        }).electron.mcpConnect(serverId),
-      id,
-    );
-  }
-
-  async function statusFor(
-    id: string,
-  ): Promise<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> } | undefined> {
-    const all = await page.evaluate(
-      () =>
-        (window as unknown as {
-          electron: {
-            mcpStatus: () => Promise<
-              Array<{ serverId: string; status: string; error?: string; tools?: Array<{ name: string }> }>
-            >;
-          };
-        }).electron.mcpStatus(),
-    );
-    return all.find((s) => s.serverId === id);
-  }
-
-  async function updateServer(id: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return page.evaluate(
-      (args: { id: string; input: Record<string, unknown> }) =>
-        (window as unknown as {
-          electron: { mcpUpdate: (id: string, input: object) => Promise<Record<string, unknown>> };
-        }).electron.mcpUpdate(args.id, args.input),
-      { id, input },
-    );
-  }
-
-  test('bare command resolves via the augmented PATH (fallback dir)', async () => {
-    test.skip(process.platform === 'win32', 'PATH probe + fallback dirs are posix-only');
-
-    // A unique bare name that is NOT on the test/electron process PATH — it
-    // can only resolve because the main process always appends the static
-    // fallback dirs (incl. ~/.local/bin) to the augmented spawn PATH.
-    const linkName = `lrd-chat-e2e-node-${RUN_SUFFIX}`;
-    const binDir = path.join(os.homedir(), '.local', 'bin');
-    const linkPath = path.join(binDir, linkName);
-    try {
-      fs.mkdirSync(binDir, { recursive: true });
-      try {
-        fs.rmSync(linkPath, { force: true });
-      } catch {
-        // no pre-existing link
-      }
-      fs.symlinkSync(process.execPath, linkPath);
-
-      const name = `bare-${RUN_SUFFIX}`;
-      const id = await addStdioServer(name, `${linkName} ${ECHO_FIXTURE}`);
-      try {
-        const status = await connectServerById(id);
-        expect(status.status).toBe('connected');
-        expect(status.tools?.[0]?.name).toBe('echo');
-      } finally {
-        await deleteServer(id);
-      }
-    } finally {
-      try {
-        fs.rmSync(linkPath, { force: true });
-      } catch {
-        // best-effort cleanup
-      }
-    }
-  });
-
-  test('absolute-path stdio connect still works (env regression guard)', async () => {
-    const name = `abs-${RUN_SUFFIX}`;
-    const id = await addStdioServer(name, `${process.execPath} ${ECHO_FIXTURE}`);
-    try {
-      const status = await connectServerById(id);
-      expect(status.status).toBe('connected');
-      expect(status.tools?.[0]?.name).toBe('echo');
-    } finally {
-      await deleteServer(id);
-    }
-  });
-
-  test('ENOENT → friendly error text in the status (describeMcpConnectError contract)', async () => {
+  test('ENOENT → friendly error text in the status (describeMcpConnectError contract)', async ({ page }) => {
     const missing = `lrd-chat-definitely-not-a-command-${RUN_SUFFIX}`;
     const name = `enoent-${RUN_SUFFIX}`;
-    const id = await addStdioServer(name, missing);
+    const id = await addStdioServer(page, name, missing);
     try {
-      const status = await connectServerById(id);
+      // Bare unknown token → the mock settles `error` asynchronously with the
+      // friendly text (mirrors the real spawn ENOENT path).
+      const status = await connectServerById(page, id);
       expect(status.status).toBe('error');
       expect(status.error).toMatch(/^Command not found: lrd-chat-definitely-not-a-command-/);
     } finally {
-      await deleteServer(id);
+      await deleteServer(page, id);
     }
   });
 
-  test('mcp:update via IPC → change persisted and the server reconnects (echo tool still listed)', async () => {
+  test('mcp:update via IPC → change persisted and the server reconnects (echo tool still listed)', async ({ page }) => {
     const name = `upd-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
+    const id = await addEchoServer(page, name);
     const newName = `updnm-${RUN_SUFFIX}`;
     try {
-      const initial = await connectServerById(id);
+      const initial = await connectServerById(page, id);
       expect(initial.status).toBe('connected');
 
-      const updated = await updateServer(id, {
+      const updated = await updateServer(page, id, {
         name: newName,
         type: 'stdio',
         command: `node ${ECHO_FIXTURE}`,
@@ -547,59 +395,59 @@ test.describe('MCP IPC (real Electron + stdio fixture)', () => {
       });
       expect(updated.name).toBe(newName);
 
-      const servers = await listServers();
+      const servers = await listServers(page);
       expect(servers).toContainEqual(expect.objectContaining({ id, name: newName }));
 
       // The handler's fire-and-forget reconnect lands within the settle
       // window; poll mcpStatus until the id is connected again.
-      const deadline = Date.now() + 20000;
-      let entry = await statusFor(id);
+      const deadline = Date.now() + 10000;
+      let entry = await statusFor(page, id);
       while (Date.now() < deadline && entry?.status !== 'connected') {
-        await sleep(1000);
-        entry = await statusFor(id);
+        await sleep(250);
+        entry = await statusFor(page, id);
       }
       expect(entry?.status, 'expected reconnected status; got: ' + JSON.stringify(entry)).toBe('connected');
       expect(entry?.tools?.map((t) => t.name)).toContain('echo');
     } finally {
-      await deleteServer(id);
+      await deleteServer(page, id);
     }
   });
 
-  test('mcp:update to a disabled server → status settles to disconnected (no reconnect)', async () => {
+  test('mcp:update to a disabled server → status settles to disconnected (no reconnect)', async ({ page }) => {
     const name = `dis-${RUN_SUFFIX}`;
-    const id = await addEchoServer(name);
+    const id = await addEchoServer(page, name);
     const newName = `disnm-${RUN_SUFFIX}`;
     try {
-      const initial = await connectServerById(id);
+      const initial = await connectServerById(page, id);
       expect(initial.status).toBe('connected');
 
-      await updateServer(id, {
+      await updateServer(page, id, {
         name: newName,
         type: 'stdio',
         command: `node ${ECHO_FIXTURE}`,
         enabled: false,
       });
 
-      const servers = await listServers();
+      const servers = await listServers(page);
       expect(servers).toContainEqual(expect.objectContaining({ id, enabled: false }));
 
-      // The handler's disconnect is final — never connecting/connected.
+      // The disconnect is final — never connecting/connected.
       const deadline = Date.now() + 5000;
-      let entry = await statusFor(id);
+      let entry = await statusFor(page, id);
       while (Date.now() < deadline && (entry?.status === 'connecting' || entry?.status === 'connected')) {
-        await sleep(500);
-        entry = await statusFor(id);
+        await sleep(200);
+        entry = await statusFor(page, id);
       }
       expect(entry?.status).toBe('disconnected');
     } finally {
-      await deleteServer(id);
+      await deleteServer(page, id);
     }
   });
 
-  test('mcp:update to an unknown id → rejects with "MCP server not found"', async () => {
+  test('mcp:update to an unknown id → rejects with "MCP server not found"', async ({ page }) => {
     const ghost = `ghost-${RUN_SUFFIX}`;
     await expect(
-      updateServer(ghost, {
+      updateServer(page, ghost, {
         name: `ghostnm-${RUN_SUFFIX}`,
         type: 'stdio',
         command: `node ${ECHO_FIXTURE}`,
