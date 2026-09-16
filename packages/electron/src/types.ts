@@ -34,6 +34,12 @@ export interface AttachmentMeta {
   filename: string;
   mimeType: string;
   size: number;
+  /**
+   * Qualified name of the MCP tool that extracted this attachment's text, when
+   * one did. The text itself is NOT carried here — this row set crosses IPC for
+   * the whole session on every load; the text comes back via `files:prepare`.
+   */
+  extractedBy?: string;
 }
 
 export interface Model {
@@ -102,7 +108,54 @@ export interface FileData {
   name: string;
   mimeType: string;
   data: Uint8Array;
+  /**
+   * The file's real path, from `webUtils.getPathForFile`. Never persisted —
+   * it is stale the moment the user moves the file — and never sent to the
+   * model; it only spares `files:prepare` from copying a file that already
+   * exists on disk.
+   */
+  sourcePath?: string;
 }
+/**
+ * A user-facing rule pairing a file type with the MCP tool that can read it.
+ * Detected automatically from connected servers; the user can only switch a
+ * detected pair off, never hand-edit the mapping.
+ */
+export interface FileHandler {
+  /** MIME pattern: `application/pdf`, `image/*` or `*`. */
+  mimePattern: string;
+  /** Owning MCP server id — stable across server renames. */
+  serverId: string;
+  /** Display name of the owning server (for the Settings list). */
+  serverName: string;
+  /** Unqualified tool name as the server reports it. */
+  toolName: string;
+  /** inputSchema property that receives the file path. */
+  pathArg: string;
+}
+
+export interface PrepareAttachmentsRequest {
+  /** Every attachment id in the session, current turn included. */
+  ids: string[];
+  /** Real on-disk paths for this turn's files (webUtils), keyed by attachment id. */
+  sourcePaths?: Record<string, string>;
+  /** `<serverId>::<toolName>` pairs the user switched off. */
+  disabledHandlers?: string[];
+  /** Run a detected handler before the file reaches the model. */
+  autoPreprocess: boolean;
+  /** Tell the model where the file is when nothing could read it. */
+  exposeLocalPaths: boolean;
+}
+
+/** What the main process worked out about one attachment before the request. */
+export interface PreparedAttachment {
+  id: string;
+  extractedText?: string;
+  extractedBy?: string;
+  localPath?: string;
+  error?: string;
+}
+
 
 export interface StreamingChunk {
   sessionId: string;

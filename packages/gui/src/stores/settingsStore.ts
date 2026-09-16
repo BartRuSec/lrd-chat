@@ -13,6 +13,9 @@ const defaultSettings: Settings = {
   maxTokens: 4096,
   selectedModel: '',
   apiType: DEFAULT_API_TYPE,
+  autoPreprocess: true,
+  exposeAttachmentPaths: true,
+  disabledFileHandlers: [],
 };
 
 interface SettingsState extends Settings {
@@ -152,6 +155,9 @@ export const useSettingsStore = create<SettingsState>()(
         selectedModel: s.selectedModel,
         apiType: s.apiType,
         contextTokens: s.contextTokens,
+        autoPreprocess: s.autoPreprocess,
+        exposeAttachmentPaths: s.exposeAttachmentPaths,
+        disabledFileHandlers: s.disabledFileHandlers,
       }),
     }
   )

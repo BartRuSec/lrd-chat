@@ -1,7 +1,7 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput, ToolCallEvent } from './types.js';
-import type { FileData } from './types.js';
+import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
 
 type StreamChunkCallback = (data: { sessionId: string; chunk: string }) => void;
 type StreamDoneCallback = (data: { sessionId: string; content: string; model?: string }) => void;
@@ -56,6 +56,21 @@ const lrdChatApi = {
     ipcRenderer.invoke('files:addAttachment', messageId, file),
   getFile: (attachmentId: string): Promise<{ data: Uint8Array; mime: string }> =>
     ipcRenderer.invoke('files:getFile', attachmentId),
+  prepareAttachments: (req: PrepareAttachmentsRequest): Promise<PreparedAttachment[]> =>
+    ipcRenderer.invoke('files:prepare', req),
+  /**
+   * The real on-disk path of a File the user just picked. Lets an MCP tool be
+   * pointed at the actual file instead of a copy. Returns '' when the runtime
+   * will not provide it, in which case the main process falls back to the
+   * stored bytes.
+   */
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
   loadApiKey: (): Promise<string | null> =>
     ipcRenderer.invoke('settings:loadApiKey'),
   saveApiKey: (apiKey: string): Promise<void> =>

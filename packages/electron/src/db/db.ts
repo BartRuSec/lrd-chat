@@ -8,7 +8,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -60,6 +60,7 @@ interface AttachmentMetaRow {
   filename: string;
   mimeType: string;
   size: number;
+  extractedBy: string | null;
 }
 
 interface McpServerRow {
@@ -211,6 +212,19 @@ const MCP_SERVERS_V5_MIGRATION = `
 const CREATE_SCHEMA_V5 = CREATE_SCHEMA_V4 + MCP_SERVERS_V5_MIGRATION;
 
 /**
+ * v5 → v6 migration: cache text an MCP tool extracted from an attachment, so
+ * a re-sent history turn does not re-run the extraction tool on every
+ * request (a 60 s tool call per attachment per round, otherwise).
+ */
+const ATTACHMENTS_V6_MIGRATION = `
+  ALTER TABLE attachments ADD COLUMN extracted_text TEXT;
+  ALTER TABLE attachments ADD COLUMN extracted_by TEXT;
+`;
+
+/** Full schema for fresh installs at v6. */
+const CREATE_SCHEMA_V6 = CREATE_SCHEMA_V5 + ATTACHMENTS_V6_MIGRATION;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -278,6 +292,16 @@ function migrateV4ToV5(db: Database.Database): void {
   db.pragma('user_version = 5');
 }
 
+/**
+ * v5 → v6: add the nullable `extracted_text` and `extracted_by` columns to
+ * `attachments` (MCP extraction cache). Non-destructive ALTER TABLE —
+ * existing rows → NULL → `undefined`.
+ */
+function migrateV5ToV6(db: Database.Database): void {
+  db.exec(ATTACHMENTS_V6_MIGRATION);
+  db.pragma('user_version = 6');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -294,9 +318,10 @@ export function initSchema(db: Database.Database): void {
       migrateV2ToV3(db);
       migrateV3ToV4(db);
       migrateV4ToV5(db);
+      migrateV5ToV6(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V5);
+    db.exec(CREATE_SCHEMA_V6);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -306,6 +331,7 @@ export function initSchema(db: Database.Database): void {
     migrateV2ToV3(db);
     migrateV3ToV4(db);
     migrateV4ToV5(db);
+    migrateV5ToV6(db);
     return;
   }
 
@@ -313,17 +339,25 @@ export function initSchema(db: Database.Database): void {
     migrateV2ToV3(db);
     migrateV3ToV4(db);
     migrateV4ToV5(db);
+    migrateV5ToV6(db);
     return;
   }
 
   if (version === 3) {
     migrateV3ToV4(db);
     migrateV4ToV5(db);
+    migrateV5ToV6(db);
     return;
   }
 
   if (version === 4) {
     migrateV4ToV5(db);
+    migrateV5ToV6(db);
+    return;
+  }
+
+  if (version === 5) {
+    migrateV5ToV6(db);
     return;
   }
 
@@ -392,20 +426,29 @@ export function getMessages(sessionId: string): Message[] {
   const messages = (stmt.all(sessionId) as MessageRow[]).map(rowToMessage);
 
   const attStmt = db.prepare(`
-    SELECT a.id, a.message_id AS messageId, a.filename, a.mime_type AS mimeType, a.size
+    SELECT a.id, a.message_id AS messageId, a.filename, a.mime_type AS mimeType, a.size,
+           a.extracted_by AS extractedBy
     FROM attachments a
     JOIN messages m ON a.message_id = m.id
     WHERE m.session_id = ?
     ORDER BY a.rowid ASC
   `);
   const rows = attStmt.all(sessionId) as AttachmentMetaRow[];
+  const toMeta = (row: AttachmentMetaRow): AttachmentMeta => ({
+    id: row.id,
+    messageId: row.messageId,
+    filename: row.filename,
+    mimeType: row.mimeType,
+    size: row.size,
+    ...(row.extractedBy ? { extractedBy: row.extractedBy } : {}),
+  });
   const byMessage = new Map<string, AttachmentMeta[]>();
   for (const row of rows) {
     const list = byMessage.get(row.messageId);
     if (list) {
-      list.push({ id: row.id, messageId: row.messageId, filename: row.filename, mimeType: row.mimeType, size: row.size });
+      list.push(toMeta(row));
     } else {
-      byMessage.set(row.messageId, [{ id: row.id, messageId: row.messageId, filename: row.filename, mimeType: row.mimeType, size: row.size }]);
+      byMessage.set(row.messageId, [toMeta(row)]);
     }
   }
 
@@ -430,6 +473,60 @@ export function addAttachment(attachment: Omit<Attachment, 'size'>): Attachment 
     attachment.data.byteLength
   );
   return { ...attachment, size: attachment.data.byteLength };
+}
+
+/**
+ * Everything `files:prepare` needs about one attachment: the bytes (to
+ * materialize a path when the original file is gone) plus any cached
+ * extraction. Deliberately NOT part of `getMessages` — that row set crosses
+ * IPC for the whole session on every load.
+ */
+export function getAttachmentForPrepare(
+  attachmentId: string,
+): (Attachment & { extractedText?: string; extractedBy?: string }) | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT id, message_id AS messageId, filename, mime_type AS mimeType, data, size,
+              extracted_text AS extractedText, extracted_by AS extractedBy
+       FROM attachments WHERE id = ?`,
+    )
+    .get(attachmentId) as
+    | {
+        id: string;
+        messageId: string;
+        filename: string;
+        mimeType: string;
+        data: Uint8Array;
+        size: number;
+        extractedText: string | null;
+        extractedBy: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+  return {
+    id: row.id,
+    messageId: row.messageId,
+    filename: row.filename,
+    mimeType: row.mimeType,
+    data: row.data,
+    size: row.size,
+    extractedText: row.extractedText ?? undefined,
+    extractedBy: row.extractedBy ?? undefined,
+  };
+}
+
+/**
+ * Caches the FULL extracted text; the per-request character cap is applied at
+ * composition time, so raising it later does not invalidate the cache.
+ */
+export function setAttachmentExtraction(attachmentId: string, text: string, by: string): void {
+  const db = getDb();
+  db.prepare('UPDATE attachments SET extracted_text = ?, extracted_by = ? WHERE id = ?').run(
+    text,
+    by,
+    attachmentId,
+  );
 }
 
 export function getFile(attachmentId: string): { data: Uint8Array; mime: string } | null {

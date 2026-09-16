@@ -34,6 +34,10 @@ const [inputValue, setInputValue] = useState('');
           name: file.name,
           mimeType: mimeFromFilename(file.name, file.type),
           data: new Uint8Array(reader.result as ArrayBuffer),
+          // The file already exists on disk; the real path lets an MCP tool
+          // act on it instead of on a copy. Empty when unavailable — the main
+          // process then falls back to the stored bytes.
+          sourcePath: window.electron?.getPathForFile?.(file) || undefined,
         });
       reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
       reader.readAsArrayBuffer(file);

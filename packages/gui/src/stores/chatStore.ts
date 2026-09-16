@@ -69,6 +69,8 @@ interface ChatState {
   messages: Message[];
   isLoading: boolean;
   isThinking: boolean;
+  /** True while `files:prepare` runs (MCP extraction can take seconds). */
+  isPreparing: boolean;
   streamingText: string;
 
   // ── Model loading (global — LM Studio loads one model at a time) ──
@@ -122,6 +124,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isLoading: false,
   isThinking: false,
+  isPreparing: false,
   streamingText: '',
   generatingSessions: new Map(),
   pendingResponses: new Map(),
@@ -316,11 +319,46 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // multimodal content parts: images → image_url data URLs, text-like
     // files → embedded text (see utils/contentParts).
     let history: ChatMessage[];
-    // Filled by the main process in Phase 2 (`files:prepare`): extracted text
-    // and on-disk paths, keyed by attachment id.
-    const prepared = new Map<string, PreparedAttachment>();
+    // What the main process could work out about each attachment: text an MCP
+    // tool extracted, or where the file is. Keyed by attachment id — never by
+    // position, which a failed persist would shift.
+    let prepared = new Map<string, PreparedAttachment>();
     try {
       const dbMessages = await db.getMessages(activeSessionId);
+      // This is the one point where both composition paths converge: every
+      // attachment id in the session is in hand, current turn included, so a
+      // single round-trip serves the new turn and the rebuilt history alike.
+      // The current turn's ids come from the rows just written, not from the
+      // re-read: they are authoritative here, and relying on getMessages to
+      // round-trip them would silently skip preparation if it did not.
+      const ids = [
+        ...new Set([
+          ...paired.map((p) => p.meta?.id).filter((id): id is string => Boolean(id)),
+          ...dbMessages.flatMap((m) => (m.attachments ?? []).map((a) => a.id)),
+        ]),
+      ];
+      if (ids.length > 0) {
+        try {
+          set({ isPreparing: true });
+          const sourcePaths: Record<string, string> = {};
+          for (const { file, meta } of paired) {
+            if (meta && file.sourcePath) sourcePaths[meta.id] = file.sourcePath;
+          }
+          const results = await electron.prepareAttachments({
+            ids,
+            sourcePaths,
+            disabledHandlers: settings.disabledFileHandlers ?? [],
+            autoPreprocess: settings.autoPreprocess ?? true,
+            exposeLocalPaths: settings.exposeAttachmentPaths ?? true,
+          });
+          prepared = new Map(results.map((r) => [r.id, r]));
+        } catch (e) {
+          // Degrade to the plain placeholders rather than failing the send.
+          console.error('Attachment preparation failed:', e);
+        } finally {
+          set({ isPreparing: false });
+        }
+      }
       history = [];
       for (const m of dbMessages) {
         if (m.role !== 'user' && m.role !== 'assistant') continue;

@@ -14,6 +14,7 @@ import { setMainWindow } from './ipc/app.js';
 import { closeDb, DB_PATH, getAllMcpServers } from './db/db.js';
 import { registerMcpHandlers } from './ipc/mcp.js';
 import { mcpManager } from './mcp/manager.js';
+import { sweepWorkspace, sweepStaleWorkspaces } from './mcp/workspace.js';
 
 const VITE_DEV_SERVER_URL = 'http://localhost:5173';
 
@@ -80,6 +81,10 @@ function createWindow(): BrowserWindow {
 app.disableHardwareAcceleration();
 
 app.whenReady().then(() => {
+  // Clear attachment copies a crashed run left behind. Age-gated, so a second
+  // instance running right now keeps its own files.
+  sweepStaleWorkspaces();
+
   registerSessionHandlers();
   registerMessageHandlers();
   registerAIHandlers();
@@ -118,6 +123,7 @@ app.on('before-quit', () => {
   mcpManager.disconnectAll().catch((error: unknown) => {
     console.error('Failed to disconnect MCP servers:', error);
   });
+  sweepWorkspace();
   closeDb();
 });
 

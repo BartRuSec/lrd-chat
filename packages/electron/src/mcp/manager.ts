@@ -256,6 +256,30 @@ export class McpManager {
     return [...this.servers.values()].map((entry) => entry.status);
   }
 
+  /** Id, display name and enabled flag of every known server. */
+  getServerSummaries(): Array<{ id: string; name: string; enabled: boolean }> {
+    return [...this.servers.values()].map((entry) => ({
+      id: entry.config.id,
+      name: entry.config.name,
+      enabled: entry.config.enabled,
+    }));
+  }
+
+  /**
+   * Maps `{serverId, toolName}` to the qualified name `callTool` expects.
+   *
+   * Resolved per call rather than cached: `sanitizeServerName` derives the
+   * qualifier from the *mutable* display name, so a stored qualified name
+   * would silently stop resolving the moment a server is renamed.
+   */
+  resolveQualifiedName(serverId: string, toolName: string): string | null {
+    const { toolToServer } = this.getLlmToolsBundle();
+    for (const [qualified, route] of toolToServer) {
+      if (route.serverId === serverId && route.originalName === toolName) return qualified;
+    }
+    return null;
+  }
+
   /** Display names of connected, enabled servers. */
   getConnectedServerNames(): string[] {
     return [...this.servers.values()]

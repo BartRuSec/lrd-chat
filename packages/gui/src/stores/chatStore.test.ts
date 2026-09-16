@@ -10,7 +10,7 @@ import {
 import { useSessionStore } from './sessionStore';
 import { useSettingsStore } from './settingsStore';
 import * as db from '../db/client';
-import type { Session, Message, LRDChatAPI, BackgroundGenerationToast, PendingResponseEntry, FileData } from '../types';
+import type { Session, Message, LRDChatAPI, BackgroundGenerationToast, PendingResponseEntry, FileData, PrepareAttachmentsRequest } from '../types';
 
 vi.mock('../db/client', () => {
   const store: Map<string, Omit<Message, 'createdAt'>[]> = new Map();
@@ -156,6 +156,8 @@ const createStreamMock = () => {
 
   const electron = {
     streamMessage: vi.fn(),
+    prepareAttachments: vi.fn(async (req: PrepareAttachmentsRequest) => req.ids.map((id) => ({ id }))),
+    getPathForFile: vi.fn(() => '/Users/b/Downloads/from-picker'),
     abortStream: vi.fn(),
     generateTitle: vi.fn().mockResolvedValue('AI Title'),
     onStreamChunk: (cb: (d: { sessionId: string; chunk: string }) => void) => {
@@ -564,6 +566,77 @@ describe('Chat Store — attachments to the model', () => {
     expect(parts[0]).toEqual({ type: 'text', text: 'read this' });
     expect(parts[1].text).toContain('notes.txt');
     expect(parts[1].text).toContain('hello file');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('asks the main process about every attachment in the session, once', async () => {
+    const h = createStreamMock();
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
+    await flush();
+
+    expect(h.electron.prepareAttachments).toHaveBeenCalledTimes(1);
+    const req = h.electron.prepareAttachments.mock.calls[0][0];
+    expect(req.ids).toContain('att-' + req.ids[0].slice(4));
+    expect(req.autoPreprocess).toBe(true);
+    expect(req.exposeLocalPaths).toBe(true);
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('threads extracted text into the outgoing request', async () => {
+    const h = createStreamMock();
+    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+      req.ids.map((id) => ({ id, extractedText: 'THE CONTRACT BODY', extractedBy: 'tika__Extract' })),
+    );
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
+    await flush();
+
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    expect(parts[1].text).toContain('THE CONTRACT BODY');
+    expect(parts[1].text).not.toContain('On disk at:');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('threads the on-disk path through when nothing could read the file', async () => {
+    const h = createStreamMock();
+    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+      req.ids.map((id) => ({ id, localPath: '/Users/b/Downloads/doc.pdf' })),
+    );
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
+    await flush();
+
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    expect(parts[1].text).toContain('On disk at: /Users/b/Downloads/doc.pdf');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('still sends when preparation fails outright', async () => {
+    const h = createStreamMock();
+    h.electron.prepareAttachments.mockRejectedValueOnce(new Error('main process gone'));
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
+    await flush();
+
+    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const parts = messages[1].content as Array<{ type: string; text: string }>;
+    // Degraded to the plain placeholder — never a dropped attachment.
+    expect(parts[1].text).toContain('doc.pdf');
 
     h.fireDone('test-session', 'ok');
     await p;

@@ -1,7 +1,83 @@
 import { ipcMain } from 'electron';
 import { mimeFromFilename } from '@lrdchat/constants';
 import * as db from '../db/db.js';
-import type { FileData, AttachmentMeta } from '../types.js';
+import type {
+  FileData,
+  AttachmentMeta,
+  PrepareAttachmentsRequest,
+  PreparedAttachment,
+} from '../types.js';
+import { mcpManager } from '../mcp/manager.js';
+import { detectTools, selectHandler } from '../mcp/capabilities.js';
+import { resolveAttachmentPath } from '../mcp/workspace.js';
+import { isTextLikeMime } from '../mcp/mimeKind.js';
+
+/**
+ * Works out, for one attachment, what the model should be given: cached text,
+ * text a detected MCP tool extracts now, or simply where the file is.
+ *
+ * Never throws — a failure becomes `error` on the result, because an
+ * attachment that cannot be read must still be announced to the model rather
+ * than disappearing from the request.
+ */
+const prepareOne = async (
+  id: string,
+  req: PrepareAttachmentsRequest,
+): Promise<PreparedAttachment> => {
+  const row = db.getAttachmentForPrepare(id);
+  if (!row) return { id, error: 'Attachment not found' };
+
+  // (1) Cached extraction — never re-run a 60 s tool call for a turn that is
+  // simply being resent as history.
+  if (row.extractedText) {
+    return { id, extractedText: row.extractedText, extractedBy: row.extractedBy };
+  }
+
+  const sourcePath = req.sourcePaths?.[id];
+  const pathOf = (): string | undefined => {
+    try {
+      return resolveAttachmentPath(row, sourcePath);
+    } catch {
+      return undefined;
+    }
+  };
+
+  // (2) A text-like file needs no tool: the bytes already are the text. It
+  // still gets a path, so "run this script" can reach the real file.
+  if (isTextLikeMime(row.mimeType)) {
+    return { id, localPath: req.exposeLocalPaths ? pathOf() : undefined };
+  }
+
+  // (3) Deterministic pre-processing by an auto-detected handler.
+  if (req.autoPreprocess) {
+    const tools = detectTools(mcpManager.getStatuses(), mcpManager.getServerSummaries());
+    const handler = selectHandler(row.mimeType, row.filename, tools, req.disabledHandlers);
+    if (handler) {
+      try {
+        const qualified = mcpManager.resolveQualifiedName(handler.serverId, handler.toolName);
+        if (!qualified) throw new Error(`Tool "${handler.toolName}" is no longer available`);
+        const filePath = resolveAttachmentPath(row, sourcePath);
+        const text = await mcpManager.callTool(qualified, { [handler.pathArg]: filePath });
+        if (text.trim() !== '') {
+          db.setAttachmentExtraction(id, text, qualified);
+          // No localPath: handing the model a path to a file whose text it
+          // already has invites it to call the tool again, once per agentic
+          // round.
+          return { id, extractedText: text, extractedBy: qualified };
+        }
+      } catch (error) {
+        return {
+          id,
+          error: error instanceof Error ? error.message : String(error),
+          localPath: req.exposeLocalPaths ? pathOf() : undefined,
+        };
+      }
+    }
+  }
+
+  // (4) Nothing could read it — say where it is and let the user decide.
+  return { id, localPath: req.exposeLocalPaths ? pathOf() : undefined };
+};
 
 export function registerFileHandlers(): void {
   ipcMain.handle('files:addAttachment', (_event, messageId: string, fileData: FileData): AttachmentMeta => {
@@ -26,6 +102,19 @@ export function registerFileHandlers(): void {
       throw new Error(`Failed to add attachment: ${error}`);
     }
   });
+
+  ipcMain.handle(
+    'files:prepare',
+    async (_event, req: PrepareAttachmentsRequest): Promise<PreparedAttachment[]> => {
+      // allSettled, so one hung or failing attachment cannot block the send.
+      const results = await Promise.allSettled(req.ids.map((id) => prepareOne(id, req)));
+      return results.map((result, index) =>
+        result.status === 'fulfilled'
+          ? result.value
+          : { id: req.ids[index], error: String(result.reason) },
+      );
+    },
+  );
 
   ipcMain.handle('files:getFile', (_event, attachmentId: string): { data: Uint8Array; mime: string } | null => {
     try {
