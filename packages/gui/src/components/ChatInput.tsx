@@ -5,6 +5,7 @@ import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { mimeFromFilename } from '@lrdchat/constants';
 import { useChat } from '../hooks/useChat';
+import { useChatStore } from '../stores/chatStore';
 import type { FileData } from '../types';
 
 interface ChatInputProps {
@@ -22,6 +23,7 @@ const [inputValue, setInputValue] = useState('');
   const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
   const [isSending, setIsSending] = useState(false);
   const { sendMessage } = useChat();
+  const isPreparing = useChatStore((s) => s.isPreparing);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // FileReader keeps this working in both Chromium (Electron) and jsdom,
@@ -131,7 +133,9 @@ const [inputValue, setInputValue] = useState('');
             handleSend();
           }
         }}
-        placeholder={isStreaming ? 'Generating...' : 'Type a message...'}
+        placeholder={
+          isPreparing ? 'Preparing attachments…' : isStreaming ? 'Generating...' : 'Type a message...'
+        }
         variant="outlined"
         sx={{
            '& .MuiOutlinedInput-root': {

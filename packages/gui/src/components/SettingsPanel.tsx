@@ -26,6 +26,7 @@ import { DEFAULT_CONTEXT_TOKENS } from '../utils/messageWindow';
 import { THEME_SKIN_LABELS, THEME_SKINS } from '../theme';
 import { useUiStore } from '../stores/uiStore';
 import McpServersSection from './McpServersSection';
+import AttachmentsSection from './AttachmentsSection';
 import SettingsSection from './SettingsSection';
 import type { ThemeSkin } from '../types';
 
@@ -168,6 +169,8 @@ const SettingsPanel: React.FC = () => {
       </Box>
 
       <McpServersSection />
+
+      <AttachmentsSection />
 
       <SettingsSection title="Connection">
         <TextField

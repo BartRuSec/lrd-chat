@@ -169,6 +169,15 @@ export interface PrepareAttachmentsRequest {
   exposeLocalPaths: boolean;
 }
 
+/** A file an MCP tool produced during a response, noticed from its arguments. */
+export interface ArtifactEvent {
+  sessionId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
 /** What the main process worked out about one attachment before the request. */
 export interface PreparedAttachment {
   id: string;
@@ -298,6 +307,10 @@ export interface LRDChatAPI {
   onStreamThinkingDone: (cb: (data: { sessionId: string }) => void) => () => void;
   addAttachment: (messageId: string, file: FileData) => Promise<AttachmentMeta>;
   prepareAttachments: (req: PrepareAttachmentsRequest) => Promise<PreparedAttachment[]>;
+  detectFileHandlers: () => Promise<FileHandler[]>;
+  onStreamArtifact: (cb: (data: ArtifactEvent) => void) => () => void;
+  saveArtifact: (filePath: string, suggestedName: string) => Promise<boolean>;
+  readArtifact: (filePath: string) => Promise<FileData | null>;
   getPathForFile: (file: File) => string;
   getFile: (attachmentId: string) => Promise<{ data: Uint8Array; mime: string }>;
   loadApiKey: () => Promise<string | null>;

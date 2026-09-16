@@ -7,6 +7,9 @@ export const useSettings = () => {
   const temperature = useSettingsStore((s) => s.temperature);
   const maxTokens = useSettingsStore((s) => s.maxTokens);
   const contextTokens = useSettingsStore((s) => s.contextTokens);
+  const autoPreprocess = useSettingsStore((s) => s.autoPreprocess);
+  const exposeAttachmentPaths = useSettingsStore((s) => s.exposeAttachmentPaths);
+  const disabledFileHandlers = useSettingsStore((s) => s.disabledFileHandlers);
   const selectedModel = useSettingsStore((s) => s.selectedModel);
   const apiType = useSettingsStore((s) => s.apiType);
   const connectionStatus = useSettingsStore((s) => s.connectionStatus);
@@ -24,6 +27,9 @@ export const useSettings = () => {
     temperature,
     maxTokens,
     contextTokens,
+    autoPreprocess,
+    exposeAttachmentPaths,
+    disabledFileHandlers,
     selectedModel,
     apiType,
     connectionStatus,

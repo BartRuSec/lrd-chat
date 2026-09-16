@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import ChatWindow from './ChatWindow';
 import { useChatStore } from '../stores/chatStore';
-import type { BackgroundGenerationToast, PendingResponseEntry } from '../types';
+import type { BackgroundGenerationToast, PendingResponseEntry, ArtifactEvent } from '../types';
 
 const mockMessages = [
   { id: 'm1', sessionId: 's1', role: 'user' as const, content: 'Hello', createdAt: Date.now() },
@@ -23,6 +23,7 @@ const mockChatStore = {
   addMessage: vi.fn(),
   loadMessages: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
+  artifacts: [] as ArtifactEvent[],
 };
 
 const mockSessionStore = {
@@ -43,6 +44,7 @@ const mockUseChatState = {
   setIsLoading: vi.fn(),
   setIsThinking: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
+  artifacts: [] as ArtifactEvent[],
 };
 
 vi.mock('../hooks/useChat', () => ({

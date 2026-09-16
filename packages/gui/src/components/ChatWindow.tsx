@@ -6,6 +6,7 @@ import MessageBubble from './MessageBubble';
 import ChatInput from './ChatInput';
 import StreamingIndicator from './StreamingIndicator';
 import ToolCallList from './ToolCallList';
+import ArtifactList from './ArtifactList';
 import { useChat } from '../hooks/useChat';
 import { useChatStore } from '../stores/chatStore';
 import { useSessionStore } from '../stores/sessionStore';
@@ -156,6 +157,7 @@ const ChatWindow: React.FC<{ onSendError?: (error: string) => void; onModelLoadE
 
         {/* Tool usage chips during agentic generation (transient) */}
         {toolCalls.length > 0 && <ToolCallList />}
+        <ArtifactList />
 
         <div ref={messagesEndRef} />
       </Box>

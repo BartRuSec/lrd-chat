@@ -101,5 +101,7 @@ export const mimeFromFilename = (filename: string, reported?: string): string =>
 
 /** Maximum characters of a single attachment's text fed to the model. */
 export const ATTACHMENT_TEXT_CHAR_CAP = 12000;
+/** Largest file produced by a tool that is offered back to the user. */
+export const ATTACHMENT_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 /** Maximum inline images kept in one turn when the context budget is tight. */
 export const ATTACHMENT_MAX_INLINE_IMAGES = 4;

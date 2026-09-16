@@ -2,6 +2,7 @@ import { ipcMain } from 'electron';
 import type { Model, EndpointCheckResult, ChatMessage, ApiType, AgenticMessage, LlmTool } from '../types.js';
 import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, FETCH_TIMEOUT, MCP_MAX_AGENTIC_ROUNDS } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/manager.js';
+import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/artifacts.js';
 import {
   anthropicAuthHeaders,
   buildAnthropicRequestBody,
@@ -393,7 +394,14 @@ export function registerAIHandlers(): void {
           });
           try {
             const args = parseToolArguments(tc.arguments);
+            // The app dictates no output directory, so a produced file is
+            // noticed only where the model itself said it would write.
+            const candidates = outputCandidates(args);
+            const before = snapshotCandidates(candidates);
             const toolResult = await mcpManager.callTool(tc.name, args);
+            for (const artifact of detectProducedArtifacts(candidates, before)) {
+              send('ai:stream-artifact', { sessionId, ...artifact });
+            }
             send('ai:stream-tool-result', {
               sessionId,
               callId: tc.id,

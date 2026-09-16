@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType } from './types.js';
-import type { McpServer, McpServerStatus, NewMcpServerInput, ToolCallEvent } from './types.js';
-import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
+import type { McpServer, McpServerStatus, NewMcpServerInput, ToolCallEvent, ArtifactEvent } from './types.js';
+import type { FileData, FileHandler, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
 
 type StreamChunkCallback = (data: { sessionId: string; chunk: string }) => void;
 type StreamDoneCallback = (data: { sessionId: string; content: string; model?: string }) => void;
@@ -58,6 +58,7 @@ const lrdChatApi = {
     ipcRenderer.invoke('files:getFile', attachmentId),
   prepareAttachments: (req: PrepareAttachmentsRequest): Promise<PreparedAttachment[]> =>
     ipcRenderer.invoke('files:prepare', req),
+  detectFileHandlers: (): Promise<FileHandler[]> => ipcRenderer.invoke('files:detectHandlers'),
   /**
    * The real on-disk path of a File the user just picked. Lets an MCP tool be
    * pointed at the actual file instead of a copy. Returns '' when the runtime
@@ -114,6 +115,15 @@ const lrdChatApi = {
     ipcRenderer.on('ai:stream-tool-call', handler);
     return () => ipcRenderer.removeListener('ai:stream-tool-call', handler);
   },
+  onStreamArtifact: (cb: (data: ArtifactEvent) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, data: ArtifactEvent) => cb(data);
+    ipcRenderer.on('ai:stream-artifact', handler);
+    return () => ipcRenderer.removeListener('ai:stream-artifact', handler);
+  },
+  saveArtifact: (filePath: string, suggestedName: string): Promise<boolean> =>
+    ipcRenderer.invoke('files:saveArtifact', filePath, suggestedName),
+  readArtifact: (filePath: string): Promise<FileData | null> =>
+    ipcRenderer.invoke('files:readArtifact', filePath),
   onStreamToolResult: (cb: (data: ToolCallEvent) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, data: ToolCallEvent) => cb(data);
     ipcRenderer.on('ai:stream-tool-result', handler);

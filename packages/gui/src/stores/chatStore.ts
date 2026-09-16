@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  ArtifactEvent,
   Message,
   BackgroundGenerationToast,
   GeneratingSessionEntry,
@@ -84,6 +85,8 @@ interface ChatState {
 
   // ── Tool usage (transient — in-memory only, cleared on generation end) ──
   toolCalls: ToolCallState[];
+  /** Files an MCP tool produced during the current response. */
+  artifacts: ArtifactEvent[];
 
   // ── Actions ──
   loadMessages: (sessionId: string) => Promise<void>;
@@ -130,6 +133,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   pendingResponses: new Map(),
   backgroundGenerationToast: null,
   toolCalls: [],
+  artifacts: [],
 
   loadMessages: async (sessionId: string) => {
     try {
@@ -214,7 +218,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const attachmentIds = paired.map((p) => p.meta?.id ?? null);
 
     // (3) Reset display state for this request (incl. stale tool chips).
-    set({ streamingText: '', isThinking: false, isLoading: true, toolCalls: [] });
+    set({ streamingText: '', isThinking: false, isLoading: true, toolCalls: [], artifacts: [] });
 
     const assistantId = crypto.randomUUID();
     const chunks: string[] = [];
@@ -305,6 +309,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       if (data.sessionId === useSessionStore.getState().activeSessionId) {
         get().handleToolCall(data);
       }
+    });
+
+    // Files a tool produced (e.g. docx → pdf). Kept until the next send so
+    // the user can still save one after the answer finished streaming.
+    const removeArtifact = electron.onStreamArtifact?.((data) => {
+      if (data.sessionId !== targetSessionId) return;
+      if (data.sessionId !== useSessionStore.getState().activeSessionId) return;
+      set((state) =>
+        state.artifacts.some((a) => a.path === data.path)
+          ? state
+          : { artifacts: [...state.artifacts, data] },
+      );
     });
 
     const removeToolResult = electron.onStreamToolResult((data) => {
@@ -425,6 +441,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       removeThinkingDone();
       removeToolCall();
       removeToolResult();
+      removeArtifact?.();
     }
 
     // Captured in the same microtask the race settled, so the persist

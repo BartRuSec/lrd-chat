@@ -147,6 +147,15 @@ export interface PrepareAttachmentsRequest {
   exposeLocalPaths: boolean;
 }
 
+/** A file an MCP tool produced during a response, noticed from its arguments. */
+export interface ArtifactEvent {
+  sessionId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
 /** What the main process worked out about one attachment before the request. */
 export interface PreparedAttachment {
   id: string;
