@@ -87,6 +87,15 @@ interface ChatState {
   toolCalls: ToolCallState[];
   /** Files an MCP tool produced during the current response. */
   artifacts: ArtifactEvent[];
+  /**
+   * Files staged in the composer but not yet sent. Held here rather than in
+   * ChatInput so a produced artifact can be added to the next message
+   * without sending one on the user's behalf.
+   */
+  pendingFiles: File[];
+  addPendingFiles: (files: File[]) => void;
+  removePendingFile: (index: number) => void;
+  clearPendingFiles: () => void;
 
   // ── Actions ──
   loadMessages: (sessionId: string) => Promise<void>;
@@ -134,6 +143,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   backgroundGenerationToast: null,
   toolCalls: [],
   artifacts: [],
+  pendingFiles: [],
 
   loadMessages: async (sessionId: string) => {
     try {
@@ -713,6 +723,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
       };
     });
   },
+
+  addPendingFiles: (files: File[]) => set((state) => ({ pendingFiles: [...state.pendingFiles, ...files] })),
+
+  removePendingFile: (index: number) =>
+    set((state) => ({ pendingFiles: state.pendingFiles.filter((_, i) => i !== index) })),
+
+  clearPendingFiles: () => set({ pendingFiles: [] }),
 
   clearToolCalls: () => {
     set({ toolCalls: [] });

@@ -3,12 +3,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ArtifactList from './ArtifactList';
 import type { ArtifactEvent, LRDChatAPI } from '../types';
 
-const mockSendMessage = vi.fn();
-vi.mock('../hooks/useChat', () => ({ useChat: () => ({ sendMessage: mockSendMessage }) }));
-
+const addPendingFiles = vi.fn();
 let artifacts: ArtifactEvent[] = [];
 vi.mock('../stores/chatStore', () => ({
-  useChatStore: (selector: (s: { artifacts: ArtifactEvent[] }) => unknown) => selector({ artifacts }),
+  useChatStore: (selector: (s: { artifacts: ArtifactEvent[]; addPendingFiles: unknown }) => unknown) =>
+    selector({ artifacts, addPendingFiles }),
 }));
 
 const pdf: ArtifactEvent = {
@@ -55,24 +54,25 @@ describe('ArtifactList', () => {
     await waitFor(() => expect(saveArtifact).toHaveBeenCalledWith('/tmp/out/umowa.pdf', 'umowa.pdf'));
   });
 
-  it('attaches the produced file back into the conversation', async () => {
+  it('stages the produced file in the composer instead of sending a turn', async () => {
     artifacts = [pdf];
     render(<ArtifactList />);
     fireEvent.click(screen.getByText('Attach'));
     await waitFor(() => expect(readArtifact).toHaveBeenCalledWith('/tmp/out/umowa.pdf'));
-    await waitFor(() =>
-      expect(mockSendMessage).toHaveBeenCalledWith('', [
-        expect.objectContaining({ name: 'umowa.pdf', mimeType: 'application/pdf' }),
-      ]),
-    );
+    // "Attach" must not fire a message with no question in it — the user
+    // still writes the prompt and decides when to send.
+    await waitFor(() => expect(addPendingFiles).toHaveBeenCalled());
+    const [staged] = addPendingFiles.mock.calls[0][0] as File[];
+    expect(staged.name).toBe('umowa.pdf');
+    expect(staged.type).toBe('application/pdf');
   });
 
-  it('does not send anything when the file can no longer be read', async () => {
+  it('stages nothing when the file can no longer be read', async () => {
     artifacts = [pdf];
     readArtifact.mockResolvedValueOnce(null);
     render(<ArtifactList />);
     fireEvent.click(screen.getByText('Attach'));
     await waitFor(() => expect(readArtifact).toHaveBeenCalled());
-    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(addPendingFiles).not.toHaveBeenCalled();
   });
 });

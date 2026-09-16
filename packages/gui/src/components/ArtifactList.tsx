@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Box, Button, Chip, Typography } from '@mui/material';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import { useChatStore } from '../stores/chatStore';
-import { useChat } from '../hooks/useChat';
 import { formatBytes } from '../utils/contentParts';
 
 /**
@@ -12,7 +11,7 @@ import { formatBytes } from '../utils/contentParts';
  */
 const ArtifactList: React.FC = () => {
   const artifacts = useChatStore((s) => s.artifacts);
-  const { sendMessage } = useChat();
+  const addPendingFiles = useChatStore((s) => s.addPendingFiles);
   const [busy, setBusy] = useState<string | null>(null);
 
   if (artifacts.length === 0) return null;
@@ -26,11 +25,13 @@ const ArtifactList: React.FC = () => {
     }
   };
 
-  const attach = async (path: string): Promise<void> => {
+  // Stages the file in the composer — the user still writes the message and
+  // decides when to send. Sending here would fire a turn with no question.
+  const attach = async (path: string, mimeType: string): Promise<void> => {
     setBusy(path);
     try {
       const file = await window.electron?.readArtifact?.(path);
-      if (file) await sendMessage('', [file]);
+      if (file) addPendingFiles([new File([file.data as BlobPart], file.name, { type: mimeType })]);
     } finally {
       setBusy(null);
     }
@@ -59,7 +60,7 @@ const ArtifactList: React.FC = () => {
           <Button
             size="small"
             disabled={busy === artifact.path}
-            onClick={() => void attach(artifact.path)}
+            onClick={() => void attach(artifact.path, artifact.mimeType)}
           >
             Attach
           </Button>

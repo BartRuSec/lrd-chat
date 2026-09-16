@@ -20,10 +20,13 @@ const ChatInput: React.FC<ChatInputProps> = ({
   onStop,
 }) => {
 const [inputValue, setInputValue] = useState('');
-  const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
+  const attachmentFiles = useChatStore((s) => s.pendingFiles);
   const [isSending, setIsSending] = useState(false);
   const { sendMessage } = useChat();
   const isPreparing = useChatStore((s) => s.isPreparing);
+  const addPendingFiles = useChatStore((s) => s.addPendingFiles);
+  const removePendingFile = useChatStore((s) => s.removePendingFile);
+  const clearPendingFiles = useChatStore((s) => s.clearPendingFiles);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // FileReader keeps this working in both Chromium (Electron) and jsdom,
@@ -51,7 +54,7 @@ const [inputValue, setInputValue] = useState('');
     const text = inputValue.trim();
     const pendingFiles = attachmentFiles;
     setInputValue('');
-    setAttachmentFiles([]);
+    clearPendingFiles();
     setIsSending(true);
 
     try {
@@ -103,7 +106,7 @@ const [inputValue, setInputValue] = useState('');
         multiple
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
-          if (files.length > 0) setAttachmentFiles((prev) => [...prev, ...files]);
+          if (files.length > 0) addPendingFiles(files);
           e.target.value = '';
         }}
         style={{ display: 'none' }}
@@ -182,7 +185,7 @@ const [inputValue, setInputValue] = useState('');
               <IconButton
                 size="small"
                 aria-label={`Remove ${file.name}`}
-                onClick={() => setAttachmentFiles((prev) => prev.filter((_, i) => i !== index))}
+                onClick={() => removePendingFile(index)}
                 color="inherit"
                 sx={{ color: '#e0e0e0' }}
               >

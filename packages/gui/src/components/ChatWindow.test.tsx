@@ -24,6 +24,8 @@ const mockChatStore = {
   loadMessages: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
   artifacts: [] as ArtifactEvent[],
+  pendingFiles: [] as File[],
+  addPendingFiles: vi.fn(),
 };
 
 const mockSessionStore = {
@@ -45,6 +47,8 @@ const mockUseChatState = {
   setIsThinking: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
   artifacts: [] as ArtifactEvent[],
+  pendingFiles: [] as File[],
+  addPendingFiles: vi.fn(),
 };
 
 vi.mock('../hooks/useChat', () => ({
