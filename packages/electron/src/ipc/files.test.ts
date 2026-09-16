@@ -44,7 +44,9 @@ const connectTika = (): void => {
   vi.mocked(mcpManager.getStatuses).mockReturnValue([
     { serverId: 's1', status: 'connected', tools: [TIKA] } as never,
   ]);
-  vi.mocked(mcpManager.getServerSummaries).mockReturnValue([{ id: 's1', name: 'Tika', enabled: true }]);
+  vi.mocked(mcpManager.getServerSummaries).mockReturnValue([
+    { id: 's1', name: 'Tika', enabled: true, allowAttachments: true },
+  ]);
 };
 
 const pdfRow = {
@@ -61,7 +63,6 @@ const prepare = async (overrides: Record<string, unknown> = {}) => {
   if (!handler) throw new Error('files:prepare not registered');
   const results = (await handler({}, {
     ids: ['a1'],
-    autoPreprocess: true,
     exposeLocalPaths: true,
     ...overrides,
   })) as Array<Record<string, unknown>>;
@@ -194,23 +195,30 @@ describe('files:prepare', () => {
     expect(result.error).toContain('no longer available');
   });
 
-  it('respects a handler the user switched off', async () => {
+  it('skips a server barred from attachments', async () => {
     vi.mocked(db.getAttachmentForPrepare).mockReturnValue(pdfRow);
-    connectTika();
+    vi.mocked(mcpManager.getStatuses).mockReturnValue([
+      { serverId: 's1', status: 'connected', tools: [TIKA] } as never,
+    ]);
+    vi.mocked(mcpManager.getServerSummaries).mockReturnValue([
+      { id: 's1', name: 'Tika', enabled: true, allowAttachments: false },
+    ]);
 
-    await prepare({ disabledHandlers: ['s1::Extract_Text_from_Document'] });
-
-    expect(mcpManager.callTool).not.toHaveBeenCalled();
-  });
-
-  it('does not pre-process when auto-preprocessing is off', async () => {
-    vi.mocked(db.getAttachmentForPrepare).mockReturnValue(pdfRow);
-    connectTika();
-
-    const result = await prepare({ autoPreprocess: false });
+    const result = await prepare();
 
     expect(mcpManager.callTool).not.toHaveBeenCalled();
     expect(typeof result.localPath).toBe('string');
+  });
+
+  it('names the server and tool that read the file, for the tool chip', async () => {
+    vi.mocked(db.getAttachmentForPrepare).mockReturnValue(pdfRow);
+    vi.mocked(mcpManager.callTool).mockResolvedValue('extracted');
+    connectTika();
+
+    const result = await prepare();
+
+    expect(result.serverName).toBe('Tika');
+    expect(result.toolName).toBe('Extract_Text_from_Document');
   });
 
   it('reports a missing attachment instead of throwing', async () => {
@@ -225,7 +233,6 @@ describe('files:prepare', () => {
     const handler = handlers.get('files:prepare');
     const results = (await handler?.({}, {
       ids: ['a1', 'a2'],
-      autoPreprocess: false,
       exposeLocalPaths: true,
     })) as Array<Record<string, unknown>>;
 

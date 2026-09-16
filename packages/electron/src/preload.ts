@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput, ToolCallEvent, ArtifactEvent } from './types.js';
-import type { FileData, FileHandler, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
+import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
 
 type StreamChunkCallback = (data: { sessionId: string; chunk: string }) => void;
 type StreamDoneCallback = (data: { sessionId: string; content: string; model?: string }) => void;
@@ -58,7 +58,6 @@ const lrdChatApi = {
     ipcRenderer.invoke('files:getFile', attachmentId),
   prepareAttachments: (req: PrepareAttachmentsRequest): Promise<PreparedAttachment[]> =>
     ipcRenderer.invoke('files:prepare', req),
-  detectFileHandlers: (): Promise<FileHandler[]> => ipcRenderer.invoke('files:detectHandlers'),
   /**
    * The real on-disk path of a File the user just picked. Lets an MCP tool be
    * pointed at the actual file instead of a copy. Returns '' when the runtime
@@ -102,6 +101,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:update', id, input),
   mcpDelete: (id: string): Promise<void> =>
     ipcRenderer.invoke('mcp:delete', id),
+  mcpSetAllowAttachments: (id: string, allow: boolean): Promise<void> =>
+    ipcRenderer.invoke('mcp:setAllowAttachments', id, allow),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('mcp:setEnabled', id, enabled),
   mcpStatus: (): Promise<McpServerStatus[]> =>

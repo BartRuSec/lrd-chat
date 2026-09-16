@@ -81,6 +81,23 @@ export function registerMcpHandlers(): void {
     }
   });
 
+  /**
+   * Whether this server's tools may be used on attached files. Separate from
+   * `mcp:setEnabled` because it changes routing only — the connection is
+   * untouched, so flipping it must not cause a reconnect. The manager's cached
+   * config is refreshed in place so the next `files:prepare` sees it.
+   */
+  ipcMain.handle('mcp:setAllowAttachments', (_event, id: string, allow: boolean): void => {
+    try {
+      const server = db.getMcpServer(id);
+      if (!server) throw new Error(`MCP server not found: ${id}`);
+      db.setMcpServerAllowAttachments(id, allow);
+      mcpManager.setAllowAttachments(id, allow);
+    } catch (error) {
+      throw new Error(`Failed to set MCP attachment access: ${error}`);
+    }
+  });
+
   ipcMain.handle('mcp:status', (): McpServerStatus[] => {
     try {
       return mcpManager.getStatuses();

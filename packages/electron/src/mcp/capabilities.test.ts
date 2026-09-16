@@ -44,7 +44,8 @@ const ocrTool = {
 const status = (serverId: string, tools: unknown[]): McpServerStatus =>
   ({ serverId, status: 'connected', tools } as unknown as McpServerStatus);
 
-const configs = (...ids: string[]) => ids.map((id) => ({ id, name: `Server ${id}`, enabled: true }));
+const configs = (...ids: string[]) =>
+  ids.map((id) => ({ id, name: `Server ${id}`, enabled: true, allowAttachments: true }));
 
 describe('detectPathArg', () => {
   it('prefers a property marked security: filepath', () => {
@@ -97,7 +98,9 @@ describe('detectTools', () => {
   });
 
   it('ignores disabled servers, disconnected servers and tools taking no file', () => {
-    expect(detectTools([status('s1', [tikaExtract])], [{ id: 's1', name: 'X', enabled: false }])).toEqual([]);
+    expect(
+      detectTools([status('s1', [tikaExtract])], [{ id: 's1', name: 'X', enabled: false }]),
+    ).toEqual([]);
     const disconnected = { serverId: 's1', status: 'error', error: 'boom' } as unknown as McpServerStatus;
     expect(detectTools([disconnected], configs('s1'))).toEqual([]);
     const searchTool = { name: 'search', description: 'Search the web', inputSchema: { properties: { query: { type: 'number' } } } };
@@ -128,9 +131,15 @@ describe('selectHandler', () => {
     expect(selectHandler('image/png', 'scan.png', tools)?.toolName).toBe('recognize');
   });
 
-  it('respects a handler the user switched off', () => {
-    const off = ['s1::Extract_Text_from_Document', 's1::Convert_from_Document_to_Text'];
-    expect(selectHandler('application/pdf', 'doc.pdf', tools, off)).toBeUndefined();
+  it('excludes a server the user barred from attachments', () => {
+    // The server stays connected and its tools stay available to the model —
+    // it just takes no part in the pre-send file pass.
+    const barred = detectTools(
+      [status('s1', [tikaExtract, tikaConvert])],
+      [{ id: 's1', name: 'Tika', enabled: true, allowAttachments: false }],
+    );
+    expect(barred).toEqual([]);
+    expect(selectHandler('application/pdf', 'doc.pdf', barred)).toBeUndefined();
   });
 
   it('is deterministic for equally good candidates', () => {

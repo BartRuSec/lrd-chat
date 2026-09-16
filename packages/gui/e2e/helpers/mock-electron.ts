@@ -98,7 +98,6 @@ window.electron = {
   __prepareCalls: [],
   // Every addAttachment call, with the deterministic id it was given.
   __attachmentCalls: [],
-  __detectedHandlers: [],
 
   // ── MCP scene state (settable from specs) ──
   __mcpServers: [],
@@ -107,6 +106,7 @@ window.electron = {
   __mcpUpdateError: null,
   __mcpUpdateCalls: [],
   __setEnabledCalls: [],
+  __setAllowAttachmentsCalls: [],
   __mcpConnectTimers: {},
 
   // ── session / message CRUD (mirrors the SQLite layer) ──
@@ -381,6 +381,10 @@ window.electron = {
     }
     return Promise.resolve();
   },
+  mcpSetAllowAttachments(id, allow) {
+    this.__setAllowAttachmentsCalls.push({ id, allow });
+    return Promise.resolve();
+  },
   mcpSetEnabled(id, enabled) {
     this.__setEnabledCalls.push({ id, enabled });
     const s = this.__mcpServers.find((x) => x.id === id);
@@ -443,7 +447,6 @@ window.electron = {
       req.ids.map((id) => ({ id, ...(this.__preparedFixture[id] ?? this.__preparedFixture['*'] ?? {}) })),
     );
   },
-  detectFileHandlers() { return Promise.resolve(this.__detectedHandlers); },
   getPathForFile(file) { return '/fixtures/' + file.name; },
   onStreamArtifact() { return () => {}; },
   saveArtifact() { return Promise.resolve(true); },

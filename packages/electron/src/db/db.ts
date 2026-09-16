@@ -8,7 +8,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -74,6 +74,7 @@ interface McpServerRow {
   env: string | null;
   api_key: string | null;
   enabled: number;
+  allow_attachments: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -143,6 +144,8 @@ function rowToMcpServer(row: McpServerRow): McpServer {
     env,
     apiKey: row.api_key ?? undefined,
     enabled: row.enabled === 1,
+    // Pre-v7 rows read back as 1 via the column default.
+    allowAttachments: row.allow_attachments !== 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -225,6 +228,18 @@ const ATTACHMENTS_V6_MIGRATION = `
 const CREATE_SCHEMA_V6 = CREATE_SCHEMA_V5 + ATTACHMENTS_V6_MIGRATION;
 
 /**
+ * v6 → v7 migration: whether a server's tools may be used on attachments.
+ * Defaults to 1 — a connected server is assumed usable until the user says
+ * otherwise, which keeps existing installs behaving as before.
+ */
+const MCP_SERVERS_V7_MIGRATION = `
+  ALTER TABLE mcp_servers ADD COLUMN allow_attachments INTEGER NOT NULL DEFAULT 1;
+`;
+
+/** Full schema for fresh installs at v7. */
+const CREATE_SCHEMA_V7 = CREATE_SCHEMA_V6 + MCP_SERVERS_V7_MIGRATION;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -302,6 +317,15 @@ function migrateV5ToV6(db: Database.Database): void {
   db.pragma('user_version = 6');
 }
 
+/**
+ * v6 → v7: add `mcp_servers.allow_attachments` (whether this server's tools
+ * may read attached files). Non-destructive ALTER TABLE, default 1.
+ */
+function migrateV6ToV7(db: Database.Database): void {
+  db.exec(MCP_SERVERS_V7_MIGRATION);
+  db.pragma('user_version = 7');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -319,9 +343,10 @@ export function initSchema(db: Database.Database): void {
       migrateV3ToV4(db);
       migrateV4ToV5(db);
       migrateV5ToV6(db);
+      migrateV6ToV7(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V6);
+    db.exec(CREATE_SCHEMA_V7);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -332,6 +357,7 @@ export function initSchema(db: Database.Database): void {
     migrateV3ToV4(db);
     migrateV4ToV5(db);
     migrateV5ToV6(db);
+    migrateV6ToV7(db);
     return;
   }
 
@@ -340,6 +366,7 @@ export function initSchema(db: Database.Database): void {
     migrateV3ToV4(db);
     migrateV4ToV5(db);
     migrateV5ToV6(db);
+    migrateV6ToV7(db);
     return;
   }
 
@@ -347,17 +374,25 @@ export function initSchema(db: Database.Database): void {
     migrateV3ToV4(db);
     migrateV4ToV5(db);
     migrateV5ToV6(db);
+    migrateV6ToV7(db);
     return;
   }
 
   if (version === 4) {
     migrateV4ToV5(db);
     migrateV5ToV6(db);
+    migrateV6ToV7(db);
     return;
   }
 
   if (version === 5) {
     migrateV5ToV6(db);
+    migrateV6ToV7(db);
+    return;
+  }
+
+  if (version === 6) {
+    migrateV6ToV7(db);
     return;
   }
 
@@ -542,8 +577,8 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
   const id = crypto.randomUUID();
   const db = getDb();
   const stmt = db.prepare(`
-    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key, allow_attachments)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
@@ -557,9 +592,10 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
     now,
     now,
     input.env ? JSON.stringify(input.env) : null,
-    input.apiKey ?? null
+    input.apiKey ?? null,
+    input.allowAttachments === false ? 0 : 1
   );
-  return { ...input, id, createdAt: now, updatedAt: now };
+  return { ...input, allowAttachments: input.allowAttachments !== false, id, createdAt: now, updatedAt: now };
 }
 
 /**
@@ -608,6 +644,20 @@ export function getMcpServer(id: string): McpServer | null {
   const stmt = db.prepare('SELECT * FROM mcp_servers WHERE id = ?');
   const row = stmt.get(id) as McpServerRow | undefined;
   return row ? rowToMcpServer(row) : null;
+}
+
+/**
+ * Whether this server's tools may be used on attached files. Kept out of the
+ * full-row update so flipping it never triggers a reconnect — it changes
+ * routing only, not the connection.
+ */
+export function setMcpServerAllowAttachments(id: string, allow: boolean): void {
+  const db = getDb();
+  db.prepare('UPDATE mcp_servers SET allow_attachments = ?, updated_at = ? WHERE id = ?').run(
+    allow ? 1 : 0,
+    Date.now(),
+    id,
+  );
 }
 
 export function setMcpServerEnabled(id: string, enabled: boolean): void {

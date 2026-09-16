@@ -85,12 +85,8 @@ export interface Settings {
    * silently wastes most of a large-context model. Unset → DEFAULT_CONTEXT_TOKENS.
    */
   contextTokens?: number;
-  /** Run an auto-detected MCP tool on a file the model cannot read inline. */
-  autoPreprocess?: boolean;
   /** Tell the model where an attached file is on disk. */
   exposeAttachmentPaths?: boolean;
-  /** `<serverId>::<toolName>` file handlers the user switched off. */
-  disabledFileHandlers?: string[];
   // Optional bearer token / API key for hosted OpenAI-compatible backends.
   // Held in memory only; at rest it is encrypted with the OS keychain
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.
@@ -138,33 +134,11 @@ export interface FileData {
   /** Real on-disk path (webUtils); never persisted, never sent to the model. */
   sourcePath?: string;
 }
-/**
- * A user-facing rule pairing a file type with the MCP tool that can read it.
- * Detected automatically from connected servers; the user can only switch a
- * detected pair off, never hand-edit the mapping.
- */
-export interface FileHandler {
-  /** MIME pattern: `application/pdf`, `image/*` or `*`. */
-  mimePattern: string;
-  /** Owning MCP server id — stable across server renames. */
-  serverId: string;
-  /** Display name of the owning server (for the Settings list). */
-  serverName: string;
-  /** Unqualified tool name as the server reports it. */
-  toolName: string;
-  /** inputSchema property that receives the file path. */
-  pathArg: string;
-}
-
 export interface PrepareAttachmentsRequest {
   /** Every attachment id in the session, current turn included. */
   ids: string[];
   /** Real on-disk paths for this turn's files (webUtils), keyed by attachment id. */
   sourcePaths?: Record<string, string>;
-  /** `<serverId>::<toolName>` pairs the user switched off. */
-  disabledHandlers?: string[];
-  /** Run a detected handler before the file reaches the model. */
-  autoPreprocess: boolean;
   /** Tell the model where the file is when nothing could read it. */
   exposeLocalPaths: boolean;
 }
@@ -183,6 +157,10 @@ export interface PreparedAttachment {
   id: string;
   extractedText?: string;
   extractedBy?: string;
+  /** Display name of the MCP server that read (or failed to read) the file. */
+  serverName?: string;
+  /** Unqualified tool name, for the tool chip shown to the user. */
+  toolName?: string;
   localPath?: string;
   error?: string;
 }
@@ -232,6 +210,12 @@ export interface McpServer {
   /** http: API key — sent as `Authorization: Bearer <apiKey>` on every request. */
   apiKey?: string;
   enabled: boolean;
+  /**
+   * Whether this server's tools may be used on attached files. Detection is
+   * automatic, so this is the one place the user can say "not this server" —
+   * e.g. a web-search server whose tools take a URL, not a document.
+   */
+  allowAttachments?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -307,7 +291,6 @@ export interface LRDChatAPI {
   onStreamThinkingDone: (cb: (data: { sessionId: string }) => void) => () => void;
   addAttachment: (messageId: string, file: FileData) => Promise<AttachmentMeta>;
   prepareAttachments: (req: PrepareAttachmentsRequest) => Promise<PreparedAttachment[]>;
-  detectFileHandlers: () => Promise<FileHandler[]>;
   onStreamArtifact: (cb: (data: ArtifactEvent) => void) => () => void;
   saveArtifact: (filePath: string, suggestedName: string) => Promise<boolean>;
   readArtifact: (filePath: string) => Promise<FileData | null>;
@@ -333,6 +316,7 @@ export interface LRDChatAPI {
   mcpAdd: (input: NewMcpServerInput) => Promise<McpServer>;
   mcpUpdate: (id: string, input: NewMcpServerInput) => Promise<McpServer>;
   mcpDelete: (id: string) => Promise<void>;
+  mcpSetAllowAttachments: (id: string, allow: boolean) => Promise<void>;
   mcpSetEnabled: (id: string, enabled: boolean) => Promise<void>;
   mcpStatus: () => Promise<McpServerStatus[]>;
   mcpConnect: (id: string) => Promise<McpServerStatus>;

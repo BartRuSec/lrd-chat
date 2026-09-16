@@ -581,7 +581,6 @@ describe('Chat Store — attachments to the model', () => {
     expect(h.electron.prepareAttachments).toHaveBeenCalledTimes(1);
     const req = h.electron.prepareAttachments.mock.calls[0][0];
     expect(req.ids).toContain('att-' + req.ids[0].slice(4));
-    expect(req.autoPreprocess).toBe(true);
     expect(req.exposeLocalPaths).toBe(true);
 
     h.fireDone('test-session', 'ok');
@@ -602,6 +601,75 @@ describe('Chat Store — attachments to the model', () => {
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[1].text).toContain('THE CONTRACT BODY');
     expect(parts[1].text).not.toContain('On disk at:');
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('shows a tool chip for the MCP server that read the document', async () => {
+    const h = createStreamMock();
+    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+      req.ids.map((id) => ({
+        id,
+        extractedText: 'BODY',
+        extractedBy: 'tika__Extract_Text_from_Document',
+        serverName: 'Tika',
+        toolName: 'Extract_Text_from_Document',
+      })),
+    );
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
+    await flush();
+
+    // Pre-processing runs before the stream opens, so it never passes through
+    // the agentic loop that emits the chips — without this the user sees no
+    // sign that their document went through Tika.
+    const chips = useChatStore.getState().toolCalls;
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toMatchObject({
+      toolName: 'Extract_Text_from_Document',
+      serverName: 'Tika',
+      status: 'done',
+    });
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('shows a failed tool chip when extraction broke', async () => {
+    const h = createStreamMock();
+    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+      req.ids.map((id) => ({
+        id,
+        error: 'tika exploded',
+        serverName: 'Tika',
+        toolName: 'Extract_Text_from_Document',
+        localPath: '/tmp/doc.pdf',
+      })),
+    );
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
+    await flush();
+
+    expect(useChatStore.getState().toolCalls[0]).toMatchObject({
+      status: 'error',
+      error: 'tika exploded',
+    });
+
+    h.fireDone('test-session', 'ok');
+    await p;
+  });
+
+  it('shows no chip when no tool was involved', async () => {
+    const h = createStreamMock();
+    const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
+
+    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
+    await flush();
+
+    expect(useChatStore.getState().toolCalls).toHaveLength(0);
 
     h.fireDone('test-session', 'ok');
     await p;

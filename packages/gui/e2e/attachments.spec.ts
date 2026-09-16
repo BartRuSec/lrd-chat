@@ -49,7 +49,6 @@ test.beforeEach(async ({ page }) => {
           temperature: 0.7,
           maxTokens: 4096,
           selectedModel: 'e2e-model',
-          autoPreprocess: true,
           exposeAttachmentPaths: true,
         },
         version: 0,
@@ -160,7 +159,6 @@ test.describe('Attachments', () => {
       .toBe(1);
     const req = await page.evaluate(() => (window as any).electron.__prepareCalls[0]);
     expect(req.ids).toHaveLength(1);
-    expect(req.autoPreprocess).toBe(true);
     expect(req.exposeLocalPaths).toBe(true);
     expect(Object.values(req.sourcePaths)).toContain('/fixtures/doc.pdf');
   });

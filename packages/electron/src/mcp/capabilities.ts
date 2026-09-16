@@ -89,14 +89,18 @@ const mineFormats = (text: string): Set<string> => {
  */
 export const detectTools = (
   statuses: McpServerStatus[],
-  configs: Array<{ id: string; name: string; enabled: boolean }>,
+  configs: Array<{ id: string; name: string; enabled: boolean; allowAttachments?: boolean }>,
 ): DetectedTool[] => {
   const byId = new Map(configs.map((c) => [c.id, c]));
   const detected: DetectedTool[] = [];
 
   for (const status of statuses) {
     const config = byId.get(status.serverId);
-    if (!config?.enabled || status.status !== 'connected') continue;
+    // A server the user excluded from attachment handling contributes
+    // nothing — its tools stay available to the model, just not to the
+    // pre-send file pass.
+    if (!config?.enabled || config.allowAttachments === false) continue;
+    if (status.status !== 'connected') continue;
 
     for (const tool of status.tools ?? []) {
       const pathArg = detectPathArg(tool.inputSchema);
@@ -152,14 +156,11 @@ export const selectHandler = (
   mimeType: string,
   filename: string,
   tools: DetectedTool[],
-  disabled: string[] = [],
 ): DetectedTool | undefined => {
   const isImage = mimeType.startsWith('image/');
   const tokens = mimeTokens(mimeType, filename);
-  const off = new Set(disabled);
 
   const candidates = tools.filter((tool) => {
-    if (off.has(`${tool.serverId}::${tool.toolName}`)) return false;
     if (tool.kind === 'unknown') return false;
     // Only an OCR-ish tool has any business with an image.
     if (isImage && tool.kind !== 'ocr') return false;

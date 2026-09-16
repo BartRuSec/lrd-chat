@@ -378,11 +378,11 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the full v6 schema including mcp_servers and the extraction cache', () => {
+  it('creates the full v7 schema including mcp_servers and the extraction cache', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
@@ -390,18 +390,18 @@ describe('initSchema — fresh install', () => {
     d.close();
   });
 
-  it('is a no-op when the schema is already at v6', () => {
+  it('is a no-op when the schema is already at v7', () => {
     const file = path.join(tmpDir, 'fresh2.db');
     const d = new Database(file);
     db.initSchema(d);
     db.initSchema(d); // second run must early-return without error
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     d.close();
   });
 });
 
 describe('initSchema — legacy migrations', () => {
-  it('unversioned legacy DB (v0 with tables) migrates to v6 with mcp_servers, data intact', () => {
+  it('unversioned legacy DB (v0 with tables) migrates to v7 with mcp_servers, data intact', () => {
     const file = path.join(tmpDir, 'legacy0.db');
     const d = createLegacyV1(file);
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -412,7 +412,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     const sessions = d.prepare('SELECT id, name FROM sessions').all() as Array<{ id: string; name: string }>;
     expect(sessions).toEqual([{ id: 's1', name: 'Old Chat' }]);
@@ -421,7 +421,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v1 DB migrates to v6 with mcp_servers', () => {
+  it('v1 DB migrates to v7 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy1.db');
     const d = seedVersioned(file, 1, 'v1');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -429,13 +429,13 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     expect((d.prepare('SELECT name FROM sessions').all() as Array<{ name: string }>)[0].name).toBe('V1 Chat');
     d.close();
   });
 
-  it('v2 DB migrates to v6 with mcp_servers', () => {
+  it('v2 DB migrates to v7 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy2.db');
     const d = seedVersioned(file, 2, 'v2');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -445,7 +445,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     // v2→v3 added the model column
     const cols = (d.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
@@ -453,7 +453,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v3 DB migrates to v6 with mcp_servers', () => {
+  it('v3 DB migrates to v7 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy3.db');
     const d = seedVersioned(file, 3, 'v3');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -463,7 +463,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     const msgs = d.prepare('SELECT model FROM messages').all() as Array<{ model: string }>;
     expect(msgs[0].model).toBe('gpt-4');
@@ -475,12 +475,12 @@ describe('initSchema — legacy migrations', () => {
     const d = seedVersioned(file, 3, 'v3');
     db.initSchema(d);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     expect(tableNames(d)).toContain('mcp_servers');
     d.close();
   });
 
-  it('v4 DB migrates to v6 adding env/api_key and extraction columns, existing row intact', () => {
+  it('v4 DB migrates to v7 adding env/api_key, extraction and attachment-access columns, existing row intact', () => {
     const file = path.join(tmpDir, 'legacy4.db');
     const d = createV4Db(file);
     d.prepare(
@@ -489,7 +489,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
     expect(cols).toContain('api_key');
@@ -504,7 +504,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v5 DB migrates to v6 adding the extraction cache, attachment row intact', () => {
+  it('v5 DB migrates to v7 adding the extraction cache, attachment row intact', () => {
     const file = path.join(tmpDir, 'legacy5.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -518,7 +518,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(6);
+    expect(userVersion(d)).toBe(7);
     const cols = (d.prepare('PRAGMA table_info(attachments)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('extracted_text');
     expect(cols).toContain('extracted_by');
@@ -529,6 +529,31 @@ describe('initSchema — legacy migrations', () => {
     expect(row.size).toBe(4);
     expect(row.extracted_text).toBeNull();
     expect(row.extracted_by).toBeNull();
+    d.close();
+  });
+
+  it('v6 DB migrates to v7 adding mcp_servers.allow_attachments, defaulting to on', () => {
+    const file = path.join(tmpDir, 'legacy6.db');
+    const d = createV4Db(file);
+    d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
+    d.exec('ALTER TABLE attachments ADD COLUMN extracted_text TEXT; ALTER TABLE attachments ADD COLUMN extracted_by TEXT;');
+    d.prepare(
+      'INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('c1', 'Tika', 'stdio', 'mcp-wrapper', null, null, null, 1, 1, 1);
+    d.pragma('user_version = 6');
+
+    db.initSchema(d);
+
+    expect(userVersion(d)).toBe(7);
+    const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
+    expect(cols).toContain('allow_attachments');
+    // An existing server keeps working on attachments — the default is on.
+    const row = d.prepare('SELECT name, allow_attachments FROM mcp_servers WHERE id = ?').get('c1') as {
+      name: string;
+      allow_attachments: number;
+    };
+    expect(row.name).toBe('Tika');
+    expect(row.allow_attachments).toBe(1);
     d.close();
   });
 

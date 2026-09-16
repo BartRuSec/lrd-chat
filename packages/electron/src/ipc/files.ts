@@ -6,21 +6,13 @@ import * as db from '../db/db.js';
 import type {
   FileData,
   AttachmentMeta,
-  FileHandler,
   PrepareAttachmentsRequest,
   PreparedAttachment,
 } from '../types.js';
 import { mcpManager } from '../mcp/manager.js';
-import { detectTools, selectHandler, type DetectedTool } from '../mcp/capabilities.js';
+import { detectTools, selectHandler } from '../mcp/capabilities.js';
 import { resolveAttachmentPath } from '../mcp/workspace.js';
 import { isTextLikeMime } from '../mcp/mimeKind.js';
-
-/** A short, human-readable summary of what a detected tool claims to read. */
-const describeFormats = (tool: DetectedTool): string => {
-  const named = [...tool.formatHints].slice(0, 4);
-  if (named.length > 0) return named.join(', ') + (tool.generalist ? ', …' : '');
-  return tool.generalist ? 'any document' : 'documents';
-};
 
 /**
  * Works out, for one attachment, what the model should be given: cached text,
@@ -58,30 +50,37 @@ const prepareOne = async (
     return { id, localPath: req.exposeLocalPaths ? pathOf() : undefined };
   }
 
-  // (3) Deterministic pre-processing by an auto-detected handler.
-  if (req.autoPreprocess) {
-    const tools = detectTools(mcpManager.getStatuses(), mcpManager.getServerSummaries());
-    const handler = selectHandler(row.mimeType, row.filename, tools, req.disabledHandlers);
-    if (handler) {
-      try {
-        const qualified = mcpManager.resolveQualifiedName(handler.serverId, handler.toolName);
-        if (!qualified) throw new Error(`Tool "${handler.toolName}" is no longer available`);
-        const filePath = resolveAttachmentPath(row, sourcePath);
-        const text = await mcpManager.callTool(qualified, { [handler.pathArg]: filePath });
-        if (text.trim() !== '') {
-          db.setAttachmentExtraction(id, text, qualified);
-          // No localPath: handing the model a path to a file whose text it
-          // already has invites it to call the tool again, once per agentic
-          // round.
-          return { id, extractedText: text, extractedBy: qualified };
-        }
-      } catch (error) {
+  // (3) Pre-processing by an auto-detected handler. Detection is automatic;
+  // the only opt-out is per MCP server (`allowAttachments`).
+  const tools = detectTools(mcpManager.getStatuses(), mcpManager.getServerSummaries());
+  const handler = selectHandler(row.mimeType, row.filename, tools);
+  if (handler) {
+    try {
+      const qualified = mcpManager.resolveQualifiedName(handler.serverId, handler.toolName);
+      if (!qualified) throw new Error(`Tool "${handler.toolName}" is no longer available`);
+      const filePath = resolveAttachmentPath(row, sourcePath);
+      const text = await mcpManager.callTool(qualified, { [handler.pathArg]: filePath });
+      if (text.trim() !== '') {
+        db.setAttachmentExtraction(id, text, qualified);
+        // No localPath: handing the model a path to a file whose text it
+        // already has invites it to call the tool again, once per agentic
+        // round.
         return {
           id,
-          error: error instanceof Error ? error.message : String(error),
-          localPath: req.exposeLocalPaths ? pathOf() : undefined,
+          extractedText: text,
+          extractedBy: qualified,
+          serverName: handler.serverName,
+          toolName: handler.toolName,
         };
       }
+    } catch (error) {
+      return {
+        id,
+        error: error instanceof Error ? error.message : String(error),
+        serverName: handler.serverName,
+        toolName: handler.toolName,
+        localPath: req.exposeLocalPaths ? pathOf() : undefined,
+      };
     }
   }
 
@@ -111,19 +110,6 @@ export function registerFileHandlers(): void {
     } catch (error) {
       throw new Error(`Failed to add attachment: ${error}`);
     }
-  });
-
-  // The detection heuristic lives here, in main, next to the MCP manager;
-  // the renderer asks for the result rather than keeping a second copy.
-  ipcMain.handle('files:detectHandlers', (): FileHandler[] => {
-    const tools = detectTools(mcpManager.getStatuses(), mcpManager.getServerSummaries());
-    return tools.map((tool) => ({
-      mimePattern: tool.kind === 'ocr' ? 'image/*' : describeFormats(tool),
-      serverId: tool.serverId,
-      serverName: tool.serverName,
-      toolName: tool.toolName,
-      pathArg: tool.pathArg,
-    }));
   });
 
   ipcMain.handle(

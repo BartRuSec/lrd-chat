@@ -283,8 +283,12 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `ai:testConnection` | renderer→main | handle | Reachability probe (`GET {base}/models`) → `{ ok, compatible, models }` |
 | `ai:generateTitle` | renderer→main | handle | Generate session title via LLM |
 | `ai:abortStream` | renderer→main | on | Abort in-flight stream |
-| `files:addAttachment` | renderer→main | handle | Add attachment |
+| `files:addAttachment` | renderer→main | handle | Add attachment (MIME normalized from the filename) |
 | `files:getFile` | renderer→main | handle | Get file |
+| `files:prepare` | renderer→main | handle | Resolve each attachment: cached text, MCP extraction, or its path |
+| `files:detectHandlers` | renderer→main | handle | Which connected MCP tools can read files |
+| `files:saveArtifact` | renderer→main | handle | Copy a tool-produced file where the user picks |
+| `files:readArtifact` | renderer→main | handle | Read a tool-produced file back for re-attaching |
 | `mcp:list` | renderer→main | handle | All MCP servers (from SQLite `mcp_servers`) |
 | `mcp:add` | renderer→main | handle | Add + persist an MCP server (connects it if enabled) |
 | `mcp:delete` | renderer→main | handle | Disconnect (best effort) + delete an MCP server |
@@ -295,6 +299,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:update` | renderer→main | handle | Update an MCP server's persisted config (`mcp:update`); disconnects any live connection then reconnects if enabled, returning the updated record
 | `ai:stream-tool-call` | main→renderer | send | Agentic tool call started (transient, not persisted) |
 | `ai:stream-tool-result` | main→renderer | send | Agentic tool call finished (`done` / `error`) |
+| `ai:stream-artifact` | main→renderer | send | A tool wrote a file at a path the model named |
 
 
 > **No new channels** — the model-selection connection gate reuses the existing `ai:getModels` handler as a reachability probe (side-effect-free `GET {endpoint}/models`). The heavier `ai:testConnection` probe is deliberately not used for the gate. The `ai:loadModel`/`ai:unloadModel`/`ai:modelLoaded`/`ai:modelUnloaded` channels were removed along with the LM Studio model load/unload feature.
@@ -318,9 +323,11 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 ```sql
 sessions (id, name, model, system_prompt, created_at, updated_at)
 messages (id, session_id → sessions.id, role, content, **model** (nullable — per-request model), created_at)
-attachments (id, message_id → messages.id, filename, mime_type, data, size)
+attachments (id, message_id → messages.id, filename, mime_type, data, size, **extracted_text, extracted_by**)
 mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, created_at, updated_at)
 ```
+
+*Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a history turn that is resent does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6` (the v5 DDL plus two `ALTER TABLE … ADD COLUMN`); v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 
 *Schema v5* — the additive `mcp_servers` table stores MCP server configurations, including **per-server credentials**: `env` (JSON, same pattern as `headers`) for stdio servers' environment variables and `api_key` (plain TEXT) for http servers' API key. Fresh installs create it directly via `CREATE_SCHEMA_V5` (the v4 DDL plus two `ALTER TABLE … ADD COLUMN`); existing v4 databases migrate via `migrateV4ToV5()` (two non-destructive `ALTER TABLE … ADD COLUMN`, nullable → `undefined`). Existing sessions/messages/attachments are untouched.
 
@@ -331,28 +338,120 @@ mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enab
 
 ## Sending Attachments to the Model
 
-Attachments are not only stored and rendered — they are sent to the model as
-OpenAI **multimodal content parts**. `ChatMessage.content` is
-`string | ChatContentPart[]` where
+Attachments are sent to the model as OpenAI **multimodal content parts**.
+`ChatMessage.content` is `string | ChatContentPart[]` where
 `ChatContentPart = { type: 'text'; text } | { type: 'image_url'; image_url: { url } }`.
 
-- **`buildContentParts` / `buildStoredContentParts`** (`packages/gui/src/utils/contentParts.ts`)
-  turn a message + its `FileData[]` into content parts:
-  - images (`image/*`) → `image_url` part with a `data:<mime>;base64,` URL
-    (requires a vision-capable model);
-  - text-like files (`text/*`, `application/json`, `xml`, `yaml`, …) → an
-    embedded `[File: name]` text part;
-  - other file types are ignored. A message with no usable attachments keeps
-    its plain-string content (wire format unchanged).
-- **Prior turns are resent** — the model is stateless, so `chatStore.sendMessage`
-  rebuilds content for every history message that has stored attachments
-  (blobs fetched via `files:getFile`) and includes the current message's
-  in-memory `FileData[]`.
-- **Token budget** — `buildContextWindow` estimates each image part as
-  `IMAGE_TOKEN_ESTIMATE` (1000) tokens and each text part by `ceil(chars/4)`,
-  so attachments participate in the moving-window trimming like text.
-- **No new IPC channels** — `ai:stream` already forwards `messages` verbatim in
-  the `chat/completions` body; multimodal content flows through unchanged.
+### No attachment is ever silently dropped
+
+`fileToContentParts` (`packages/gui/src/utils/contentParts.ts`) **never returns
+an empty array**. Until schema v6 it had a nullable singular counterpart that
+returned `null` for anything that was not an image or a text-like file, and
+`buildContentParts` then fell back to the bare user string — so a PDF was
+persisted, rendered as a chip, and dropped from the request while the model
+answered "I received no attachment", truthfully.
+
+- images (`image/*`) → an `image_url` part with a `data:<mime>;base64,` URL,
+  plus a text part when an OCR tool produced one;
+- text-like files (`text/*`, `application/json`, `xml`, `yaml`, …) → an
+  embedded `[File: name]` text part;
+- a file an MCP tool could read → that extracted text, capped at
+  `ATTACHMENT_TEXT_CHAR_CAP` with a visible truncation marker;
+- anything else → `[Attachment: name — mime, size. Content not included…]`.
+
+**Wire-format change:** a message with attachments now always produces a
+content-parts array. Only a message without attachments stays a plain string.
+
+### The app states facts, it never instructs
+
+Where a file is on disk is appended as a plain statement — `On disk at: …` —
+with no verbs and no suggested operations. Whether an MCP tool gets used
+follows from the **user's own prompt** ("run this script", "use Tika on it"),
+matched by the model against whatever tools happen to be connected. A model
+that replies "I don't have the content of that file" is an acceptable outcome:
+the user can then name a tool, and the placeholder — regenerated into the
+history on every send — still carries the filename, MIME and path one turn
+later.
+
+### MIME detection
+
+`mimeFromFilename` (`packages/shared/src/constants.ts`) fills in from the
+extension whenever the browser reports nothing or `application/octet-stream` —
+Chromium leaves `File.type` empty for `.md` and most source formats. Applied
+in `ChatInput.readFileData` and again in `files:addAttachment`, which is the
+authority for what gets stored.
+
+### Pre-processing (`files:prepare`)
+
+Called once per send from `chatStore.sendMessage`, after `db.getMessages` and
+before composition — the only point where both paths converge, so one
+round-trip serves the new turn and the rebuilt history alike. Per attachment,
+never throwing:
+
+1. cached `extracted_text` → returned, no tool call;
+2. text-like MIME → left alone (the bytes already are the text), but still
+   given a path;
+3. an auto-detected handler → `mcpManager.callTool(qualified, { [pathArg]: filePath })`,
+   result persisted;
+4. otherwise → just the path, when `exposeAttachmentPaths` is on.
+
+**Invariant:** text that came from a *tool* (`extractedBy` set) is returned
+**without** `localPath`. Handing the model a path to a file whose text it
+already has invites it to re-call the tool once per agentic round — 60 s each,
+up to `MCP_MAX_AGENTIC_ROUNDS`.
+
+### Paths: the file is not copied
+
+`resolveAttachmentPath` (`packages/electron/src/mcp/workspace.ts`) uses the
+user's **real** path, from `webUtils.getPathForFile` via the preload bridge. A
+copy would be a second, staler file, and a tool asked to run or convert one has
+to be pointed at the actual file. `sourcePath` is renderer-supplied and
+therefore untrusted — `fs.statSync().isFile()` gates it. Materializing from the
+SQLite blob is the fallback, for a prior turn whose original may have moved.
+
+The one directory the app owns is `<temp>/lrd-chat/<run UUID>/in/<id>/`, for
+that fallback. It is swept on quit and at startup; the startup sweep is
+**age-gated** so a second running instance does not lose its files. **No
+writable output directory is invented** — we do not know whether a connected
+tool writes output, or where it would want to.
+
+### Capability detection
+
+`packages/electron/src/mcp/capabilities.ts` indexes, per connected server,
+which tools take a file: `security: 'filepath'` first (Tika and `mcp-wrapper`
+both emit it), then name/type heuristics. Format hints are mined from the
+description — Tika's literally lists "PDF, DOCX, XLSX…" and "1000+ file
+formats", which marks it a generalist fallback. A reading tool is preferred
+over one that writes to a file, because the text is wanted in the response.
+
+Handlers are keyed `{serverId, toolName}` and the qualified name is re-derived
+per call via `mcpManager.resolveQualifiedName`: the qualifier is built from the
+server's **mutable display name**, so a stored qualified name would silently
+stop resolving after a rename.
+
+### Files the model produces
+
+`packages/electron/src/mcp/artifacts.ts` notices a produced file (the
+`docx → pdf` case) from the **arguments the model passed**: output-ish keys
+holding a path, sampled before the call so a pre-existing file is not claimed
+as new. This needs no dictated output directory, works wherever the tool
+actually wrote, and cannot claim a file the tool did not produce. Surfaced as
+`ai:stream-artifact` → a chip with "Save as…" and "Attach" (which *stages* the
+file in the composer; it does not send a turn).
+
+### Token budget
+
+`buildContextWindow` estimates each image part as `IMAGE_TOKEN_ESTIMATE` (1000)
+tokens and each text part by `ceil(chars/4)`. The **newest turn is never
+dropped**: it used to be annihilated whole when it alone exceeded the budget,
+leaving a system-only request the model answered as if nothing had been asked.
+`fitMessageToBudget` shrinks it instead — images capped at
+`ATTACHMENT_MAX_INLINE_IMAGES`, text allocated max-min fair so short labels
+survive verbatim and only oversized parts are cut.
+
+The budget itself is `settings.contextTokens` (Settings → Generation). The
+backend's `/models` never reports a context size, so the app previously assumed
+`DEFAULT_CONTEXT_TOKENS` (8192) and wasted most of a large-context model.
 
 ## Pending Session Lifecycle
 

@@ -373,11 +373,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
           const results = await electron.prepareAttachments({
             ids,
             sourcePaths,
-            disabledHandlers: settings.disabledFileHandlers ?? [],
-            autoPreprocess: settings.autoPreprocess ?? true,
             exposeLocalPaths: settings.exposeAttachmentPaths ?? true,
           });
           prepared = new Map(results.map((r) => [r.id, r]));
+          // Pre-processing runs before the stream opens, so it never passes
+          // through the agentic loop that emits ai:stream-tool-call. Without
+          // this the user sees no sign that Tika (or any other server) was
+          // used on their document.
+          const chips: ToolCallState[] = results
+            .filter((r) => r.toolName)
+            .map((r) => ({
+              callId: `prepare-${r.id}`,
+              toolName: r.toolName as string,
+              serverName: r.serverName ?? 'MCP',
+              status: r.error ? ('error' as const) : ('done' as const),
+              ...(r.error ? { error: r.error } : {}),
+              ...(r.extractedText ? { result: r.extractedText } : {}),
+            }));
+          if (chips.length > 0) set((state) => ({ toolCalls: [...chips, ...state.toolCalls] }));
         } catch (e) {
           // Degrade to the plain placeholders rather than failing the send.
           console.error('Attachment preparation failed:', e);
