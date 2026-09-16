@@ -101,8 +101,6 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:update', id, input),
   mcpDelete: (id: string): Promise<void> =>
     ipcRenderer.invoke('mcp:delete', id),
-  mcpSetAllowAttachments: (id: string, allow: boolean): Promise<void> =>
-    ipcRenderer.invoke('mcp:setAllowAttachments', id, allow),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('mcp:setEnabled', id, enabled),
   mcpStatus: (): Promise<McpServerStatus[]> =>

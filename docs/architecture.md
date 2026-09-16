@@ -291,7 +291,6 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:list` | renderer→main | handle | All MCP servers (from SQLite `mcp_servers`) |
 | `mcp:add` | renderer→main | handle | Add + persist an MCP server (connects it if enabled) |
 | `mcp:delete` | renderer→main | handle | Disconnect (best effort) + delete an MCP server |
-| `mcp:setAllowAttachments` | renderer→main | handle | Whether this server's tools may read attachments (no reconnect) |
 | `mcp:setEnabled` | renderer→main | handle | Enable/disable — connects or disconnects the server |
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
@@ -327,7 +326,7 @@ attachments (id, message_id → messages.id, filename, mime_type, data, size, **
 mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, **allow_attachments**, created_at, updated_at)
 ```
 
-*Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. It changes routing only, so `mcp:setAllowAttachments` never reconnects. Migrated by `migrateV6ToV7()`.
+*Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. Edited in the Add/Edit MCP server dialog like any other server field, and carried through `mcp:add` / `mcp:update`. Migrated by `migrateV6ToV7()`.
 
 *Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a history turn that is resent does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6` (the v5 DDL plus two `ALTER TABLE … ADD COLUMN`); v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 

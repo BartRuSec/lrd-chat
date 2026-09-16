@@ -12,6 +12,8 @@ import {
   MenuItem,
   Select,
   TextField,
+  FormControlLabel,
+  Switch,
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -59,6 +61,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : [],
   );
   const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
+  const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
   const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string; env?: string }>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -70,6 +73,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setUrl(server?.url ?? '');
     setEnvRows(server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : []);
     setApiKey(server?.apiKey ?? '');
+    setAllowAttachments(server?.allowAttachments !== false);
     setErrors({});
   };
 
@@ -123,6 +127,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
           ? Object.fromEntries(filledRows.map((row) => [row.key, row.value]))
           : undefined,
       apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
+      allowAttachments,
     };
     const result = validateMcpServerInput(input);
     if (!result.valid || envError) {
@@ -253,6 +258,21 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
               helperText="Sent as Authorization: Bearer <key> on every request."
             />
           )}
+
+          <FormControlLabel
+            control={
+              <Switch
+                checked={allowAttachments}
+                onChange={(e) => setAllowAttachments(e.target.checked)}
+                inputProps={{ 'aria-label': 'Use for attachments' }}
+              />
+            }
+            label="Use for attachments"
+          />
+          <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+            Let this server&apos;s tools read files you attach. Turn it off for a server whose tools
+            are not about documents — it stays connected and available to the model.
+          </Typography>
         </Box>
       </DialogContent>
       <DialogActions>

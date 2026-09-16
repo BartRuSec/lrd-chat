@@ -27,7 +27,6 @@ interface McpState {
   updateServer: (id: string, input: NewMcpServerInput) => Promise<void>;
   removeServer: (id: string) => Promise<void>;
   setEnabled: (id: string, enabled: boolean) => Promise<void>;
-  setAllowAttachments: (id: string, allow: boolean) => Promise<void>;
   connectServer: (id: string) => Promise<void>;
   refreshStatus: () => Promise<void>;
   applyStatus: (status: McpServerStatus) => void;
@@ -105,17 +104,6 @@ export const useMcpStore = create<McpState>()((set, get) => ({
       await get().loadServers();
     } catch (e) {
       console.error('Failed to toggle MCP server:', e);
-    }
-  },
-
-  setAllowAttachments: async (id: string, allow: boolean): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
-    try {
-      await electron.mcpSetAllowAttachments(id, allow);
-      await get().loadServers();
-    } catch (e) {
-      console.error('Failed to set MCP attachment access:', e);
     }
   },
 

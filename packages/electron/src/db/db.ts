@@ -609,7 +609,7 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE mcp_servers
-    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?
+    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?, allow_attachments = ?
     WHERE id = ?
   `);
   stmt.run(
@@ -623,6 +623,7 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
     now,
     input.env ? JSON.stringify(input.env) : null,
     input.apiKey ?? null,
+    input.allowAttachments === false ? 0 : 1,
     id
   );
   return getMcpServer(id);
@@ -644,20 +645,6 @@ export function getMcpServer(id: string): McpServer | null {
   const stmt = db.prepare('SELECT * FROM mcp_servers WHERE id = ?');
   const row = stmt.get(id) as McpServerRow | undefined;
   return row ? rowToMcpServer(row) : null;
-}
-
-/**
- * Whether this server's tools may be used on attached files. Kept out of the
- * full-row update so flipping it never triggers a reconnect — it changes
- * routing only, not the connection.
- */
-export function setMcpServerAllowAttachments(id: string, allow: boolean): void {
-  const db = getDb();
-  db.prepare('UPDATE mcp_servers SET allow_attachments = ?, updated_at = ? WHERE id = ?').run(
-    allow ? 1 : 0,
-    Date.now(),
-    id,
-  );
 }
 
 export function setMcpServerEnabled(id: string, enabled: boolean): void {

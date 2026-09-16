@@ -45,6 +45,7 @@ const editServer: McpServer = {
   type: 'stdio',
   command: 'node seeded.js',
   enabled: true,
+  allowAttachments: true,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -63,6 +64,7 @@ const httpServer: McpServer = {
   url: 'http://web/mcp',
   headers: { Authorization: 'Bearer x' },
   enabled: true,
+  allowAttachments: true,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -126,6 +128,7 @@ describe('AddMcpDialog', () => {
       command: 'node x.js --flag',
       url: undefined,
       enabled: true,
+      allowAttachments: true,
     });
     await waitFor(() => expect(mockOnClose).toHaveBeenCalled());
   });
@@ -162,7 +165,26 @@ describe('AddMcpDialog', () => {
       command: undefined,
       url: 'http://beta:9000/mcp',
       enabled: true,
+      allowAttachments: true,
     } satisfies NewMcpServerInput);
+  });
+
+  it('attachment access can be withdrawn while the server stays enabled', async () => {
+    render(<AddMcpDialog open onClose={mockOnClose} />);
+    fireEvent.change(screen.getByLabelText(/name/i), { target: { value: 'Search' } });
+    fireEvent.change(screen.getByLabelText(/command/i), { target: { value: 'node s.js' } });
+    // A server whose tools take a URL, not a document, should stay connected
+    // and available to the model but out of the attachment pass.
+    fireEvent.click(screen.getByLabelText('Use for attachments'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(mockAddServer).toHaveBeenCalled());
+    expect(mockAddServer.mock.calls[0][0]).toMatchObject({ enabled: true, allowAttachments: false });
+  });
+
+  it('defaults attachment access to on', () => {
+    render(<AddMcpDialog open onClose={mockOnClose} />);
+    expect(screen.getByLabelText('Use for attachments')).toBeChecked();
   });
 
   it('cancel closes the dialog without submitting', () => {
@@ -205,6 +227,7 @@ describe('AddMcpDialog', () => {
         command: 'node seeded.js',
         url: undefined,
         enabled: true,
+        allowAttachments: true,
       });
       expect(mockAddServer).not.toHaveBeenCalled();
       await waitFor(() => expect(mockOnClose).toHaveBeenCalled());
@@ -223,6 +246,7 @@ describe('AddMcpDialog', () => {
         command: 'node seeded.js',
         url: undefined,
         enabled: false,
+        allowAttachments: true,
       });
     });
 
@@ -239,6 +263,7 @@ describe('AddMcpDialog', () => {
         command: undefined,
         url: 'http://web/mcp',
         enabled: true,
+        allowAttachments: true,
         headers: { Authorization: 'Bearer x' },
       });
     });
@@ -321,6 +346,7 @@ describe('AddMcpDialog', () => {
         command: 'node x.js',
         url: undefined,
         enabled: true,
+        allowAttachments: true,
         env: { API_KEY: '  secret ' },
       });
     });
@@ -408,6 +434,7 @@ describe('AddMcpDialog', () => {
         command: undefined,
         url: 'http://beta:9000/mcp',
         enabled: true,
+        allowAttachments: true,
         apiKey: 'sk-123',
       } satisfies NewMcpServerInput);
     });

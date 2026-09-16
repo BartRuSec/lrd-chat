@@ -42,7 +42,6 @@ const McpServersSection: React.FC = () => {
   const updateError = useMcpStore((s) => s.updateError);
   const loadServers = useMcpStore((s) => s.loadServers);
   const setEnabled = useMcpStore((s) => s.setEnabled);
-  const setAllowAttachments = useMcpStore((s) => s.setAllowAttachments);
   const removeServer = useMcpStore((s) => s.removeServer);
   const connectServer = useMcpStore((s) => s.connectServer);
   const clearAddError = useMcpStore((s) => s.clearAddError);
@@ -119,15 +118,16 @@ const McpServersSection: React.FC = () => {
                   data-testid={`mcp-apikey-badge-${server.id}`}
                 />
               )}
-              <Tooltip title="Let this server's tools read attached files">
-                <Switch
-                  size="small"
-                  checked={server.allowAttachments !== false}
-                  disabled={!server.enabled}
-                  onChange={(e) => void setAllowAttachments(server.id, e.target.checked)}
-                  inputProps={{ 'aria-label': `Attachments for ${server.name}` }}
-                />
-              </Tooltip>
+              {server.allowAttachments === false && (
+                <Tooltip title="This server is not used to read attachments">
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="no files"
+                    data-testid={`mcp-nofiles-badge-${server.id}`}
+                  />
+                </Tooltip>
+              )}
               <Switch
                 size="small"
                 checked={server.enabled}

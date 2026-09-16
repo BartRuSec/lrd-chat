@@ -106,7 +106,6 @@ window.electron = {
   __mcpUpdateError: null,
   __mcpUpdateCalls: [],
   __setEnabledCalls: [],
-  __setAllowAttachmentsCalls: [],
   __mcpConnectTimers: {},
 
   // ── session / message CRUD (mirrors the SQLite layer) ──
@@ -379,10 +378,6 @@ window.electron = {
       clearTimeout(this.__mcpConnectTimers[id]);
       delete this.__mcpConnectTimers[id];
     }
-    return Promise.resolve();
-  },
-  mcpSetAllowAttachments(id, allow) {
-    this.__setAllowAttachmentsCalls.push({ id, allow });
     return Promise.resolve();
   },
   mcpSetEnabled(id, enabled) {

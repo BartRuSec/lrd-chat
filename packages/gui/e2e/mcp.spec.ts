@@ -263,7 +263,15 @@ test.describe('MCP server management (mock)', () => {
     expect(calls).toEqual([
       {
         id: 'srv-seed-1',
-        input: { name: 'Renamed', type: 'stdio', command: 'node seeded.js', url: undefined, enabled: true, headers: undefined },
+        input: {
+          name: 'Renamed',
+          type: 'stdio',
+          command: 'node seeded.js',
+          url: undefined,
+          enabled: true,
+          headers: undefined,
+          allowAttachments: true,
+        },
       },
     ]);
   });

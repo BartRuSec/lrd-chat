@@ -6,7 +6,6 @@ import type { McpServer, McpServerStatus } from '../types';
 const {
   mockLoadServers,
   mockSetEnabled,
-  mockSetAllowAttachments,
   mockRemoveServer,
   mockClearAddError,
   mockAddServer,
@@ -30,7 +29,6 @@ const {
   return {
     mockLoadServers: vi.fn(),
     mockSetEnabled: vi.fn(),
-    mockSetAllowAttachments: vi.fn(),
     mockRemoveServer: vi.fn(),
     mockClearAddError: vi.fn(),
     mockAddServer: vi.fn().mockResolvedValue(undefined),
@@ -46,7 +44,6 @@ vi.mock('../stores/mcpStore', () => ({
       ...storeRef.current,
       loadServers: mockLoadServers,
       setEnabled: mockSetEnabled,
-      setAllowAttachments: mockSetAllowAttachments,
       removeServer: mockRemoveServer,
       clearAddError: mockClearAddError,
       addServer: mockAddServer,
@@ -134,21 +131,12 @@ describe('McpServersSection', () => {
     expect(mockSetEnabled).toHaveBeenCalledWith('a', false);
   });
 
-  it('attachment access can be withdrawn from one server without disabling it', () => {
-    resetStore({ servers: [serverA] });
+  it('badges only a server barred from reading attachments', () => {
+    resetStore({ servers: [serverA, { ...serverB, allowAttachments: false }] });
     render(<McpServersSection />);
-    // The server stays connected and its tools stay available to the model;
-    // it just stops taking part in the pre-send file pass.
-    fireEvent.click(screen.getByLabelText('Attachments for Alpha'));
-    expect(mockSetAllowAttachments).toHaveBeenCalledWith('a', false);
-    expect(mockSetEnabled).not.toHaveBeenCalled();
-  });
-
-  it('attachment access is on unless the server says otherwise', () => {
-    resetStore({ servers: [serverA, { ...serverB, enabled: true, allowAttachments: false }] });
-    render(<McpServersSection />);
-    expect(screen.getByLabelText('Attachments for Alpha')).toBeChecked();
-    expect(screen.getByLabelText('Attachments for Beta')).not.toBeChecked();
+    // The default is on, so the badge marks the exception, not the rule.
+    expect(screen.queryByTestId('mcp-nofiles-badge-a')).toBeNull();
+    expect(screen.getByTestId('mcp-nofiles-badge-b')).toBeInTheDocument();
   });
 
   it('the delete button calls removeServer with the server id', () => {

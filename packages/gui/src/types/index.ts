@@ -316,7 +316,6 @@ export interface LRDChatAPI {
   mcpAdd: (input: NewMcpServerInput) => Promise<McpServer>;
   mcpUpdate: (id: string, input: NewMcpServerInput) => Promise<McpServer>;
   mcpDelete: (id: string) => Promise<void>;
-  mcpSetAllowAttachments: (id: string, allow: boolean) => Promise<void>;
   mcpSetEnabled: (id: string, enabled: boolean) => Promise<void>;
   mcpStatus: () => Promise<McpServerStatus[]>;
   mcpConnect: (id: string) => Promise<McpServerStatus>;

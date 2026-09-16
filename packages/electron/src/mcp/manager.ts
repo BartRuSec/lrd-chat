@@ -256,16 +256,6 @@ export class McpManager {
     return [...this.servers.values()].map((entry) => entry.status);
   }
 
-  /**
-   * Updates the cached attachment-access flag without touching the
-   * connection — the flag only decides whether this server's tools take part
-   * in the pre-send file pass.
-   */
-  setAllowAttachments(serverId: string, allow: boolean): void {
-    const entry = this.servers.get(serverId);
-    if (entry) entry.config = { ...entry.config, allowAttachments: allow };
-  }
-
   /** Id, display name and enabled flag of every known server. */
   getServerSummaries(): Array<{
     id: string;
