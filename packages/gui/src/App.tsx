@@ -124,12 +124,6 @@ const App: React.FC = () => {
                 flexShrink: 0,
               }}
             >
-              <Box
-                component="img"
-                src={APP_ICON_URL}
-                alt="LRD Chat logo"
-                sx={{ width: { xs: 20, sm: 22 }, height: { xs: 20, sm: 22 }, objectFit: 'contain' }}
-              />
             </Box>
             <Box sx={{ flexGrow: 1 }} />
             <AppBarModelSelector onSwitchError={setModelLoadError} />
