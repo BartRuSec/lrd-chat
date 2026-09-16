@@ -18,10 +18,8 @@ LRD Chat is a desktop AI chat client that connects to a local AI backend using a
 
 - Type a message in the input field at the bottom of the chat window
 - Press Enter or click the Send button to submit
-- Attach one or more files via the attachment button — they are sent to the model along with your message
-- Attached **images** are shown to the model (a vision-capable model is required to actually "see" them)
-- Attached **text files** (txt, md, json, xml, yaml, …) are embedded in the message as text
-- Other file types are kept with the message but are not sent to the model
+- Attach one or more files via the attachment button — see [Attachments](#attachments) below
+- You can send a file on its own, without typing a message
 - Previously sent attachments are re-sent with later messages so the model keeps full context
 
 ### Conversation Context
@@ -95,7 +93,7 @@ When you switch sessions during AI generation:
 
 Click the **gear icon** (⚙) in the top navigation bar — next to the model selector — to open the Settings dialog. Close it with the **X** button, the **Escape** key, or by clicking outside.
 
-The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Connection** (API endpoint, API type, API key, Test connection), **Generation** (system prompt, temperature, max tokens), and **Appearance** (color skin). Each field carries its own label inside its card.
+The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Attachments**, **Connection** (API endpoint, API type, API key, Test connection), **Generation** (system prompt, temperature, max tokens, context window), and **Appearance** (color skin). Each field carries its own label inside its card.
 
 ### Configuration Options
 
@@ -108,6 +106,13 @@ The Settings dialog is organized into bordered **section cards**: **MCP Servers*
 | System Prompt | Instructions for the AI | "You are a helpful assistant. Respond in the same language as the user." |
 | Temperature | Randomness (0.0–1.0) | 0.7 |
 | Max Tokens | Maximum response length | 4096 |
+| Context Window | How many tokens your model can hold. Backends do not report this, so set it to match your model — leaving it at the default wastes most of a large-context model's capacity | 8192 |
+
+### Attachments
+
+One switch, **Tell the model where files are** (on by default). Everything else happens automatically.
+
+Turning it on lets you say things like *"run this script"* or *"convert this to PDF"* — the model is told where the file sits on your disk so it can hand that path to one of your MCP tools. Note that the path, including your home directory, is sent to whichever backend you configured. Turn it off and files are still read and summarised; only the path stays private.
 
 ### Test Connection
 
@@ -121,6 +126,44 @@ The Settings dialog is organized into bordered **section cards**: **MCP Servers*
 - If the **API Endpoint** or **Max Tokens** value is invalid, the field shows a **red border** and is **not saved** until the value is valid (all-or-nothing).
 - **Reset** restores all defaults (and clears any red-border validation state).
 - Changing the endpoint (and leaving the field) aborts any in-progress generation and clears the chat — this is the endpoint-switch reset
+
+## Attachments
+
+### What the model receives
+
+| You attach | What happens |
+|---|---|
+| An image | Sent as an image (your model needs vision support to actually see it) |
+| A text file (txt, md, csv, json, source code, …) | Its contents go into the message |
+| A PDF, DOCX, XLSX, scan… | If a connected MCP server can read it, its text is extracted **before** the message is sent |
+| Anything else | The model is told the file's name, type, size and — if enabled — where it is on disk |
+
+Nothing is ever dropped silently. If the content could not be read, the model says so plainly instead of pretending no file arrived.
+
+### Reading documents with an MCP server
+
+Add a server whose tools take a file path — [Apache Tika](https://tika.apache.org/) covers PDF, DOCX, XLSX, PPTX and about a thousand other formats; an OCR server covers scans and photos. Connect it in Settings → **MCP Servers** and that is the whole setup.
+
+Which tool handles which file type is worked out automatically from what each server advertises. There is no mapping table to fill in. When a document is processed you see a tool chip in the conversation, the same one you get for any other MCP call, so it is always visible which server read your file.
+
+If a server should not touch your files — a web-search server, say, whose tools take a URL rather than a document — switch off its **attachments** toggle in the MCP Servers list. The server stays connected and its tools stay available to the model; it simply takes no part in reading attachments.
+
+### When nothing can read the file
+
+The model will tell you it does not have the file's contents. That is the honest answer, and you can act on it: reply *"use Tika on it"*, or just *"use the tools you have"*, and it will call the right tool with the file's path. The file's name and location stay in the conversation, so a follow-up a few turns later still works.
+
+### Files the model creates
+
+Ask for a conversion — *"convert this docx to PDF"* — and the file a tool produces appears as a chip under the answer with two actions:
+
+- **Save as…** — copy it wherever you like. The original is left exactly where the tool wrote it; nothing is moved or deleted.
+- **Attach** — put it in the message box as an attachment for your next question.
+
+### Large files
+
+Very long files are shortened before being sent, with a visible `…[truncated N of M chars]` marker, so a single big attachment cannot crowd out your actual question. The complete file stays on disk, so a tool can still work through all of it — useful for a large log you want counted or searched rather than read.
+
+If you routinely attach big documents, raise **Context Window** in Settings → **Generation** to match your model.
 
 ## MCP Servers
 
@@ -187,6 +230,12 @@ While a response is generating, each tool call appears as a **chip** inline in t
 - **Error** — red chip; click it to expand/collapse the error message
 
 Tool usage is **transient**: only the final AI response is saved to the chat history, not the individual tool calls.
+
+### Attachment access
+
+Each server row has two switches. The right-hand one enables or disables the server as a whole; the left-hand one controls whether its tools may be used to **read your attachments**.
+
+Both are on by default. Turn attachment access off for a server whose tools are not about files — a web-search server, for instance — and it stays connected and fully available to the model, but stops being considered when a document needs reading. See [Attachments](#attachments).
 
 ## Model Selection
 

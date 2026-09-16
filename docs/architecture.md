@@ -286,12 +286,12 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `files:addAttachment` | renderer→main | handle | Add attachment (MIME normalized from the filename) |
 | `files:getFile` | renderer→main | handle | Get file |
 | `files:prepare` | renderer→main | handle | Resolve each attachment: cached text, MCP extraction, or its path |
-| `files:detectHandlers` | renderer→main | handle | Which connected MCP tools can read files |
 | `files:saveArtifact` | renderer→main | handle | Copy a tool-produced file where the user picks |
 | `files:readArtifact` | renderer→main | handle | Read a tool-produced file back for re-attaching |
 | `mcp:list` | renderer→main | handle | All MCP servers (from SQLite `mcp_servers`) |
 | `mcp:add` | renderer→main | handle | Add + persist an MCP server (connects it if enabled) |
 | `mcp:delete` | renderer→main | handle | Disconnect (best effort) + delete an MCP server |
+| `mcp:setAllowAttachments` | renderer→main | handle | Whether this server's tools may read attachments (no reconnect) |
 | `mcp:setEnabled` | renderer→main | handle | Enable/disable — connects or disconnects the server |
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
@@ -324,8 +324,10 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 sessions (id, name, model, system_prompt, created_at, updated_at)
 messages (id, session_id → sessions.id, role, content, **model** (nullable — per-request model), created_at)
 attachments (id, message_id → messages.id, filename, mime_type, data, size, **extracted_text, extracted_by**)
-mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, created_at, updated_at)
+mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, **allow_attachments**, created_at, updated_at)
 ```
+
+*Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. It changes routing only, so `mcp:setAllowAttachments` never reconnects. Migrated by `migrateV6ToV7()`.
 
 *Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a history turn that is resent does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6` (the v5 DDL plus two `ALTER TABLE … ADD COLUMN`); v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 
@@ -394,6 +396,14 @@ never throwing:
 3. an auto-detected handler → `mcpManager.callTool(qualified, { [pathArg]: filePath })`,
    result persisted;
 4. otherwise → just the path, when `exposeAttachmentPaths` is on.
+
+The handler is **detected, never configured** — an earlier iteration surfaced
+the detection table in Settings and it told the user nothing ("pdf, docx, doc,
+xlsx → office-converter › …, path argument: file_path"). The result is reported
+back with its server and tool name so `chatStore` can render the same tool chip
+the agentic loop produces: pre-processing happens *before* the stream opens, so
+it emits no `ai:stream-tool-call` of its own and the user would otherwise see no
+sign that a document had been through Tika at all.
 
 **Invariant:** text that came from a *tool* (`extractedBy` set) is returned
 **without** `localPath`. Handing the model a path to a file whose text it
@@ -694,7 +704,7 @@ User selects a different model → handleSelect
 
 ## MCP Subsystem
 
-Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers`, schema v4); live server state lives only in the main process.
+Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers`, schema v4, extended in v5 and v7); live server state lives only in the main process.
 
 ### Components
 
@@ -704,6 +714,9 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/mcp/shellEnv.ts` | `getAugmentedPath()` — resolves the user's real login-shell `PATH` (cached + in-flight deduped), prepends the process `PATH`, always appends static fallback dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …). Windows skips the probe. |
 | `packages/electron/src/mcp/describeError.ts` | `describeMcpConnectError()` — turns `ENOENT`/`EACCES` connect failures into friendly text ("Command not found: …", "Permission denied for …"); everything else (timeouts, transport errors, plain `Error`s, non-`Error` values) passes through unchanged.
 | `packages/electron/src/mcp/parseCommandLine.ts` | Shell-like tokenizer that splits the stdio dialog's single command-line field into executable + args. |
+| `packages/electron/src/mcp/capabilities.ts` | Detects which of a connected server's tools take a file path (`security: 'filepath'` first, then name/type heuristics), mines format hints from tool descriptions, and picks the handler for a given file — preferring one that returns text over one that writes to a file. Servers with `allowAttachments === false` are excluded. |
+| `packages/electron/src/mcp/workspace.ts` | `resolveAttachmentPath()` — the user's real file path (via `webUtils.getPathForFile`, stat-checked), falling back to materializing the stored blob under `<temp>/lrd-chat/<run UUID>/in/`. `sweepWorkspace()` clears this run's tree; the startup sweep is age-gated so concurrent instances do not wipe each other. |
+| `packages/electron/src/mcp/artifacts.ts` | Notices files a tool produced from the output-ish path arguments the model passed, sampled before the call. No output directory is dictated. |
 | `packages/electron/src/mcp/toolResult.ts` | `formatToolResult()` — joins text blocks, prefixes `[Tool error]` for error results, caps output at `MCP_TOOL_RESULT_CAP` chars. |
 | `packages/electron/src/mcp/timeout.ts` | `withTimeout()` — `Promise.race` wrapper used for connect + tool-call timeouts. |
 | `packages/electron/src/ipc/mcp.ts` | `registerMcpHandlers()` — the `mcp:*` IPC handlers (see below). |
