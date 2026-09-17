@@ -15,7 +15,10 @@ const pngSizes = [16, 24, 32, 48, 64, 128, 256, 512];
 await fs.access(source);
 await fs.mkdir(icons, { recursive: true });
 
-const render = (size, background = undefined) => sharp(source).resize(size, size, { fit: 'contain' }).png({ compressionLevel: 9 }).flatten(background ? { background } : undefined);
+const render = (size, background = undefined) => {
+  const image = sharp(source).resize(size, size, { fit: 'contain' }).png({ compressionLevel: 9, withAlpha: !Boolean(background) });
+  return Boolean(background) ? image.flatten(background) : image;
+};
 
 await render(32).toFile(path.join(icons, 'icon.png'));
 await render(512).toFile(path.join(icons, 'icon-transparent.png'));

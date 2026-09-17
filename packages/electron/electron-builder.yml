@@ -1,5 +1,5 @@
 appId: com.lrdchat.app
-productName: yaach
+productName: LRD Chat
 directories:
   output: release
   buildResources: packages/electron/build

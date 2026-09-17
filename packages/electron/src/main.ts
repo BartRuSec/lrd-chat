@@ -16,6 +16,11 @@ import { registerMcpHandlers } from './ipc/mcp.js';
 import { mcpManager } from './mcp/manager.js';
 import { sweepWorkspace, sweepStaleWorkspaces } from './mcp/workspace.js';
 
+const iconPath = (name: string): string =>
+  app.isPackaged
+    ? path.join(process.resourcesPath, 'icons', name)
+    : path.join(__dirname, '..', '..', 'packages', 'electron', 'build', 'icons', name);
+
 const VITE_DEV_SERVER_URL = 'http://localhost:5173';
 
 let mainWindow: BrowserWindow | null = null;
@@ -84,6 +89,13 @@ app.whenReady().then(() => {
   // Clear attachment copies a crashed run left behind. Age-gated, so a second
   // instance running right now keeps its own files.
   sweepStaleWorkspaces();
+
+  // Set the macOS dock icon during dev and in the packaged app. An .icns path
+  // fails to load in this Electron version, so use a transparent 512px PNG.
+  // app.dock is macOS-only and may be undefined on other platforms.
+  if (process.platform === 'darwin') {
+    app.dock?.setIcon(iconPath('icon-transparent.png'));
+  }
 
   registerSessionHandlers();
   registerMessageHandlers();

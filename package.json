@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "main": "out/main/main.js",
-  "author": "yaach",
-  "description": "LRD Chat — local AI chat app with system tray",
+  "author": "BartRuSec",
+  "description": "LRD Chat — local AI chat app",
   "scripts": {
     "dev": "node dev.mjs",
     "build": "electron-vite build",
