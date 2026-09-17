@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box, Chip, IconButton, Switch, Tooltip, Typography } from '@mui/material';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -21,6 +22,76 @@ interface McpServerRowProps {
   onEdit: (server: McpServer) => void;
   onDelete: (id: string) => void;
 }
+
+const ELLIPSIS = '\u2026';
+
+/**
+ * Server name that truncates to a width-measured `<start>…` when it overflows
+ * its container, with a tooltip showing the full name while truncated.
+ */
+const MeasuredName: React.FC<{ name: string; id: string }> = ({ name, id }) => {
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(name);
+
+  useEffect(() => {
+    const containerEl = containerRef.current;
+    const measureEl = measureRef.current;
+    if (!containerEl || !measureEl) return;
+
+    if (typeof ResizeObserver === 'undefined') return;
+
+    const update = (): void => {
+      const max = containerEl.clientWidth;
+      if (name === '' || max <= 0) {
+        setTruncated(name);
+        return;
+      }
+      let lo = 0;
+      let hi = name.length;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        measureEl.textContent = name.slice(0, mid);
+        if (measureEl.scrollWidth <= max) lo = mid;
+        else hi = mid - 1;
+      }
+      if (lo === name.length) setTruncated(name);
+      else {
+        const head = name.slice(0, lo).replace(/[\s.,:;!?]+$/, '');
+        setTruncated(head + ELLIPSIS);
+      }
+    };
+
+    const ro = new ResizeObserver(update);
+    ro.observe(containerEl);
+    return () => ro.disconnect();
+  }, [name]);
+
+  return (
+    <Tooltip title={truncated === name ? undefined : name} placement="top-start">
+      <Typography
+        ref={containerRef}
+        variant="body2"
+        data-testid={`mcp-name-${id}`}
+        sx={{ flex: '1 1 0', minWidth: 0, overflow: 'hidden' }}
+        noWrap
+      >
+        {truncated || name}
+        <span
+          ref={measureRef}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: -9999,
+            top: 0,
+            visibility: 'hidden',
+            whiteSpace: 'nowrap',
+          }}
+        />
+      </Typography>
+    </Tooltip>
+  );
+};
 
 /**
  * One MCP server row: status dot, name, type/credential badges, enable
@@ -55,36 +126,38 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
         flexShrink: 0,
       }}
     />
-    <Typography variant="body2" sx={{ flexGrow: 1 }} noWrap>
-      {server.name}
-    </Typography>
-    <Chip label={server.type} size="small" variant="outlined" />
-    {server.env && Object.keys(server.env).length > 0 && (
-      <Chip
-        size="small"
-        variant="outlined"
-        label={`env: ${Object.keys(server.env).length}`}
-        data-testid={`mcp-env-badge-${server.id}`}
-      />
-    )}
-    {server.apiKey && (
-      <Chip
-        size="small"
-        variant="outlined"
-        label="API key"
-        data-testid={`mcp-apikey-badge-${server.id}`}
-      />
-    )}
+    <MeasuredName key={server.name} name={server.name} id={server.id} />
+    
+    
     {server.allowAttachments === false && (
       <Tooltip title="This server is not used to read attachments">
-        <Chip
+        <IconButton
           size="small"
-          variant="outlined"
-          label="no files"
+          aria-label={`Attachments: ${server.name}`}
           data-testid={`mcp-nofiles-badge-${server.id}`}
-        />
+          sx={{ p: 0.5 }}
+        >
+          <span style={{ position: 'relative', display: 'inline-flex' }}>
+            <AttachFileIcon fontSize="small" sx={{ color: 'text.secondary' }} />
+            <Box
+              component="span"
+              sx={{
+                position: 'absolute',
+                top: '50%',
+                left: '-6%',
+                right: '-6%',
+                height: 2,
+                bgcolor: 'error.main',
+                transform: 'translateY(-50%) rotate(-35deg)',
+                pointerEvents: 'none',
+              }}
+            />
+          </span>
+        </IconButton>
       </Tooltip>
     )}
+    <Chip label={server.type} size="small" variant="outlined" />
+    
     <Switch
       size="small"
       checked={server.enabled}

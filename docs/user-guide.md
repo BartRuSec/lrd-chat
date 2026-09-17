@@ -235,7 +235,7 @@ Tool usage is **transient**: only the final AI response is saved to the chat his
 
 The Add/Edit server dialog has a **Use for attachments** switch, on by default. It decides whether this server's tools may be used to **read files you attach**.
 
-Turn it off for a server whose tools are not about documents — a web-search server, for instance. It stays connected and fully available to the model; it simply stops being considered when a document needs reading. A server with it switched off is marked **no files** in the server list. See [Attachments](#attachments).
+Turn it off for a server whose tools are not about documents — a web-search server, for instance. It stays connected and fully available to the model; it simply stops being considered when a document needs reading. A server with it switched off is marked with a **crossed-out attachment icon** in the server list (hover for the reason). See [Attachments](#attachments).
 
 ## Model Selection
 

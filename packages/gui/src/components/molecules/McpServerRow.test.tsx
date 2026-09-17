@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import McpServerRow from './McpServerRow';
 import type { McpServer, McpServerStatus } from '../../types';
 
@@ -85,7 +85,9 @@ describe('McpServerRow', () => {
     );
     expect(screen.getByTestId('mcp-env-badge-srv1')).toHaveTextContent('env: 2');
     expect(screen.getByTestId('mcp-apikey-badge-srv1')).toHaveTextContent('API key');
-    expect(screen.getByTestId('mcp-nofiles-badge-srv1')).toHaveTextContent('no files');
+    expect(screen.getByTestId('mcp-nofiles-badge-srv1')).toBeVisible();
+    expect(screen.getByTestId('mcp-nofiles-badge-srv1').querySelector('svg')).toBeTruthy();
+    expect(screen.getByLabelText('Attachments: File server')).toBeVisible();
     utils.unmount();
 
     renderRow(makeServer({ allowAttachments: true }));
@@ -131,5 +133,35 @@ describe('McpServerRow', () => {
 
     renderRow();
     expect(screen.queryByTestId('mcp-error-caption')).toBeNull();
+  });
+
+  it('truncates the name to a width-measured prefix when it overflows', () => {
+    let roCallback: ((entries: unknown[]) => void) | undefined;
+    class FakeRO {
+      constructor(cb: (entries: unknown[]) => void) {
+        roCallback = cb;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    }
+    vi.stubGlobal('ResizeObserver', FakeRO);
+
+    const { utils } = renderRow(makeServer({ name: 'example' }));
+
+    const nameEl = utils.container.querySelector('[data-testid="mcp-name-srv1"]') as HTMLElement;
+    const measureEl = nameEl.querySelector('span[aria-hidden="true"]') as HTMLElement;
+    Object.defineProperty(nameEl, 'clientWidth', { value: 40, configurable: true });
+    Object.defineProperty(measureEl, 'scrollWidth', {
+      get: () => (measureEl.textContent?.length ?? 0) * 10,
+      configurable: true,
+    });
+
+    act(() => roCallback?.([]));
+
+    expect(nameEl.textContent).toMatch(/^exam\u2026/);
+    expect(nameEl.textContent).not.toBe('example');
+
+    utils.unmount();
+    vi.unstubAllGlobals();
   });
 });
