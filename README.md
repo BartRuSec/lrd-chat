@@ -19,6 +19,7 @@ pnpm test             # Run all tests
 
 ## Recent Changes
 
+- **2026-09-17** — **GUI components restructured into Atomic-Design tiers.** `packages/gui/src/components/` is now tiered: `atoms/` (7) → `molecules/` (11) → `organisms/` (13) → `layouts/` (1 — `AppTopBar`, extracted from `App.tsx`'s toolbar). Large components were split into smaller single-responsibility files (e.g. `ChatWindow` → `MessageList` + `BackgroundGenerationToast`; `Sidebar` → `SessionRow` / `SessionBadges` / `MarqueeTitle`; the Settings dialog → per-section organisms; the MCP dialog → `McpServerForm` / `McpServerRow` / `EnvVarRows`). The app is presentationally unchanged — same DOM, same `data-testid`/`aria-label`s, same visible text, same store/IPC contracts — and the full gate is green (unit + e2e). New catalog: **`packages/gui/COMPONENTS.md`**; updated component table in [docs/architecture.md](docs/architecture.md).
 - **2026-09-16** — **Attachments reach the model.** A PDF or DOCX used to be persisted, rendered as a chip, and then dropped from the request — the model answered "I received no attachment", truthfully. Attachments are now always announced, and when a connected MCP server can read the file type (Apache Tika, an OCR server, a converter) its text is extracted **before** the message is sent. Which tool handles which file type is **detected, not configured**; the only opt-out is a per-server switch in Settings → **MCP Servers**. When nothing can read the file, the model is simply told where it is, so you can follow up with "run this script" or "use Tika on it" and the existing tool loop does the rest. Files a tool produces (`docx → pdf`) appear as chips you can save or attach. Also fixed: messages with an attachment over ~16 KB used to delete the whole turn, an attachment could not be sent without typing text, and `.md` files were treated as binary. The context window size is now configurable (Settings → **Generation**) — the backend never reports it, so the app assumed 8192 and wasted most of a large-context model. See [docs/user-guide.md](docs/user-guide.md#attachments) and [docs/architecture.md](docs/architecture.md#sending-attachments-to-the-model).
 - **2026-09-16** — **E2E test-rationing**: collapsed the Playwright suite into a **single offline mock profile** (live profile removed). All specs now share one deterministic in-page `window.electron` mock (`packages/gui/e2e/helpers/mock-electron.ts`) that returns a canned AI response — **no live backend, no Electron CDP, no SQLite, no build step**. Result: **86 pass / 1 skip / 0 flaky**, ~2.0 min, 3 workers (3 consecutive runs). `pnpm e2e` = `playwright test --project=mock --workers=3`. See [docs/tests-e2e.md](docs/tests-e2e.md) and [docs/testing.md](docs/testing.md).
 - **2026-09-14** — Added **per-server credentials** for MCP servers: **stdio** servers can define **environment variables** applied to the spawned process (merged over the base env, server values win); **http(s)** servers can store a **per-server API key**, sent as `Authorization: Bearer <key>` on every request. Both are edited in the Add/Edit MCP server dialog (Settings → **MCP Servers** → **Add Server** / Edit icon) and stored in the existing MCP config. MCP list rows now show a credentials badge (`env: N` for stdio with env, `API key` for http with a key). The Settings dialog was reorganized into unified bordered section cards (**MCP Servers** / **Connection** / **Generation** / **Appearance**); each field carries its own label. See [docs/user-guide.md](docs/user-guide.md#mcp-servers) and [docs/architecture.md](docs/architecture.md#mcp-subsystem).
@@ -44,9 +45,7 @@ pnpm test             # Run all tests
 │  │ - files        │  │  │ - MessageBubble        │  │
 │  │ - mcp          │  │  │ - SettingsPanel        │  │
 │  │ - app          │  │  │ - StreamingIndicator   │  │
-│  │                │  │  │ - ModelSelector        │  │
 │  │                │  │  │ - AppBarModelSelector  │  │
-│  │                │  │  │ - SettingsPanel        │  │
 │  └────────────────┘  │  │ - ErrorBoundary        │  │
 │         ▲            │  └────────────────────────┘  │
 │         │            │         ▲                    │
@@ -129,8 +128,8 @@ lrd-chat/
 
 ## Tests
 
-- **Unit**: Vitest + Testing Library — 287 tests (268 GUI: 9 components, 4 stores, 3 hooks, 3 utils + 19 Electron: 2 IPC handler files)
-- **E2E**: Playwright (offline mock profile) — 9 test files, 87 tests (all mock-based, 1 static skip)
+- **Unit**: Vitest + Testing Library — 801 tests (565 GUI across 48 files: 34 components + root `App`, 5 stores, 3 hooks, 5 utils + 236 Electron: 15 IPC/DB/util files)
+- **E2E**: Playwright (offline mock profile) — 10 test files, 95 tests (94 passing + 1 static skip, all mock-based)
 
 See [docs/testing.md](docs/testing.md) for details.
 

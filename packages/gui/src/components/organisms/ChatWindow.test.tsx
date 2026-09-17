@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import ChatWindow from './ChatWindow';
-import { useChatStore } from '../stores/chatStore';
-import type { BackgroundGenerationToast, PendingResponseEntry, ArtifactEvent } from '../types';
+import { useChatStore } from '../../stores/chatStore';
+import type { BackgroundGenerationToast, PendingResponseEntry, ArtifactEvent } from '../../types';
 
 const mockMessages = [
   { id: 'm1', sessionId: 's1', role: 'user' as const, content: 'Hello', createdAt: Date.now() },
@@ -51,11 +51,11 @@ const mockUseChatState = {
   addPendingFiles: vi.fn(),
 };
 
-vi.mock('../hooks/useChat', () => ({
+vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockUseChatState,
 }));
 
-vi.mock('../stores/chatStore', () => ({
+vi.mock('../../stores/chatStore', () => ({
   useChatStore: Object.assign(
     vi.fn((selector) => {
       if (typeof selector === 'function') return selector(mockChatStore);
@@ -73,7 +73,7 @@ vi.mock('../stores/chatStore', () => ({
   ),
 }));
 
-vi.mock('../stores/sessionStore', () => {
+vi.mock('../../stores/sessionStore', () => {
   const mockFn = Object.assign(vi.fn((selector) => {
     if (typeof selector === 'function') return selector(mockSessionStore);
     return mockSessionStore;
@@ -83,7 +83,7 @@ vi.mock('../stores/sessionStore', () => {
   return { useSessionStore: mockFn };
 });
 
-vi.mock('../hooks/useSessions', () => ({
+vi.mock('../../hooks/useSessions', () => ({
   useSessions: () => ({
     hasPendingResponse: vi.fn((_sessionId: string) => false),
   }),

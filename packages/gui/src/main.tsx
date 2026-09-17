@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import App from './App';
 import { createAppTheme } from './theme';
-import ErrorBoundary from './components/ErrorBoundary';
+import ErrorBoundary from './components/layouts/ErrorBoundary';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useUiStore } from './stores/uiStore';

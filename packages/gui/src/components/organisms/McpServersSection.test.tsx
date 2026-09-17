@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import McpServersSection from './McpServersSection';
-import type { McpServer, McpServerStatus } from '../types';
+import type { McpServer, McpServerStatus } from '../../types';
 
 const {
   mockLoadServers,
@@ -38,7 +38,7 @@ const {
   };
 });
 
-vi.mock('../stores/mcpStore', () => ({
+vi.mock('../../stores/mcpStore', () => ({
   useMcpStore: (selector?: (s: unknown) => unknown) => {
     const state = {
       ...storeRef.current,

@@ -3,7 +3,6 @@ import {
   Autocomplete,
   Chip,
   Box,
-  Button,
   CircularProgress,
   IconButton,
   TextField,
@@ -11,9 +10,11 @@ import {
 } from '@mui/material';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { useSettingsStore } from '../stores/settingsStore';
-import { useUiStore } from '../stores/uiStore';
-import type { Model } from '../types';
+import { useSettingsStore } from '../../stores/settingsStore';
+import { useUiStore } from '../../stores/uiStore';
+import type { Model } from '../../types';
+import ConnectionHint from '../molecules/ConnectionHint';
+import CustomModelField from '../molecules/CustomModelField';
 
 interface AppBarModelSelectorProps {
   onSwitchError: (error: string) => void;
@@ -112,21 +113,10 @@ const AppBarModelSelector: React.FC<AppBarModelSelectorProps> = ({
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
       {/* Not-connected hint with shortcuts */}
       {connectionStatus === 'disconnected' && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mr: 1 }}>
-          <Typography variant="caption" color="warning.main">
-            Not connected to the AI backend
-          </Typography>
-          <Button size="small" variant="text" onClick={openSettings}>
-            Open Settings
-          </Button>
-          <Button
-            size="small"
-            variant="text"
-            onClick={() => void checkBackendConnection()}
-          >
-            Retry
-          </Button>
-        </Box>
+        <ConnectionHint
+          onOpenSettings={openSettings}
+          onRetry={() => void checkBackendConnection()}
+        />
       )}
 
       {/* Connecting indicator */}
@@ -267,46 +257,15 @@ const AppBarModelSelector: React.FC<AppBarModelSelectorProps> = ({
         />
 
         {customOpen && (
-          <Box sx={{ mt: 1 }}>
-            <TextField
-              size="small"
-              fullWidth
-              label="Model name"
-              placeholder="e.g. meta/llama-3.1-405b-instruct"
-              value={customModel}
-              onChange={(e) => setCustomModel(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  loadCustom();
-                }
-              }}
-              helperText="Enter an model id/name that isn't in the list. It is loaded when you click Load."
-              InputProps={{
-                endAdornment: (
-                  <>
-                    <Button
-                      size="small"
-                      variant="text"
-                      onClick={() => {
-                        setCustomOpen(false);
-                        setCustomModel('');
-                      }}>
-                      Cancel
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="contained"
-                      onClick={loadCustom}
-                      disabled={!customModel.trim()}>
-                      Load model
-                    </Button>
-                  </>
-                ),
-              }}
-              sx={{ '& .MuiAutocomplete-input': { padding: '4px 8px' } }}
-            />
-          </Box>
+          <CustomModelField
+            value={customModel}
+            onChange={setCustomModel}
+            onLoad={loadCustom}
+            onCancel={() => {
+              setCustomOpen(false);
+              setCustomModel('');
+            }}
+          />
         )}
       </Box>
     </Box>

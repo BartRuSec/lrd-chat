@@ -4,7 +4,7 @@ import Sidebar from './Sidebar';
 
 const mockChatStoreClearChat = vi.fn();
 
-vi.mock('../stores/chatStore', () => ({
+vi.mock('../../stores/chatStore', () => ({
   useChatStore: {
     getState: () => ({
       clearChat: mockChatStoreClearChat,
@@ -39,7 +39,7 @@ const mockStore = createMockSessions([
   { id: 's2', name: 'Chat Two', model: 'claude', systemPrompt: '', createdAt: 2, updatedAt: 2 },
 ], 's1');
 
-vi.mock('../hooks/useSessions', () => ({
+vi.mock('../../hooks/useSessions', () => ({
   useSessions: () => ({
     ...mockStore,
     isSessionGenerating: vi.fn((_sessionId: string) => false),
@@ -49,11 +49,11 @@ vi.mock('../hooks/useSessions', () => ({
   }),
 }));
 
-vi.mock('../stores/uiStore', () => ({
+vi.mock('../../stores/uiStore', () => ({
   useUiStore: vi.fn(),
 }));
 
-vi.mock('../stores/sessionStore', () => ({
+vi.mock('../../stores/sessionStore', () => ({
   useSessionStore: {
     getState: () => ({
       activeSessionId: 's1',
@@ -199,13 +199,13 @@ describe('Sidebar', () => {
 
     // Reset modules and re-mock
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => emptySessionsMock,
     }));
-    vi.doMock('../stores/uiStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({
       useUiStore: vi.fn(),
     }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: null,
@@ -221,7 +221,7 @@ describe('Sidebar', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: vi.fn(),
@@ -277,7 +277,7 @@ describe('Sidebar', () => {
 describe('Sidebar — Background Streaming Badges', () => {
   it('renders sessions without badges when nothing is generating', async () => {
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
         ...mockStore,
         sessions: [
@@ -295,8 +295,8 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_sessionId: string) => false),
       }),
     }));
-    vi.doMock('../stores/uiStore', () => ({ useUiStore: vi.fn() }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: 's1',
@@ -312,7 +312,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: mockChatStoreClearChat,
@@ -332,7 +332,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     const pendingResponses = new Map([['s1', { chunks: ['data'], messageId: 'm1' }]]);
 
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
         ...mockStore,
         sessions: [
@@ -349,8 +349,8 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((sessionId: string) => pendingResponses.has(sessionId)),
       }),
     }));
-    vi.doMock('../stores/uiStore', () => ({ useUiStore: vi.fn() }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: 's1',
@@ -366,7 +366,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: mockChatStoreClearChat,
@@ -383,7 +383,7 @@ describe('Sidebar — Background Streaming Badges', () => {
 
   it('shows the gray generating badge on the ACTIVE session only', async () => {
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
         ...mockStore,
         sessions: [
@@ -401,8 +401,8 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../stores/uiStore', () => ({ useUiStore: vi.fn() }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: 's1',
@@ -418,7 +418,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: mockChatStoreClearChat,
@@ -444,7 +444,7 @@ describe('Sidebar — Background Streaming Badges', () => {
 
   it('shows the blue generating badge on a background-generating NON-ACTIVE session', async () => {
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
         ...mockStore,
         sessions: [
@@ -462,8 +462,8 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../stores/uiStore', () => ({ useUiStore: vi.fn() }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: 's1',
@@ -479,7 +479,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: mockChatStoreClearChat,
@@ -501,7 +501,7 @@ describe('Sidebar — Background Streaming Badges', () => {
 
   it('renders at most ONE generating badge per session (mutual exclusion: gray requires active session)', async () => {
     vi.resetModules();
-    vi.doMock('../hooks/useSessions', () => ({
+    vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
         ...mockStore,
         sessions: [
@@ -521,8 +521,8 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../stores/uiStore', () => ({ useUiStore: vi.fn() }));
-    vi.doMock('../stores/sessionStore', () => ({
+    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
           activeSessionId: 's1',
@@ -538,7 +538,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../stores/chatStore', () => ({
+    vi.doMock('../../stores/chatStore', () => ({
       useChatStore: {
         getState: () => ({
           clearChat: mockChatStoreClearChat,

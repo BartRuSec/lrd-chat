@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AddMcpDialog from './AddMcpDialog';
-import type { McpServer, NewMcpServerInput } from '../types';
+import type { McpServer, NewMcpServerInput } from '../../types';
 
 const mockAddServer = vi.fn().mockResolvedValue(undefined);
 const mockUpdateServer = vi.fn().mockResolvedValue(undefined);
@@ -17,7 +17,7 @@ const storeState: { servers: McpServer[]; updateError: string | null } = {
   updateError: null,
 };
 
-vi.mock('../stores/mcpStore', () => ({
+vi.mock('../../stores/mcpStore', () => ({
   useMcpStore: Object.assign(
     (selector?: (s: unknown) => unknown) => {
       const state = {

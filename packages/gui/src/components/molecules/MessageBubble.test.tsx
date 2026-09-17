@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import MessageBubble from './MessageBubble';
-import { useSettingsStore } from '../stores/settingsStore';
-import type { Message } from '../types';
+import { useSettingsStore } from '../../stores/settingsStore';
+import type { Message } from '../../types';
 
 const createMessage = (overrides: Partial<Message> = {}): Message => ({
   id: 'm1',

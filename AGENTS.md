@@ -9,7 +9,7 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI-co
 | Path | Package | Purpose |
 |---|---|---|
 | `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (exposes `window.electron`), `src/ipc/*` channel handlers, SQLite layer `src/db/db.ts` |
-| `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/`, zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
+| `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
 | `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts); imported via the `@lrdchat` alias |
 
 Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better-sqlite3 (native module), TypeScript 5.6 (strict), Vitest 2, Playwright 1.60, ESLint 10 (flat config). Node 22 (`.mise.toml`), pnpm 10.
@@ -60,7 +60,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 ## Testing
 
 - Unit tests: `*.test.ts` colocated with source. GUI runs in jsdom with globals, setup in `packages/gui/src/test/setup.ts` (mocks `window.electron`); electron package runs node-side.
-- E2E: `packages/gui/e2e/*.spec.ts` (Playwright, single offline **mock** profile — 9 files, 86 tests). All specs inject one deterministic in-page `window.electron` mock (`helpers/mock-electron.ts`) and run against the Vite dev server: no live backend, no Electron CDP, no SQLite, no build step. `pnpm e2e` = `playwright test --project=mock --workers=3` (parallel, ~2.0 min, 0 flaky across 3 runs).
+- E2E: `packages/gui/e2e/*.spec.ts` (Playwright, single offline **mock** profile — 10 files, 95 tests (1 static skip, 94 passing)). All specs inject one deterministic in-page `window.electron` mock (`helpers/mock-electron.ts`) and run against the Vite dev server: no live backend, no Electron CDP, no SQLite, no build step. `pnpm e2e` = `playwright test --project=mock --workers=3` (parallel, ~2.0 min, 0 flaky across 3 runs).
 - **Known pre-existing skip** (the sole skip in the suite):
   - `model-selector.spec.ts` — "model selector disabled when LM Studio is unreachable" (Playwright init-script ordering makes it unreliable; skipped since the original session).
 - The suite is fully offline — **no live OpenAI-compatible backend is required** (the live profile was removed; see `docs/tests-e2e.md`).

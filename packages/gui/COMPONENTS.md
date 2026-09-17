@@ -1,0 +1,114 @@
+# GUI Component Catalog
+
+**How to use (for agents):** read this file first. Find the component you need
+by tier and purpose, then open **only that file** (and its test file) instead of
+reading the whole `src/components/` tree. All paths are relative to
+`packages/gui/src/`.
+
+## Tier guide
+
+- **`atoms/`** — smallest presentational primitives. No (or near-no) dependency
+  on other components; a single visual unit. Folder: `components/atoms/`.
+- **`molecules/`** — small composites of atoms doing one job (a list of one
+  atom type, a form row, a hint). Folder: `components/molecules/`.
+- **`organisms/`** — complex, self-contained UI sections that compose
+  molecules and may read Zustand stores. Folder: `components/organisms/`.
+- **`templates/`** — screen frames that would compose organisms into a full
+  page without owning business logic. **Currently unused** in this app
+  (single-screen app) — see `components/templates/README.md`.
+- **`layouts/`** — app-chrome / cross-cutting layout pieces (top bar, error
+  boundary). Folder: `components/layouts/`.
+- **`pages/`** — top-level screens. The app's single page is **`src/App.tsx`**,
+  kept at the root by convention — see `components/pages/README.md`.
+
+## Atoms (`components/atoms/`)
+
+| Component | File | Purpose | Key props | Consumes / Consumed-by | Test file |
+|---|---|---|---|---|---|
+| AttachmentChip | `components/atoms/AttachmentChip.tsx` | One file-attachment chip (icon or image preview, truncated name, byte size). | `attachment: AttachmentMeta` | — / `PendingAttachmentChips` | — (none; pre-existing) |
+| MarqueeTitle | `components/atoms/MarqueeTitle.tsx` | Session-title span that marquee-scrolls while hovered and overflowing. | `name: string`, `isHovered: boolean` | — / `SessionRow` | `MarqueeTitle.test.tsx` |
+| SessionBadges | `components/atoms/SessionBadges.tsx` | Per-session streaming badges (gray active / blue background `SyncAltIcon`, pending-response dot). | `isActiveGenerating`, `isBackgroundGenerating`, `hasPendingResponse` | — / `SessionRow` | `SessionBadges.test.tsx` |
+| SettingsSection | `components/atoms/SettingsSection.tsx` | Settings card: title, optional trailing `action`, content children. | `title`, `action?`, `children` | — / `SettingsPanel` sections | `SettingsSection.test.tsx` |
+| ShikiCodeBlock | `components/atoms/ShikiCodeBlock.tsx` | Syntax-highlighted code block (Shiki, async highlight, plain-`<pre>` fallback). | `code`, `lang` | — / `MarkdownRenderer` | `ShikiCodeBlock.test.tsx` |
+| StreamingIndicator | `components/atoms/StreamingIndicator.tsx` | Animated thinking / generating indicator (inline dots + optional label). | `thinking?`, `generating?`, `backgroundGenerating?` | — / `ChatWindow` | `StreamingIndicator.test.tsx` |
+| ToolCallChip | `components/atoms/ToolCallChip.tsx` | One tool-call chip with expandable args/result and a "show full" toggle. | `toolCall`, `isExpanded`, `isFullyShown`, `onToggle`, `onShowFull` | — / `ToolCallList` | `ToolCallChip.test.tsx` |
+| ArtifactRow | `components/atoms/ArtifactRow.tsx` | One artifact row: chip, size, "Save as…" / "Attach" actions. | `artifact`, `isBusy`, `onSave`, `onAttach` | — / `ArtifactList` | `ArtifactRow.test.tsx` |
+
+## Molecules (`components/molecules/`)
+
+| Component | File | Purpose | Key props | Consumes / Consumed-by | Test file |
+|---|---|---|---|---|---|
+| ArtifactList | `components/molecules/ArtifactList.tsx` | List of `ArtifactRow`; reads `chatStore` (`artifacts`, `addPendingFiles`); renders `null` when empty. | — (store-driven) | `ArtifactRow`, `chatStore` / `MessageList` | `ArtifactList.test.tsx` |
+| ChatInput | `components/molecules/ChatInput.tsx` | Composer: auto-growing textarea, attach button, send/stop, pending-attachment chip row (reads `chatStore` for files/state). | `onSendError?`, `isStreaming?`, `onStop?` | `PendingAttachmentChips`, `chatStore` / `ChatWindow` | `ChatInput.test.tsx` |
+| ConnectionHint | `components/molecules/ConnectionHint.tsx` | "Not connected to the AI backend" hint with Open Settings / Retry. | `onOpenSettings`, `onRetry` | — / `AppBarModelSelector` | `ConnectionHint.test.tsx` |
+| CustomModelField | `components/molecules/CustomModelField.tsx` | Custom-model-name field with Cancel / "Load model" (Enter loads). | `value`, `onChange`, `onLoad`, `onCancel` | — / `AppBarModelSelector` | `CustomModelField.test.tsx` |
+| EnvVarRows | `components/molecules/EnvVarRows.tsx` | Stdio env key/value row editor + "Add variable" + env error + bordered container. | rows value + change/add/remove, `error?` | — / `McpServerForm` | `EnvVarRows.test.tsx` |
+| MarkdownRenderer | `components/molecules/MarkdownRenderer.tsx` | Markdown → React (react-markdown) with `ShikiCodeBlock` for code fences. | `content`, streaming caret flag | `ShikiCodeBlock` / `MessageBubble` | `MarkdownRenderer.test.tsx` |
+| McpConnectionFields | `components/molecules/McpConnectionFields.tsx` | MCP dialog Transport `Select` (`mcp-type-label`) + Name + Command/URL conditional trio (controlled). | `type`, `onTypeChange`, `name`, `onNameChange`, `command`, `onCommandChange`, `url`, `onUrlChange`, `errors` | — / `McpServerForm` | `McpConnectionFields.test.tsx` |
+| McpServerRow | `components/molecules/McpServerRow.tsx` | One MCP server row: status dot, name, type/env/key/no-files badges, enable switch, retry (on error), edit, delete, error caption. | `server`, `status`, `onToggleEnabled`, `onRetry`, `onEdit`, `onDelete` | — / `McpServersSection` | `McpServerRow.test.tsx` |
+| MessageBubble | `components/molecules/MessageBubble.tsx` | One message bubble: role chip (You / model / Assistant), timestamp, user text vs assistant `MarkdownRenderer`; system messages render as a centered caption. | `message`, `isStreaming?` | `MarkdownRenderer`, `settingsStore` (selected model) / `MessageList` | `MessageBubble.test.tsx` |
+| PendingAttachmentChips | `components/molecules/PendingAttachmentChips.tsx` | Pending-attachment preview row (chips + remove) above the composer. | `files: File[]`, `onRemove(index)` | `AttachmentChip` / `ChatInput` | `PendingAttachmentChips.test.tsx` |
+| SessionRow | `components/molecules/SessionRow.tsx` | One session `ListItemButton`: icon, `MarqueeTitle`, `SessionBadges`, per-row `Menu` (owns hover/menu state). | `session`, `isActive`, active/background/pending flags, `onClick`, `onRename`, `onDelete` | `MarqueeTitle`, `SessionBadges` / `Sidebar` | `SessionRow.test.tsx` |
+| SettingsSnack | `components/molecules/SettingsSnack.tsx` | Settings-panel Reset button + panel-level snackbar/`Alert` (controlled). | `onReset`, `snackbar` `{open, message, severity}`, `onSnackbarClose` | — / `SettingsPanel` | `SettingsSnack.test.tsx` |
+| ToolCallList | `components/molecules/ToolCallList.tsx` | List of `ToolCallChip`; reads `chatStore` (`toolCalls`); renders `null` when empty. | — (store-driven) | `ToolCallChip`, `chatStore` / `MessageList` | `ToolCallList.test.tsx` |
+
+## Organisms (`components/organisms/`)
+
+| Component | File | Purpose | Key props | Consumes / Consumed-by | Test file |
+|---|---|---|---|---|---|
+| AddMcpDialog | `components/organisms/AddMcpDialog.tsx` | Thin MCP add/edit `Dialog` wrapper around `McpServerForm`. | `open`, `onClose`, editing server | `McpServerForm` / `McpServersSection` | `AddMcpDialog.test.tsx` |
+| AppBarModelSelector | `components/organisms/AppBarModelSelector.tsx` | Model dropdown (`aria-label="Select model"`), refresh, connection state, `ConnectionHint` + `CustomModelField`. | `onSwitchError` | `ConnectionHint`, `CustomModelField`, `settingsStore` / `layouts/AppTopBar` | `AppBarModelSelector.test.tsx` |
+| AppearanceSettingsSection | `components/organisms/AppearanceSettingsSection.tsx` | Color-skin select (`THEME_SKINS`). | `themeSkin`, `onThemeSkinChange` | `SettingsSection` / `SettingsPanel` | `AppearanceSettingsSection.test.tsx` |
+| AttachmentsSection | `components/organisms/AttachmentsSection.tsx` | "Attachments" settings section listing persisted files with delete. | (store-driven) | `SettingsSection`, `chatStore` / `SettingsPanel` | `AttachmentsSection.test.tsx` |
+| BackgroundGenerationToast | `components/organisms/BackgroundGenerationToast.tsx` | Background "ready" bar + background-generation toast box (click → view). | `toast: BackgroundGenerationToast \| null`, `onClick` | — / `ChatWindow` | `BackgroundGenerationToast.test.tsx` |
+| ChatWindow | `components/organisms/ChatWindow.tsx` | Chat screen composition: `MessageList` + `BackgroundGenerationToast` + `StreamingIndicator` + `ChatInput`; wires `chatStore`. | `onSendError?`, `onModelLoadError?` | everything below / `App` | `ChatWindow.test.tsx` |
+| ConnectionSettingsSection | `components/organisms/ConnectionSettingsSection.tsx` | Connection card: endpoint, API type, API key, "Test connection", last-check alert. | endpoint/key/apiType values + callbacks, `isTesting`, `lastCheck` | `SettingsSection` / `SettingsPanel` | `ConnectionSettingsSection.test.tsx` |
+| GenerationSettingsSection | `components/organisms/GenerationSettingsSection.tsx` | Generation card: system prompt, temperature slider, max/context token fields. | prompt/temperature/tokens values + callbacks, `onBlur`, error flags | `SettingsSection` / `SettingsPanel` | `GenerationSettingsSection.test.tsx` |
+| McpServerForm | `components/organisms/McpServerForm.tsx` | MCP dialog form body: field state, validation, submit (env block via `EnvVarRows`). | `open`, `onClose`, editing server | `McpConnectionFields`, `EnvVarRows`, `mcpStore` / `AddMcpDialog` | `McpServerForm.test.tsx` |
+| McpServersSection | `components/organisms/McpServersSection.tsx` | MCP servers section: list of `McpServerRow` + "Add Server" + `AddMcpDialog`. | (store-driven) | `McpServerRow`, `AddMcpDialog`, `mcpStore` / `SettingsPanel` | `McpServersSection.test.tsx` |
+| MessageList | `components/organisms/MessageList.tsx` | Scrollable message area: empty state, bubbles, thinking/streaming bubble, `ToolCallList` + `ArtifactList`, scroll-to-bottom logic. | `messages`, `isLoading`, `isThinking`, `streamingText`, `activeSessionId` | `MessageBubble`, `ToolCallList`, `ArtifactList` / `ChatWindow` | `MessageList.test.tsx` |
+| SettingsPanel | `components/organisms/SettingsPanel.tsx` | Settings dialog body: all sections + save/discard; owns settings field state. | — (store-driven) | the three settings sections, `McpServersSection`, `AttachmentsSection`, `SettingsSnack`, `settingsStore` / `App` | `SettingsPanel.test.tsx` |
+| Sidebar | `components/organisms/Sidebar.tsx` | Session-list column: New chat, search, list of `SessionRow`, rename/delete dialogs, snackbar. | — (store-driven) | `SessionRow`, `useSessions`, `sessionStore`, `chatStore`, `uiStore` / `App` | `Sidebar.test.tsx` |
+
+## Layouts (`components/layouts/`)
+
+| Component | File | Purpose | Key props | Consumes / Consumed-by | Test file |
+|---|---|---|---|---|---|
+| AppTopBar | `components/layouts/AppTopBar.tsx` | The AppBar + Toolbar: mobile menu button (responsive `sx` display), `AppBarModelSelector`, theme toggle, settings gear. | `onSwitchError` | `AppBarModelSelector`, `uiStore` / `App` | `AppTopBar.test.tsx` |
+| ErrorBoundary | `components/layouts/ErrorBoundary.tsx` | Class-based React error boundary; full-screen "Something went wrong" fallback. | `children` | — / `main.tsx` | — (covered by E2E smoke) |
+
+## Templates / Pages
+
+- `components/templates/` — **empty** (no code); role documented in
+  `components/templates/README.md`.
+- `components/pages/` — **no code**; the app's single page is `src/App.tsx`
+  (kept at the root by convention), documented in `components/pages/README.md`.
+
+## `data-testid` / `aria-label` contract
+
+E2E (`packages/gui/e2e/`) and unit tests rely on **stable** `data-testid` /
+`aria-label` values. The owning file for each group:
+
+| testid / aria group | Owned by |
+|---|---|
+| `messages-container` | `organisms/MessageList.tsx` |
+| `artifact-list` | `molecules/ArtifactList.tsx` |
+| `mcp-status-dot-${id}`, `mcp-env-badge-${id}`, `mcp-apikey-badge-${id}`, `mcp-nofiles-badge-${id}`, `mcp-error-caption` | `molecules/McpServerRow.tsx` |
+| `mcp-env-error` | `molecules/EnvVarRows.tsx` |
+| `tool-call-${callId}`, `tool-call-more-${callId}` | `atoms/ToolCallChip.tsx` |
+| `SyncAltIcon` (generating badges) | `atoms/SessionBadges.tsx` |
+| `SessionMenuIcon` (per-row menu) | `molecules/SessionRow.tsx` |
+| `aria-label="Select model"`, `aria-label="Refresh models"` | `organisms/AppBarModelSelector.tsx` |
+| `aria-label="Open chats"`, `aria-label="Settings"`, `aria-label="Switch to white mode"` / `aria-label="Switch to dark mode"` | `layouts/AppTopBar.tsx` |
+| `aria-label="New chat"`, search `aria-label="Search chats"` | `organisms/Sidebar.tsx` |
+| `aria-label="Retry ${name}"`, `aria-label="Edit ${name}"`, `aria-label="Delete ${name}"`, `aria-label="Enable ${name}"` | `molecules/McpServerRow.tsx` |
+| `aria-label="API Endpoint"`, `aria-label="API Key"`, `aria-label="Test connection"`, `aria-label="System Prompt"`, `aria-label="Max Tokens"`, `aria-label="Context Window (tokens)"`, `aria-label="Color skin"` | `organisms/SettingsPanel.tsx` + the three settings-section organisms |
+
+Do **not** rename these without updating the specs that query them (unit +
+`packages/gui/e2e/`).
+
+## Links
+
+- [Architecture — Renderer (GUI)](../../docs/architecture.md#renderer--gui)
+- [Testing](../../docs/testing.md)
+- [Agent guide](../../AGENTS.md)

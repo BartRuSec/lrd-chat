@@ -85,15 +85,15 @@ vi.mock('./hooks/useAutoResolveIndicators', () => ({
   useAutoResolveIndicators: vi.fn(),
 }));
 
-vi.mock('./components/Sidebar', () => ({
+vi.mock('./components/organisms/Sidebar', () => ({
   default: () => <div data-testid="sidebar">Sidebar</div>,
 }));
 
-vi.mock('./components/ChatWindow', () => ({
+vi.mock('./components/organisms/ChatWindow', () => ({
   default: () => <div data-testid="chat-window">ChatWindow</div>,
 }));
 
-vi.mock('./components/SettingsPanel', () => ({
+vi.mock('./components/organisms/SettingsPanel', () => ({
   default: () => (
     <div data-testid="settings-panel">
       <h6>Settings</h6>
@@ -104,7 +104,7 @@ vi.mock('./components/SettingsPanel', () => ({
   ),
 }));
 
-vi.mock('./components/AppBarModelSelector', () => ({
+vi.mock('./components/organisms/AppBarModelSelector', () => ({
   default: () => <div data-testid="model-selector">Model Selector</div>,
 }));
 

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AppBarModelSelector from './AppBarModelSelector';
-import type { Model, ConnectionStatus } from '../types';
+import type { Model, ConnectionStatus } from '../../types';
 
 // ── Mock store state (mutable) ──────────────────────────────────────────────
 const mockModels: Model[] = [
@@ -26,13 +26,13 @@ const mockUiState = {
 
 const mockOnSwitchError = vi.fn();
 
-vi.mock('../stores/settingsStore', () => ({
+vi.mock('../../stores/settingsStore', () => ({
   useSettingsStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
     selector(mockStoreState as unknown as Record<string, unknown>),
   ),
 }));
 
-vi.mock('../stores/uiStore', () => ({
+vi.mock('../../stores/uiStore', () => ({
   useUiStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
     selector(mockUiState as unknown as Record<string, unknown>),
   ),

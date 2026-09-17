@@ -1,7 +1,7 @@
 import React from 'react';
 import { FormControlLabel, Switch, Typography } from '@mui/material';
-import { useSettings } from '../hooks/useSettings';
-import SettingsSection from './SettingsSection';
+import { useSettings } from '../../hooks/useSettings';
+import SettingsSection from '../atoms/SettingsSection';
 
 /**
  * The single attachment decision worth asking the user about: whether the

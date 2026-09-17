@@ -1,37 +1,30 @@
 import React, { useState } from 'react';
-import {
-  Box,
-  TextField,
-  Typography,
-  Slider,
-  Button,
-  Paper,
-  Alert,
-  Snackbar,
-  CircularProgress,
-  FormControl,
-  InputLabel,
-  MenuItem,
-  Select,
-} from '@mui/material';
+import { Box, Typography, Paper } from '@mui/material';
+import SettingsSnack, { type SettingsSnackbarState } from '../molecules/SettingsSnack';
 import SettingsIcon from '@mui/icons-material/Settings';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import { useSettings } from '../hooks/useSettings';
-import type { EndpointCheckResult, ApiType } from '../types';
-import { normalizeEndpoint, formatEndpointError } from '../utils/endpoint';
-import { validateAllSettings } from '../utils/settingsValidation';
-import type { FieldErrors } from '../utils/settingsValidation';
+import { useSettings } from '../../hooks/useSettings';
+import type { EndpointCheckResult, ApiType } from '../../types';
+import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
+import { validateAllSettings } from '../../utils/settingsValidation';
+import type { FieldErrors } from '../../utils/settingsValidation';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import { DEFAULT_CONTEXT_TOKENS } from '../utils/messageWindow';
-import { THEME_SKIN_LABELS, THEME_SKINS } from '../theme';
-import { useUiStore } from '../stores/uiStore';
+import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
+import { useUiStore } from '../../stores/uiStore';
 import McpServersSection from './McpServersSection';
 import AttachmentsSection from './AttachmentsSection';
-import SettingsSection from './SettingsSection';
-import type { ThemeSkin } from '../types';
+import ConnectionSettingsSection from './ConnectionSettingsSection';
+import GenerationSettingsSection from './GenerationSettingsSection';
+import AppearanceSettingsSection from './AppearanceSettingsSection';
 
 const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same language as the user.';
 
+/**
+ * The Settings panel. Single owner of all blur-autosave local state and the
+ * all-or-nothing `handleSaveOnBlur`; the individual cards are controlled
+ * organisms (`ConnectionSettingsSection`, `GenerationSettingsSection`,
+ * `AppearanceSettingsSection`) plus the `McpServersSection` and
+ * `AttachmentsSection` organisms.
+ */
 const SettingsPanel: React.FC = () => {
   const {
     apiEndpoint,
@@ -67,7 +60,7 @@ const SettingsPanel: React.FC = () => {
   const [localContextTokens, setLocalContextTokens] = useState(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+  const [snackbar, setSnackbar] = useState<SettingsSnackbarState>({
     open: false,
     message: '',
     severity: 'success',
@@ -155,6 +148,21 @@ const SettingsPanel: React.FC = () => {
     return true;
   };
 
+  // Endpoint blur = save-on-blur + (when the endpoint changed) reset the
+  // endpoint-scoped state and reload the model list — after the reset.
+  const handleEndpointBlur = async () => {
+    const saved = handleSaveOnBlur();
+    if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
+      setSnackbar((prev) => ({ ...prev, open: false }));
+      try {
+        await resetForEndpointSwitch();
+        void checkBackendConnection();
+      } catch (e) {
+        console.error('Failed to reset state after endpoint switch:', e);
+      }
+    }
+  };
+
   const handleReset = () => {
     resetSettings();
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
@@ -186,182 +194,40 @@ const SettingsPanel: React.FC = () => {
 
       <AttachmentsSection />
 
-      <SettingsSection title="Connection">
-        <TextField
-          fullWidth
-          label="API Endpoint"
-          id="api-endpoint"
-          value={localEndpoint}
-          onChange={(e) => setLocalEndpoint(e.target.value)}
-          onBlur={async () => {
-            const saved = handleSaveOnBlur();
-            if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
-              setSnackbar((prev) => ({ ...prev, open: false }));
-              try {
-                await resetForEndpointSwitch();
-                void checkBackendConnection();
-              } catch (e) {
-                console.error('Failed to reset state after endpoint switch:', e);
-              }
-            }
-          }}
-          variant="outlined"
-          size="small"
-          sx={{ mb: 2 }}
-          aria-describedby="api-endpoint-help"
-          error={fieldErrors.endpoint}
-          helperText={fieldErrors.endpoint ? formatEndpointError('invalid-url') : 'e.g. http://localhost:8000/v1'}
-        />
+      <ConnectionSettingsSection
+        localEndpoint={localEndpoint}
+        onEndpointChange={setLocalEndpoint}
+        onEndpointBlur={() => void handleEndpointBlur()}
+        endpointError={fieldErrors.endpoint}
+        apiType={apiType}
+        onApiTypeChange={(t) => void handleApiTypeChange(t)}
+        localApiKey={localApiKey}
+        onApiKeyChange={setLocalApiKey}
+        isTesting={isTesting}
+        onTest={() => void handleTest()}
+        lastCheck={lastCheck}
+      />
 
-        <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-          <InputLabel id="api-type-label">API type</InputLabel>
-          <Select
-            labelId="api-type-label"
-            id="api-type"
-            value={apiType}
-            label="API type"
-            onChange={(event) => handleApiTypeChange(event.target.value as ApiType)}
-            inputProps={{ 'aria-label': 'API type' }}
-          >
-            <MenuItem value="openai">OpenAI</MenuItem>
-            <MenuItem value="anthropic">Anthropic</MenuItem>
-          </Select>
-        </FormControl>
-        <TextField
-          fullWidth
-          label="API Key"
-          id="api-key"
-          value={localApiKey}
-          onChange={(e) => setLocalApiKey(e.target.value)}
-          variant="outlined"
-          size="small"
-          inputProps={{
-            type: 'password',
-            autoComplete: 'off',
-            spellCheck: false,
-          }}
-          sx={{ mb: 2 }}
-          aria-describedby="api-key-help"
-          helperText="Encrypted in your OS keychain; never shown or logged."
-        />
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-          <Button
-            variant="outlined"
-            onClick={handleTest}
-            disabled={isTesting}
-            aria-label="Test connection"
-            startIcon={isTesting ? <CircularProgress size={16} /> : <CheckCircleIcon />}
-          >
-            {isTesting ? 'Testing…' : 'Test connection'}
-          </Button>
-        </Box>
+      <GenerationSettingsSection
+        localSystemPrompt={localSystemPrompt}
+        onSystemPromptChange={setLocalSystemPrompt}
+        temperature={temperature}
+        onTemperatureChange={(v) => updateSetting('temperature', v)}
+        localMaxTokens={localMaxTokens}
+        onMaxTokensChange={(v) => setLocalMaxTokens(toDigits(v))}
+        maxTokensError={fieldErrors.maxTokens}
+        localContextTokens={localContextTokens}
+        onContextTokensChange={(v) => setLocalContextTokens(toDigits(v))}
+        onBlur={handleSaveOnBlur}
+      />
 
-        {lastCheck && !lastCheck.ok && lastCheck.errorKind && (
-          <Alert severity="error" sx={{ mb: 2 }} aria-live="polite">
-            {formatEndpointError(lastCheck.errorKind)}
-          </Alert>
-        )}
+      <AppearanceSettingsSection themeSkin={themeSkin} onThemeSkinChange={setThemeSkin} />
 
-       
-      </SettingsSection>
-
-      <SettingsSection title="Generation">
-        <TextField
-          fullWidth
-          label="System Prompt"
-          value={localSystemPrompt}
-          onChange={(e) => setLocalSystemPrompt(e.target.value)}
-          variant="outlined"
-          size="small"
-          multiline
-          minRows={3}
-          maxRows={6}
-          sx={{ mb: 2 }}
-        />
-
-        <Typography variant="body2" sx={{ mb: 0.5, color: 'text.secondary' }}>
-          Temperature: {temperature}
-        </Typography>
-        <Slider
-          value={temperature}
-          onChange={(_, value) => updateSetting('temperature', value as number)}
-          min={0}
-          max={1}
-          step={0.1}
-          marks
-          valueLabelDisplay="auto"
-          sx={{ mb: 2 }}
-        />
-
-        <TextField
-          fullWidth
-          label="Max Tokens"
-          id="max-tokens"
-          value={localMaxTokens}
-          onChange={(e) => setLocalMaxTokens(toDigits(e.target.value))}
-          onBlur={handleSaveOnBlur}
-          variant="outlined"
-          size="small"
-          inputProps={{ inputMode: 'numeric' }}
-          sx={{ mb: 2 }}
-          error={fieldErrors.maxTokens}
-          helperText={fieldErrors.maxTokens ? 'Enter a whole number of 1 or more' : undefined}
-        />
-
-        <TextField
-          fullWidth
-          label="Context Window (tokens)"
-          id="context-tokens"
-          value={localContextTokens}
-          onChange={(e) => setLocalContextTokens(toDigits(e.target.value))}
-          onBlur={handleSaveOnBlur}
-          variant="outlined"
-          size="small"
-          inputProps={{ inputMode: 'numeric' }}
-          sx={{ mb: 2 }}
-          helperText="The model's context size. The backend does not report it, so set it here to avoid wasting context."
-        />
-      </SettingsSection>
-
-      <SettingsSection title="Appearance">
-        <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-          <InputLabel id="theme-skin-label">Color skin</InputLabel>
-          <Select
-            labelId="theme-skin-label"
-            id="theme-skin"
-            value={themeSkin}
-            label="Color skin"
-            onChange={(event) => setThemeSkin(event.target.value as ThemeSkin)}
-            inputProps={{ 'aria-label': 'Color skin' }}
-          >
-            {THEME_SKINS.map((skin) => (
-              <MenuItem key={skin} value={skin}>{THEME_SKIN_LABELS[skin]}</MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-      </SettingsSection>
-
-
-      <Box sx={{ display: 'flex', gap: 1 }}>
-        <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>
-          Reset
-        </Button>
-      </Box>
-
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={3000}
-        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <Alert
-          severity={snackbar.severity}
-          onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-          sx={{ width: '100%' }}
-        >
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      <SettingsSnack
+        onReset={handleReset}
+        snackbar={snackbar}
+        onSnackbarClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
+      />
     </Paper>
   );
 };

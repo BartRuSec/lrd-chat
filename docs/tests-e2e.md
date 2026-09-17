@@ -85,7 +85,8 @@ The Vite dev server is started automatically by the `webServer` config — no ma
 
 | Spec | File | Tests | Covers |
 |---|---|---|---|
-| App Load | `app.spec.ts` | 17 | Session creation, messaging, thinking state, auto-rename, session lifecycle, per-request model header |
+| App Load | `app.spec.ts` | 19 | Session creation, messaging, thinking state, auto-rename, session lifecycle, per-request model header |
+| Attachments | `attachments.spec.ts` | 7 | File attachment flow end-to-end (pending chips, send with attachment, path exposure) |
 | Stream Control | `stream-control.spec.ts` | 10 | Stop streaming, streaming indicator, background generation toast, sidebar badge, inline title editing, send button lifecycle |
 | Session Reliability | `session-reliability.spec.ts` | 8 | Delete sessions, message isolation, background generation switching |
 | MCP | `mcp.spec.ts` | 13 | MCP server connect/disconnect, tool invocation during chat |
@@ -93,6 +94,7 @@ The Vite dev server is started automatically by the `webServer` config — no ma
 | MCP IPC | `mcp-ipc.spec.ts` | 9 | MCP tool-calling round-trip through the mock |
 | Chat History Window | `chat-history-window.spec.ts` | 3 | Full-history regression, moving-window trim, UI states |
 | Settings | `settings.spec.ts` | 9 | Endpoint reachability, blur-autosave, gating, test connection |
+| Model Selector | `model-selector.spec.ts` | 6 (+1 static skip) | Model selector states (connected/connecting/disconnected); unreachable-state test is the sole static skip |
 
 The 1 skipped test — `model-selector.spec.ts` "model selector disabled when LM Studio is unreachable" — is a **pre-existing static skip** (Playwright init-script ordering makes it unreliable). It is the sole skip in the suite.
 

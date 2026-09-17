@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { Box, Button, Chip, Typography } from '@mui/material';
-import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
-import { useChatStore } from '../stores/chatStore';
-import { formatBytes } from '../utils/contentParts';
+import { Box } from '@mui/material';
+import { useChatStore } from '../../stores/chatStore';
+import ArtifactRow from '../atoms/ArtifactRow';
 
 /**
  * Files an MCP tool produced during the answer (the `docx → pdf` case). The
@@ -40,31 +39,13 @@ const ArtifactList: React.FC = () => {
   return (
     <Box data-testid="artifact-list" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, px: 1, pb: 1 }}>
       {artifacts.map((artifact) => (
-        <Box key={artifact.path} sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          <Chip
-            size="small"
-            icon={<InsertDriveFileIcon fontSize="small" />}
-            label={artifact.filename}
-            variant="outlined"
-          />
-          <Typography variant="caption" color="text.secondary">
-            {formatBytes(artifact.size)}
-          </Typography>
-          <Button
-            size="small"
-            disabled={busy === artifact.path}
-            onClick={() => void save(artifact.path, artifact.filename)}
-          >
-            Save as…
-          </Button>
-          <Button
-            size="small"
-            disabled={busy === artifact.path}
-            onClick={() => void attach(artifact.path, artifact.mimeType)}
-          >
-            Attach
-          </Button>
-        </Box>
+        <ArtifactRow
+          key={artifact.path}
+          artifact={artifact}
+          isBusy={busy === artifact.path}
+          onSave={(path, filename) => void save(path, filename)}
+          onAttach={(path, mimeType) => void attach(path, mimeType)}
+        />
       ))}
     </Box>
   );

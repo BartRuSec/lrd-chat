@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Box, Typography } from '@mui/material';
-import ShikiCodeBlock from './ShikiCodeBlock';
+import ShikiCodeBlock from '../atoms/ShikiCodeBlock';
 
 interface MarkdownRendererProps {
   content: string;

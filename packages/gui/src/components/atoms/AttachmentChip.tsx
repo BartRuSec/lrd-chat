@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
-import type { AttachmentMeta } from '../types';
-import { formatBytes } from '../utils/contentParts';
+import type { AttachmentMeta } from '../../types';
+import { formatBytes } from '../../utils/contentParts';
 
-export { formatBytes };
 
 interface AttachmentChipProps {
   attachment: AttachmentMeta;

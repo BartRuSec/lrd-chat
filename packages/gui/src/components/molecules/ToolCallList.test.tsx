@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ToolCallList from './ToolCallList';
-import { useChatStore } from '../stores/chatStore';
-import type { ToolCallState } from '../types';
+import { useChatStore } from '../../stores/chatStore';
+import type { ToolCallState } from '../../types';
 
 const setToolCalls = (toolCalls: ToolCallState[]) => {
   useChatStore.setState({ toolCalls });

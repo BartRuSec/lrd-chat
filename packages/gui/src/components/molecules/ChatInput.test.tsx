@@ -14,11 +14,11 @@ const mockSessionStore = {
   activeSessionId: 's1',
 };
 
-vi.mock('../hooks/useChat', () => ({
+vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockChat,
 }));
 
-vi.mock('../stores/sessionStore', () => ({
+vi.mock('../../stores/sessionStore', () => ({
   useSessionStore: vi.fn((selector) => {
     if (typeof selector === 'function') return selector(mockSessionStore);
     return mockSessionStore;

@@ -5,7 +5,7 @@ import AttachmentsSection from './AttachmentsSection';
 const updateSetting = vi.fn();
 const settings = { exposeAttachmentPaths: true, updateSetting };
 
-vi.mock('../hooks/useSettings', () => ({ useSettings: () => settings }));
+vi.mock('../../hooks/useSettings', () => ({ useSettings: () => settings }));
 
 beforeEach(() => {
   vi.clearAllMocks();

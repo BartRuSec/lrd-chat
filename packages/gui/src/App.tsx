@@ -1,33 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Box, AppBar, Toolbar, IconButton, Paper, useTheme, useMediaQuery, Snackbar, Alert, Tooltip } from '@mui/material';
-import MenuIcon from '@mui/icons-material/Menu';
-import SettingsIcon from '@mui/icons-material/Settings';
-import LightModeIcon from '@mui/icons-material/LightMode';
-import DarkModeIcon from '@mui/icons-material/DarkMode';
-import Sidebar from './components/Sidebar';
-import ChatWindow from './components/ChatWindow';
-import SettingsPanel from './components/SettingsPanel';
+import { Box, Paper, useTheme, useMediaQuery, Snackbar, Alert } from '@mui/material';
+import Sidebar from './components/organisms/Sidebar';
+import ChatWindow from './components/organisms/ChatWindow';
+import SettingsPanel from './components/organisms/SettingsPanel';
+import AppTopBar from './components/layouts/AppTopBar';
 import { useUiStore } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
-import AppBarModelSelector from './components/AppBarModelSelector';
-
-const APP_ICON_URL = new URL('../../electron/build/icons/icon.png', import.meta.url).href;
 
 const DRAWER_WIDTH = 248;
 const SETTINGS_WIDTH = 336;
-const APPBAR_HEIGHT = 36;
 
 const App: React.FC = () => {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
-  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
-  const openSettings = useUiStore((s) => s.openSettings);
-  const closeSettings = useUiStore((s) => s.closeSettings);
-  const themeMode = useUiStore((s) => s.theme.mode);
-  const setThemeMode = useUiStore((s) => s.setThemeMode);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadSessions = useSessionStore((s) => s.loadSessions);
   const loadMessages = useChatStore((s) => s.loadMessages);
@@ -88,63 +76,7 @@ const App: React.FC = () => {
         <Sidebar />
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
-        <AppBar
-          position="static"
-          color="default"
-          sx={{
-            height: `${APPBAR_HEIGHT}px`,
-            boxShadow: 'none',
-            borderBottom: 1,
-            borderColor: 'divider',
-            flexShrink: 0,
-          }}
-        >
-          <Toolbar
-            sx={{
-              height: `${APPBAR_HEIGHT}px`,
-              minHeight: `${APPBAR_HEIGHT}px !important`,
-              px: { xs: 1, sm: 1.5 },
-              gap: 0.5,
-            }}
-          >
-            <IconButton
-              color="inherit"
-              edge="start"
-              onClick={toggleSidebar}
-              aria-label="Open chats"
-              sx={{ display: { xs: 'inline-flex', sm: 'none' } }}
-            >
-              <MenuIcon fontSize="small" />
-            </IconButton>
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 0.75,
-                flexShrink: 0,
-              }}
-            >
-            </Box>
-            <Box sx={{ flexGrow: 1 }} />
-            <AppBarModelSelector onSwitchError={setModelLoadError} />
-            <Tooltip title={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}>
-              <IconButton
-                color="inherit"
-                aria-label={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}
-                onClick={() => setThemeMode(themeMode === 'dark' ? 'light' : 'dark')}
-              >
-                {themeMode === 'dark' ? <LightModeIcon fontSize="small" /> : <DarkModeIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-            <IconButton
-              color={settingsOpen ? 'primary' : 'inherit'}
-              aria-label="Settings"
-              onClick={() => (settingsOpen ? closeSettings() : openSettings())}
-            >
-              <SettingsIcon fontSize="small" />
-            </IconButton>
-          </Toolbar>
-        </AppBar>
+        <AppTopBar onSwitchError={setModelLoadError} />
         <Box sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden', position: 'relative' }}>
           <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <Paper sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 0 }}>

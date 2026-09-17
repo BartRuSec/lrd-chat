@@ -1,9 +1,9 @@
 import React from 'react';
 import { Paper, Box, Typography } from '@mui/material';
-import AttachmentChip from './AttachmentChip';
+import AttachmentChip from '../atoms/AttachmentChip';
 import MarkdownRenderer from './MarkdownRenderer';
-import type { Message } from '../types';
-import { useSettingsStore } from '../stores/settingsStore';
+import type { Message } from '../../types';
+import { useSettingsStore } from '../../stores/settingsStore';
 
 interface MessageBubbleProps {
   message: Message;

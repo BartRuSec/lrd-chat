@@ -1,13 +1,13 @@
 import React, { useState, useRef } from 'react';
-import { Box, TextField, IconButton, Paper, Typography } from '@mui/material';
+import { Box, TextField, IconButton, Paper } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
-import CloseIcon from '@mui/icons-material/Close';
 import { mimeFromFilename } from '@lrdchat/constants';
-import { useChat } from '../hooks/useChat';
-import { useChatStore } from '../stores/chatStore';
-import type { FileData } from '../types';
+import { useChat } from '../../hooks/useChat';
+import { useChatStore } from '../../stores/chatStore';
+import type { FileData } from '../../types';
+import PendingAttachmentChips from './PendingAttachmentChips';
 
 interface ChatInputProps {
   onSendError?: (error: string) => void;
@@ -113,45 +113,7 @@ const [inputValue, setInputValue] = useState('');
         style={{ display: 'none' }}
       />
 
-      {attachmentFiles.length > 0 && (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', px: 0.5, pt: 0.25 }}>
-          {attachmentFiles.map((file, index) => (
-            <Box
-              key={`${file.name}-${index}`}
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 0.25,
-                maxWidth: 200,
-                pl: 1,
-                pr: 0.25,
-                py: 0.25,
-                borderRadius: 999,
-                backgroundColor: 'action.hover',
-                border: 1,
-                borderColor: 'divider',
-              }}
-            >
-              <Typography variant="caption" noWrap sx={{ minWidth: 0, color: '#e0e0e0' }}>
-                {file.name}
-              </Typography>
-              <IconButton
-                size="small"
-                aria-label={`Remove ${file.name}`}
-                onClick={() => removePendingFile(index)}
-                sx={{
-                  p: 0.25,
-                  flexShrink: 0,
-                  color: 'text.secondary',
-                  '&:hover': { color: 'text.primary', backgroundColor: 'action.selected' },
-                }}
-              >
-                <CloseIcon sx={{ fontSize: 14 }} />
-              </IconButton>
-            </Box>
-          ))}
-        </Box>
-      )}
+      <PendingAttachmentChips files={attachmentFiles} onRemove={removePendingFile} />
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
        <IconButton

@@ -97,18 +97,29 @@ webPreferences: {
 
 ### Components (MUI)
 
-| Component | Description |
-|-----------|-------------|
-| `App.tsx` | **Layout A** — the session-list column (`Sidebar`) is a full-height vertical column pinned to the top-left; the chat sits to its right; the **AppBar is narrowed by the sidebar's width** and spans only the chat + settings region. This is a **purely presentational restructure** (root `Box` is now a `row` — no store/IPC/DB changes); the top bar keeps the logo `<img>` but **no longer renders the "LRD Chat" text**. Gear `IconButton` (aria-label "Settings") opens a MUI `Dialog` hosting `SettingsPanel` (state in `uiStore.settingsOpen`); **connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]`** fires `checkBackendConnection()` (startup auto-attempt + re-attempt whenever the saved endpoint/key changes) |
-| `Sidebar` | Session list, create/rename/delete dialogs, always-creates on "+", **inline title editing** (clickable name → TextField), **generating badge** (SyncAltIcon for active session), **background streaming badge** (blue SyncAltIcon), **pending response badge** (green dot), **deleteSession before clearChat** for active session deletion |
-| `ChatWindow` | Message display, scroll-to-bottom, delegates to ChatInput, **simplified background toast** (click → switch session, message already persisted), **pending response indicator** (green bar for non-error toasts), **handleToastClick** cleans up `pendingResponses` entry |
-| `ChatInput` | Message form, send on Enter, file attachment (pending files render as **removable pills on their own row above the input**, each with a close-icon button labelled `Remove <name>`), **Stop button** (F3) during streaming, **textarea stays enabled** (focus preserved) during streaming — **only the send action is gated** (Enter + button) |
-| `MessageBubble` | Message bubbles (user/assistant roles, timestamps) |
-| `StreamingIndicator` | **Four-state rendering**: thinking/generating/backgroundGenerating/idle with distinct icons (PendingActions/Autorenew) |
-| `ModelSelector` | Autocomplete for model selection with ownedBy chip (Settings panel) |
-| `AppBarModelSelector` | Compact Autocomplete for model selection in AppBar header — **store-driven 3-state gating** on `settingsStore.connectionStatus`: **disconnected** (disabled + "Not connected to the AI backend" hint + **Open Settings** + **Retry** buttons), **connecting** (spinner + "Connecting…"), **connected** (enabled, ownedBy + Active chips); triggers `switchModel()` on selection, keyboard accessible |
-| `SettingsPanel` | Settings form (endpoint, **API type (OpenAI/Anthropic)** select, **API key/bearer token**, **Test connection**, model, system prompt, temperature, max tokens) — **rendered inside the `Dialog` opened by the AppBar gear icon**; **autosaves on field blur** (synchronous, no debounce) via `handleSaveOnBlur()` — all-or-nothing: if any guarded field (`apiEndpoint` URL format, `maxTokens` int `>= 1`) is invalid the whole save is blocked and offending fields get a red border (MUI `TextField` `error` → `aria-invalid`); **Save button removed entirely**, **Reset** kept; connectivity re-check delegated to `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect |
-| `ErrorBoundary` | Class component error boundary |
+Components follow the **Atomic Design** tiers under `packages/gui/src/components/`:
+`atoms/` → `molecules/` → `organisms/` → `layouts/`
+(`templates/` and `pages/` are documented-but-code-empty — README stubs). The app's
+single page **`src/App.tsx` deliberately stays at the root** (it wires `stores/` +
+`hooks/` + `theme`; moving it down would churn every relative import for zero
+user-facing benefit). Full catalog with per-component purpose, key props and
+test files: **`packages/gui/COMPONENTS.md`**.
+
+| Component | Tier | File | Description |
+|-----------|------|------|-------------|
+| `App` | page (root) | `packages/gui/src/App.tsx` | **Layout A** — the session-list column (`Sidebar`) is a full-height vertical column pinned to the top-left; the chat sits to its right; the **AppBar is narrowed by the sidebar's width** and spans only the chat + settings region. This is a **purely presentational restructure** (root `Box` is now a `row` — no store/IPC/DB changes); the top bar renders **no logo or title text**. Gear `IconButton` (aria-label "Settings") opens a MUI `Dialog` hosting `SettingsPanel` (state in `uiStore.settingsOpen`); **connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]`** fires `checkBackendConnection()` (startup auto-attempt + re-attempt whenever the saved endpoint/key changes) |
+| `AppTopBar` | layouts | `packages/gui/src/components/layouts/AppTopBar.tsx` | The AppBar + Toolbar extracted from `App`: mobile menu button (aria-label "Open chats", responsive media-query `sx` display — NOT an isMobile conditional), `AppBarModelSelector`, theme toggle (aria-label "Switch to white/dark mode"), settings gear (aria-label "Settings") |
+| `Sidebar` | organisms | `packages/gui/src/components/organisms/Sidebar.tsx` | Session list, create/rename/delete dialogs, always-creates on "+", **inline title editing** (clickable name → TextField), **generating badge** (SyncAltIcon for active session), **background streaming badge** (blue SyncAltIcon), **pending response badge** (green dot), **deleteSession before clearChat** for active session deletion |
+| `SessionRow` | molecules | `packages/gui/src/components/molecules/SessionRow.tsx` | One session `ListItemButton`: icon, `MarqueeTitle` (atoms), `SessionBadges` (atoms), per-row `Menu` (owns its own hover/menu state) |
+| `ChatWindow` | organisms | `packages/gui/src/components/organisms/ChatWindow.tsx` | Message display, delegates to `MessageList` + `ChatInput`, **simplified background toast** (click → switch session, message already persisted), **pending response indicator** (green bar for non-error toasts), **handleToastClick** cleans up `pendingResponses` entry |
+| `MessageList` | organisms | `packages/gui/src/components/organisms/MessageList.tsx` | The scrollable message area: empty state, message bubbles, thinking/streaming bubble, `ToolCallList` + `ArtifactList` (molecules), scroll-to-bottom logic (`data-testid="messages-container"`) |
+| `ChatInput` | molecules | `packages/gui/src/components/molecules/ChatInput.tsx` | Message form, send on Enter, file attachment (pending files render as **removable pills on their own row above the input** — `PendingAttachmentChips` (molecules) — each with a close-icon button labelled `Remove <name>`), **Stop button** (F3) during streaming, **textarea stays enabled** (focus preserved) during streaming — **only the send action is gated** (Enter + button) |
+| `MessageBubble` | molecules | `packages/gui/src/components/molecules/MessageBubble.tsx` | Message bubbles (user/assistant roles, timestamps) |
+| `StreamingIndicator` | atoms | `packages/gui/src/components/atoms/StreamingIndicator.tsx` | **Four-state rendering**: thinking/generating/backgroundGenerating/idle with distinct icons (PendingActions/Autorenew) |
+| `AppBarModelSelector` | organisms | `packages/gui/src/components/organisms/AppBarModelSelector.tsx` | Compact Autocomplete for model selection in the top bar — **store-driven 3-state gating** on `settingsStore.connectionStatus`: **disconnected** (disabled + "Not connected to the AI backend" hint + **Open Settings** + **Retry** buttons), **connecting** (spinner + "Connecting…"), **connected** (enabled, ownedBy + Active chips); triggers `switchModel()` on selection, keyboard accessible |
+| `SettingsPanel` | organisms | `packages/gui/src/components/organisms/SettingsPanel.tsx` | Settings form (endpoint, **API type (OpenAI/Anthropic)** select, **API key/bearer token**, **Test connection**, model, system prompt, temperature, max tokens) — **rendered inside the `Dialog` opened by the top-bar gear icon; composed of `ConnectionSettingsSection` / `GenerationSettingsSection` / `AppearanceSettingsSection` / `McpServersSection` / `AttachmentsSection` (organisms)**; **autosaves on field blur** (synchronous, no debounce) via `handleSaveOnBlur()` — all-or-nothing: if any guarded field (`apiEndpoint` URL format, `maxTokens` int `>= 1`) is invalid the whole save is blocked and offending fields get a red border (MUI `TextField` `error` → `aria-invalid`); **Save button removed entirely**, **Reset** kept; connectivity re-check delegated to `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect |
+| `McpServersSection` | organisms | `packages/gui/src/components/organisms/McpServersSection.tsx` | MCP servers section: list of `McpServerRow` (molecules) + "Add Server" + `AddMcpDialog` (organisms; form body `McpServerForm`, env editor `EnvVarRows` molecule) |
+| `ErrorBoundary` | layouts | `packages/gui/src/components/layouts/ErrorBoundary.tsx` | Class component error boundary |
 
 ### Zustand Stores
 
@@ -218,7 +229,7 @@ The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead
 
 ### StreamingIndicator States
 
-`packages/gui/src/components/StreamingIndicator.tsx` — Four mutually exclusive states checked in priority order (`thinking` > `generating` > `backgroundGenerating` > `idle`):
+`packages/gui/src/components/atoms/StreamingIndicator.tsx` — Four mutually exclusive states checked in priority order (`thinking` > `generating` > `backgroundGenerating` > `idle`):
 
 | State | Props | Icon | Label | Trigger |
 |-------|-------|------|-------|---------|
@@ -233,7 +244,7 @@ Returns `null` when idle. Each state has a distinct spinning icon animation (CSS
 
 ### Settings Blur-Autosave
 
-The Settings dialog **autosaves on field blur** (focus loss) instead of a Save button. Implemented in `packages/gui/src/components/SettingsPanel.tsx` via the `onBlur` handlers on the API-endpoint and maxTokens fields, calling `handleSaveOnBlur()`.
+The Settings dialog **autosaves on field blur** (focus loss) instead of a Save button. Implemented in `packages/gui/src/components/organisms/SettingsPanel.tsx` via the `onBlur` handlers on the API-endpoint and maxTokens fields, calling `handleSaveOnBlur()`.
 
 - **Trigger**: each field's `onBlur` (focus lost). **Immediate / synchronous** — no debounce.
 - **All-or-nothing**: `handleSaveOnBlur()` runs `validateAllSettings(localEndpoint, localMaxTokens)` (`packages/gui/src/utils/settingsValidation.ts`):
@@ -642,7 +653,7 @@ Since `AbortController` signals cannot cross IPC boundaries, a dedicated event i
 
 A compact model selector rendered in the AppBar header (`App.tsx`). It allows switching models directly from the main chat screen, but it is **gated on backend connectivity**: the selector is only enabled while the AI backend is reachable. The app auto-attempts a connection check on startup and whenever the saved endpoint/API key/API type changes.
 
-**Component location:** `packages/gui/src/components/AppBarModelSelector.tsx`
+**Component location:** `packages/gui/src/components/organisms/AppBarModelSelector.tsx`
 
 **Props (from `App.tsx`):**
 - `onSwitchError` — maps to `setModelLoadError` (reuses the existing error Snackbar)
@@ -722,7 +733,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/ipc/ai.ts` | The agentic tool-calling loop (see below). |
 | `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) + v3→v4 migration.
 | `packages/gui/src/stores/mcpStore.ts` | GUI state for the server list (not persisted — SQLite is the source of truth). |
-| `packages/gui/src/components/McpServersSection.tsx` / `AddMcpDialog.tsx` / `ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). Per-row credential badges (outlined chips `env: N` for stdio with env, `API key` for http with a key) — set credentials are visible at a glance without showing their values. `AddMcpDialog` handles both add and edit modes.
+| `packages/gui/src/components/organisms/McpServersSection.tsx` / `organisms/AddMcpDialog.tsx` (form body `organisms/McpServerForm.tsx`) / `molecules/ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). Per-row credential badges (outlined chips `env: N` for stdio with env, `API key` for http with a key) — set credentials are visible at a glance without showing their values. `AddMcpDialog` handles both add and edit modes.
 
 ### McpManager singleton (`mcpManager`)
 

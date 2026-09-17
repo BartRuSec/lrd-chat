@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import { useUiStore } from '../stores/uiStore';
+import { useUiStore } from '../../stores/uiStore';
 
 const mockUpdateSetting = vi.fn();
 const mockResetSettings = vi.fn();
@@ -31,7 +31,7 @@ const mockSettings = {
   checkBackendConnection: mockCheckBackendConnection,
 };
 
-vi.mock('../hooks/useSettings', () => ({
+vi.mock('../../hooks/useSettings', () => ({
   useSettings: () => mockSettings,
 }));
 

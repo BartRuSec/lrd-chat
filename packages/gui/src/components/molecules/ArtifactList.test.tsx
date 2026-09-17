@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ArtifactList from './ArtifactList';
-import type { ArtifactEvent, LRDChatAPI } from '../types';
+import type { ArtifactEvent, LRDChatAPI } from '../../types';
 
 const addPendingFiles = vi.fn();
 let artifacts: ArtifactEvent[] = [];
-vi.mock('../stores/chatStore', () => ({
+vi.mock('../../stores/chatStore', () => ({
   useChatStore: (selector: (s: { artifacts: ArtifactEvent[]; addPendingFiles: unknown }) => unknown) =>
     selector({ artifacts, addPendingFiles }),
 }));
