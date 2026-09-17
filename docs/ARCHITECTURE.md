@@ -29,33 +29,26 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 `packages/electron/src/main.ts`
 
 - Creates `BrowserWindow` (1000x700, hidden initially)
-- **Quit-on-close** (see [System Tray Removed and Quit-on-Close](#system-tray-removed-and-quit-on-close)): closing the window (button X) quits the app on all platforms — no system tray remains
+- **Quit-on-close** — closing the window quits the app on all platforms (see below)
 - Dev mode: loads `http://localhost:5173` (Vite)
 - Production: loads `file://` from `out/renderer/`
 - Registers all IPC handlers on `app.whenReady()`
 - Database path: `~/Library/Application Support/lrd-chat/lrd-chat.db`
 - `disableHardwareAcceleration()` on macOS
 
-### System Tray Removed and Quit-on-Close
+### Window Lifecycle and Title
 
-The system tray (icon + menu) was **removed entirely** by the `model-in-header-remove-tray` feature — LRD Chat is a normal desktop app, not a launcher.
+There is **no system tray** — LRD Chat is a normal desktop app, not a launcher. `ipc/app.ts` holds only `mainWindowRef` + `setMainWindow`.
 
-- **`main.ts`** — `createTray()`, the `Tray`/`Menu`/`nativeImage` imports, `ICON_DIRECTORY`, and the `fs` import (tray-icon existence check) deleted; the `app.on('quit', …)` block removed.
-- **Quit-on-close** — `win.on('close')` → `app.quit()`, guarded by a local `isQuitting` boolean set in `before-quit`. Overrides macOS's default hide-to-Dock behavior, so closing the window (button X) fully quits the app on **all** platforms. `window-all-closed` → `app.quit()` (backstop); `before-quit` sets `isQuitting = true` and closes the DB once.
-- **`ipc/app.ts`** — reduced to `mainWindowRef` + `setMainWindow` only (tray handlers deleted).
-- **`preload.ts`** — `minimizeToTray()` / `quit()` methods removed (27 → 25 exposed methods).
-- **`app:minimizeToTray` / `app:quit`** IPC channels removed (no GUI callers — grep-verified).
+**Quit-on-close**: `win.on('close')` → `app.quit()`, guarded by a local `isQuitting` boolean set in `before-quit`. This overrides macOS's default hide-to-Dock behaviour, so closing the window fully quits on **all** platforms. `window-all-closed` → `app.quit()` is the backstop; `before-quit` sets `isQuitting = true` and closes the DB once.
 
-### App Title
-
-There is **no system tray** (see [System Tray Removed and Quit-on-Close](#system-tray-removed-and-quit-on-close)); the window/document title comes from the static `<title>LRD Chat</title>` in `packages/gui/index.html`. Electron uses the document title as the window title — there is no `win.setTitle` / `document.title` handling in source.
-
+The window title is the document title, which comes from the static `<title>LRD Chat</title>` in `packages/gui/index.html`. There is no `win.setTitle` / `document.title` handling in source.
 ### WebPreferences
 
 ```typescript
 webPreferences: {
   preload: getPreloadPath(),
-  contextIsolation: true,  // Default true in Electron 32
+  contextIsolation: true,  // Default since Electron 12
   nodeIntegration: false,  // Security — renderer without Node
   sandbox: false,          // Required for preload with require('electron')
 }
@@ -66,15 +59,14 @@ webPreferences: {
 `packages/electron/src/preload.ts`
 
 - Uses `contextBridge.exposeInMainWorld('electron', lrdChatApi)`
-- Exposes **30** methods via `window.electron`
-- Method groups:
-  - **sessions** (5): createSession, deleteSession, renameSession, getSession, getAllSessions
-  - **messages** (3): getMessages, addMessage, streamMessage
-  - **AI streaming** (5): onStreamChunk, onStreamDone, onStreamError, onStreamThinking, onStreamThinkingDone
-  - **files** (2): addAttachment, getFile (no file picker in current preload)
-  - **API key** (2): loadApiKey, saveApiKey
-  - **AI** (4): getAvailableModels, generateTitle, testConnection, abortStream — `streamMessage`, `getAvailableModels`, `testConnection`, and `generateTitle` accept an optional `apiType` (`'openai'` | `'anthropic'`, default `openai`) that selects the request/response format + auth scheme; the model load/unload methods (`loadModel`/`unloadModel`/`onModelLoaded`/`onModelUnloaded`) were removed
-  - **MCP** (10): `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke) + `onStreamToolCall`, `onStreamToolResult` (event subscribers for the agentic tool-calling loop)
+- Exposes `window.electron` as these method groups:
+  - **sessions** — createSession, deleteSession, renameSession, getSession, getAllSessions
+  - **messages** — getMessages, addMessage, streamMessage
+  - **AI streaming** — onStreamChunk, onStreamDone, onStreamError, onStreamThinking, onStreamThinkingDone
+  - **files** — addAttachment, getFile (there is no file picker in the preload)
+  - **API key** — loadApiKey, saveApiKey
+  - **AI** — getAvailableModels, generateTitle, testConnection, abortStream. `streamMessage`, `getAvailableModels`, `testConnection` and `generateTitle` take an optional `apiType` (`'openai'` | `'anthropic'`, default `openai`) selecting the request/response format + auth scheme
+  - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke) + `onStreamToolCall`, `onStreamToolResult` (event subscribers for the agentic tool-calling loop)
 
 ## Renderer (GUI)
 
@@ -95,126 +87,61 @@ webPreferences: {
 </React.StrictMode>
 ```
 
-### Components (MUI)
+### Components
 
-Components follow the **Atomic Design** tiers under `packages/gui/src/components/`:
-`atoms/` → `molecules/` → `organisms/` → `layouts/`
-(`templates/` and `pages/` are documented-but-code-empty — README stubs). The app's
-single page **`src/App.tsx` deliberately stays at the root** (it wires `stores/` +
-`hooks/` + `theme`; moving it down would churn every relative import for zero
-user-facing benefit). Full catalog with per-component purpose, key props and
-test files: **`packages/gui/COMPONENTS.md`**.
+Components live under `packages/gui/src/components/` in Atomic-Design tiers: `atoms/` → `molecules/` → `organisms/` → `layouts/`, composing downward only. `templates/` and `pages/` exist as README stubs only. The app's single page **`src/App.tsx` stays at the root** — it wires `stores/` + `hooks/` + `theme`, and moving it down would churn every relative import for no user-facing gain.
 
-| Component | Tier | File | Description |
-|-----------|------|------|-------------|
-| `App` | page (root) | `packages/gui/src/App.tsx` | **Layout A** — the session-list column (`Sidebar`) is a full-height vertical column pinned to the top-left; the chat sits to its right; the **AppBar is narrowed by the sidebar's width** and spans only the chat + settings region. This is a **purely presentational restructure** (root `Box` is now a `row` — no store/IPC/DB changes); the top bar renders **no logo or title text**. Gear `IconButton` (aria-label "Settings") opens a MUI `Dialog` hosting `SettingsPanel` (state in `uiStore.settingsOpen`); **connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]`** fires `checkBackendConnection()` (startup auto-attempt + re-attempt whenever the saved endpoint/key changes) |
-| `AppTopBar` | layouts | `packages/gui/src/components/layouts/AppTopBar.tsx` | The AppBar + Toolbar extracted from `App`: mobile menu button (aria-label "Open chats", responsive media-query `sx` display — NOT an isMobile conditional), `AppBarModelSelector`, theme toggle (aria-label "Switch to white/dark mode"), settings gear (aria-label "Settings") |
-| `Sidebar` | organisms | `packages/gui/src/components/organisms/Sidebar.tsx` | Session list, create/rename/delete dialogs, always-creates on "+", **inline title editing** (clickable name → TextField), **generating badge** (SyncAltIcon for active session), **background streaming badge** (blue SyncAltIcon), **pending response badge** (green dot), **deleteSession before clearChat** for active session deletion |
-| `SessionRow` | molecules | `packages/gui/src/components/molecules/SessionRow.tsx` | One session `ListItemButton`: icon, `MarqueeTitle` (atoms), `SessionBadges` (atoms), per-row `Menu` (owns its own hover/menu state) |
-| `ChatWindow` | organisms | `packages/gui/src/components/organisms/ChatWindow.tsx` | Message display, delegates to `MessageList` + `ChatInput`, **simplified background toast** (click → switch session, message already persisted), **pending response indicator** (green bar for non-error toasts), **handleToastClick** cleans up `pendingResponses` entry |
-| `MessageList` | organisms | `packages/gui/src/components/organisms/MessageList.tsx` | The scrollable message area: empty state, message bubbles, thinking/streaming bubble, `ToolCallList` + `ArtifactList` (molecules), scroll-to-bottom logic (`data-testid="messages-container"`) |
-| `ChatInput` | molecules | `packages/gui/src/components/molecules/ChatInput.tsx` | Message form, send on Enter, file attachment (pending files render as **removable pills on their own row above the input** — `PendingAttachmentChips` (molecules) — each with a close-icon button labelled `Remove <name>`), **Stop button** (F3) during streaming, **textarea stays enabled** (focus preserved) during streaming — **only the send action is gated** (Enter + button) |
-| `MessageBubble` | molecules | `packages/gui/src/components/molecules/MessageBubble.tsx` | Message bubbles (user/assistant roles, timestamps) |
-| `StreamingIndicator` | atoms | `packages/gui/src/components/atoms/StreamingIndicator.tsx` | **Four-state rendering**: thinking/generating/backgroundGenerating/idle with distinct icons (PendingActions/Autorenew) |
-| `AppBarModelSelector` | organisms | `packages/gui/src/components/organisms/AppBarModelSelector.tsx` | Compact Autocomplete for model selection in the top bar — **store-driven 3-state gating** on `settingsStore.connectionStatus`: **disconnected** (disabled + "Not connected to the AI backend" hint + **Open Settings** + **Retry** buttons), **connecting** (spinner + "Connecting…"), **connected** (enabled, ownedBy + Active chips); triggers `switchModel()` on selection, keyboard accessible |
-| `SettingsPanel` | organisms | `packages/gui/src/components/organisms/SettingsPanel.tsx` | Settings form (endpoint, **API type (OpenAI/Anthropic)** select, **API key/bearer token**, **Test connection**, model, system prompt, temperature, max tokens) — **rendered inside the `Dialog` opened by the top-bar gear icon; composed of `ConnectionSettingsSection` / `GenerationSettingsSection` / `AppearanceSettingsSection` / `McpServersSection` / `AttachmentsSection` (organisms)**; **autosaves on field blur** (synchronous, no debounce) via `handleSaveOnBlur()` — all-or-nothing: if any guarded field (`apiEndpoint` URL format, `maxTokens` int `>= 1`) is invalid the whole save is blocked and offending fields get a red border (MUI `TextField` `error` → `aria-invalid`); **Save button removed entirely**, **Reset** kept; connectivity re-check delegated to `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect |
-| `McpServersSection` | organisms | `packages/gui/src/components/organisms/McpServersSection.tsx` | MCP servers section: list of `McpServerRow` (molecules) + "Add Server" + `AddMcpDialog` (organisms; form body `McpServerForm`, env editor `EnvVarRows` molecule) |
-| `ErrorBoundary` | layouts | `packages/gui/src/components/layouts/ErrorBoundary.tsx` | Class component error boundary |
+**The per-component catalog — purpose, props, consumers, test file — is [`packages/gui/COMPONENTS.md`](../packages/gui/COMPONENTS.md). Read that, not this file, to find a component.**
+
+Architectural wiring only:
+
+| Concern | Owner |
+|---|---|
+| App shell, store/hook/theme wiring, connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]` | `App.tsx` (root) |
+| AppBar + Toolbar (menu button, model selector, theme toggle, settings gear) | `layouts/AppTopBar.tsx` |
+| Settings `Dialog` body, composed of the per-section organisms; blur-autosave | `organisms/SettingsPanel.tsx` |
+| Model selection gated on `settingsStore.connectionStatus` | `organisms/AppBarModelSelector.tsx` |
+| Session list + per-session badges | `organisms/Sidebar.tsx` → `molecules/SessionRow.tsx` |
+| Message area, streaming/thinking bubble, tool chips, artifacts | `organisms/ChatWindow.tsx` → `organisms/MessageList.tsx` |
+| React error boundary (the one class component) | `layouts/ErrorBoundary.tsx` |
 
 ### Zustand Stores
 
-| Store | Responsibility |
-|-------|----------------|
-| `chatStore` | Messages, loading, streaming, sendMessage (full streaming flow with deferred session creation + **token-based context window** via `buildContextWindow` — reads DB history, filters to user/assistant, windows to model's `maxContextTokens` budget, system prompt pinned at index 0), **clearChat**, **cancelStream** (AbortController), **stopGeneration** (F3, with `window.electron` null check), **handleStreamChunk/Done/Error** (parameterized helpers, reads fresh `activeSessionId` from store on each callback to prevent stale closure bugs), **generateTitleWithAI** (fire-and-forget), **`generatingSessions` Map** (`Map<sessionId, {abortController, startedAt}>`) replaces `generatingSessionId`, **`targetSessionId` per-send listener filter**, **`Promise.race` completion** ('done' \| 'error' \| 'aborted'), **`abortSession()`** method, **`autoResolveIndicators`** pure function (TTL-based cleanup of pendingResponses + backgroundGenerationToast), **direct DB writes** for background session messages, **`⏹ Generation stopped`** system message on abort, **fire-and-forget `checkBackendConnection()`** on `handleStreamError` and the model-load genuine-failure branch (backend-drop recovery — flips the AppBar selector back to not-connected) |
-| `sessionStore` | Session list, active session, pending session, CRUD, switchSession, orphan detection, **`recoverInterruptedGenerations()`** (single-flight coalescing via `recoveryInFlight` module-level promise, per-session try/catch), **`deleteSession`** cleanup of pendingResponses + abort before delete |
-| `settingsStore` | apiEndpoint, **apiKey**, **apiType** (`'openai'` | `'anthropic'`, default `DEFAULT_API_TYPE` = `'openai'`), systemPrompt, temperature, maxTokens, selectedModel (**persisted via `partialize` — the seven real settings only; transient probe state excluded**), **`models: Model[]`** cache (fetched model list incl. `maxContextTokens` — feeds the context window budget), **`connectionStatus`** (`'disconnected'` \| `'connecting'` \| `'connected'`, transient, not persisted), **`checkBackendConnection()`** (connectivity gate — reuses the existing `ai:getModels` IPC as a side-effect-free probe; stale-response guard; see [AppBarModelSelector](#appbarmodelselector--model-selection-gated-on-backend-connection)) |
-| `uiStore` | sidebarOpen, theme (dark), toggleSidebar, setTheme, **settingsOpen** (settings `Dialog` state), **openSettings()**, **closeSettings()** |
-| `mcpStore` | Server list + live connection statuses (not persisted — SQLite is the source of truth). `addServer`, `removeServer`, `setEnabled`, **`updateServer`** (persisted edit via `mcp:update`), **`connectServer`** (retry), bounded **`refreshUntilSettled()`** settle-poll (1.5 s interval, ≤ 20 s cap, single-flight) wired into `loadServers()` so every action refreshes a stuck `connecting` dot, plus `updateError`/`clearUpdateError`.
+| Store | Responsibility | Invariants worth knowing |
+|---|---|---|
+| `chatStore` | Messages, streaming, `sendMessage` (full flow incl. deferred session creation and the token-windowed context via `buildContextWindow`), abort, background generation | `generatingSessions: Map<sessionId, {abortController, startedAt}>` is the single source of truth for in-flight generations. Stream callbacks re-read `activeSessionId` from the store on **every** invocation (never close over it), and each send filters events by its own `targetSessionId`. Background sessions are written **straight to the DB** via `db.addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
+| `sessionStore` | Session list, active + pending session, CRUD, `switchSession`, orphan detection, `recoverInterruptedGenerations()` | `deleteSession` removes the session synchronously and does **not** re-read the DB afterwards (a refresh resurrects ghost rows); it calls `abortSession(id)` before `db.deleteSession(id)` so the post-abort persist path finds the session already gone. Recovery coalesces concurrent calls through a module-level `recoveryInFlight` promise (StrictMode double-mounts). |
+| `settingsStore` | `apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`, the fetched `models` cache, `connectionStatus`, `checkBackendConnection()` | `persist` uses a `partialize` **allow-list**: only the real settings are stored under `lrd-chat-settings`; `connectionStatus` and `models` are transient and must stay out. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
+| `uiStore` | `sidebarOpen`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` | — |
+| `mcpStore` | MCP server list + live statuses | Not persisted — SQLite is the source of truth. `refreshUntilSettled()` is a bounded, single-flight settle-poll (1.5 s interval, ≤ 20 s cap) wired into `loadServers()` so a stuck `connecting` dot always resolves. |
 
 Pattern: `create<State>()` with selectors for granular re-renders.
 `settingsStore` uses `persist` middleware with localStorage key `lrd-chat-settings` and a **`partialize`** allow-list — only the seven real settings (`apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`) are persisted; transient `connectionStatus`/`models` are excluded.
 
-#### sessionStore — Pending Session State + Recovery
+#### sessionStore — pending session + recovery
 
-The `sessionStore` manages a **pending session lifecycle** for lazy session creation and **crash recovery** for interrupted generations:
+The full `SessionState` interface is in `packages/gui/src/stores/sessionStore.ts`. The parts that are not obvious from reading it:
 
-```typescript
-interface SessionState {
-  sessions: Session[];
-  activeSessionId: string | null;
-  pendingSessionId: string | null;  // Tracks temp session until title generation
-  isLoading: boolean;
-  loadSessions: () => Promise<void>;
-  createSession: (name: string, model: string, systemPrompt?: string) => Promise<Session>;
-  deleteSession: (id: string) => Promise<void>;
-  renameSession: (id: string, name: string) => Promise<void>;
-  switchSession: (id: string) => void;
-  setPendingSessionId: (id: string | null) => void;
-  promotePendingToActive: () => void;
-  setIsLoading: (loading: boolean) => void;
-  recoverInterruptedGenerations: () => Promise<void>;  // Startup recovery
-}
-```
+- **`pendingSessionId`** holds a session created by the first message but not yet promoted — `createSession()` deliberately does **not** set `activeSessionId`, it only returns the session. `promotePendingToActive()` runs after the response and title generation.
+- **`loadSessions()`** auto-detects orphan "New Chat" sessions (name matches, id ≠ `activeSessionId`) and marks them pending, so a reload or SPA navigation recovers rather than stranding them. `useSessions` filters pending sessions out of the sidebar.
+- **`deleteSession()`** filters the session out with a synchronous `set()` and does **not** refresh from the DB afterwards — a refresh resurrects ghost rows. It calls `abortSession(id)` **before** `db.deleteSession(id)`, so the post-abort persist path finds the session already gone.
+- **`recoverInterruptedGenerations()`** persists `⏹ Generation stopped` markers for orphaned sessions on startup, coalescing concurrent calls through a module-level `recoveryInFlight` promise (React StrictMode double-mounts it) and try/catching per session.
 
-- **`pendingSessionId`** — Tracks a temporary session created on the first message (not yet promoted to active)
-- **`setPendingSessionId(id)`** — Sets the pending session ID after `createSession`
-- **`promotePendingToActive()`** — Transitions pending → active after AI response and title generation
-- **`loadSessions()`** — Auto-detects orphan "New Chat" sessions (not matching `activeSessionId`) and sets them as pending for recovery across navigation/reload
-- **`createSession()`** — No longer auto-sets `activeSessionId`; returns session only
-- **`deleteSession()`** — Synchronous `set()` filter removes session immediately; **no DB refresh** after delete (prevents ghost sessions resurfacing); **calls `abortSession(id)` before `db.deleteSession(id)`** so the post-abort persist path sees the session already gone
-- **`recoverInterruptedGenerations()`** — Startup recovery: finds orphan "New Chat" sessions, persists `⏹ Generation stopped` markers, prevents duplicate markers via single-flight coalescing (`recoveryInFlight` module-level promise). Per-session try/catch for resilience.
+See [Pending Session Lifecycle](#pending-session-lifecycle) for the full flow.
 
-See [Pending Session Lifecycle](#pending-session-lifecycle) below for the full flow.
+#### chatStore — streaming and background generation
 
-#### chatStore — State Fields
+State fields are in `packages/gui/src/stores/chatStore.ts`. The design constraints behind them:
 
-The `chatStore` manages messages, streaming state, and session generation tracking:
-
-```typescript
-// Core state
-messages: Message[];
-isLoading: boolean;
-streamingText: string;
-isThinking: boolean;
-
-// Session generation tracking (replaces generatingSessionId string)
-generatingSessions: Map<string, { abortController: AbortController; startedAt: number }>;
-
-// Background generation
-pendingResponses: Map<string, { chunks: string[]; messageId: string; createdAt: number }>;
-backgroundGenerationToast: { open: boolean; sessionId: string; sessionName: string; isError: boolean; content: string; createdAt: number } | null;
-
-// Abort state
-streamAborted: boolean;
-
-// Background session tracking
-backgroundStreamingSessions: Set<string>;  // sessions actively streaming in background
-backgroundErrorSessions: Set<string>;      // sessions with generation errors (reserved)
-```
-
-**Parameterized helper methods** (background generation):
-
-| Method | Purpose | Guard |
-|--------|---------|-------|
-| `handleStreamChunk({ sessionId, chunk, chunks, activeSessionId })` | Accumulates chunks; active session updates `streamingText` live; background sessions accumulate in caller's `chunks` array, add to `backgroundStreamingSessions` Set | `sessionId !== activeSessionId` → routes to background |
-| `handleStreamDone({ sessionId, content, activeSessionId, chunks })` | Active session: clears streaming state. Background session: **writes directly to DB** via `db.addMessage()`, removes from `backgroundStreamingSessions`, sets toast | `sessionId !== activeSessionId` → routes to background |
-| `handleStreamError({ sessionId, error, activeSessionId })` | Active session: shows error state. Background session: **writes error to DB** via `db.addMessage()`, removes from `backgroundStreamingSessions`, sets error toast | `sessionId !== activeSessionId` → routes to background |
-
-**Key design decisions:**
-- Helpers receive context as parameters, not closures — avoids stale closure issues during session switches
-- `pendingResponses` Map keyed by sessionId; `messageId` generated at stream start for later message creation
-- **`generatingSessions` Map** — `Map<sessionId, {abortController, startedAt}>` is the single source of truth for in-flight generations. Each entry tracks its own `AbortController` and generation start time.
-- **`targetSessionId` per-send listener filter** — each stream event listener checks `data.sessionId !== targetSessionId` at event time, preventing double-fires under concurrency (I2 per-session isolation).
-- **`Promise.race` completion** — `sendMessage` races `completionPromise` vs `abortPromise`; resolves to `'done' | 'error' | 'aborted'`. No polling loop.
-- **`abortSession()`** — standalone method that iterates `generatingSessions` Map, calls `abort()` on matching entry, removes from Map. Called by `deleteSession` before DB delete.
-- **`⏹ Generation stopped`** — persisted as system message on abort (rendered as centered muted caption, no bubble).
-- **Persistence matrix** — user messages via `store.addMessage`; assistant/system messages via direct `db.addMessage`. `loadMessages` guarded by invariant I3 (only loads for non-pending sessions).
-- **`autoResolveIndicators`** — pure function that checks `Date.now() - createdAt > 5 * 60 * 1000`; returns `{ pendingResponses, backgroundGenerationToast }` for store state update.
-- Map immutability: all Map mutations create new Map instances for Zustand reactivity.
-- **Direct DB writes for background sessions** — `handleStreamDone`/`handleStreamError` call `db.addMessage()` directly (not `get().addMessage()`) to avoid polluting the active session's messages array.
-- **`pendingResponses` entries persist until toast dismissal or TTL expiry** — green dot badge uses `hasPendingResponse()` which checks `pendingResponses.has(sessionId)`; cleanup happens in `handleToastClick` (ChatWindow) or `autoResolveIndicators` (TTL).
-
-**`clearChat()`** resets ALL streaming/generation state fields: `generatingSessions` (new Map), `pendingResponses` (new Map), `backgroundGenerationToast` (null), `streamAborted` (false), `streamingText` (''), `isLoading` (false), `isThinking` (false), **`backgroundStreamingSessions`** (new Set), **`backgroundErrorSessions`** (new Set).
+- **Stream handlers take context as parameters, not closures.** `handleStreamChunk` / `handleStreamDone` / `handleStreamError` each receive `{ sessionId, activeSessionId, … }` and compare the two; anything captured in a closure goes stale the moment the user switches sessions mid-stream.
+- **Background sessions are written straight to the DB.** `handleStreamDone` / `handleStreamError` call `db.addMessage()` directly rather than `get().addMessage()`, which would push another session's reply into the active session's `messages` array. User messages still go through `store.addMessage`.
+- **`generatingSessions`** (`Map<sessionId, {abortController, startedAt}>`) is the single source of truth for in-flight generations; `abortSession()` looks its entry up there and is called by `deleteSession`.
+- **Every send filters events by its own `targetSessionId`.** Stream channels are shared, so each listener returns early on `data.sessionId !== targetSessionId` — without it, concurrent sends double-fire.
+- **`sendMessage` completes via `Promise.race`** of a completion promise against an abort promise, resolving `'done' | 'error' | 'aborted'`. There is no polling loop; do not add one.
+- **Map and Set mutations must create new instances** or zustand will not re-render.
+- **`pendingResponses` entries survive until the toast is dismissed or the TTL expires** — the green sidebar dot reads `hasPendingResponse()` off that Map. Cleanup happens in `ChatWindow.handleToastClick` or in `autoResolveIndicators` (a pure function using a 5-minute TTL).
+- **`clearChat()` must reset every streaming field** — `generatingSessions`, `pendingResponses`, `backgroundGenerationToast`, `streamAborted`, `streamingText`, `isLoading`, `isThinking`, `backgroundStreamingSessions`, `backgroundErrorSessions`. A missed field leaves a phantom spinner.
+- An abort persists `⏹ Generation stopped` as a **system** message, rendered as a centred muted caption rather than a bubble.
 
 ### Custom Hooks
 
@@ -244,19 +171,13 @@ Returns `null` when idle. Each state has a distinct spinning icon animation (CSS
 
 ### Settings Blur-Autosave
 
-The Settings dialog **autosaves on field blur** (focus loss) instead of a Save button. Implemented in `packages/gui/src/components/organisms/SettingsPanel.tsx` via the `onBlur` handlers on the API-endpoint and maxTokens fields, calling `handleSaveOnBlur()`.
+Settings persist on field blur (`SettingsPanel.tsx` → `handleSaveOnBlur()`); the mechanics are in [CONVENTIONS.md](CONVENTIONS.md#autosave-on-blur--field-validation-settings). What is guarded, and why:
 
-- **Trigger**: each field's `onBlur` (focus lost). **Immediate / synchronous** — no debounce.
-- **All-or-nothing**: `handleSaveOnBlur()` runs `validateAllSettings(localEndpoint, localMaxTokens)` (`packages/gui/src/utils/settingsValidation.ts`):
-  - **All guarded fields valid** → clear error flags and persist every field via `settingsStore.updateSetting(...)` (`apiEndpoint`, `apiKey` (guarded by `if (apiKey)`), `systemPrompt`, `maxTokens`; `selectedModel` is already persisted by the store).
-  - **Any guarded field invalid** → set `fieldErrors` (red borders), persist **nothing** — the UI/DB state is left untouched until every field is valid.
-- **Guarded fields**: `apiEndpoint` (http(s) URL via `validateEndpoint` → `isValidUrlFormat`), `maxTokens` (integer `>= 1`, no upper bound — the backend decides what it can produce; NaN / empty / 0 / negative / non-integer invalid). `systemPrompt` / `temperature` / `selectedModel` / `apiKey` are unguarded (saved whenever the guarded fields are valid).
-- **Red border**: MUI `TextField` `error={fieldErrors.X}` → `aria-invalid="true"` + `helperText` (no custom CSS).
-- **Save button removed entirely**; **Reset** kept (`handleReset` clears `fieldErrors`).
-- **API-key race guard**: `apiKey` is persisted only when the store already holds one (`if (apiKey) updateSetting('apiKey', localApiKey)`), because `loadStoredApiKey()` populates the store asynchronously on mount — blurring before it resolves would otherwise unlink the encrypted key file.
-- **Endpoint-switch reset** (abort active session) runs only when the endpoint is **valid** and differs from the persisted one (`validateEndpoint(localEndpoint) && normalizeEndpoint(localEndpoint) !== apiEndpoint`), so an invalid-blur cannot abort a session.
-- **Connectivity re-check** is delegated to `App.tsx`'s `[apiEndpoint, apiKey]` effect — not called in the blur handler.
-- **Persistence**: `settingsStore.updateSetting` → zustand `persist` (localStorage key `lrd-chat-settings`) + encrypted API key via the existing `settings:saveApiKey` IPC. **No new IPC channels, preload methods, DB, or types.**
+- **Guarded fields**: `apiEndpoint` (http(s) URL via `validateEndpoint` → `isValidUrlFormat`) and `maxTokens` (integer `>= 1`, **no upper bound** — the backend decides what it can produce). `systemPrompt` / `temperature` / `selectedModel` / `apiKey` are unguarded, and are written whenever the guarded fields pass.
+- **API-key race guard**: `apiKey` is persisted only when the store already holds one (`if (apiKey) updateSetting('apiKey', localApiKey)`). `loadStoredApiKey()` populates the store asynchronously on mount, so blurring before it resolves would otherwise unlink the encrypted key file.
+- **Endpoint-switch reset** (aborts the active session, clears the chat) runs only when the endpoint is **valid** and differs from the persisted one — an invalid blur must not be able to abort a session.
+- **Connectivity re-check** is owned by `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect, never by the blur handler.
+- **Persistence** goes through `settingsStore.updateSetting` → zustand `persist` (localStorage `lrd-chat-settings`) plus the existing `settings:saveApiKey` IPC for the encrypted key. No dedicated IPC channel, preload method, DB column or type exists for this.
 
 ## IPC Bridge
 
@@ -283,7 +204,8 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `session:getAll` | renderer→main | handle | All sessions |
 | `messages:get` | renderer→main | handle | Session messages |
 | `messages:add` | renderer→main | handle | Add message |
-| `messages:regenerate` | renderer→main | handle | Stub (no-op) |
+| `settings:loadApiKey` | renderer→main | handle | Read the encrypted API key from disk |
+| `settings:saveApiKey` | renderer→main | handle | Persist the API key, encrypted |
 | `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, messages: ChatMessage[], apiEndpoint, … }` (GUI builds the windowed messages array) |
 | `ai:stream-chunk` | main→renderer | send | Response chunk |
 | `ai:stream-done` | main→renderer | send | Stream end |
@@ -312,8 +234,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `ai:stream-artifact` | main→renderer | send | A tool wrote a file at a path the model named |
 
 
-> **No new channels** — the model-selection connection gate reuses the existing `ai:getModels` handler as a reachability probe (side-effect-free `GET {endpoint}/models`). The heavier `ai:testConnection` probe is deliberately not used for the gate. The `ai:loadModel`/`ai:unloadModel`/`ai:modelLoaded`/`ai:modelUnloaded` channels were removed along with the LM Studio model load/unload feature.
-> The `app:minimizeToTray` / `app:quit` channels were removed by the `model-in-header-remove-tray` feature (system tray fully removed); `ipc/app.ts` keeps only `setMainWindow`.
+> **Do not add a channel for the connection gate** — it reuses the existing `ai:getModels` handler as a side-effect-free `GET {endpoint}/models` probe. The heavier `ai:testConnection` probe is deliberately not used for the gate.
 
 ### Renderer-Ready Bridge
 
@@ -339,7 +260,7 @@ mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enab
 
 *Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. Edited in the Add/Edit MCP server dialog like any other server field, and carried through `mcp:add` / `mcp:update`. Migrated by `migrateV6ToV7()`.
 
-*Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a history turn that is resent does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6` (the v5 DDL plus two `ALTER TABLE … ADD COLUMN`); v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
+*Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a resent history turn does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6`; v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 
 *Schema v5* — the additive `mcp_servers` table stores MCP server configurations, including **per-server credentials**: `env` (JSON, same pattern as `headers`) for stdio servers' environment variables and `api_key` (plain TEXT) for http servers' API key. Fresh installs create it directly via `CREATE_SCHEMA_V5` (the v4 DDL plus two `ALTER TABLE … ADD COLUMN`); existing v4 databases migrate via `migrateV4ToV5()` (two non-destructive `ALTER TABLE … ADD COLUMN`, nullable → `undefined`). Existing sessions/messages/attachments are untouched.
 
@@ -357,11 +278,10 @@ Attachments are sent to the model as OpenAI **multimodal content parts**.
 ### No attachment is ever silently dropped
 
 `fileToContentParts` (`packages/gui/src/utils/contentParts.ts`) **never returns
-an empty array**. Until schema v6 it had a nullable singular counterpart that
-returned `null` for anything that was not an image or a text-like file, and
-`buildContentParts` then fell back to the bare user string — so a PDF was
-persisted, rendered as a chip, and dropped from the request while the model
-answered "I received no attachment", truthfully.
+an empty array** — every attachment produces at least a placeholder part. Do not
+reintroduce a nullable variant that lets `buildContentParts` fall back to the
+bare user string: that path persisted a PDF, rendered its chip, dropped it from
+the request, and the model answered "I received no attachment" — truthfully.
 
 - images (`image/*`) → an `image_url` part with a `data:<mime>;base64,` URL,
   plus a text part when an OCR tool produced one;
@@ -463,21 +383,20 @@ file in the composer; it does not send a turn).
 
 `buildContextWindow` estimates each image part as `IMAGE_TOKEN_ESTIMATE` (1000)
 tokens and each text part by `ceil(chars/4)`. The **newest turn is never
-dropped**: it used to be annihilated whole when it alone exceeded the budget,
-leaving a system-only request the model answered as if nothing had been asked.
-`fitMessageToBudget` shrinks it instead — images capped at
+dropped** — dropping it whole leaves a system-only request that the model answers
+as if nothing had been asked. `fitMessageToBudget` shrinks it instead — images capped at
 `ATTACHMENT_MAX_INLINE_IMAGES`, text allocated max-min fair so short labels
 survive verbatim and only oversized parts are cut.
 
-The budget itself is `settings.contextTokens` (Settings → Generation). The
-backend's `/models` never reports a context size, so the app previously assumed
-`DEFAULT_CONTEXT_TOKENS` (8192) and wasted most of a large-context model.
+The budget is `settings.contextTokens` (Settings → Generation), user-set because
+the backend's `/models` never reports a context size. Falling back to
+`DEFAULT_CONTEXT_TOKENS` (8192) wastes most of a large-context model.
 
 ## Pending Session Lifecycle
 
 This feature enables **lazy session creation** for messages: when no session exists, `sendMessage` creates a pending session automatically, and the session name is derived from a heuristic title.
 
-**Note:** Clicking the "+" button **always creates a session immediately** — it no longer shows a hint. The pending session flow is triggered only by `sendMessage` when `activeSessionId` is null.
+**Note:** Clicking "+" **always creates a session immediately**. The pending-session flow is triggered only by `sendMessage` when `activeSessionId` is null.
 
 ### Flow
 
@@ -534,13 +453,13 @@ App reload / SPA navigation
 - **main**: `packages/electron/src/main.ts` → `out/main/main.js` (CJS)
 - **preload**: `packages/electron/src/preload.ts` → `out/preload/preload.js` (CJS)
 - **renderer**: `packages/gui/index.html` → `dist/` (React + Vite)
-- Alias: `@lrdchat` → `packages/shared/src` (note: `packages/shared` does not exist; types are duplicated)
+- Alias: `@lrdchat` → `packages/shared/src` (shared constants; **types** are not shared — see below)
 
 ### GUI Vite
 
 `packages/gui/vite.config.ts`:
 - Port: 5173
-- Alias: `@lrdchat` → `packages/shared/src` (broken reference)
+- Alias: `@lrdchat` → `packages/shared/src`
 - Plugin: `@vitejs/plugin-react`
 
 ### Dev Script
@@ -620,7 +539,7 @@ db.getMessages(sessionId)          [DB = source of truth; current user turn alre
 
 `packages/gui/src/stores/chatStore.ts` exports two title generation functions:
 
-**`generateTitleWithAI()`** — AI-powered title generation (F1):
+**`generateTitleWithAI()`** — AI-powered title generation:
 1. Calls `window.electron.generateTitle({ userMessage, apiEndpoint, model, apiKey, apiType, ... })` (invoke)
 2. Main process: `ai:generateTitle` handler → OpenAI: `POST /v1/chat/completions` (`stream: false`, `temperature: 0.3`, `max_tokens: 30`); Anthropic: `POST /v1/messages` (non-streaming, title text extracted via `parseAnthropicTitleText`)
 3. Returns cleaned title (removes quotes, trailing punctuation)
@@ -639,7 +558,7 @@ sendMessage completes → session.name === 'New Chat' → generateTitleWithAI()
   → .catch(() => {}) — silent failure, session keeps "New Chat" name
 ```
 
-### AbortStream (F3)
+### Aborting a Stream
 
 Since `AbortController` signals cannot cross IPC boundaries, a dedicated event is used:
 1. GUI: `stopGeneration(sessionId)` → `window.electron.abortStream(sessionId)` (send)
@@ -649,68 +568,32 @@ Since `AbortController` signals cannot cross IPC boundaries, a dedicated event i
 5. If aborted, main does NOT send `ai:stream-done` or `ai:stream-error` (GUI already cleared state)
 6. `activeStreamReaders` Map in main process tracks `{ reader, controller }` per sessionId; cleaned up in `finally` block
 
-### AppBarModelSelector — Model Selection Gated on Backend Connection
+### Backend connectivity gate
 
-A compact model selector rendered in the AppBar header (`App.tsx`). It allows switching models directly from the main chat screen, but it is **gated on backend connectivity**: the selector is only enabled while the AI backend is reachable. The app auto-attempts a connection check on startup and whenever the saved endpoint/API key/API type changes.
+`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `settingsStore` (`selectedModel`, `models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). Its only prop is `onSwitchError`, which reuses the existing error Snackbar.
 
-**Component location:** `packages/gui/src/components/organisms/AppBarModelSelector.tsx`
+`isDisabled = connectionStatus !== 'connected' || isSwitching || models.length === 0`, so a connected backend reporting zero models still disables the selector. The three rendered states are described in [USER-GUIDE.md](USER-GUIDE.md#model-selection).
 
-**Props (from `App.tsx`):**
-- `onSwitchError` — maps to `setModelLoadError` (reuses the existing error Snackbar)
-
-Everything else is **read from the stores** (no local model list, no mount-time fetch):
-- `settingsStore`: `selectedModel`, `models`, `connectionStatus`, `switchModel`, `checkBackendConnection`
-- `uiStore`: `openSettings`
-- Local state: only `isSwitching` (disable the Autocomplete while a switch is in flight)
-
-**Three states** (driven by `settingsStore.connectionStatus`):
-
-| State | Rendering |
-|-------|-----------|
-| `disconnected` | Autocomplete disabled ("Not connected") + a warning caption **"Not connected to the AI backend"** with two actions: **Open Settings** (`uiStore.openSettings()` → opens the Settings `Dialog`) and **Retry** (`checkBackendConnection()`) |
-| `connecting` | Autocomplete disabled ("Connecting…") + a small `CircularProgress` indicator |
-| `connected` | Enabled and populated (ownedBy + Active chips). Edge case: connected but `models.length === 0` → disabled ("No models available") |
-
-`isDisabled = connectionStatus !== 'connected' || isSwitching || models.length === 0`
-
-**Connectivity gate — `settingsStore.checkBackendConnection()`:**
+**`settingsStore.checkBackendConnection()`:**
 
 ```
-checkBackendConnection()
-  → no window.electron / invalid URL format → set 'disconnected' (no IPC call)
-  → set 'connecting'
-  → window.electron.getAvailableModels(apiEndpoint, apiKey, apiType)   [existing ai:getModels IPC — side-effect-free GET {endpoint}/models probe, type-aware auth]
-    → success + endpoint/apiKey/apiType unchanged since the call → set 'connected', models
-    → failure, or stale response (settings changed mid-flight) → set 'disconnected' / discard
+→ no window.electron / invalid URL format → 'disconnected' (no IPC call at all)
+→ 'connecting'
+→ window.electron.getAvailableModels(apiEndpoint, apiKey, apiType)     [ai:getModels]
+    → success, and endpoint/apiKey/apiType unchanged since the call → 'connected' + models
+    → failure, or a stale response (settings changed mid-flight)      → 'disconnected' / discard
 ```
 
-**Check trigger points:**
+The stale-response guard re-compares endpoint/apiKey/apiType after the `await`; `resetForEndpointSwitch()` also drops `connectionStatus` back to `'disconnected'`, because reachability is unknown until the next check.
 
-| Trigger | Location |
-|---------|----------|
-| App startup + whenever saved `apiEndpoint`/`apiKey`/`apiType` change | `App.tsx` `useEffect` on `[apiEndpoint, apiKey, apiType]` |
-| After Settings **Save** | `SettingsPanel.handleSave` → `void checkBackendConnection()` |
-| Manual **Retry** | `AppBarModelSelector` hint button |
-| Backend dropped mid-session (stream error) | `chatStore.handleStreamError` — fire-and-forget (`.catch(() => {})`) |
+It is triggered from: `App.tsx`'s `useEffect` on `[apiEndpoint, apiKey, apiType]` (startup plus every saved change — blur-autosave means there is no Save button to hook), the **Retry** button in the selector's hint, and `chatStore.handleStreamError` fire-and-forget (so a backend that dies mid-session flips the selector back).
 
-A stale-response guard (endpoint/apiKey/apiType comparison after the `await`) discards an older response if the settings changed mid-flight; `resetForEndpointSwitch()` also resets `connectionStatus` to `'disconnected'` (reachability unknown until the next check — the `App` effect re-checks right after save).
+Switching a model calls `settingsStore.switchModel(id)` — a **persist-only** setter. There is no backend load/unload call.
 
-**Model switch flow (connected state):**
-```
-User selects a different model → handleSelect
-  → Guard: same model.id → no-op
-  → setIsSwitching(true) → Autocomplete disabled (spinner)
-  → settingsStore.switchModel(model.id)   [persist only — no backend load/unload call]
-  → returns → setIsSwitching(false) → store update re-renders the selector
-```
-
-`selectedName` resolution: `models.find(m => m.id === selectedModel)?.name || selectedModel || 'No model selected'`
-
-**Key design decisions:**
-- The gate reuses the existing `ai:getModels` IPC as a side-effect-free probe — **no new IPC channel, preload, main-process, or DB change**; the heavier `ai:testConnection` probe is deliberately not used for the gate
-- `connectionStatus` lives in `settingsStore` (single source of truth for the selector, the hint, the post-save re-check, the startup auto-attempt, and the mid-session drop) and is **not persisted** (`partialize`)
-- The `SettingsPanel`'s inner `ModelSelector` is a configuration surface (the screen where the user is explicitly configuring the backend) and is intentionally **not gated** — only the AppBar selector is
-- `SettingsPanel`'s local model fetch (for the inner `ModelSelector`) and `checkBackendConnection()` (for the AppBar gate) are two different consumers with different lifecycles; the double-check after a save is benign (idempotent, last response wins)
+**Constraints:**
+- The gate reuses `ai:getModels` as a side-effect-free probe — **do not add a channel for it**, and do not switch it to the heavier `ai:testConnection`.
+- `connectionStatus` lives in `settingsStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is excluded from `partialize` — never persist it.
+- The `ModelSelector` **inside** `SettingsPanel` is intentionally **not** gated: it is the surface where the user fixes a broken backend.
 
 ## MCP Subsystem
 

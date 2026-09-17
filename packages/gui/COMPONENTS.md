@@ -109,6 +109,6 @@ Do **not** rename these without updating the specs that query them (unit +
 
 ## Links
 
-- [Architecture — Renderer (GUI)](../../docs/architecture.md#renderer--gui)
-- [Testing](../../docs/testing.md)
+- [Architecture — Renderer (GUI)](../../docs/ARCHITECTURE.md#renderer-gui)
+- [Testing](../../docs/TESTING.md)
 - [Agent guide](../../AGENTS.md)

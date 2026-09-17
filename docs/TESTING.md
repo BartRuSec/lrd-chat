@@ -1,0 +1,96 @@
+# Testing
+
+Two frameworks: **Vitest** for unit tests (components, stores, hooks, IPC, utils) and **Playwright** for E2E. Commands live in [COMMANDS.md](COMMANDS.md).
+
+The E2E suite is **fully offline** — no live AI backend, no Electron, no SQLite, no build step. `http://localhost:8000/v1` is only the app's runtime default; tests never call it.
+
+## Unit tests (Vitest)
+
+Test files are colocated with their source: `*.test.ts` beside stores/hooks/utils/IPC, `*.test.tsx` beside components (inside their Atomic-Design tier directory). The GUI runs in `jsdom` with `globals: true` and `setupFiles: ['./src/test/setup.ts']`; the electron package runs node-side with `include: ['src/**/*.test.ts']`.
+
+`packages/gui/src/test/setup.ts` pulls in `@testing-library/jest-dom/vitest` and mocks `localStorage` (required — `settingsStore` uses zustand `persist`).
+
+Components render with `@testing-library/react`; stores and hooks are exercised through `renderHook` + `act()`.
+
+### Store-test rules
+
+These four are non-obvious and cause tests that pass while the production path is broken:
+
+- **Copy-semantics mocks.** Mocks for anything reading through `db` must return copies (`.slice()` plus a small async delay) to mirror real IPC deserialization. Sharing a reference makes a test pass that would fail across the IPC serialization boundary.
+- **Stale-closure tests must use `setState`.** Stream handlers read `activeSessionId` via `useSessionStore.getState()` on *each* callback, so tests must set it with `useSessionStore.setState()` — changing a mock's return value does nothing.
+- **Mock state must be mutable.** A frozen mock cannot record the state change an assertion is checking for.
+- **StrictMode double-mount.** `recoverInterruptedGenerations` coalesces concurrent calls through a module-level `recoveryInFlight` promise. A concurrent double-invocation must produce exactly **one** `⏹ Generation stopped` marker and **one** `addMessage` call.
+
+### `Promise.race` completion needs no fake timers
+
+`chatStore.sendMessage` races a `completionPromise` against an `abortPromise` and resolves to `'done' | 'error' | 'aborted'` (the `AbortSignal` is wrapped in a real promise because it is not one). Both resolve **synchronously** from `onStreamDone` / `onStreamError`, so:
+
+- Do not reach for `vi.useFakeTimers()` on the completion path.
+- Tests must actually call the captured `resolveCompletion` — otherwise the async flow never unblocks.
+- Fake timers are only needed for the 30-second safety-net timeout; if you enable them, clean up with `vi.useRealTimers()`.
+
+### MUI Autocomplete in jsdom
+
+- `fireEvent.keyDown` does not open an Autocomplete — use `@testing-library/user-event`.
+- A selected value is the input's *value*, not text content: assert with `toHaveValue()`, not `getByText()`.
+- A disabled Autocomplete cannot be opened; assert `toBeDisabled()` and check the placeholder / `noOptionsText` instead.
+
+### Other common mistakes
+
+| Area | Mistake |
+|---|---|
+| Component tests | Missing provider wrapper (`MemoryRouter`, `ThemeProvider`); async state without `act()` |
+| Store tests | Missing `renderHook`; cross-store dependencies not mocked |
+| E2E | Not waiting for a loading state |
+
+## E2E tests (Playwright, mock profile)
+
+A **single `mock` project**. Every spec injects a deterministic in-page `window.electron` via `page.addInitScript` and runs against the Vite dev server, which Playwright starts itself through the `webServer` config.
+
+| Property | Value |
+|---|---|
+| Profile | single `mock` project (`packages/gui/playwright.config.ts`) |
+| Backend / Electron CDP / SQLite / build step | none |
+| Concurrency | `fullyParallel: true`, `--workers=3` from the CLI |
+| Web server | `npx vite --port 5173 --strictPort` (Vite only) |
+| Timeout / retries | `120000` ms / `0` |
+
+Specs live in `packages/gui/e2e/*.spec.ts` and cover app load and messaging, attachments, stream control, session reliability, MCP (UI and IPC round-trip), the chat-history window, settings, and the model selector.
+
+### The shared mock
+
+`packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, and model-list / test-connection flags.
+
+| Export | Use |
+|---|---|
+| `MOCK_ELECTRON_SCRIPT` | The `window.electron` implementation to inject |
+| `CANNED_RESPONSE` | The response every stream resolves to — assert against it directly |
+| `DEAD_ENDPOINT` | An endpoint that fails like a dead backend (ECONNREFUSED) |
+| `DEFAULT_ENDPOINT` | `http://localhost:8000/v1` |
+| `TOOL_LOOP_TRIGGER` | User-message substring that triggers the MCP tool-loop scene |
+
+Timing: thinking at 100 ms, first chunk at 300 ms, then one character every 20 ms. Per-scene behaviour is overridden through hooks set on the mock object — `__mockAiResponse`, `__models`, `__modelsReject`, `__deadEndpoints`, `__timeOffset`.
+
+```typescript
+import { CANNED_RESPONSE, MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
+
+test('app loads and shows empty state', async ({ page }) => {
+  await page.addInitScript({ content: MOCK_ELECTRON_SCRIPT });
+  await page.goto('/');
+  expect(await page.evaluate(() => document.body.innerText)).toContain('LRD Chat');
+});
+
+// Because every stream is deterministic:
+expect(bubbleContent).toBe(CANNED_RESPONSE);          // completed response
+expect(CANNED_RESPONSE.startsWith(partial)).toBe(true); // aborted mid-stream
+```
+
+Do not add `electron-playwright-helpers` or a CDP-based profile back — the suite is deliberately Electron-free, which is what keeps it non-flaky and ~2 minutes long.
+
+### Known skip
+
+`model-selector.spec.ts` — "model selector disabled when LM Studio is unreachable" is statically skipped: Playwright init-script ordering makes the assertion unreliable. It is the only skip in the suite.
+
+## CDP
+
+The suite does not use CDP. It remains useful for debugging a running Electron by hand — see [COMMANDS.md](COMMANDS.md#debugging).

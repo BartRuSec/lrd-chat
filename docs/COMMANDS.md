@@ -85,7 +85,7 @@ The default AI endpoint is `http://localhost:8000/v1` (OpenAI-compatible, curren
 - `packages/shared/src/constants.ts` — `DEFAULT_API_ENDPOINT`
 - `packages/electron/src/ipc/ai.ts` — `DEFAULT_API_ENDPOINT`
 
-Users can override via Settings → API Endpoint. The **API type** (OpenAI / Anthropic) is selectable in Settings too; see the [User Guide](user-guide.md#settings).
+Users can override via Settings → API Endpoint. The **API type** (OpenAI / Anthropic) is selectable in Settings too; see the [User Guide](USER-GUIDE.md#settings).
 
 ## Troubleshooting
 
@@ -118,10 +118,6 @@ ls -la out/preload/preload.js
 pnpm typecheck  # Full error list
 pnpm typecheck:gui  # GUI only
 ```
-
-### `packages/shared` alias not found
-
-The `@lrdchat` alias in vite configs points to `packages/shared/src` which does not exist. Types are duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts`. This is a known issue — the alias resolves at build time but the directory is missing.
 
 ### AI endpoint unreachable
 
