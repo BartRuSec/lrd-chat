@@ -53,6 +53,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 ## Conventions (summary)
 
 - All functions as arrow functions (see `docs/conventions.md` for the full set).
+- GUI components: always follow Atomic Design — create new components in the correct tier (`atoms/` → `molecules/` → `organisms/` → `templates/` / `layouts/` → `pages/`), composing downward only; consult the catalog in `packages/gui/COMPONENTS.md` before adding a new component.
 - IPC: channel names are `domain:action` (`session:*`, `messages:*`, `ai:*`, `files:*`, `settings:*`, `app:*`). The renderer talks only through `window.electron` (created in `packages/electron/src/preload.ts` via contextBridge). Shared types live in `packages/electron/src/types.ts`; shared constants in `packages/shared/src/constants.ts`.
 - Prefer reusing existing IPC channels and stores over adding new ones.
 - Zustand stores: `chatStore`, `sessionStore`, `settingsStore`, `uiStore` in `packages/gui/src/stores/`. Note: `sessionStore` is deliberately dynamic-imported in `settingsStore` to break a store cycle — do not "fix" the resulting Rollup warning.

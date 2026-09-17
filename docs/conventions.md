@@ -52,6 +52,23 @@ type ChatState = {
 
 ## React
 
+### Atomic Design Tiers
+
+**Always follow Atomic Design** for GUI components — create new components in the correct tier, and only higher tiers compose lower tiers (never the reverse). The canonical tier guide and the full catalog live in `packages/gui/COMPONENTS.md` — consult it before adding a new component and reuse existing components first.
+
+```typescript
+// ✅ Good — a molecule composes atoms
+const SessionRow: React.FC<SessionRowProps> = ({ session, isActive, isGenerating, isBackgroundGenerating, hasPendingResponse, onSelect, onRename, onDelete }) => (
+  <ListItemButton selected={isActive} onClick={() => onSelect(session.id)}>
+    <MarqueeTitle name={session.name} isHovered={hovered} />
+    <SessionBadges isActiveGenerating={isGenerating} isBackgroundGenerating={isBackgroundGenerating} hasPendingResponse={hasPendingResponse} />
+  </ListItemButton>
+);
+
+// ❌ Avoid — an atom importing a molecule (upward composition)
+// ❌ Avoid — duplicating a component that already exists in the catalog
+```
+
 ### Functional Components
 
 **All components as functions** with `React.FC`:
