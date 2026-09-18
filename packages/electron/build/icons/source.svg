@@ -20,43 +20,48 @@
     Z
   " fill="url(#bg5)"/>
 
-  <!-- Lewy dymek (Midnight) -->
-  <path d="
-    M 14 20
-    Q 14 14 20 14
-    L 38 14
-    Q 44 14 44 20
-    L 44 34
-    Q 44 40 38 40
-    L 30 40
-    L 22 48
-    L 22 40
-    L 20 40
-    Q 14 40 14 34
-    Z
-  " fill="#1e293b"/>
+  <!-- Dymki i paski tekstu powiekszone równomiernie o 10% (ta sama forma, skalowana oko 32,32) -->
+  <g transform="translate(32 32) scale(1.1) translate(-32 -32)">
 
-  <!-- Paski tekstu w lewym dymku -->
-  <rect x="20" y="20" width="18" height="3" rx="1.5" fill="#94a3b8"/>
-  <rect x="20" y="27" width="12" height="3" rx="1.5" fill="#94a3b8"/>
+    <!-- Lewy dymek (Midnight) -->
+    <path d="
+      M 14 20
+      Q 14 14 20 14
+      L 38 14
+      Q 44 14 44 20
+      L 44 34
+      Q 44 40 38 40
+      L 30 40
+      L 22 48
+      L 22 40
+      L 20 40
+      Q 14 40 14 34
+      Z
+    " fill="#1e293b"/>
 
-  <!-- Prawy dymek (Midnight) -->
-  <path d="
-    M 26 28
-    Q 26 24 30 24
-    L 48 24
-    Q 52 24 52 28
-    L 52 42
-    Q 52 46 48 46
-    L 46 46
-    L 46 52
-    L 38 46
-    L 30 46
-    Q 26 46 26 42
-    Z
-  " fill="#334155"/>
+    <!-- Paski tekstu w lewym dymku -->
+    <rect x="20" y="20" width="18" height="3" rx="1.5" fill="#94a3b8"/>
+    <rect x="20" y="27" width="12" height="3" rx="1.5" fill="#94a3b8"/>
 
-  <!-- Paski tekstu w prawym dymku -->
-  <rect x="32" y="30" width="14" height="3" rx="1.5" fill="#cbd5e1"/>
-  <rect x="32" y="37" width="8" height="3" rx="1.5" fill="#cbd5e1"/>
+    <!-- Prawy dymek (Midnight) -->
+    <path d="
+      M 26 28
+      Q 26 24 30 24
+      L 48 24
+      Q 52 24 52 28
+      L 52 42
+      Q 52 46 48 46
+      L 46 46
+      L 46 52
+      L 38 46
+      L 30 46
+      Q 26 46 26 42
+      Z
+    " fill="#334155"/>
+
+    <!-- Paski tekstu w prawym dymku -->
+    <rect x="32" y="30" width="14" height="3" rx="1.5" fill="#cbd5e1"/>
+    <rect x="32" y="37" width="8" height="3" rx="1.5" fill="#cbd5e1"/>
+
+  </g>
 </svg>
