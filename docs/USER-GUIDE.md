@@ -218,8 +218,11 @@ Click **Add Server**. Enter a **Name** (required, 1–64 characters) and choose 
 | **stdio env vars** | Optional environment variables applied to the spawned process (server values win) | added via **Add variable** |
 | **http(s)** | A server URL (and optionally request headers) | `https://mcp.example.com/sse` |
 | **http(s) API key** | A per-server API key, sent as `Authorization: Bearer <key>` on every request | a hidden password field |
+| **Tool call limit** | How many tool calls this server may run per chat turn — `0` = unlimited, default `8`, no maximum | `0` |
 
 Click **Add**. The server connects in the background; its status dot updates to green (connected) or red (error). Enabled servers **auto-connect on startup**.
+
+The **Tool call limit** field caps how many times this server's tools may be called during a single chat turn — one message plus the tool round-trips it triggers. `0` means unlimited; the default is `8`; there is no upper bound, so you can raise it to fit a long-running server. When a server hits its limit, its remaining calls in that turn are not executed: they show up as **error chips** carrying the limit message, and the model sees the message too, so it can still finish the turn with a normal answer. Existing servers keep the default `8` — the behaviour the app always had.
 
 Each configured server shows a small **credential badge** in the list — `env: N` (stdio with env vars) or `API key` (http with a key) — so you can tell at a glance which servers carry per-server credentials. No values are displayed.
 

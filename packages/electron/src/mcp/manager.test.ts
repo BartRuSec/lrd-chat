@@ -302,6 +302,42 @@ describe('McpManager', () => {
     });
   });
 
+  describe('getToolCallLimits', () => {
+    it('connected + enabled server with maxToolCalls: 0 → 0 in the map (falsy value, not the default)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ maxToolCalls: 0 }));
+      expect(manager.getToolCallLimits()).toEqual(new Map([['srv-1', 0]]));
+    });
+
+    it('connected + enabled server with the field absent → 8 in the map (default)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      expect(manager.getToolCallLimits()).toEqual(new Map([['srv-1', 8]]));
+    });
+
+    it('connected + enabled server with maxToolCalls: 10000 → 10000 in the map (no upper bound)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ maxToolCalls: 10000 }));
+      expect(manager.getToolCallLimits()).toEqual(new Map([['srv-1', 10000]]));
+    });
+
+    it('excludes disconnected and disabled servers (same set rule as getLlmToolsBundle)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ id: 'a', name: 'Alpha' }));
+      await manager.connect(stdioServer({ id: 'b', name: 'Beta', enabled: false }));
+      await manager.disconnect('a');
+      expect(manager.getToolCallLimits()).toEqual(new Map());
+    });
+
+    it('excludes a connected + enabled server with zero tools, even with maxToolCalls: 0', async () => {
+      // The default listTools mock returns no tools — the zero-tools set rule
+      // must keep such a server out of the budget (its 0 could never lift the
+      // cap anyway, and its calls would be unroutable).
+      await manager.connect(stdioServer({ maxToolCalls: 0 }));
+      expect(manager.getToolCallLimits()).toEqual(new Map());
+    });
+  });
+
   describe('callTool', () => {
     it('routes to the owning server by qualified name', async () => {
       mockState.listToolsImpl = () =>

@@ -13,8 +13,11 @@ export const ANTHROPIC_VERSION = '2023-06-01';
 export const MCP_CONNECT_TIMEOUT = 15000;
 /** Timeout for a single MCP tool call. */
 export const MCP_TOOL_CALL_TIMEOUT = 60000;
-/** Maximum agentic rounds (model → tool calls → results) before forcing a stop. */
-export const MCP_MAX_AGENTIC_ROUNDS = 8;
+/** Default cap of MCP tool calls a server may run per chat turn (0 stored = unlimited). */
+export const MCP_DEFAULT_TOOL_CALLS_PER_TURN = 8;
+/** The standard error text the agentic loop feeds back when a server's per-turn limit is reached. */
+export const mcpToolCallLimitMessage = (serverName: string, limit: number): string =>
+  `MCP tool-call limit for server "${serverName}" reached (${limit} per turn)`;
 /** Maximum characters of a single tool result fed back to the model. */
 export const MCP_TOOL_RESULT_CAP = 20000;
 /** GUI status polling while any server status is `connecting`. */

@@ -119,6 +119,7 @@ describe('AddMcpDialog', () => {
       url: undefined,
       enabled: true,
       allowAttachments: true,
+      maxToolCalls: 8,
     });
     await waitFor(() => expect(mockOnClose).toHaveBeenCalled());
   });
@@ -156,6 +157,7 @@ describe('AddMcpDialog', () => {
       url: 'http://beta:9000/mcp',
       enabled: true,
       allowAttachments: true,
+      maxToolCalls: 8,
     } satisfies NewMcpServerInput);
   });
 
@@ -242,6 +244,7 @@ describe('AddMcpDialog', () => {
         url: undefined,
         enabled: true,
         allowAttachments: true,
+        maxToolCalls: 8,
       });
       expect(mockAddServer).not.toHaveBeenCalled();
       await waitFor(() => expect(mockOnClose).toHaveBeenCalled());
@@ -261,6 +264,7 @@ describe('AddMcpDialog', () => {
         url: undefined,
         enabled: false,
         allowAttachments: true,
+        maxToolCalls: 8,
       });
     });
 
@@ -279,6 +283,7 @@ describe('AddMcpDialog', () => {
         enabled: true,
         allowAttachments: true,
         headers: { Authorization: 'Bearer x' },
+        maxToolCalls: 8,
       });
     });
 
@@ -362,6 +367,7 @@ describe('AddMcpDialog', () => {
         enabled: true,
         allowAttachments: true,
         env: { API_KEY: '  secret ' },
+        maxToolCalls: 8,
       });
     });
 
@@ -450,6 +456,7 @@ describe('AddMcpDialog', () => {
         enabled: true,
         allowAttachments: true,
         apiKey: 'sk-123',
+        maxToolCalls: 8,
       } satisfies NewMcpServerInput);
     });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { DEFAULT_MODEL, MCP_MAX_AGENTIC_ROUNDS } from '@lrdchat/constants';
+import { DEFAULT_MODEL, mcpToolCallLimitMessage } from '@lrdchat/constants';
 import type { AgenticMessage, ApiType, LlmTool } from '../types.js';
 import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -12,6 +12,7 @@ const mockIpcMain = {
 const mockMcpManager = {
   getLlmToolsBundle: vi.fn(),
   callTool: vi.fn(),
+  getToolCallLimits: vi.fn(),
 };
 
 vi.mock('electron', () => ({
@@ -24,7 +25,7 @@ vi.mock('../mcp/manager.js', () => ({
 
 vi.stubGlobal('fetch', vi.fn());
 
-const { registerAIHandlers, streamOnce, buildOpenAIRequestBody } = await import('./ai.js');
+const { registerAIHandlers, streamOnce, buildOpenAIRequestBody, computeTurnRoundBudget } = await import('./ai.js');
 
 /**
  * Everything now travels on ONE channel, so tests read the emitted
@@ -63,6 +64,11 @@ const runStreamOnce = (
 const resetMcpMocks = () => {
   mockMcpManager.getLlmToolsBundle.mockReturnValue({ tools: [], toolToServer: new Map() });
   mockMcpManager.callTool.mockResolvedValue('tool result');
+  // The ai:stream handler reads the limits on EVERY invocation — the empty
+  // map (budget 1) is the safe default for the no-tools tests that run only
+  // resetMcpMocks (the top-level and Anthropic describes, outside the
+  // agentic describe).
+  mockMcpManager.getToolCallLimits.mockReturnValue(new Map());
 };
 
 describe('AI IPC Handlers', () => {
@@ -894,11 +900,36 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 });
 
 
+describe('computeTurnRoundBudget + mcpToolCallLimitMessage', () => {
+  it('empty limits map → 1 round (no tools)', () => {
+    expect(computeTurnRoundBudget(new Map())).toBe(1);
+  });
+
+  it('any unlimited (0) server lifts the cap entirely → Infinity', () => {
+    expect(computeTurnRoundBudget(new Map([['a', 0]]))).toBe(Number.POSITIVE_INFINITY);
+    expect(computeTurnRoundBudget(new Map([['a', 8], ['b', 0]]))).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('finite limits → max + 1 (the +1 reserves the final answer round)', () => {
+    expect(computeTurnRoundBudget(new Map([['a', 8]]))).toBe(9);
+    expect(computeTurnRoundBudget(new Map([['a', 2], ['b', 5]]))).toBe(6);
+    expect(computeTurnRoundBudget(new Map([['a', 10000]]))).toBe(10001);
+  });
+
+  it('mcpToolCallLimitMessage produces the exact user-facing string', () => {
+    expect(mcpToolCallLimitMessage('Echo', 8)).toBe('MCP tool-call limit for server "Echo" reached (8 per turn)');
+  });
+});
+
 describe('Agentic tool-calling loop (MCP)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMcpMocks();
     registerAIHandlers();
+    // The existing multi-round agentic tests assume unlimited calls —
+    // override the shared empty-map default with srv-1 → 0. Individual
+    // enforcement tests set their own scenario map inside the test.
+    mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 0]]));
   });
 
   const getStreamHandler = () =>
@@ -1378,15 +1409,114 @@ describe('Agentic tool-calling loop (MCP)', () => {
       expect(done).toEqual(expect.objectContaining({ content: 'recovered' }));
     });
 
-    it('max agentic rounds reached → stops and sends done', async () => {
+    it('default tool-call limit (8) → budget 9 rounds: 8 executed, 9th rejected with the limit message', async () => {
       const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
       mockMcpManager.getLlmToolsBundle.mockReturnValue({
         tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
         toolToServer: new Map([['echo_server__echo', route]]),
       });
       mockMcpManager.callTool.mockResolvedValue('x');
+      // Explicit scenario limit (the describe default is unlimited).
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 8]]));
 
-      // Every round requests another tool call → the loop must stop at the cap.
+      // Every round requests another tool call → 8 run, and the 9th (the
+      // +1 final-answer round of the derived budget) is rejected without
+      // executing so the model can wrap up.
+      const fetchMock = vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          body: openaiSse([
+            {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: 'call_n', function: { name: 'echo_server__echo', arguments: '{}' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          ]),
+        }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      expect(fetchMock).toHaveBeenCalledTimes(9);
+      expect(mockMcpManager.callTool).toHaveBeenCalledTimes(8);
+      const results = eventsOfType(event.sender.send, 'tool-result');
+      expect(results.filter((r) => r.status === 'done')).toHaveLength(8);
+      const rejected = results.filter((r) => r.status === 'error');
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0].error).toBe(mcpToolCallLimitMessage('Echo Server', 8));
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toBeDefined();
+    });
+
+    it('0 = unlimited → the old fixed round cap is gone (11 model rounds)', async () => {
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('x');
+      // Describe default (srv-1 → 0) = unlimited — the budget is Infinity.
+
+      // 10 tool-calling rounds, then a final text round: 11 model calls —
+      // impossible under the old fixed 8-round cap.
+      const fetchMock = vi.fn(() =>
+        fetchMock.mock.calls.length <= 10
+          ? Promise.resolve({
+              ok: true,
+              body: openaiSse([
+                {
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          { index: 0, id: 'call_n', function: { name: 'echo_server__echo', arguments: '{}' } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ]),
+            })
+          : Promise.resolve({
+              ok: true,
+              body: openaiSse([{ choices: [{ delta: { content: 'unlimited final' } }] }]),
+            }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      expect(fetchMock).toHaveBeenCalledTimes(11);
+      expect(mockMcpManager.callTool).toHaveBeenCalledTimes(10);
+      const results = eventsOfType(event.sender.send, 'tool-result');
+      expect(results).toHaveLength(10);
+      expect(results.every((r) => r.status === 'done')).toBe(true);
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'unlimited final' }));
+    });
+
+    it('custom raised limit (3) → budget 4 rounds: 3 executed, 4th rejected', async () => {
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('x');
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 3]]));
+
       const fetchMock = vi.fn(() =>
         Promise.resolve({
           ok: true,
@@ -1412,9 +1542,147 @@ describe('Agentic tool-calling loop (MCP)', () => {
       handler(event, basePayload);
       await new Promise((resolve) => setTimeout(resolve, 400));
 
-      expect(fetchMock).toHaveBeenCalledTimes(MCP_MAX_AGENTIC_ROUNDS);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(mockMcpManager.callTool).toHaveBeenCalledTimes(3);
+      const results = eventsOfType(event.sender.send, 'tool-result');
+      expect(results.filter((r) => r.status === 'done')).toHaveLength(3);
+      const rejected = results.filter((r) => r.status === 'error');
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0].error).toBe(mcpToolCallLimitMessage('Echo Server', 3));
       const done = eventsOfType(event.sender.send, 'done')[0];
       expect(done).toBeDefined();
+    });
+
+    it('per-server limits are independent — parallel calls in one round count per server', async () => {
+      const routeA = { serverId: 'srv-a', originalName: 'echo', name: 'Alpha' };
+      const routeB = { serverId: 'srv-b', originalName: 'echo', name: 'Beta' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [
+          { type: 'function', function: { name: 'alpha__echo', parameters: { type: 'object' } } },
+          { type: 'function', function: { name: 'beta__echo', parameters: { type: 'object' } } },
+        ],
+        toolToServer: new Map([['alpha__echo', routeA], ['beta__echo', routeB]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('x');
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-a', 2], ['srv-b', 1]]));
+
+      // Round 1: four PARALLEL calls ordered A, B, A, A. A allows 2 and B
+      // allows 1 → exactly 3 execute; the 4th (A's third) is rejected with
+      // A's limit message. Round 2: final text.
+      const fetchMock = vi.fn(() =>
+        fetchMock.mock.calls.length === 1
+          ? Promise.resolve({
+              ok: true,
+              body: openaiSse([
+                {
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          { index: 0, id: 'call_a1', function: { name: 'alpha__echo', arguments: '{}' } },
+                          { index: 1, id: 'call_b1', function: { name: 'beta__echo', arguments: '{}' } },
+                          { index: 2, id: 'call_a2', function: { name: 'alpha__echo', arguments: '{}' } },
+                          { index: 3, id: 'call_a3', function: { name: 'alpha__echo', arguments: '{}' } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ]),
+            })
+          : Promise.resolve({
+              ok: true,
+              body: openaiSse([{ choices: [{ delta: { content: 'parallel final' } }] }]),
+            }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mockMcpManager.callTool).toHaveBeenCalledTimes(3); // A×2 + B×1
+      const results = eventsOfType(event.sender.send, 'tool-result');
+      expect(results).toHaveLength(4);
+      expect(results.filter((r) => r.status === 'done')).toHaveLength(3);
+      const rejected = results.filter((r) => r.status === 'error');
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).toEqual(
+        expect.objectContaining({
+          callId: 'call_a3',
+          serverName: 'Alpha',
+          error: mcpToolCallLimitMessage('Alpha', 2),
+        }),
+      );
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'parallel final' }));
+    });
+
+    it('rejected calls do not increment the counter', async () => {
+      const route = { serverId: 'srv-a', originalName: 'echo', name: 'Alpha' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'alpha__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['alpha__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('x');
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-a', 1]])); // budget 2
+
+      // Round 1: two parallel A calls → the first executes, the second is
+      // rejected (the counter stays at 1). Round 2: one A call → rejected
+      // AGAIN, still over the limit.
+      const fetchMock = vi.fn(() =>
+        fetchMock.mock.calls.length === 1
+          ? Promise.resolve({
+              ok: true,
+              body: openaiSse([
+                {
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          { index: 0, id: 'call_1', function: { name: 'alpha__echo', arguments: '{}' } },
+                          { index: 1, id: 'call_2', function: { name: 'alpha__echo', arguments: '{}' } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ]),
+            })
+          : Promise.resolve({
+              ok: true,
+              body: openaiSse([
+                {
+                  choices: [
+                    {
+                      delta: {
+                        tool_calls: [
+                          { index: 0, id: 'call_3', function: { name: 'alpha__echo', arguments: '{}' } },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ]),
+            }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mockMcpManager.callTool).toHaveBeenCalledTimes(1); // only the first call ran
+      const results = eventsOfType(event.sender.send, 'tool-result');
+      expect(results.filter((r) => r.status === 'done')).toHaveLength(1);
+      const rejected = results.filter((r) => r.status === 'error');
+      expect(rejected).toHaveLength(2);
+      expect(rejected.every((r) => r.error === mcpToolCallLimitMessage('Alpha', 1))).toBe(true);
+      expect(eventsOfType(event.sender.send, 'done')).toHaveLength(1);
     });
 
     it('abort DURING an MCP tool call ends the turn — no result, no next round, no done', async () => {

@@ -280,10 +280,12 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 sessions (id, name, model, system_prompt, created_at, updated_at)
 messages (id, session_id → sessions.id, role, content, **model** (nullable — per-request model), created_at)
 attachments (id, message_id → messages.id, filename, mime_type, data, size, **extracted_text, extracted_by**)
-mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, **allow_attachments**, created_at, updated_at)
+mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, **allow_attachments, max_tool_calls**, created_at, updated_at)
 ```
 
 *Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. Edited in the Add/Edit MCP server dialog like any other server field, and carried through `mcp:add` / `mcp:update`. Migrated by `migrateV6ToV7()`.
+
+*Schema v8* — `mcp_servers.max_tool_calls` (INTEGER NOT NULL, default 8) is the per-server per-turn tool-call limit: the maximum number of tool calls that one server may execute in a single chat turn (one user message / agentic loop). `0` = unlimited, any positive integer is allowed, there is no upper bound. Existing servers migrate to 8 — the behavior the app had while the cap was hardcoded. Migrated non-destructively by `migrateV7ToV8()` (`ALTER TABLE … ADD COLUMN … DEFAULT 8`); fresh installs create it via `CREATE_SCHEMA_V8`. The dialog's **Tool call limit** field edits it; it rides `mcp:add` / `mcp:update` and the agentic loop reads it back through `mcpManager.getToolCallLimits()`.
 
 *Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a resent history turn does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6`; v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 
@@ -363,7 +365,8 @@ user would otherwise see no sign that a document had been through Tika at all.
 **Invariant:** text that came from a *tool* (`extractedBy` set) is returned
 **without** `localPath`. Handing the model a path to a file whose text it
 already has invites it to re-call the tool once per agentic round — 60 s each,
-up to `MCP_MAX_AGENTIC_ROUNDS`.
+up to the turn's derived round budget (per-server tool-call limits, see the
+Agentic Loop).
 
 ### Paths: the file is not copied
 
@@ -622,7 +625,7 @@ Switching a model calls `settingsStore.switchModel(id)` — a **persist-only** s
 
 ## MCP Subsystem
 
-Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers`, schema v4, extended in v5 and v7); live server state lives only in the main process.
+Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers`, schema v4, extended in v5, v7 and v8); live server state lives only in the main process.
 
 ### Components
 
@@ -651,21 +654,33 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
   - **Friendly errors** — a stdio connect failure is routed through `describeMcpConnectError()`, which turns the common `ENOENT`/`EACCES` cases into self-explanatory text ("Command not found: `<executable>`. Check that it is installed and available on PATH, or use its absolute path…"; "Permission denied for command: `<executable>`.") and passes everything else (timeouts, transport errors) through unchanged.
   - **Per-server credentials (env + API key)** — stdio transports receive the server's own `env` overlaid on the augmented spawn env (`buildStdioEnv`, server values win, including a custom `PATH`); http transports send `Authorization: Bearer <apiKey>` (`buildHttpHeaders`), where the API key wins over any legacy custom `Authorization` header. Both are applied at connect time in `mcpManager.connect(config)`; `mcp:add` / `mcp:update` / `mcp:connect` / `mcp:setEnabled` pick them up with zero handler changes — they flow through `NewMcpServerInput`.
 - **`getLlmToolsBundle()`** — returns `{ tools, toolToServer }`. Only connected + enabled servers contribute. Tool names are qualified as `sanitizedServerName__toolName` (lowercased name, non-alphanumerics → `_`) for uniqueness across servers, and a route map maps each qualified name back to its owning server + raw tool name.
+- **`getToolCallLimits()`** — `Map<serverId, limit>` for exactly the servers `getLlmToolsBundle()` contributes (connected + enabled + ≥1 exposed tool). Absent/invalid values normalize to the default 8 (`MCP_DEFAULT_TOOL_CALLS_PER_TURN`); `0` = unlimited.
 - **`callTool(qualifiedName, args)`** — routes to the owning server's client, calls the tool (wrapped in `withTimeout(MCP_TOOL_CALL_TIMEOUT)`), returns the formatted/capped result string.
 - **`disconnect` / `disconnectAll`** — close clients / reset statuses. `disconnectAll` runs on `before-quit`.
 
 ### Agentic Loop (`ipc/ai.ts`)
 
-The `ai:stream` handler runs an agentic loop (max `MCP_MAX_AGENTIC_ROUNDS` = 8 rounds):
+The `ai:stream` handler runs an agentic loop. The round count is a **per-turn
+derived budget** from the per-server tool-call limits — `getToolCallLimits()`
+returns exactly the servers `getLlmToolsBundle()` exposes (connected + enabled
++ ≥1 tool), so a no-tools server's limit can never inflate it: no exposed tools
+→ 1 round; any limit `0` (unlimited) → `Infinity`; otherwise `max(limits) + 1`
+(the `+1` reserves the final answer round).
 
 ```
 getLlmToolsBundle() → { tools, toolToServer }
+getToolCallLimits() → Map<serverId, limit>     # 0 = unlimited
+roundBudget = computeTurnRoundBudget(limits)   # 1 / Infinity / max + 1
 if tools.length > 0 (MCP servers connected):
-  for round in 0..8:
+  for round in 0..roundBudget:
     streamOnce(...)            # OpenAI or Anthropic SSE parse
     if no tool_calls: break
     for each tool_call:
       emit({ type: 'tool-call', ... })
+      if this server already ran `limit` calls this turn:
+        emit tool-result error (mcpToolCallLimitMessage) + [Tool error] tool msg
+        continue               # not executed; the counter is NOT incremented
+      else: increment the server's per-turn counter
       mcpManager.callTool(name, args)
       if aborted: break                     # Stop pressed while the tool ran
       emit({ type: 'tool-result', status: 'done' | 'error', ... })
@@ -678,7 +693,7 @@ emit({ type: 'done', content: allText, model })
 - **Every round emits live** — text and thinking alike, tool-calling rounds included. Nothing is buffered in the main process. A round cannot be classified before it ends (a model may narrate and only then call a tool), so buffering to hide that narration also withholds the final round, which is the entire answer; the renderer retracts the narration instead (see [AI Streaming Protocol](#ai-streaming-protocol)).
 - `allText` accumulates the **final** (tool-call-free) round only, so an intermediate round's text never reaches `done.content` or the database.
 - The `fetchAbortController` is shared across rounds and registered in `activeTurns` for the whole turn; `ai:abortStream` aborts the in-flight fetch, and the loop checks `signal.aborted` before each round and after every tool call.
-- Tool results are capped at `MCP_TOOL_RESULT_CAP` (20,000) chars; the loop is capped at `MCP_MAX_AGENTIC_ROUNDS` (8) rounds.
+- Tool results are capped at `MCP_TOOL_RESULT_CAP` (20,000) chars. Tool calls are capped **per server per turn** by the server's `maxToolCalls` (default 8, `0` = unlimited): an over-limit call is not executed — the loop emits a `tool-result` error carrying `mcpToolCallLimitMessage` and appends a `[Tool error]` tool message, so the model receives the feedback and can still finish the turn; the round loop runs on the derived budget (see above).
 
 ### GUI → Main Flow
 
@@ -725,7 +740,8 @@ Send message → chatStore.sendMessage(content, …)
 |----------|-------|---------|
 | `MCP_CONNECT_TIMEOUT` | `15000` ms | connect + `listTools` |
 | `MCP_TOOL_CALL_TIMEOUT` | `60000` ms | a single tool call |
-| `MCP_MAX_AGENTIC_ROUNDS` | `8` | max agentic rounds |
+| `MCP_DEFAULT_TOOL_CALLS_PER_TURN` | `8` | default per-server tool-call limit per chat turn (`0` stored = unlimited) |
+| `mcpToolCallLimitMessage(name, limit)` | — | exact error text the agentic loop feeds back when a server's per-turn limit is reached |
 | `MCP_TOOL_RESULT_CAP` | `20000` chars | per-tool-result cap |
 | `MCP_SETTLE_POLL_INTERVAL_MS` | `1500` ms | interval between status polls while any server is `connecting` |
 | `MCP_SETTLE_POLL_CAP_MS` | `20000` ms | max total settle-poll duration (bounded) |

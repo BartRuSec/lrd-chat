@@ -119,6 +119,86 @@ describe('McpServerForm', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('add mode prefills the tool-call limit field with the default 8', () => {
+    renderForm();
+    expect((screen.getByLabelText('Tool call limit') as HTMLInputElement).value).toBe('8');
+  });
+
+  it('edit mode prefills the tool-call limit from the server value (0 stays 0, not 8)', () => {
+    const server = { ...editServer, maxToolCalls: 0 };
+    storeState.servers = [server];
+    renderForm(server);
+    expect((screen.getByLabelText('Tool call limit') as HTMLInputElement).value).toBe('0');
+  });
+
+  it('edit mode with a custom limit (3) prefills 3 and submits maxToolCalls: 3', async () => {
+    const server = { ...editServer, maxToolCalls: 3 };
+    storeState.servers = [server];
+    const onClose = vi.fn();
+    renderForm(server, onClose);
+    expect((screen.getByLabelText('Tool call limit') as HTMLInputElement).value).toBe('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+    expect(mockUpdateServer).toHaveBeenCalledWith('srv-edit', expect.objectContaining({ maxToolCalls: 3 }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('add mode: limit 0 submits maxToolCalls: 0 (unlimited round-trips, not the default)', async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+    fireEvent.change(screen.getByLabelText('Tool call limit'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+    expect(mockAddServer).toHaveBeenCalledWith(expect.objectContaining({ maxToolCalls: 0 }));
+  });
+
+  it('add mode: limit 10000 submits maxToolCalls: 10000 (no upper bound)', async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+    fireEvent.change(screen.getByLabelText('Tool call limit'), { target: { value: '10000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+    expect(mockAddServer).toHaveBeenCalledWith(expect.objectContaining({ maxToolCalls: 10000 }));
+  });
+
+  it('add mode: an empty limit field submits the default 8 (not an error)', async () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+    fireEvent.change(screen.getByLabelText('Tool call limit'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+    expect(mockAddServer).toHaveBeenCalledWith(expect.objectContaining({ maxToolCalls: 8 }));
+  });
+
+  it('add mode: a negative limit shows the error and does not call the store', () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+    fireEvent.change(screen.getByLabelText('Tool call limit'), { target: { value: '-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    expect(screen.getByText('Tool call limit must be 0 (unlimited) or a positive integer')).toBeInTheDocument();
+    expect(mockAddServer).not.toHaveBeenCalled();
+  });
+
+  it('add mode: a non-integer limit (1.5) shows the error and does not call the store', () => {
+    renderForm();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+    fireEvent.change(screen.getByLabelText('Tool call limit'), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    expect(screen.getByText('Tool call limit must be 0 (unlimited) or a positive integer')).toBeInTheDocument();
+    expect(mockAddServer).not.toHaveBeenCalled();
+  });
+
   it('cancel calls onClose without submitting', () => {
     const onClose = vi.fn();
     renderForm(null, onClose);

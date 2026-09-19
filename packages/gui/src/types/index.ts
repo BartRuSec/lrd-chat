@@ -210,7 +210,7 @@ export interface PendingResponseEntry {
 /** MCP transport type. (Duplicated in electron/src/types.ts — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
 
-/** A configured MCP server — persisted in SQLite (schema v5). */
+/** A configured MCP server — persisted in SQLite (schema v8). */
 export interface McpServer {
   id: string;
   name: string;
@@ -234,6 +234,12 @@ export interface McpServer {
    * e.g. a web-search server whose tools take a URL, not a document.
    */
   allowAttachments?: boolean;
+  /**
+   * Maximum number of tool calls THIS server may execute in one chat turn
+   * (the agentic loop of a single user message). 0 = unlimited, otherwise a
+   * positive integer with no upper bound. Absent (legacy row/input) → 8.
+   */
+  maxToolCalls?: number;
   createdAt: number;
   updatedAt: number;
 }

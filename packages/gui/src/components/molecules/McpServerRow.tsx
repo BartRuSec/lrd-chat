@@ -44,6 +44,7 @@ const MeasuredName: React.FC<{ name: string; id: string }> = ({ name, id }) => {
     const update = (): void => {
       const max = containerEl.clientWidth;
       if (name === '' || max <= 0) {
+        measureEl.textContent = '';
         setTruncated(name);
         return;
       }
@@ -55,6 +56,9 @@ const MeasuredName: React.FC<{ name: string; id: string }> = ({ name, id }) => {
         if (measureEl.scrollWidth <= max) lo = mid;
         else hi = mid - 1;
       }
+      // The probe span is only a width-measurement scratchpad: clear it so the
+      // name does not exist twice in the DOM (tests + screen readers see one).
+      measureEl.textContent = '';
       if (lo === name.length) setTruncated(name);
       else {
         const head = name.slice(0, lo).replace(/[\s.,:;!?]+$/, '');
@@ -157,6 +161,22 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
       </Tooltip>
     )}
     <Chip label={server.type} size="small" variant="outlined" />
+    {server.env && Object.keys(server.env).length > 0 && (
+      <Chip
+        size="small"
+        variant="outlined"
+        label={`env: ${Object.keys(server.env).length}`}
+        data-testid={`mcp-env-badge-${server.id}`}
+      />
+    )}
+    {server.apiKey && (
+      <Chip
+        size="small"
+        variant="outlined"
+        label="API key"
+        data-testid={`mcp-apikey-badge-${server.id}`}
+      />
+    )}
     
     <Switch
       size="small"

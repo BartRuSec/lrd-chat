@@ -4,7 +4,7 @@ import { isValidUrlFormat } from './endpoint';
 /** Validation outcome for the Add MCP Server dialog. */
 export interface McpValidationResult {
   valid: boolean;
-  errors: { name?: string; command?: string; url?: string };
+  errors: { name?: string; command?: string; url?: string; maxToolCalls?: string };
 }
 
 /**
@@ -16,9 +16,10 @@ export interface McpValidationResult {
  * - `name`: required, 1–64 chars (trimmed)
  * - `type === 'stdio'`: `command` required, non-empty after trim
  * - `type === 'http'`: `url` required, valid URL format
+ * - `maxToolCalls`: optional; when present, 0 (unlimited) or a positive integer
  */
 export const validateMcpServerInput = (input: NewMcpServerInput): McpValidationResult => {
-  const errors: { name?: string; command?: string; url?: string } = {};
+  const errors: { name?: string; command?: string; url?: string; maxToolCalls?: string } = {};
 
   const name = input.name.trim();
   if (!name) {
@@ -38,6 +39,15 @@ export const validateMcpServerInput = (input: NewMcpServerInput): McpValidationR
     } else if (!isValidUrlFormat(url)) {
       errors.url = 'URL is not a valid URL';
     }
+  }
+
+  // The dialog parses the field itself and never sends an invalid number;
+  // this guards any other caller (defensive, pure).
+  if (
+    input.maxToolCalls !== undefined &&
+    (!Number.isInteger(input.maxToolCalls) || input.maxToolCalls < 0)
+  ) {
+    errors.maxToolCalls = 'Tool call limit must be 0 (unlimited) or a positive integer';
   }
 
   return { valid: Object.keys(errors).length === 0, errors };

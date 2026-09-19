@@ -26,6 +26,8 @@ const RUN_SUFFIX = Date.now().toString(36);
  *    friendly ENOENT text (describeMcpConnectError contract)
  *  – the agentic tool-call round: tool-call → tool-result StreamEvents (the
  *    echoed string) → canned assistant text
+ *  – the per-server tool-call limit scene: `__toolLoopRounds = L + 1` mirrors
+ *    the main-process round budget (L = the server's maxToolCalls, 0 = unlimited)
  *
  * No Electron, no MCP SDK, no child processes — fully offline.
  */
@@ -38,19 +40,25 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
   });
 
   /** Add the echo fixture server (unique name per run) and return its id. */
-  async function addEchoServer(page: import('@playwright/test').Page, name: string, enabled = true): Promise<string> {
+  async function addEchoServer(
+    page: import('@playwright/test').Page,
+    name: string,
+    enabled = true,
+    maxToolCalls?: number,
+  ): Promise<string> {
     return page.evaluate(
-      async (args: { n: string; fixture: string; en: boolean }) => {
+      async (args: { n: string; fixture: string; en: boolean; l?: number }) => {
         const electron = (window as unknown as { electron: { mcpAdd: (i: object) => Promise<{ id: string }> } }).electron;
         const server = await electron.mcpAdd({
           name: args.n,
           type: 'stdio',
           command: `node ${args.fixture}`,
           enabled: args.en,
+          ...(args.l !== undefined ? { maxToolCalls: args.l } : {}),
         });
         return server.id;
       },
-      { n: name, fixture: ECHO_FIXTURE, en: enabled },
+      { n: name, fixture: ECHO_FIXTURE, en: enabled, l: maxToolCalls },
     );
   }
 
@@ -337,6 +345,186 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
         chunks.join('').length > 0,
         'assistant produced no streamed text; streamErrors=' + JSON.stringify(streamErrors),
       ).toBe(true);
+    } finally {
+      removeStream?.();
+      await deleteServer(page, id).catch(() => undefined);
+    }
+  });
+
+  /** Subscribes once to the single stream channel; records tool events, text and done. */
+  async function subscribeTurn(page: import('@playwright/test').Page, sessionId: string): Promise<() => void> {
+    await page.evaluate((sid: string) => {
+      const w = window as unknown as {
+        electron: { onStreamEvent: (cb: (e: { sessionId: string; event: Record<string, any> }) => void) => () => void };
+        __toolEvents: Array<Record<string, unknown>>;
+        __streamChunks: string[];
+        __doneEvents: Array<Record<string, unknown>>;
+        __removeTurnStream?: () => void;
+      };
+      w.__toolEvents = [];
+      w.__streamChunks = [];
+      w.__doneEvents = [];
+      w.__removeTurnStream = w.electron.onStreamEvent((envelope) => {
+        if (envelope.sessionId !== sid) return;
+        const ev = envelope.event;
+        if (ev.type === 'tool-call') w.__toolEvents.push({ kind: 'call', ...ev });
+        else if (ev.type === 'tool-result') w.__toolEvents.push({ kind: 'result', ...ev });
+        else if (ev.type === 'text-delta') w.__streamChunks.push(ev.text);
+        else if (ev.type === 'done') w.__doneEvents.push(ev);
+      });
+    }, sessionId);
+    return () =>
+      page.evaluate(() => {
+        const fn = (window as unknown as { __removeTurnStream?: () => void }).__removeTurnStream;
+        return void fn?.();
+      });
+  }
+
+  /** Sends the trigger message that drives the mock tool-loop scene. */
+  async function sendToolLoopMessage(page: import('@playwright/test').Page, sessionId: string): Promise<void> {
+    await page.evaluate(
+      (args: { sid: string; ep: string }) => {
+        const electron = (
+          window as unknown as {
+            electron: {
+              streamMessage: (
+                sessionId: string,
+                turnId: string,
+                messages: Array<{ role: string; content: string }>,
+                apiEndpoint: string,
+                temperature?: number,
+                maxTokens?: number,
+                model?: string,
+              ) => void;
+            };
+          }
+        ).electron;
+        electron.streamMessage(
+          args.sid,
+          `turn-${args.sid}`,
+          [
+            {
+              role: 'user',
+              content:
+                'Use the echo tool exactly once with the input string "MCP-E2E-HELLO". After the tool returns, answer with the exact string it returned.',
+            },
+          ],
+          args.ep,
+          0.7,
+          2048,
+          '',
+        );
+      },
+      { sid: sessionId, ep: DEFAULT_ENDPOINT },
+    );
+  }
+
+  test('tool loop honors the per-server limit (L=2) → 3 chips: 2 done + 1 limit error; the turn still completes', async ({ page }) => {
+    const name = `limit-${RUN_SUFFIX}`;
+    const id = await addEchoServer(page, name, true, 2);
+    let removeStream: (() => void) | null = null;
+    try {
+      const status = await connectServerById(page, id);
+      expect(status.status).toBe('connected');
+
+      const sessionId = await page.evaluate(
+        (n: string) =>
+          (window as unknown as { electron: { createSession: (name: string, model: string) => Promise<{ id: string }> } })
+            .electron.createSession(n, ''),
+        `mcp-limit-${RUN_SUFFIX}`,
+      );
+
+      // The main-process round budget for a finite limit L is L + 1 — mirror
+      // it so the chip counts match what the real loop would produce.
+      await page.evaluate(() => {
+        (window as unknown as { electron: { __toolLoopRounds: number } }).electron.__toolLoopRounds = 3;
+      });
+
+      removeStream = await subscribeTurn(page, sessionId.id);
+      await sendToolLoopMessage(page, sessionId.id);
+
+      let toolEvents: Array<Record<string, unknown>> = [];
+      let doneEvents: Array<Record<string, unknown>> = [];
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        const state = await page.evaluate(() => {
+          const w = window as unknown as {
+            __toolEvents: Array<Record<string, unknown>>;
+            __doneEvents: Array<Record<string, unknown>>;
+          };
+          return { tools: w.__toolEvents, done: w.__doneEvents };
+        });
+        toolEvents = state.tools;
+        doneEvents = state.done;
+        if (toolEvents.filter((e) => e.kind === 'result').length >= 3 && doneEvents.length >= 1) break;
+        await sleep(200);
+      }
+
+      const results = toolEvents.filter((e) => e.kind === 'result');
+      expect(results).toHaveLength(3);
+      expect(results.filter((e) => e.status === 'done')).toHaveLength(2);
+      const rejected = results.filter((e) => e.status === 'error');
+      expect(rejected).toHaveLength(1);
+      // The EXACT shared message — the sync guard against mcpToolCallLimitMessage.
+      expect(rejected[0]?.error).toBe(`MCP tool-call limit for server "${name}" reached (2 per turn)`);
+      expect(rejected[0]?.callId).toBe('call-mock-3');
+      // The turn completes: the final answer streams after the rejected round.
+      expect(doneEvents).toHaveLength(1);
+      const chunks = await page.evaluate(() => (window as unknown as { __streamChunks: string[] }).__streamChunks);
+      expect(chunks.join('').length > 0).toBe(true);
+    } finally {
+      removeStream?.();
+      await deleteServer(page, id).catch(() => undefined);
+    }
+  });
+
+  test('tool loop with limit 0 = unlimited → all 3 chips done, no limit error, turn completes', async ({ page }) => {
+    const name = `unltd-${RUN_SUFFIX}`;
+    const id = await addEchoServer(page, name, true, 0);
+    let removeStream: (() => void) | null = null;
+    try {
+      const status = await connectServerById(page, id);
+      expect(status.status).toBe('connected');
+
+      const sessionId = await page.evaluate(
+        (n: string) =>
+          (window as unknown as { electron: { createSession: (name: string, model: string) => Promise<{ id: string }> } })
+            .electron.createSession(n, ''),
+        `mcp-unltd-${RUN_SUFFIX}`,
+      );
+
+      // Unlimited (0) → any round count works; 3 is the same shape as the
+      // finite-limit scene so the contrast is direct.
+      await page.evaluate(() => {
+        (window as unknown as { electron: { __toolLoopRounds: number } }).electron.__toolLoopRounds = 3;
+      });
+
+      removeStream = await subscribeTurn(page, sessionId.id);
+      await sendToolLoopMessage(page, sessionId.id);
+
+      let toolEvents: Array<Record<string, unknown>> = [];
+      let doneEvents: Array<Record<string, unknown>> = [];
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        const state = await page.evaluate(() => {
+          const w = window as unknown as {
+            __toolEvents: Array<Record<string, unknown>>;
+            __doneEvents: Array<Record<string, unknown>>;
+          };
+          return { tools: w.__toolEvents, done: w.__doneEvents };
+        });
+        toolEvents = state.tools;
+        doneEvents = state.done;
+        if (toolEvents.filter((e) => e.kind === 'result').length >= 3 && doneEvents.length >= 1) break;
+        await sleep(200);
+      }
+
+      const results = toolEvents.filter((e) => e.kind === 'result');
+      expect(results).toHaveLength(3);
+      expect(results.every((e) => e.status === 'done')).toBe(true);
+      expect(doneEvents).toHaveLength(1);
+      const chunks = await page.evaluate(() => (window as unknown as { __streamChunks: string[] }).__streamChunks);
+      expect(chunks.join('').length > 0).toBe(true);
     } finally {
       removeStream?.();
       await deleteServer(page, id).catch(() => undefined);

@@ -134,6 +134,18 @@ describe('mcpStore', () => {
     expect(mockMcpAdd).toHaveBeenCalledWith(input);
   });
 
+  it('addServer passes maxToolCalls: 0 through to mcpAdd verbatim (falsy value must not collapse)', async () => {
+    mockMcpAdd.mockResolvedValue(server);
+    mockMcpList.mockResolvedValue([server]);
+    mockMcpStatus.mockResolvedValue([]);
+
+    await act(async () => {
+      await useMcpStore.getState().addServer({ ...newInput, maxToolCalls: 0 });
+    });
+
+    expect(mockMcpAdd).toHaveBeenCalledWith({ ...newInput, maxToolCalls: 0 });
+  });
+
   it('removeServer deletes via IPC and reloads', async () => {
     mockMcpDelete.mockResolvedValue(undefined);
     mockMcpList.mockResolvedValue([]);

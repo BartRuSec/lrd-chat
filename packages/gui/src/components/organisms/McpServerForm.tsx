@@ -49,7 +49,10 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   );
   const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
   const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
-  const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string; env?: string }>({});
+  // Per-server per-turn tool-call limit (0 = unlimited). String state; an
+  // absent server value (add mode, or a pre-v8 row) prefills the default 8.
+  const [maxToolCalls, setMaxToolCalls] = useState(String(server?.maxToolCalls ?? 8));
+  const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string; env?: string; maxToolCalls?: string }>({});
   const [submitting, setSubmitting] = useState(false);
 
   /** Reset to the current mode's defaults (edit mode → the server's values). */
@@ -61,6 +64,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setEnvRows(server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : []);
     setApiKey(server?.apiKey ?? '');
     setAllowAttachments(server?.allowAttachments !== false);
+    setMaxToolCalls(String(server?.maxToolCalls ?? 8));
     setErrors({});
   };
 
@@ -98,6 +102,20 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       }
       seenKeys.add(row.key);
     }
+    // Tool-call limit: 0 and arbitrarily large integers are valid (no upper
+    // bound). An EMPTY field is not an error — it falls back to the prefilled
+    // default (the server's value in edit mode, 8 in add mode); only a
+    // non-empty value that is not a non-negative integer raises the error.
+    const trimmedLimit = maxToolCalls.trim();
+    let limitValue: number | undefined;
+    let limitError: string | undefined;
+    if (trimmedLimit === '') {
+      limitValue = server?.maxToolCalls ?? 8;
+    } else if (/^\d+$/.test(trimmedLimit)) {
+      limitValue = parseInt(trimmedLimit, 10);
+    } else {
+      limitError = 'Tool call limit must be 0 (unlimited) or a positive integer';
+    }
     const input: NewMcpServerInput = {
       name: name.trim(),
       type,
@@ -115,10 +133,15 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
           : undefined,
       apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
       allowAttachments,
+      maxToolCalls: limitValue,
     };
     const result = validateMcpServerInput(input);
-    if (!result.valid || envError) {
-      setErrors({ ...result.errors, ...(envError ? { env: envError } : {}) });
+    if (!result.valid || envError || limitError) {
+      setErrors({
+        ...result.errors,
+        ...(envError ? { env: envError } : {}),
+        ...(limitError ? { maxToolCalls: limitError } : {}),
+      });
       return;
     }
     setErrors({});
@@ -172,6 +195,18 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
               helperText="Sent as Authorization: Bearer <key> on every request."
             />
           )}
+
+          <TextField
+            label="Tool call limit"
+            value={maxToolCalls}
+            onChange={(e) => setMaxToolCalls(e.target.value)}
+            inputProps={{ inputMode: 'numeric' }}
+            error={Boolean(errors.maxToolCalls)}
+            helperText={
+              errors.maxToolCalls ??
+              'Max tool calls this server may run per chat turn. 0 = unlimited. Default 8.'
+            }
+          />
 
           <FormControlLabel
             control={

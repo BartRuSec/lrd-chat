@@ -3,12 +3,13 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import type { Session, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput } from '../types.js';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 
 export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'lrd-chat');
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -75,6 +76,7 @@ interface McpServerRow {
   api_key: string | null;
   enabled: number;
   allow_attachments: number | null;
+  max_tool_calls: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -146,6 +148,8 @@ function rowToMcpServer(row: McpServerRow): McpServer {
     enabled: row.enabled === 1,
     // Pre-v7 rows read back as 1 via the column default.
     allowAttachments: row.allow_attachments !== 0,
+    // The column is NOT NULL (default 8); the guard is defensive.
+    maxToolCalls: typeof row.max_tool_calls === 'number' ? row.max_tool_calls : MCP_DEFAULT_TOOL_CALLS_PER_TURN,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -239,6 +243,15 @@ const MCP_SERVERS_V7_MIGRATION = `
 /** Full schema for fresh installs at v7. */
 const CREATE_SCHEMA_V7 = CREATE_SCHEMA_V6 + MCP_SERVERS_V7_MIGRATION;
 
+/** v7 → v8 migration: per-server per-turn tool-call limit. Default 8 —
+ *  existing servers keep the behavior the app had when the cap was hardcoded. */
+const MCP_SERVERS_V8_MIGRATION = `
+  ALTER TABLE mcp_servers ADD COLUMN max_tool_calls INTEGER NOT NULL DEFAULT 8;
+`;
+
+/** Full schema for fresh installs at v8. */
+const CREATE_SCHEMA_V8 = CREATE_SCHEMA_V7 + MCP_SERVERS_V8_MIGRATION;
+
 /**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
@@ -326,6 +339,15 @@ function migrateV6ToV7(db: Database.Database): void {
   db.pragma('user_version = 7');
 }
 
+/**
+ * v7 → v8: add `mcp_servers.max_tool_calls` (per-server per-turn tool-call
+ * limit, 0 = unlimited). Non-destructive ALTER TABLE, default 8.
+ */
+function migrateV7ToV8(db: Database.Database): void {
+  db.exec(MCP_SERVERS_V8_MIGRATION);
+  db.pragma('user_version = 8');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -344,9 +366,10 @@ export function initSchema(db: Database.Database): void {
       migrateV4ToV5(db);
       migrateV5ToV6(db);
       migrateV6ToV7(db);
+      migrateV7ToV8(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V7);
+    db.exec(CREATE_SCHEMA_V8);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -358,6 +381,7 @@ export function initSchema(db: Database.Database): void {
     migrateV4ToV5(db);
     migrateV5ToV6(db);
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
     return;
   }
 
@@ -367,6 +391,7 @@ export function initSchema(db: Database.Database): void {
     migrateV4ToV5(db);
     migrateV5ToV6(db);
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
     return;
   }
 
@@ -375,6 +400,7 @@ export function initSchema(db: Database.Database): void {
     migrateV4ToV5(db);
     migrateV5ToV6(db);
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
     return;
   }
 
@@ -382,17 +408,25 @@ export function initSchema(db: Database.Database): void {
     migrateV4ToV5(db);
     migrateV5ToV6(db);
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
     return;
   }
 
   if (version === 5) {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
     return;
   }
 
   if (version === 6) {
     migrateV6ToV7(db);
+    migrateV7ToV8(db);
+    return;
+  }
+
+  if (version === 7) {
+    migrateV7ToV8(db);
     return;
   }
 
@@ -572,13 +606,19 @@ export function getFile(attachmentId: string): { data: Uint8Array; mime: string 
   return { data: row.data, mime: row.mime_type };
 }
 
+/** Coerces a stored/supplied limit to a valid value: integer ≥ 0, else the default. */
+const normalizeMaxToolCalls = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : MCP_DEFAULT_TOOL_CALLS_PER_TURN;
+
 export function addMcpServer(input: NewMcpServerInput): McpServer {
   const now = Date.now();
   const id = crypto.randomUUID();
   const db = getDb();
   const stmt = db.prepare(`
-    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key, allow_attachments)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key, allow_attachments, max_tool_calls)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
@@ -593,9 +633,19 @@ export function addMcpServer(input: NewMcpServerInput): McpServer {
     now,
     input.env ? JSON.stringify(input.env) : null,
     input.apiKey ?? null,
-    input.allowAttachments === false ? 0 : 1
+    input.allowAttachments === false ? 0 : 1,
+    normalizeMaxToolCalls(input.maxToolCalls)
   );
-  return { ...input, allowAttachments: input.allowAttachments !== false, id, createdAt: now, updatedAt: now };
+  // `maxToolCalls` AFTER `...input` — otherwise the spread re-echoes the
+  // input's (possibly absent) value instead of the normalized stored one.
+  return {
+    ...input,
+    allowAttachments: input.allowAttachments !== false,
+    maxToolCalls: normalizeMaxToolCalls(input.maxToolCalls),
+    id,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 /**
@@ -609,7 +659,7 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE mcp_servers
-    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?, allow_attachments = ?
+    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?, allow_attachments = ?, max_tool_calls = ?
     WHERE id = ?
   `);
   stmt.run(
@@ -624,6 +674,7 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
     input.env ? JSON.stringify(input.env) : null,
     input.apiKey ?? null,
     input.allowAttachments === false ? 0 : 1,
+    normalizeMaxToolCalls(input.maxToolCalls),
     id
   );
   return getMcpServer(id);

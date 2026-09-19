@@ -21,6 +21,9 @@ import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
  * 11. Stuck yellow (connecting) → green without user action (settle-poll)
  * 12. Error state → visible error caption + Retry → reconnect path
  * 13. Edit rejected by IPC → dialog stays open + error snackbar
+ * 14. Add with tool-call limit 0 / 10000 → stored verbatim (0 = unlimited, no upper bound)
+ * 15. Add with an invalid limit (-1 / abc) → validation error, not added
+ * 16. Edit a server with limit 0 → field prefills 0 (not 8), Save submits 0
  */
 
 /** Seed a deterministic server + status pair (connected). */
@@ -31,6 +34,28 @@ window.electron.__mcpServers.push({
   type: 'stdio',
   command: 'node seeded.js',
   enabled: true,
+  createdAt: 1,
+  updatedAt: 1,
+});
+window.electron.__mcpStatus.push({
+  serverId: 'srv-seed-1',
+  status: 'connected',
+  tools: [{ name: 'echo', description: 'seed tool', inputSchema: { type: 'object' } }],
+});
+`;
+
+/** Seed a deterministic connected server whose per-turn tool-call limit is 0 (unlimited).
+ * The absolute-path command settles `connected` under the mock connect rule —
+ * a `node …` command would stay `connecting` (manual-flip contract) and the
+ * store's settle-poll would keep the Save round-trip pending. */
+const SEED_ZERO_LIMIT_SNIPPET = `
+window.electron.__mcpServers.push({
+  id: 'srv-seed-1',
+  name: 'Seeded',
+  type: 'stdio',
+  command: '/opt/seeded/mcp-seed.js',
+  enabled: true,
+  maxToolCalls: 0,
   createdAt: 1,
   updatedAt: 1,
 });
@@ -89,10 +114,18 @@ window.electron.__mcpUpdateError = ${JSON.stringify(message)};
 test.describe('MCP server management (mock)', () => {
   async function setupPage(
     page: import('@playwright/test').Page,
-    opts?: { seed?: boolean; addError?: string; updateError?: string; connecting?: boolean; error?: boolean },
+    opts?: {
+      seed?: boolean;
+      seedZeroLimit?: boolean;
+      addError?: string;
+      updateError?: string;
+      connecting?: boolean;
+      error?: boolean;
+    },
   ) {
     let snippet = '';
     if (opts?.seed) snippet += SEED_SNIPPET;
+    if (opts?.seedZeroLimit) snippet += SEED_ZERO_LIMIT_SNIPPET;
     if (opts?.connecting) snippet += CONNECTING_SNIPPET;
     if (opts?.error) snippet += ERROR_SNIPPET;
     if (opts?.addError) snippet += ADD_ERROR_SNIPPET(opts.addError);
@@ -271,7 +304,105 @@ test.describe('MCP server management (mock)', () => {
           enabled: true,
           headers: undefined,
           allowAttachments: true,
+          // The seeded server carries no maxToolCalls → the form prefills the
+          // default '8' and always submits a parsed value.
+          maxToolCalls: 8,
         },
+      },
+    ]);
+  });
+
+  test('add server with tool-call limit 0 → stored as 0 (unlimited, not the default)', async ({ page }) => {
+    await setupPage(page);
+    await openMcpSection(page);
+
+    await page.getByRole('button', { name: 'Add Server' }).click();
+    await page.getByLabel('Name').fill('Unlimited Echo');
+    await page.getByLabel('Command').fill('node unlimited.js');
+    await page.getByLabel('Tool call limit').fill('0');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+    await expect(page.getByText('Unlimited Echo')).toBeVisible({ timeout: 5000 });
+    const state = await page.evaluate(() => {
+      const electron = (window as unknown as {
+        electron: {
+          __mcpAddCalls: Array<{ id: string; input: Record<string, unknown> }>;
+          __mcpServers: Array<Record<string, unknown>>;
+        };
+      }).electron;
+      return { addCalls: electron.__mcpAddCalls, servers: electron.__mcpServers };
+    });
+    expect(state.addCalls).toHaveLength(1);
+    expect(state.addCalls[0].input.maxToolCalls).toBe(0);
+    // The stored record carries 0 too — the falsy value must not collapse to 8.
+    expect(state.servers[0].maxToolCalls).toBe(0);
+  });
+
+  test('add server with a large tool-call limit (10000) → accepted (no upper bound)', async ({ page }) => {
+    await setupPage(page);
+    await openMcpSection(page);
+
+    await page.getByRole('button', { name: 'Add Server' }).click();
+    await page.getByLabel('Name').fill('Big Limit');
+    await page.getByLabel('Command').fill('node big.js');
+    await page.getByLabel('Tool call limit').fill('10000');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+    await expect(page.getByText('Big Limit')).toBeVisible({ timeout: 5000 });
+    const state = await page.evaluate(() => {
+      const electron = (window as unknown as {
+        electron: {
+          __mcpAddCalls: Array<{ id: string; input: Record<string, unknown> }>;
+          __mcpServers: Array<Record<string, unknown>>;
+        };
+      }).electron;
+      return { addCalls: electron.__mcpAddCalls, servers: electron.__mcpServers };
+    });
+    expect(state.addCalls[0].input.maxToolCalls).toBe(10000);
+    expect(state.servers[0].maxToolCalls).toBe(10000);
+  });
+
+  test('add with an invalid tool-call limit (-1, then abc) → validation error, server not added', async ({ page }) => {
+    await setupPage(page);
+    await openMcpSection(page);
+
+    await page.getByRole('button', { name: 'Add Server' }).click();
+    await page.getByLabel('Name').fill('Bad Limit');
+    await page.getByLabel('Command').fill('node bad.js');
+
+    await page.getByLabel('Tool call limit').fill('-1');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('Tool call limit must be 0 (unlimited) or a positive integer')).toBeVisible();
+
+    // The dialog stays open — fix the field and try a non-numeric value too.
+    await page.getByLabel('Tool call limit').fill('abc');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText('Tool call limit must be 0 (unlimited) or a positive integer')).toBeVisible();
+
+    const count = await page.evaluate(() => (window as unknown as { electron: { __mcpServers: unknown[] } }).electron.__mcpServers.length);
+    expect(count).toBe(0);
+  });
+
+  test('edit a server with limit 0 → field prefills 0 (not 8) and Save submits maxToolCalls: 0', async ({ page }) => {
+    await setupPage(page, { seedZeroLimit: true });
+    await openMcpSection(page);
+    await expect(page.getByText('Seeded')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Seeded' }).click();
+    await expect(page.getByText('Edit MCP Server')).toBeVisible({ timeout: 5000 });
+    // 0 is falsy — the prefill must keep it 0, not fall back to the default 8.
+    await expect(page.getByLabel('Tool call limit')).toHaveValue('0');
+
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText('Edit MCP Server')).toHaveCount(0, { timeout: 5000 });
+
+    const calls = await page.evaluate(() =>
+      (window as unknown as { electron: { __mcpUpdateCalls: Array<{ id: string; input: Record<string, unknown> }> } }).electron.__mcpUpdateCalls,
+    );
+    expect(calls).toEqual([
+      {
+        id: 'srv-seed-1',
+        input: expect.objectContaining({ maxToolCalls: 0 }),
       },
     ]);
   });

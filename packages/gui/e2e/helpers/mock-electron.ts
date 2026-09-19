@@ -18,7 +18,8 @@
  * Timing: thinking at 100 ms, first chunk at 300 ms, then one char every
  * 20 ms (68-char canned response ≈ 1.7 s total). The MCP tool-loop scene
  * (user message contains `TOOL_LOOP_TRIGGER` + a connected echo server)
- * emits one tool-call round (200 ms / 400 ms) before streaming (500 ms).
+ * emits `__toolLoopRounds` tool-call rounds (default 1 — 200 ms / 400 ms,
+ * streaming at 500 ms, byte-identical to the plain scene).
  */
 
 export const MOCK_ELECTRON_SCRIPT = `
@@ -51,6 +52,12 @@ window.__clearMockState = function () {
   window.electron._sessions = [];
   window.electron._messages = {};
 };
+
+// Mirrors the DB writer's max_tool_calls normalization (integer >= 0, else
+// the default 8). 0 = unlimited must survive — never collapse it via ||.
+function __normalizeMaxToolCalls(v) {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 8;
+}
 
 window.electron = {
   // ── state ──
@@ -103,8 +110,12 @@ window.electron = {
   __mcpAddError: null,
   __mcpUpdateError: null,
   __mcpUpdateCalls: [],
+  // Every mcpAdd call, with the deterministic id it was given (limit tests).
+  __mcpAddCalls: [],
   __setEnabledCalls: [],
   __mcpConnectTimers: {},
+  // Tool-loop scene: how many rounds to emit (default 1 — the plain scene).
+  __toolLoopRounds: 1,
 
   // ── session / message CRUD (mirrors the SQLite layer) ──
   createSession(name, model, systemPrompt) {
@@ -248,18 +259,39 @@ window.electron = {
       ? this.__mcpServers.find((s) => s.id === echoStatus.serverId)
       : null;
     if (userContent.includes('MCP-E2E-HELLO') && echoServer) {
-      const callId = 'call-mock-1';
+      // Opt-in round multiplier (default 1 → the plain 1-round scene). When
+      // set to R, the mock mirrors the main-process contract for THIS single
+      // exposed server: rounds 1..L settle as done, rounds > L settle as
+      // error with the exact limit message (L = the server's maxToolCalls, 0 =
+      // unlimited). The round-based rule is SINGLE-SERVER BY DESIGN — specs
+      // set R = L + 1 (the main-process budget) for finite L; never extend
+      // this scene to multi-server enforcement (covered by ai.test.ts).
+      const rounds = this.__toolLoopRounds || 1;
       const toolName = String(echoServer.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '__echo';
       const serverName = echoServer.name;
-      setTimeout(() => {
-        if (this._abortedSessionIds.has(sessionId)) return;
-        this._emit(sessionId, { type: 'tool-call', callId, toolName, serverName });
-      }, 200);
-      setTimeout(() => {
-        if (this._abortedSessionIds.has(sessionId)) return;
-        this._emit(sessionId, { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' });
-      }, 400);
-      startStreaming(500);
+      const limit = __normalizeMaxToolCalls(echoServer.maxToolCalls);
+      // Duplicates mcpToolCallLimitMessage (in-page scripts cannot import
+      // shared — the exact-string e2e assertion is the sync guard).
+      const limitMessage =
+        'MCP tool-call limit for server "' + serverName + '" reached (' + limit + ' per turn)';
+      for (let r = 1; r <= rounds; r++) {
+        const callId = 'call-mock-' + r;
+        const overLimit = limit > 0 && r > limit;
+        setTimeout(() => {
+          if (this._abortedSessionIds.has(sessionId)) return;
+          this._emit(sessionId, { type: 'tool-call', callId, toolName, serverName });
+        }, 200 * r);
+        setTimeout(() => {
+          if (this._abortedSessionIds.has(sessionId)) return;
+          this._emit(
+            sessionId,
+            overLimit
+              ? { type: 'tool-result', callId, toolName, serverName, status: 'error', error: limitMessage }
+              : { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' },
+          );
+        }, 400 * r);
+      }
+      startStreaming(400 * rounds + 100);
     } else {
       startStreaming(300);
     }
@@ -346,9 +378,12 @@ window.electron = {
   },
   mcpAdd(input) {
     if (this.__mcpAddError) return Promise.reject(new Error(this.__mcpAddError));
+    const id = 'srv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    this.__mcpAddCalls.push({ id, input: { ...input } });
     const server = {
       ...input,
-      id: 'srv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      maxToolCalls: __normalizeMaxToolCalls(input.maxToolCalls),
+      id,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -361,7 +396,8 @@ window.electron = {
     const s = this.__mcpServers.find((x) => x.id === id);
     if (!s) return Promise.reject(new Error('MCP server not found: ' + id));
     this.__mcpUpdateCalls.push({ id, input: { ...input } });
-    Object.assign(s, input, { updatedAt: Date.now() });
+    // Mirrors the DB writer: the limit is (re)normalized on every update.
+    Object.assign(s, input, { updatedAt: Date.now(), maxToolCalls: __normalizeMaxToolCalls(input.maxToolCalls) });
     if (input.enabled === false) {
       // Disable → disconnect (final state, no reconnect).
       let st = this.__mcpStatus.find((x) => x.serverId === id);
@@ -479,8 +515,9 @@ export const DEFAULT_ENDPOINT = 'http://localhost:8000/v1';
 
 /**
  * Tool-loop trigger: when the LAST user message contains this string AND a
- * connected echo fixture server exists, the mock emits one tool-call round
- * (tool-call → tool-result StreamEvents with the echoed string) before
- * streaming the canned response.
+ * connected echo fixture server exists, the mock emits `__toolLoopRounds`
+ * tool-call rounds (default 1; tool-call → tool-result StreamEvents, the
+ * echoed string per round — over-limit rounds carry the exact limit error)
+ * before streaming the canned response.
  */
 export const TOOL_LOOP_TRIGGER = 'MCP-E2E-HELLO';

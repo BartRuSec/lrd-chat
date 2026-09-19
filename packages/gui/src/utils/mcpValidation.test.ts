@@ -71,4 +71,28 @@ describe('validateMcpServerInput', () => {
     expect(r.valid).toBe(false);
     expect(r.errors.url).toBe('URL is not a valid URL');
   });
+
+  it('maxToolCalls: 0 → valid (unlimited is a legal value)', () => {
+    expect(validateMcpServerInput({ ...stdioBase, maxToolCalls: 0 })).toEqual({ valid: true, errors: {} });
+  });
+
+  it('maxToolCalls: 10000 → valid (no upper bound)', () => {
+    expect(validateMcpServerInput({ ...stdioBase, maxToolCalls: 10000 })).toEqual({ valid: true, errors: {} });
+  });
+
+  it('maxToolCalls: -1 → maxToolCalls error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, maxToolCalls: -1 });
+    expect(r.valid).toBe(false);
+    expect(r.errors.maxToolCalls).toBe('Tool call limit must be 0 (unlimited) or a positive integer');
+  });
+
+  it('maxToolCalls: 1.5 → maxToolCalls error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, maxToolCalls: 1.5 });
+    expect(r.valid).toBe(false);
+    expect(r.errors.maxToolCalls).toBe('Tool call limit must be 0 (unlimited) or a positive integer');
+  });
+
+  it('maxToolCalls: undefined → valid (the field is optional)', () => {
+    expect(validateMcpServerInput({ ...stdioBase, maxToolCalls: undefined })).toEqual({ valid: true, errors: {} });
+  });
 });

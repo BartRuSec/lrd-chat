@@ -2,7 +2,7 @@ import { ipcMain } from 'electron';
 import type { Model, EndpointCheckResult, ChatMessage, ApiType, AgenticMessage, LlmTool } from '../types.js';
 import type { StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, FETCH_TIMEOUT, MCP_MAX_AGENTIC_ROUNDS } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, FETCH_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/manager.js';
 import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/artifacts.js';
 import { EmptyMessagesError, NoResponseBodyError, StreamHttpError, toStreamError } from './streamError.js';
@@ -355,6 +355,20 @@ export const streamOnce = async ({
   return { text, model: responseModel, toolCalls };
 };
 
+/**
+ * Rounds this turn may take, derived from the per-server limits of the
+ * exposed servers: each server needs at most `limit` tool-calling rounds
+ * in the worst case (one call per round) plus one final answer round.
+ * Any unlimited (0) server lifts the cap entirely. No tools → 1.
+ */
+export const computeTurnRoundBudget = (limits: Map<string, number>): number => {
+  if (limits.size === 0) return 1;
+  for (const limit of limits.values()) if (limit === 0) return Number.POSITIVE_INFINITY;
+  let max = 0;
+  for (const limit of limits.values()) if (limit > max) max = limit;
+  return max + 1;
+};
+
 export function registerAIHandlers(): void {
   ipcMain.on('ai:stream', async (event, { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }: {
     sessionId: string;
@@ -393,11 +407,17 @@ export function registerAIHandlers(): void {
       const { tools, toolToServer } = mcpManager.getLlmToolsBundle();
       const mcpTools = tools.length > 0 ? tools : undefined;
 
+      // Per-turn, per-server tool-call limits (0 = unlimited). Fresh each turn —
+      // the counters reset with the turn, which is the locked unit of the limit.
+      const callLimits = mcpManager.getToolCallLimits();
+      const roundBudget = computeTurnRoundBudget(callLimits);
+      const callsPerServer = new Map<string, number>();
+
       const workingMessages: AgenticMessage[] = messages.map((m) => ({ ...m, content: m.content ?? '' }));
       let allText = '';
       let responseModel: string | undefined;
 
-      for (round = 0; round < MCP_MAX_AGENTIC_ROUNDS; round++) {
+      for (round = 0; round < roundBudget; round++) {
         if (fetchAbortController.signal.aborted) break;
         const result = await streamOnce({
           sessionId,
@@ -433,8 +453,29 @@ export function registerAIHandlers(): void {
 
           for (const tc of result.toolCalls) {
             if (fetchAbortController.signal.aborted) break;
-            const serverName = toolToServer.get(tc.name)?.name ?? 'unknown';
+            // One lookup serves both the display name and the server id —
+            // `ToolRoute` already carries them, no second map hit.
+            const route = toolToServer.get(tc.name);
+            const serverName = route?.name ?? 'unknown';
+            const serverId = route?.serverId ?? 'unknown';
+            // The route's server is always in `callLimits` (same bundle set);
+            // the fallback is defensive only.
+            const limit = route
+              ? callLimits.get(serverId) ?? MCP_DEFAULT_TOOL_CALLS_PER_TURN
+              : undefined;
+            const used = callsPerServer.get(serverId) ?? 0;
             emit({ type: 'tool-call', callId: tc.id, toolName: tc.name, serverName });
+            if (limit !== undefined && limit > 0 && used >= limit) {
+              // Over the per-server per-turn limit: don't execute, but report
+              // it — the model needs the feedback to wrap the turn up. The
+              // rejected call does NOT increment the counter, and `continue`
+              // skips only this call (later parallel calls in the round run).
+              const errMsg = mcpToolCallLimitMessage(serverName, limit);
+              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'error', error: errMsg });
+              workingMessages.push({ role: 'tool', content: `[Tool error] ${errMsg}`, tool_call_id: tc.id });
+              continue;
+            }
+            callsPerServer.set(serverId, used + 1);
             try {
               const args = parseToolArguments(tc.arguments);
               // The app dictates no output directory, so a produced file is

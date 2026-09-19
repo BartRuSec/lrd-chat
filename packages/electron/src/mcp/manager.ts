@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrdchat/constants';
+import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { withTimeout } from './timeout.js';
 import { formatToolResult } from './toolResult.js';
@@ -206,6 +206,29 @@ export class McpManager {
       }
     }
     return { tools, toolToServer };
+  }
+
+  /**
+   * Per-turn tool-call limit of every exposed server — exactly the set
+   * `getLlmToolsBundle` contributes (connected + enabled + ≥1 exposed tool),
+   * keyed by server id. A no-tools server is excluded so its limit (even 0)
+   * can never inflate the derived round budget or lift the cap entirely.
+   * 0 = unlimited; absent/invalid config → the default of 8.
+   */
+  getToolCallLimits(): Map<string, number> {
+    // Same 3-line guard as the DB writer (kept local on purpose — the
+    // manager imports only types + constants).
+    const normalize = (value: unknown): number =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 0
+        ? value
+        : MCP_DEFAULT_TOOL_CALLS_PER_TURN;
+    const limits = new Map<string, number>();
+    for (const entry of this.servers.values()) {
+      if (!entry.config.enabled || entry.status.status !== 'connected') continue;
+      if ((entry.status.tools ?? []).length === 0) continue; // same set rule as getLlmToolsBundle
+      limits.set(entry.config.id, normalize(entry.config.maxToolCalls));
+    }
+    return limits;
   }
 
   /**
