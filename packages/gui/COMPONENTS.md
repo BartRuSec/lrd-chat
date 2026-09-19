@@ -47,7 +47,7 @@ reading the whole `src/components/` tree. All paths are relative to
 | EnvVarRows | `components/molecules/EnvVarRows.tsx` | Stdio env key/value row editor + "Add variable" + env error + bordered container. | rows value + change/add/remove, `error?` | — / `McpServerForm` | `EnvVarRows.test.tsx` |
 | MarkdownRenderer | `components/molecules/MarkdownRenderer.tsx` | Markdown → React (react-markdown) with `ShikiCodeBlock` for code fences. | `content`, streaming caret flag | `ShikiCodeBlock` / `MessageBubble` | `MarkdownRenderer.test.tsx` |
 | McpConnectionFields | `components/molecules/McpConnectionFields.tsx` | MCP dialog Transport `Select` (`mcp-type-label`) + Name + Command/URL conditional trio (controlled). | `type`, `onTypeChange`, `name`, `onNameChange`, `command`, `onCommandChange`, `url`, `onUrlChange`, `errors` | — / `McpServerForm` | `McpConnectionFields.test.tsx` |
-| McpServerRow | `components/molecules/McpServerRow.tsx` | One MCP server row: status dot, name (width-truncated with a full-name tooltip), type/env/key badges, crossed-out attachment badge (no files), enable switch, retry (on error), edit, delete, error caption. | `server`, `status`, `onToggleEnabled`, `onRetry`, `onEdit`, `onDelete` | — / `McpServersSection` | `McpServerRow.test.tsx` |
+| McpServerRow | `components/molecules/McpServerRow.tsx` | One MCP server row: status dot, name (width-truncated with a full-name tooltip), type badge, crossed-out attachment badge (no files), enable switch, retry (on error), edit, delete, error caption. | `server`, `status`, `onToggleEnabled`, `onRetry`, `onEdit`, `onDelete` | — / `McpServersSection` | `McpServerRow.test.tsx` |
 | MessageBubble | `components/molecules/MessageBubble.tsx` | One **persisted** message: role label, timestamp, user text vs assistant `MarkdownRenderer`; system messages (`⏹ Generation stopped`, `⚠ Generation failed`) render as a centered caption. Live streaming belongs to `AssistantTurn`. | `message` | `ChatBubble`, `MarkdownRenderer`, `settingsStore` / `MessageList` | `MessageBubble.test.tsx` |
 | PendingAttachmentChips | `components/molecules/PendingAttachmentChips.tsx` | Pending-attachment preview row (chips + remove) above the composer. | `files: File[]`, `onRemove(index)` | `AttachmentChip` / `ChatInput` | `PendingAttachmentChips.test.tsx` |
 | SessionRow | `components/molecules/SessionRow.tsx` | One session `ListItemButton`: icon, `MarqueeTitle`, `SessionBadges`, per-row `Menu` (owns hover/menu state). | `session`, `isActive`, active/background/pending flags, `onClick`, `onRename`, `onDelete` | `MarqueeTitle`, `SessionBadges` / `Sidebar` | `SessionRow.test.tsx` |
@@ -97,7 +97,7 @@ E2E (`packages/gui/e2e/`) and unit tests rely on **stable** `data-testid` /
 | `artifact-list` | `molecules/ArtifactList.tsx` |
 | `tool-call-list` | `molecules/ToolCallList.tsx` |
 | `toast` | `organisms/ToastHost.tsx` |
-| `mcp-status-dot-${id}`, `mcp-env-badge-${id}`, `mcp-apikey-badge-${id}`, `mcp-nofiles-badge-${id}`, `mcp-error-caption` | `molecules/McpServerRow.tsx` |
+| `mcp-status-dot-${id}`, `mcp-nofiles-badge-${id}`, `mcp-error-caption` | `molecules/McpServerRow.tsx` |
 | `mcp-env-error` | `molecules/EnvVarRows.tsx` |
 | `tool-call-${callId}`, `tool-call-more-${callId}` | `atoms/ToolCallChip.tsx` |
 | `SyncAltIcon` (generating badges) | `atoms/SessionBadges.tsx` |

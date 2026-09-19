@@ -644,7 +644,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/ipc/ai.ts` | The agentic tool-calling loop (see below). |
 | `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) + v3→v4 migration.
 | `packages/gui/src/stores/mcpStore.ts` | GUI state for the server list (not persisted — SQLite is the source of truth). |
-| `packages/gui/src/components/organisms/McpServersSection.tsx` / `organisms/AddMcpDialog.tsx` (form body `organisms/McpServerForm.tsx`) / `molecules/ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). Per-row credential badges (outlined chips `env: N` for stdio with env, `API key` for http with a key) — set credentials are visible at a glance without showing their values. `AddMcpDialog` handles both add and edit modes.
+| `packages/gui/src/components/organisms/McpServersSection.tsx` / `organisms/AddMcpDialog.tsx` (form body `organisms/McpServerForm.tsx`) / `molecules/ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). `AddMcpDialog` handles both add and edit modes.
 
 ### McpManager singleton (`mcpManager`)
 

@@ -224,8 +224,6 @@ Click **Add**. The server connects in the background; its status dot updates to 
 
 The **Tool call limit** field caps how many times this server's tools may be called during a single chat turn — one message plus the tool round-trips it triggers. `0` means unlimited; the default is `8`; there is no upper bound, so you can raise it to fit a long-running server. When a server hits its limit, its remaining calls in that turn are not executed: they show up as **error chips** carrying the limit message, and the model sees the message too, so it can still finish the turn with a normal answer. Existing servers keep the default `8` — the behaviour the app always had.
 
-Each configured server shows a small **credential badge** in the list — `env: N` (stdio with env vars) or `API key` (http with a key) — so you can tell at a glance which servers carry per-server credentials. No values are displayed.
-
 ### Editing a Server
 
 Click the **Edit** icon (✏️) on a server row to open the edit dialog with its current config prefilled. Change the name, command, transport, or enable/disable state, then click **Save**. The change is persisted and — if the server is enabled — the app disconnects the old connection and reconnects automatically (the status dot goes amber while reconnecting, then green or red).

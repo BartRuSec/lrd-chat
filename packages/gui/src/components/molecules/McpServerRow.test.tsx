@@ -79,20 +79,14 @@ describe('McpServerRow', () => {
     }
   });
 
-  it('shows env / apikey / no-files badges only per server fields', () => {
-    const { utils } = renderRow(
-      makeServer({ env: { A: '1', B: '2' }, apiKey: 'k', allowAttachments: false }),
-    );
-    expect(screen.getByTestId('mcp-env-badge-srv1')).toHaveTextContent('env: 2');
-    expect(screen.getByTestId('mcp-apikey-badge-srv1')).toHaveTextContent('API key');
+  it('shows the no-files badge only for a server barred from attachments', () => {
+    const { utils } = renderRow(makeServer({ allowAttachments: false }));
     expect(screen.getByTestId('mcp-nofiles-badge-srv1')).toBeVisible();
     expect(screen.getByTestId('mcp-nofiles-badge-srv1').querySelector('svg')).toBeTruthy();
     expect(screen.getByLabelText('Attachments: File server')).toBeVisible();
     utils.unmount();
 
     renderRow(makeServer({ allowAttachments: true }));
-    expect(screen.queryByTestId('mcp-env-badge-srv1')).toBeNull();
-    expect(screen.queryByTestId('mcp-apikey-badge-srv1')).toBeNull();
     expect(screen.queryByTestId('mcp-nofiles-badge-srv1')).toBeNull();
   });
 

@@ -98,7 +98,7 @@ const MeasuredName: React.FC<{ name: string; id: string }> = ({ name, id }) => {
 };
 
 /**
- * One MCP server row: status dot, name, type/credential badges, enable
+ * One MCP server row: status dot, name, type badge, enable
  * switch, retry (on error), edit, delete and the error caption.
  */
 const McpServerRow: React.FC<McpServerRowProps> = ({
@@ -161,22 +161,6 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
       </Tooltip>
     )}
     <Chip label={server.type} size="small" variant="outlined" />
-    {server.env && Object.keys(server.env).length > 0 && (
-      <Chip
-        size="small"
-        variant="outlined"
-        label={`env: ${Object.keys(server.env).length}`}
-        data-testid={`mcp-env-badge-${server.id}`}
-      />
-    )}
-    {server.apiKey && (
-      <Chip
-        size="small"
-        variant="outlined"
-        label="API key"
-        data-testid={`mcp-apikey-badge-${server.id}`}
-      />
-    )}
     
     <Switch
       size="small"

@@ -215,39 +215,13 @@ describe('McpServersSection', () => {
     // Add/update failures are raised as toasts by the store (covered in
     // mcpStore.test.ts) and rendered by ToastHost — this section no longer
     // owns a Snackbar of its own.
-  describe('settings section + credential badges', () => {
+  describe('settings section', () => {
     it('renders the MCP Servers section card with the Add Server action', () => {
       render(<McpServersSection />);
       expect(screen.getByTestId('settings-section-mcp-servers')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Add Server' })).toBeInTheDocument();
     });
 
-    it('shows an env badge with the variable count for a stdio server with env', () => {
-      const withEnv: McpServer = { ...serverA, env: { A: '1', B: '2' } };
-      resetStore({ servers: [withEnv] });
-      render(<McpServersSection />);
-      expect(screen.getByTestId('mcp-env-badge-a')).toHaveTextContent('env: 2');
-    });
-
-    it('shows no env badge without env or with an empty env object', () => {
-      resetStore({ servers: [serverA, { ...serverA, id: 'c', name: 'Gamma', env: {} }] });
-      render(<McpServersSection />);
-      expect(screen.queryByTestId('mcp-env-badge-a')).toBeNull();
-      expect(screen.queryByTestId('mcp-env-badge-c')).toBeNull();
-    });
-
-    it('shows an API key badge for an http server with an apiKey', () => {
-      const withKey: McpServer = { ...serverB, apiKey: 'sk-x' };
-      resetStore({ servers: [withKey] });
-      render(<McpServersSection />);
-      expect(screen.getByTestId('mcp-apikey-badge-b')).toHaveTextContent('API key');
-    });
-
-    it('shows no API key badge without an apiKey', () => {
-      resetStore({ servers: [serverB] });
-      render(<McpServersSection />);
-      expect(screen.queryByTestId('mcp-apikey-badge-b')).toBeNull();
-    });
   });
 
 });
