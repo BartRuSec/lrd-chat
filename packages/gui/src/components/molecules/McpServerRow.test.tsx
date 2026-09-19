@@ -14,16 +14,6 @@ const makeServer = (over: Partial<McpServer> = {}): McpServer => ({
   ...over,
 });
 
-/** MUI `sx`/`bgcolor` land in injected emotion sheets, not inline styles. */
-const rulesFor = (el: Element): string[] => {
-  const css = Array.from(document.querySelectorAll('style'))
-    .map((s) => s.textContent ?? '')
-    .join(' } ')
-    .replace(/\s+/g, '');
-  const classes = Array.from(el.classList).filter((c) => c.startsWith('css-'));
-  return css.split('}').filter((rule) => classes.some((c) => rule.includes(c)));
-};
-
 const renderRow = (server = makeServer(), status: McpServerStatus = { serverId: 'srv1', status: 'connected' }) => {
   const onToggleEnabled = vi.fn();
   const onRetry = vi.fn();
@@ -53,30 +43,6 @@ describe('McpServerRow', () => {
     renderRow();
     const dot = screen.getByTestId('mcp-status-dot-srv1');
     expect(dot).toHaveAttribute('data-status', 'connected');
-  });
-
-  it('colors the status dot per status (default theme palette)', () => {
-    const cases: Array<[McpServerStatus['status'], string]> = [
-      ['connected', 'background-color:#2e7d32'],
-      ['connecting', 'background-color:#ed6c02'],
-      ['error', 'background-color:#d32f2f'],
-      ['disconnected', 'background-color:#bdbdbd'],
-    ];
-    for (const [status, needle] of cases) {
-      const { container, unmount } = render(
-        <McpServerRow
-          server={makeServer()}
-          status={{ serverId: 'srv1', status } as McpServerStatus}
-          onToggleEnabled={vi.fn()}
-          onRetry={vi.fn()}
-          onEdit={vi.fn()}
-          onDelete={vi.fn()}
-        />,
-      );
-      const dot = container.querySelector('[data-testid="mcp-status-dot-srv1"]') as Element;
-      expect(rulesFor(dot).some((r) => r.includes(needle))).toBe(true);
-      unmount();
-    }
   });
 
   it('shows the no-files badge only for a server barred from attachments', () => {

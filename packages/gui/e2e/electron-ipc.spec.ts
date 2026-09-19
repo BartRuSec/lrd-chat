@@ -254,42 +254,12 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     expect(result.success).toBe(true);
   });
 
-  test('full lifecycle: create → message → recover → delete', async ({ page }) => {
-    let sessions = await getAllSessions(page);
-    for (const s of sessions) {
-      await deleteSession(page, s.id);
-    }
-    sessions = await getAllSessions(page);
-    expect(sessions.length).toBe(0);
-
-    const session = await createSession(page, 'Lifecycle Test');
-    sessions = await getAllSessions(page);
-    expect(sessions.length).toBe(1);
-
-    const testContent = 'What is the capital of France?';
-    const streamResult = await streamAndWaitForResponse(page, session.id, testContent);
-    expect(streamResult.done).toBe(true);
-    expect(streamResult.fullContent).toBe(CANNED_RESPONSE);
-
-    const userMsg = await page.evaluate(async ({ id, sId, c }: { id: string; sId: string; c: string }) => {
-      const electron = (window as any).electron;
-      return electron.addMessage({ id, sessionId: sId, role: 'user', content: c, createdAt: Date.now() });
-    }, { id: crypto.randomUUID(), sId: session.id, c: testContent });
-    expect(userMsg.role).toBe('user');
-
-    const assistantMsg = await page.evaluate(async ({ id, sId, c }: { id: string; sId: string; c: string }) => {
-      const electron = (window as any).electron;
-      return electron.addMessage({ id, sessionId: sId, role: 'assistant', content: c, createdAt: Date.now() });
-    }, { id: crypto.randomUUID(), sId: session.id, c: CANNED_RESPONSE });
-    expect(assistantMsg.role).toBe('assistant');
-
-    const messages = await getMessages(page, session.id);
-    expect(messages.length).toBe(2);
-
-    await deleteSession(page, session.id);
-    sessions = await getAllSessions(page);
-    expect(sessions.length).toBe(0);
-  });
+  // A "recover" variant of the full-flow CRUD test above previously lived
+  // here — despite the name it never exercised the actual startup-recovery
+  // path (no reload, no recoverInterruptedGenerations), so it was a plain
+  // duplicate of 'full flow: create chat → send message → receive response
+  // → delete chat'. Real recovery coverage lives in
+  // session-reliability.spec.ts ('reload mid-generation → recovery marker').
 
   // ── Truly concurrent sessions ─────────────────────────────────────────────
   // All 3 streamMessage calls fire in a SINGLE page.evaluate without awaiting

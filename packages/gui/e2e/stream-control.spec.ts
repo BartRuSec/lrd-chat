@@ -85,36 +85,9 @@ test.describe('Stream Control E2E', () => {
     await expect(page.getByText(/Thinking|Generating|Loading model/)).toBeVisible({ timeout: 5000 });
   });
 
-  test('background generation toast appears on session switch', async ({ page }) => {
-    // Create session 1
-    await page.getByRole('button', { name: 'New chat', exact: true }).click();
-    await page.waitForTimeout(300);
-
-    // Send in session 1
-    const textarea = page.getByRole('textbox', { name: 'Type a message...' });
-    await textarea.fill('First session message');
-    await textarea.press('Enter');
-    await expect(page.getByText('First session message').first()).toBeVisible({ timeout: 5000 });
-
-    // Wait for streaming to start
-    await expect(page.getByText(/Thinking|Generating/)).toBeVisible({ timeout: 5000 });
-
-    // Create session 2 and switch to it
-    await page.getByRole('button', { name: 'New chat', exact: true }).click();
-    await page.waitForTimeout(300);
-    const id2 = await getSessionIdByName(page, 'New Chat #2');
-    expect(id2).toBeTruthy();
-    await switchSessionViaStore(page, id2!);
-    await page.waitForTimeout(300);
-
-    // Wait for session 1 to finish streaming in background
-    await page.waitForTimeout(3000);
-
-    // Background response toast should be visible
-    const content = await page.evaluate(() => document.body.innerText);
-    expect(content).toContain('Response for');
-    expect(content).toContain('ready');
-  });
+  // The "background generation toast appears on session switch" flow is
+  // covered once, in session-reliability.spec.ts (which also documents the
+  // Design §6.2 rationale for asserting the toast) — no need to repeat it here.
 
   test('sidebar shows generating badge', async ({ page }) => {
     await page.getByRole('button', { name: 'New chat', exact: true }).click();

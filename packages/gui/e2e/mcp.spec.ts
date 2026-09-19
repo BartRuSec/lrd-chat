@@ -226,18 +226,11 @@ test.describe('MCP server management (mock)', () => {
     expect(count).toBe(0);
   });
 
-  test('add stdio with empty command → validation error', async ({ page }) => {
-    await setupPage(page);
-    await openMcpSection(page);
-
-    await page.getByRole('button', { name: 'Add Server' }).click();
-    await page.getByLabel('Name').fill('No Command');
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-
-    await expect(page.getByText('Command is required')).toBeVisible();
-    const count = await page.evaluate(() => (window as unknown as { electron: { __mcpServers: unknown[] } }).electron.__mcpServers.length);
-    expect(count).toBe(0);
-  });
+  // 'add stdio with empty command → validation error' previously lived here,
+  // exercising the exact same code path (and E2E harness) as the empty-name
+  // case above with a different field — the field-level rule itself is
+  // already covered by McpServerForm.test.tsx's unit tests, so one e2e smoke
+  // test proving errors surface through the real Add Server flow is enough.
 
   test('add rejected by IPC → error snackbar shown', async ({ page }) => {
     await setupPage(page, { addError: 'Duplicate server name' });

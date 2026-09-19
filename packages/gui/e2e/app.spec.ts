@@ -265,51 +265,10 @@ test.describe('LRD Chat GUI E2E', () => {
     expect(sessionCount).toBe(1);
   });
 
-  test('session switch during generation surfaces response via background toast', async ({ page }) => {
-    // Create session A
-    await page.getByRole('button', { name: 'New chat', exact: true }).click();
-    await expect(page.getByText('New Chat #1')).toBeVisible({ timeout: 5000 });
-    const idA = await getSessionIdByName(page, 'New Chat #1');
-    expect(idA).toBeTruthy();
-
-    // Send a message in A (starts streaming)
-    const textarea = page.getByRole('textbox', { name: 'Type a message...' });
-    await textarea.fill('Session A message');
-    await textarea.press('Enter');
-    await expect(page.getByText('Session A message').first()).toBeVisible({ timeout: 5000 });
-
-    // Wait for streaming to start
-    await expect(page.getByText(/Thinking|Generating/)).toBeVisible({ timeout: 5000 });
-
-    // Create session B and switch to it (A becomes background)
-    await page.getByRole('button', { name: 'New chat', exact: true }).click();
-    await expect(page.getByText('New Chat #2')).toBeVisible({ timeout: 5000 });
-    const idB = await getSessionIdByName(page, 'New Chat #2');
-    expect(idB).toBeTruthy();
-    await switchSessionViaStore(page, idB!);
-    await page.waitForTimeout(300);
-
-    // A is now generating in the background — wait for it to complete.
-    // The mock streams ~60 chars at 20 ms ≈ 1.2 s + 300 ms delay ≈ 1.5 s total.
-    await page.waitForTimeout(3000);
-
-    // Background completion should surface as a toast in B's window
-    const content = await page.evaluate(() => document.body.innerText);
-    expect(content).toContain('Response for');
-    expect(content).toContain('is ready');
-
-    // Click the toast → switches to A
-    const toastBar = page.getByText(/Response for .* is ready/).first();
-    if (await toastBar.isVisible().catch(() => false)) {
-      await toastBar.click();
-      await page.waitForTimeout(500);
-    }
-
-    // Verify A's content is visible
-    const contentA = await page.evaluate(() => document.body.innerText);
-    expect(contentA).toContain('Session A message');
-    expect(contentA).toContain('simulated AI response');
-  });
+  // The "session switch during generation surfaces response via background
+  // toast" flow is covered once, in session-reliability.spec.ts (which also
+  // documents the Design §6.2 rationale for asserting the toast) — no need
+  // to repeat it here.
 
   test('messages stay isolated across 3 sessions', async ({ page }) => {
     const addBtn = page.getByRole('button', { name: 'New chat', exact: true });
