@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Box, Typography } from '@mui/material';
 import ShikiCodeBlock from '../atoms/ShikiCodeBlock';
+import CopyCodeButton from '../atoms/CopyCodeButton';
 
 interface MarkdownRendererProps {
   content: string;
@@ -31,6 +32,7 @@ const HEADINGS: Record<number, string> = {
 const PlainCodeBlock: React.FC<{ code: string }> = ({ code }) => (
   <Box
     sx={{
+      position: 'relative',
       backgroundColor: 'background.paper',
       borderRadius: '8px',
       margin: '0.75rem 0',
@@ -39,6 +41,7 @@ const PlainCodeBlock: React.FC<{ code: string }> = ({ code }) => (
       borderColor: 'divider',
     }}
   >
+    <CopyCodeButton code={code} />
     <pre
       style={{
         margin: 0,

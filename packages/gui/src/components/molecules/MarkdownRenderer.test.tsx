@@ -65,6 +65,16 @@ describe('MarkdownRenderer', () => {
     expect(container.querySelector('pre code')).toHaveTextContent('const a = 1;');
   });
 
+  it('shows a copy button on text fences while streaming', () => {
+    render(<MarkdownRenderer content={'```text\nplain stuff\n```'} streaming />);
+    expect(screen.getByRole('button', { name: 'Copy code to clipboard' })).toBeInTheDocument();
+  });
+
+  it('shows a copy button on text fences when not streaming', () => {
+    render(<MarkdownRenderer content={'```text\nplain stuff\n```'} />);
+    expect(screen.getByRole('button', { name: 'Copy code to clipboard' })).toBeInTheDocument();
+  });
+
   it('renders GFM tables', () => {
     const { container } = render(
       <MarkdownRenderer content={'| A | B |\n|---|---|\n| 1 | 2 |'} />,

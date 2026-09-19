@@ -21,3 +21,13 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
   writable: true,
 });
+
+// jsdom has no Clipboard API — provide a no-op so components can call it;
+// individual tests spy on `writeText` when they assert on the copied text.
+Object.defineProperty(globalThis.navigator, 'clipboard', {
+  value: {
+    writeText: () => Promise.resolve(),
+  },
+  writable: true,
+  configurable: true,
+});

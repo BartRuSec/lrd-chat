@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Box } from '@mui/material';
 import { createHighlighter } from 'shiki';
+import CopyCodeButton from './CopyCodeButton';
 
 type HighlighterInstance = Awaited<ReturnType<typeof createHighlighter>>;
 
@@ -98,6 +99,7 @@ const ShikiCodeBlock: React.FC<ShikiCodeBlockProps> = ({ code, lang }) => {
   return (
     <Box
       sx={{
+        position: 'relative',
         backgroundColor: 'background.paper',
         borderRadius: '8px',
         margin: '0.75rem 0',
@@ -106,6 +108,7 @@ const ShikiCodeBlock: React.FC<ShikiCodeBlockProps> = ({ code, lang }) => {
         borderColor: 'divider',
       }}
     >
+      <CopyCodeButton code={code} />
       {html ? (
         <Box
           component="div"
