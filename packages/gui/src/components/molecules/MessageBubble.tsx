@@ -1,13 +1,13 @@
 import React from 'react';
-import { Paper, Box, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import AttachmentChip from '../atoms/AttachmentChip';
+import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
 import type { Message } from '../../types';
 import { useSettingsStore } from '../../stores/settingsStore';
 
 interface MessageBubbleProps {
   message: Message;
-  isStreaming?: boolean;
 }
 
 const formatTime = (timestamp: number | undefined | null): string => {
@@ -17,10 +17,10 @@ const formatTime = (timestamp: number | undefined | null): string => {
   return date.toLocaleTimeString();
 };
 
-// Memoized: during streaming, `streamingText` changes on every chunk and
-// ChatWindow re-renders; without memo, every message in history would
-// re-parse its markdown per chunk (react-markdown is sync and unmemoized).
-const MessageBubble = React.memo(function MessageBubble({ message, isStreaming = false }: MessageBubbleProps) {
+// Memoized: the live turn re-renders on every chunk and so does the list;
+// without memo, every message in history would re-parse its markdown per
+// chunk (react-markdown is sync and unmemoized).
+const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
   const timeString = formatTime(message.createdAt);
@@ -28,8 +28,9 @@ const MessageBubble = React.memo(function MessageBubble({ message, isStreaming =
   // label still shows something meaningful for legacy rows (model → NULL).
   const selectedModel = useSettingsStore((s) => s.selectedModel);
 
-  // System messages (e.g. the "⏹ Generation stopped" marker) render as a
-  // centered, muted caption — no bubble, no role chip.
+  // System messages (the "⏹ Generation stopped" / "⚠ Generation failed"
+  // markers) render as a centered, muted caption — no bubble, no role chip.
+  // The actionable detail of a failure lives in its toast, not here.
   if (isSystem) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', width: '100%', my: 0.5 }}>
@@ -41,66 +42,29 @@ const MessageBubble = React.memo(function MessageBubble({ message, isStreaming =
   }
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        justifyContent: isUser ? 'flex-end' : 'flex-start',
-        width: '100%',
-      }}
+    <ChatBubble
+      variant={isUser ? 'user' : 'assistant'}
+      label={isUser ? 'You' : message.model || selectedModel || 'Assistant'}
+      time={timeString}
     >
-        <Paper
-        elevation={1}
-        sx={{
-           ...(isUser
-             ? { display: 'inline-block', width: 'auto', maxWidth: '75%' }
-             : { display: 'block', width: '100%', maxWidth: '100%' }),
-           px: isUser ? 2 : 2.5,
-           py: isUser ? 1.5 : 2,
-            backgroundColor: isUser ? 'primary.main' : 'background.default',
-            color: isUser ? 'primary.contrastText' : 'text.primary',
-            border: isUser ? 0 : 1,
-            borderColor: 'divider',
-           borderRadius: isUser ? '10px 10px 3px 10px' : '10px 10px 10px 3px',
-        }}
-      >
-          <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}>
-          <Typography variant="caption" sx={{ opacity: 0.7, fontWeight: 600, mr: 0.75 }}>
-            {isUser ? 'You' : message.model || selectedModel || 'Assistant'}
-          </Typography>
-          {timeString && (
-            <Typography variant="caption" sx={{ opacity: 0.6 }}>
-              {timeString}
-            </Typography>
-          )}
+      {isUser ? (
+        <Typography
+          variant="body1"
+          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '0.875rem', lineHeight: 1.5 }}
+        >
+          {message.content}
+        </Typography>
+      ) : (
+        <MarkdownRenderer content={message.content} />
+      )}
+      {message.attachments && message.attachments.length > 0 && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+          {message.attachments.map((attachment) => (
+            <AttachmentChip key={attachment.id} attachment={attachment} />
+          ))}
         </Box>
-        {isUser ? (
-          <Typography
-            variant="body1"
-            sx={{
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              fontSize: '0.875rem',
-              lineHeight: 1.5,
-            }}
-          >
-            {message.content}
-            {isStreaming && '▊'}
-          </Typography>
-        ) : (
-          <MarkdownRenderer
-            content={message.content + (isStreaming ? '▊' : '')}
-            streaming={isStreaming}
-          />
-        )}
-        {message.attachments && message.attachments.length > 0 && (
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-            {message.attachments.map((attachment) => (
-              <AttachmentChip key={attachment.id} attachment={attachment} />
-            ))}
-          </Box>
-        )}
-      </Paper>
-    </Box>
+      )}
+    </ChatBubble>
   );
 });
 

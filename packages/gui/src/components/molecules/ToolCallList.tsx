@@ -1,19 +1,23 @@
 import React, { useState } from 'react';
 import { Box } from '@mui/material';
-import { useChatStore } from '../../stores/chatStore';
 import ToolCallChip from '../atoms/ToolCallChip';
+import type { ToolBlock } from '../../utils/turnReducer';
+
+interface ToolCallListProps {
+  /** The turn's tool blocks, in the order the model requested them. */
+  toolCalls: ToolBlock[];
+}
 
 /**
- * Transient tool-usage chips shown inline during agentic generation.
- * Read from `chatStore.toolCalls` — cleared by the store on generation end,
- * so this component simply returns null when the list is empty.
+ * Tool-usage chips for one assistant turn, rendered inside its bubble
+ * alongside the answer text (they used to hang below the whole message list,
+ * detached from the answer they belong to).
  *
  * Chips: calling (primary) / done (success) / error (error). Clicking a
  * done/error chip with detail expands a result/error preview; previews over
  * 500 chars are truncated with a "show more" toggle (atoms/ToolCallChip).
  */
-const ToolCallList: React.FC = () => {
-  const toolCalls = useChatStore((s) => s.toolCalls);
+const ToolCallList: React.FC<ToolCallListProps> = ({ toolCalls }) => {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [fullyShown, setFullyShown] = useState<Set<string>>(new Set());
 
@@ -36,7 +40,7 @@ const ToolCallList: React.FC = () => {
   };
 
   return (
-    <Box sx={{ px: 2, py: 0.5, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+    <Box data-testid="tool-call-list" sx={{ py: 0.5, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
       {toolCalls.map((tc) => (
         <ToolCallChip
           key={tc.callId}

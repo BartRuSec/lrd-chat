@@ -2,14 +2,19 @@ import React, { useState } from 'react';
 import { Box } from '@mui/material';
 import { useChatStore } from '../../stores/chatStore';
 import ArtifactRow from '../atoms/ArtifactRow';
+import type { ArtifactEvent } from '../../types';
+
+interface ArtifactListProps {
+  /** Files this turn's tools produced. */
+  artifacts: ArtifactEvent[];
+}
 
 /**
  * Files an MCP tool produced during the answer (the `docx → pdf` case). The
  * file stays where the tool wrote it; "Save as…" copies it somewhere the user
  * picks, "Attach" feeds it back in as a normal attachment.
  */
-const ArtifactList: React.FC = () => {
-  const artifacts = useChatStore((s) => s.artifacts);
+const ArtifactList: React.FC<ArtifactListProps> = ({ artifacts }) => {
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -37,7 +42,7 @@ const ArtifactList: React.FC = () => {
   };
 
   return (
-    <Box data-testid="artifact-list" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, px: 1, pb: 1 }}>
+    <Box data-testid="artifact-list" sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, pt: 1 }}>
       {artifacts.map((artifact) => (
         <ArtifactRow
           key={artifact.path}

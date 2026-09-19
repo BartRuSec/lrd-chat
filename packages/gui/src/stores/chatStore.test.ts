@@ -9,8 +9,12 @@ import {
 } from './chatStore';
 import { useSessionStore } from './sessionStore';
 import { useSettingsStore } from './settingsStore';
+import { useUiStore } from './uiStore';
 import * as db from '../db/client';
 import type { Session, Message, LRDChatAPI, BackgroundGenerationToast, PendingResponseEntry, FileData, PrepareAttachmentsRequest } from '../types';
+import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
+import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
+import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
 
 vi.mock('../db/client', () => {
   const store: Map<string, Omit<Message, 'createdAt'>[]> = new Map();
@@ -133,26 +137,15 @@ const mockedSettings = (): {
 } => useSettingsStore.getState() as unknown as ReturnType<typeof mockedSettings>;
 
 /**
- * Stream-callback harness — deterministic per-session event driving.
- * Mirrors the main-process event contract (each payload carries sessionId).
+ * Stream harness — deterministic per-session event driving.
+ *
+ * The renderer no longer subscribes per send: one app-level subscription
+ * forwards every envelope to `applyStreamEvent`. Tests therefore emit
+ * envelopes directly, tagged with the turnId the store handed to
+ * `streamMessage` for that session.
  */
 const createStreamMock = () => {
-  const chunkCbs: Array<(d: { sessionId: string; chunk: string }) => void> = [];
-  const doneCbs: Array<(d: { sessionId: string; content: string; model?: string }) => void> = [];
-  const errorCbs: Array<(d: { sessionId: string; error: string }) => void> = [];
-  const thinkingCbs: Array<(d: { sessionId: string }) => void> = [];
-  const thinkingDoneCbs: Array<(d: { sessionId: string }) => void> = [];
-  type ToolCallData = {
-    sessionId: string;
-    callId: string;
-    toolName: string;
-    serverName: string;
-    status: 'calling' | 'done' | 'error';
-    result?: string;
-    error?: string;
-  };
-  const toolCallCbs: Array<(d: ToolCallData) => void> = [];
-  const toolResultCbs: Array<(d: ToolCallData) => void> = [];
+  const eventCbs: Array<(e: StreamEnvelope) => void> = [];
 
   const electron = {
     streamMessage: vi.fn(),
@@ -160,46 +153,52 @@ const createStreamMock = () => {
     getPathForFile: vi.fn(() => '/Users/b/Downloads/from-picker'),
     abortStream: vi.fn(),
     generateTitle: vi.fn().mockResolvedValue('AI Title'),
-    onStreamChunk: (cb: (d: { sessionId: string; chunk: string }) => void) => {
-      chunkCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamDone: (cb: (d: { sessionId: string; content: string; model?: string }) => void) => {
-      doneCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamError: (cb: (d: { sessionId: string; error: string }) => void) => {
-      errorCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamThinking: (cb: (d: { sessionId: string }) => void) => {
-      thinkingCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamThinkingDone: (cb: (d: { sessionId: string }) => void) => {
-      thinkingDoneCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamToolCall: (cb: (d: ToolCallData) => void) => {
-      toolCallCbs.push(cb);
-      return vi.fn();
-    },
-    onStreamToolResult: (cb: (d: ToolCallData) => void) => {
-      toolResultCbs.push(cb);
+    onStreamEvent: (cb: (e: StreamEnvelope) => void) => {
+      eventCbs.push(cb);
       return vi.fn();
     },
   };
 
   (window as unknown as { electron?: LRDChatAPI }).electron = electron as unknown as LRDChatAPI;
 
+  /** The turn the store opened for this session, from its streamMessage call. */
+  const turnIdFor = (sessionId: string): string => {
+    const call = [...electron.streamMessage.mock.calls].reverse().find((c) => c[0] === sessionId);
+    return (call?.[1] as string) ?? 'unknown-turn';
+  };
+
+  const emit = (sessionId: string, event: StreamEvent, round = 0): void => {
+    const envelope: StreamEnvelope = { sessionId, turnId: turnIdFor(sessionId), round, event };
+    useChatStore.getState().applyStreamEvent(envelope);
+    eventCbs.forEach((cb) => cb(envelope));
+  };
+
   return {
     electron,
-    fireChunk: (sessionId: string, chunk: string) => chunkCbs.forEach((cb) => cb({ sessionId, chunk })),
-    fireDone: (sessionId: string, content: string, model?: string) => doneCbs.forEach((cb) => cb({ sessionId, content, model })),
-    fireError: (sessionId: string, error: string) => errorCbs.forEach((cb) => cb({ sessionId, error })),
-    fireToolCall: (data: ToolCallData) => toolCallCbs.forEach((cb) => cb(data)),
-    fireToolResult: (data: ToolCallData) => toolResultCbs.forEach((cb) => cb(data)),
+    emit,
+    turnIdFor,
+    fireChunk: (sessionId: string, chunk: string, round = 0) => emit(sessionId, { type: 'text-delta', text: chunk }, round),
+    fireDone: (sessionId: string, content: string, model?: string) => emit(sessionId, { type: 'done', content, model }),
+    fireError: (sessionId: string, kind: GenerationErrorKind = 'other', status?: number) =>
+      emit(sessionId, { type: 'error', kind, status, raw: 'raw backend text' }),
+    fireToolCall: (sessionId: string, d: { callId: string; toolName: string; serverName: string }, round = 0) =>
+      emit(sessionId, { type: 'tool-call', ...d }, round),
+    fireToolResult: (
+      sessionId: string,
+      d: { callId: string; toolName: string; serverName: string; status: 'done' | 'error'; result?: string; error?: string },
+      round = 0,
+    ) => emit(sessionId, { type: 'tool-result', ...d }, round),
   };
+};
+
+/** A session's open turn, or undefined when nothing is in flight. */
+const turnOf = (sessionId: string): TurnState | undefined => useChatStore.getState().turns.get(sessionId);
+
+/** The same, for assertions that only make sense while a turn IS open. */
+const requireTurn = (sessionId: string): TurnState => {
+  const turn = turnOf(sessionId);
+  if (!turn) throw new Error(`no open turn for ${sessionId}`);
+  return turn;
 };
 
 const assistantCalls = () =>
@@ -220,20 +219,17 @@ beforeEach(() => {
   settings.selectedModel = '';
   useChatStore.setState({
     messages: [],
-    isLoading: false,
-    isThinking: false,
-    streamingText: '',
-    generatingSessions: new Map(),
+    turns: new Map(),
     pendingResponses: new Map(),
     backgroundGenerationToast: null,
-    toolCalls: [],
   });
+  useUiStore.setState({ toasts: [] });
 });
 
 describe('Chat Store — state defaults', () => {
-  it('generatingSessions defaults to an empty Map', () => {
-    expect(useChatStore.getState().generatingSessions).toBeInstanceOf(Map);
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
+  it('turns defaults to an empty Map', () => {
+    expect(useChatStore.getState().turns).toBeInstanceOf(Map);
+    expect(useChatStore.getState().turns.size).toBe(0);
   });
 
   it('pendingResponses defaults to an empty Map', () => {
@@ -248,16 +244,15 @@ describe('Chat Store — state defaults', () => {
 });
 
 describe('Chat Store — sendMessage', () => {
-  it('persists the user message and registers a generatingSessions entry {abortController, startedAt}', async () => {
+  it('persists the user message and opens a turn for the session', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello there');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello there');
 
-    const entry = useChatStore.getState().generatingSessions.get('test-session');
-    expect(entry).toBeDefined();
-    expect(entry?.abortController).toBeInstanceOf(AbortController);
-    expect(entry?.abortController.signal.aborted).toBe(false);
-    expect(typeof entry?.startedAt).toBe('number');
+    const turn = turnOf('test-session');
+    expect(turn).toBeDefined();
+    expect(turn?.sessionId).toBe('test-session');
+    expect(turn?.status).toBe('pending');
+    expect(typeof turn?.startedAt).toBe('number');
 
     // User message persisted BEFORE the stream starts (D-7 invariant)
     const userCall = vi.mocked(db.addMessage).mock.calls.find((c) => c[0].role === 'user');
@@ -266,6 +261,7 @@ describe('Chat Store — sendMessage', () => {
     // Stream fired with the session's own endpoint (F-06 payload) + context window
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello there' },
@@ -276,31 +272,24 @@ describe('Chat Store — sendMessage', () => {
       '',
       '','openai',
     );
-
     h.fireDone('test-session', 'Hi!');
-    await p;
+    await flush();
   });
 
-  it('completes on done — assistant persisted exactly once, entry removed, display reset', async () => {
+  it('completes on done — assistant persisted exactly once, turn closed', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireChunk('test-session', 'Hello');
     h.fireChunk('test-session', ' back');
-    await flush();
-    expect(useChatStore.getState().streamingText).toBe('Hello back');
+    expect(answerText(requireTurn('test-session'))).toBe('Hello back');
 
     h.fireDone('test-session', 'Hello back');
-    const result = await p;
+    await flush();
 
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
-    expect(result?.role).toBe('assistant');
-    expect(result?.content).toBe('Hello back');
-    expect(useChatStore.getState().isLoading).toBe(false);
-    expect(useChatStore.getState().streamingText).toBe('');
+    expect(useChatStore.getState().turns.size).toBe(0);
 
-    // I3 — exactly one assistant write (the active-session post-path)
+    // I3 — exactly one assistant write
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
     expect(assistants[0]).toMatchObject({ role: 'assistant', content: 'Hello back', sessionId: 'test-session' });
@@ -308,38 +297,53 @@ describe('Chat Store — sendMessage', () => {
 
   it('does NOT add a stopped marker on normal completion', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     h.fireDone('test-session', 'Hi');
-    await p;
+    await flush();
     expect(systemCalls()).toHaveLength(0);
   });
 
-  it('settles the error outcome — [Generation failed] persisted, no plain assistant message', async () => {
+  it('a failed generation with no text: short marker in history, full message in a toast', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
+    await useChatStore.getState().sendMessage('Hello');
+
+    h.fireError('test-session', 'unauthorized', 401);
     await flush();
 
-    h.fireError('test-session', 'Connection lost');
-    const result = await p;
+    expect(useChatStore.getState().turns.size).toBe(0);
 
-    expect(result?.content).toBe(''); // informational return on error
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
-    expect(useChatStore.getState().isLoading).toBe(false);
-
-    const assistants = assistantCalls();
-    expect(assistants).toHaveLength(1);
-    expect(assistants[0].content).toBe('[Generation failed: Connection lost]');
-    expect(systemCalls()).toHaveLength(0);
+    // No empty assistant bubble is written for a generation that produced nothing.
+    expect(assistantCalls()).toHaveLength(0);
+    // History keeps only the short marker — the detail lives in the toast, so
+    // the user is never told the same thing twice.
+    const systems = systemCalls();
+    expect(systems).toHaveLength(1);
+    expect(systems[0].content).toBe(FAILED_MARKER);
+    expect(useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1]).toMatchObject({
+      severity: 'error',
+      message: 'Error 401: Authentication failed. Check your API key.',
+    });
   });
 
-  it('empty content — no persistence, no stream, no generating entry', async () => {
+  it('a failed generation that produced text keeps the partial answer', async () => {
     const h = createStreamMock();
-    const result = await useChatStore.getState().sendMessage('   ');
-    expect(result).toBeUndefined();
+    await useChatStore.getState().sendMessage('Hello');
+
+    h.fireChunk('test-session', 'Half an ans');
+    h.fireError('test-session', 'unreachable');
+    await flush();
+
+    expect(assistantCalls()).toHaveLength(1);
+    expect(assistantCalls()[0].content).toBe('Half an ans');
+    expect(systemCalls()[0].content).toBe(FAILED_MARKER);
+  });
+
+  it('empty content — no persistence, no stream, no turn', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('   ');
     expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
     expect(h.electron.streamMessage).not.toHaveBeenCalled();
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
+    expect(useChatStore.getState().turns.size).toBe(0);
   });
 
   it('reuses the pending session when no active session exists', async () => {
@@ -349,11 +353,11 @@ describe('Chat Store — sendMessage', () => {
     ss.activeSessionId = null;
     ss.pendingSessionId = 'pending-1';
 
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     expect(ss.createSession).not.toHaveBeenCalled();
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'pending-1',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello' },
@@ -365,7 +369,7 @@ describe('Chat Store — sendMessage', () => {
       '','openai',
     );
     h.fireDone('pending-1', 'Hi');
-    await p;
+    await flush();
   });
 
   it('creates a "New Chat" session when no active or pending session exists', async () => {
@@ -380,13 +384,13 @@ describe('Chat Store — sendMessage', () => {
       return s;
     });
 
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '');
     expect(ss.setPendingSessionId).toHaveBeenCalledWith('created-1');
     expect(ss.switchSession).toHaveBeenCalledWith('created-1');
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'created-1',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello' },
@@ -398,7 +402,7 @@ describe('Chat Store — sendMessage', () => {
       '','openai',
     );
     h.fireDone('created-1', 'Hi');
-    await p;
+    await flush();
   });
 
   it('sends full persisted history as windowed messages', async () => {
@@ -412,11 +416,11 @@ describe('Chat Store — sendMessage', () => {
         ]),
     );
 
-    const p = useChatStore.getState().sendMessage('u2');
-    await flush();
+    await useChatStore.getState().sendMessage('u2');
 
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'u1' },
@@ -430,7 +434,7 @@ describe('Chat Store — sendMessage', () => {
       '','openai',
     );
     h.fireDone('test-session', 'a2');
-    await p;
+    await flush();
   });
 
   it('trims history when the model budget is exceeded', async () => {
@@ -456,18 +460,17 @@ describe('Chat Store — sendMessage', () => {
     ];
     vi.mocked(db.getMessages).mockImplementationOnce(() => Promise.resolve(history));
 
-    const p = useChatStore.getState().sendMessage('turn3');
-    await flush();
+    await useChatStore.getState().sendMessage('turn3');
 
     const calls = vi.mocked(h.electron.streamMessage).mock.calls;
     expect(calls.length).toBeGreaterThan(0);
-    const messages = calls[0][1] as Array<{ role: string; content: string }>;
+    const messages = calls[0][2] as Array<{ role: string; content: string }>;
     expect(messages[0].role).toBe('system');
     expect(messages.some((m) => m.content.includes('turn1 '))).toBe(false);
     expect(messages.length).toBeLessThan(history.length + 1);
 
     h.fireDone('test-session', 'a3');
-    await p;
+    await flush();
   });
 
   it('excludes system-role DB markers from the payload', async () => {
@@ -482,17 +485,16 @@ describe('Chat Store — sendMessage', () => {
         ]),
     );
 
-    const p = useChatStore.getState().sendMessage('u2');
-    await flush();
+    await useChatStore.getState().sendMessage('u2');
 
     const calls = vi.mocked(h.electron.streamMessage).mock.calls;
-    const messages = calls[0][1] as Array<{ role: string; content: string }>;
+    const messages = calls[0][2] as Array<{ role: string; content: string }>;
     expect(messages.filter((m) => m.content === '⏹ Generation stopped')).toHaveLength(0);
     expect(messages[0].role).toBe('system');
     expect(messages[0].content).toBe('You are helpful');
 
     h.fireDone('test-session', 'a2');
-    await p;
+    await flush();
   });
 
   it('falls back to the single current user message when db.getMessages rejects', async () => {
@@ -501,11 +503,11 @@ describe('Chat Store — sendMessage', () => {
       () => Promise.reject(new Error('DB error')),
     );
 
-    const p = useChatStore.getState().sendMessage('Hello fallback');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello fallback');
 
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello fallback' },
@@ -517,7 +519,7 @@ describe('Chat Store — sendMessage', () => {
       '','openai',
     );
     h.fireDone('test-session', 'Hi');
-    await p;
+    await flush();
   });
 });
 
@@ -526,12 +528,12 @@ describe('Chat Store — attachments to the model', () => {
     const h = createStreamMock();
     const png: FileData = { name: 'cat.png', mimeType: 'image/png', data: new TextEncoder().encode('imgdata') };
 
-    const p = useChatStore.getState().sendMessage('describe it', [png]);
-    await flush();
+    await useChatStore.getState().sendMessage('describe it', [png]);
 
     expect(vi.mocked(db.addAttachment)).toHaveBeenCalledWith(expect.any(String), png);
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         {
@@ -550,17 +552,16 @@ describe('Chat Store — attachments to the model', () => {
     );
 
     h.fireDone('test-session', 'A cat');
-    await p;
+    await flush();
   });
 
   it('sends text-file attachments as embedded text content parts', async () => {
     const h = createStreamMock();
     const txt: FileData = { name: 'notes.txt', mimeType: 'text/plain', data: new TextEncoder().encode('hello file') };
 
-    const p = useChatStore.getState().sendMessage('read this', [txt]);
-    await flush();
+    await useChatStore.getState().sendMessage('read this', [txt]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     expect(messages[0]).toEqual({ role: 'system', content: 'You are helpful' });
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[0]).toEqual({ type: 'text', text: 'read this' });
@@ -568,15 +569,14 @@ describe('Chat Store — attachments to the model', () => {
     expect(parts[1].text).toContain('hello file');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('asks the main process about every attachment in the session, once', async () => {
     const h = createStreamMock();
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('summarize', [pdf]);
 
     expect(h.electron.prepareAttachments).toHaveBeenCalledTimes(1);
     const req = h.electron.prepareAttachments.mock.calls[0][0];
@@ -584,7 +584,7 @@ describe('Chat Store — attachments to the model', () => {
     expect(req.exposeLocalPaths).toBe(true);
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('threads extracted text into the outgoing request', async () => {
@@ -594,16 +594,15 @@ describe('Chat Store — attachments to the model', () => {
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[1].text).toContain('THE CONTRACT BODY');
     expect(parts[1].text).not.toContain('On disk at:');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('shows a tool chip for the MCP server that read the document', async () => {
@@ -619,13 +618,12 @@ describe('Chat Store — attachments to the model', () => {
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('Podsumuj', [pdf]);
 
     // Pre-processing runs before the stream opens, so it never passes through
     // the agentic loop that emits the chips — without this the user sees no
     // sign that their document went through Tika.
-    const chips = useChatStore.getState().toolCalls;
+    const chips = toolBlocks(requireTurn('test-session'));
     expect(chips).toHaveLength(1);
     expect(chips[0]).toMatchObject({
       toolName: 'Extract_Text_from_Document',
@@ -634,7 +632,7 @@ describe('Chat Store — attachments to the model', () => {
     });
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('shows a failed tool chip when extraction broke', async () => {
@@ -650,29 +648,27 @@ describe('Chat Store — attachments to the model', () => {
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('Podsumuj', [pdf]);
 
-    expect(useChatStore.getState().toolCalls[0]).toMatchObject({
+    expect(toolBlocks(requireTurn('test-session'))[0]).toMatchObject({
       status: 'error',
       error: 'tika exploded',
     });
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('shows no chip when no tool was involved', async () => {
     const h = createStreamMock();
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('Podsumuj', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('Podsumuj', [pdf]);
 
-    expect(useChatStore.getState().toolCalls).toHaveLength(0);
+    expect(toolBlocks(requireTurn('test-session'))).toHaveLength(0);
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('threads the on-disk path through when nothing could read the file', async () => {
@@ -682,15 +678,14 @@ describe('Chat Store — attachments to the model', () => {
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[1].text).toContain('On disk at: /Users/b/Downloads/doc.pdf');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('still sends when preparation fails outright', async () => {
@@ -698,16 +693,15 @@ describe('Chat Store — attachments to the model', () => {
     h.electron.prepareAttachments.mockRejectedValueOnce(new Error('main process gone'));
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // Degraded to the plain placeholder — never a dropped attachment.
     expect(parts[1].text).toContain('doc.pdf');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('still represents a file whose DB row failed to persist', async () => {
@@ -715,42 +709,39 @@ describe('Chat Store — attachments to the model', () => {
     const txt: FileData = { name: 'notes.txt', mimeType: 'text/plain', data: new TextEncoder().encode('body') };
     vi.mocked(db.addAttachment).mockRejectedValueOnce(new Error('disk full'));
 
-    const p = useChatStore.getState().sendMessage('read this', [txt]);
-    await flush();
+    await useChatStore.getState().sendMessage('read this', [txt]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // A swallowed persist error must not turn into a dropped attachment.
     expect(parts[1].text).toContain('notes.txt');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('sends an attachment with no accompanying text', async () => {
     const h = createStreamMock();
     const pdf: FileData = { name: 'only.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
-    const p = useChatStore.getState().sendMessage('', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('', [pdf]);
 
     expect(h.electron.streamMessage).toHaveBeenCalled();
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[messages.length - 1].content as Array<{ type: string; text: string }>;
     expect(parts[0].text).toContain('only.pdf');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('announces an unreadable binary instead of silently dropping it', async () => {
     const h = createStreamMock();
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF-1.4') };
 
-    const p = useChatStore.getState().sendMessage('summarize', [pdf]);
-    await flush();
+    await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.electron.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(Array.isArray(parts)).toBe(true);
     expect(parts[0]).toEqual({ type: 'text', text: 'summarize' });
@@ -760,7 +751,7 @@ describe('Chat Store — attachments to the model', () => {
     expect(parts[1].text).toContain('application/pdf');
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 
   it('resends prior turns attachments as content parts (blobs via db.getFile)', async () => {
@@ -773,12 +764,12 @@ describe('Chat Store — attachments to the model', () => {
       mime: 'image/png',
     }));
 
-    const p = useChatStore.getState().sendMessage('new question');
-    await flush();
+    await useChatStore.getState().sendMessage('new question');
 
     expect(db.getFile).toHaveBeenCalledWith('att-1');
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
+      expect.any(String),
       [
         { role: 'system', content: 'You are helpful' },
         {
@@ -799,47 +790,42 @@ describe('Chat Store — attachments to the model', () => {
     );
 
     h.fireDone('test-session', 'ok');
-    await p;
+    await flush();
   });
 });
 
 describe('Chat Store — concurrency (2 sessions)', () => {
-  it('both sessions generate concurrently; chunks route only to the active one', async () => {
+  it('both sessions generate concurrently; text renders only for the active one', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
     ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
 
-    const pA = useChatStore.getState().sendMessage('message for A');
-    await flush();
+    await useChatStore.getState().sendMessage('message for A');
     ss.activeSessionId = 'B';
-    const pB = useChatStore.getState().sendMessage('message for B');
-    await flush();
+    await useChatStore.getState().sendMessage('message for B');
 
-    const gs = useChatStore.getState().generatingSessions;
-    expect(gs.size).toBe(2);
-    expect(gs.get('A')?.abortController.signal.aborted).toBe(false);
-    expect(gs.get('B')?.abortController.signal.aborted).toBe(false);
+    expect(useChatStore.getState().turns.size).toBe(2);
 
     h.fireChunk('A', 'a1');
     h.fireChunk('B', 'b1');
-    await flush();
-    // Only the ACTIVE session (B) renders — A's chunk is caller-accumulated only.
-    expect(useChatStore.getState().streamingText).toBe('b1');
+
+    // Each session accumulates into its OWN turn — no cross-talk, and no
+    // per-send session filtering needed to achieve it.
+    expect(answerText(requireTurn('A'))).toBe('a1');
+    expect(answerText(requireTurn('B'))).toBe('b1');
 
     // A completes in the background
     h.fireDone('A', 'a1');
-    await pA;
-    expect(useChatStore.getState().generatingSessions.has('A')).toBe(false);
-    expect(useChatStore.getState().generatingSessions.has('B')).toBe(true);
+    await flush();
+    expect(useChatStore.getState().turns.has('A')).toBe(false);
+    expect(useChatStore.getState().turns.has('B')).toBe(true);
 
-    // A persisted directly (background path) + pending indicator + toast
     const aAssistants = assistantCalls().filter((m) => m.sessionId === 'A');
     expect(aAssistants).toHaveLength(1);
     expect(aAssistants[0].content).toBe('a1');
     const pendingEntry = useChatStore.getState().pendingResponses.get('A');
     expect(pendingEntry).toBeDefined();
-    expect(pendingEntry?.chunks).toEqual(['a1']);
     expect(typeof pendingEntry?.createdAt).toBe('number');
     expect(useChatStore.getState().backgroundGenerationToast).toMatchObject({
       open: true,
@@ -850,116 +836,101 @@ describe('Chat Store — concurrency (2 sessions)', () => {
 
     // B completes while active
     h.fireDone('B', 'b1');
-    await pB;
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
-    const bAssistants = assistantCalls().filter((m) => m.sessionId === 'B');
-    expect(bAssistants).toHaveLength(1);
+    await flush();
+    expect(useChatStore.getState().turns.size).toBe(0);
+    expect(assistantCalls().filter((m) => m.sessionId === 'B')).toHaveLength(1);
   });
 
-  it('background error — error toast raised, [Generation failed] persisted for that session only', async () => {
+  it('a background failure raises a toast that can take you to the session', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
     ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
 
-    const pA = useChatStore.getState().sendMessage('message for A');
-    await flush();
+    await useChatStore.getState().sendMessage('message for A');
     ss.activeSessionId = 'B';
 
-    h.fireError('A', 'boom');
-    const resultA = await pA;
-    expect(resultA?.content).toBe('');
-    expect(useChatStore.getState().generatingSessions.has('A')).toBe(false);
+    h.fireError('A', 'unreachable');
+    await flush();
 
-    expect(useChatStore.getState().backgroundGenerationToast).toMatchObject({
-      open: true,
-      sessionId: 'A',
-      sessionName: 'Chat A',
-      isError: true,
-      content: 'boom',
+    expect(useChatStore.getState().turns.has('A')).toBe(false);
+
+    const toast = useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1];
+    expect(toast).toMatchObject({
+      severity: 'error',
+      message: 'Chat A: AI server is not running. Start it and check the endpoint.',
     });
-    expect(useChatStore.getState().backgroundGenerationToast?.createdAt).toBeTypeOf('number');
+    expect(toast?.action?.label).toBe('Open chat');
+    toast?.action?.onClick();
+    expect(ss.switchSession).toHaveBeenCalledWith('A');
 
-    const aAssistants = assistantCalls().filter((m) => m.sessionId === 'A');
-    expect(aAssistants).toHaveLength(1);
-    expect(aAssistants[0].content).toBe('[Generation failed: boom]');
+    // The marker lands in A's history only.
+    const aSystems = systemCalls().filter((m) => m.sessionId === 'A');
+    expect(aSystems).toHaveLength(1);
+    expect(aSystems[0].content).toBe(FAILED_MARKER);
+    expect(systemCalls().filter((m) => m.sessionId === 'B')).toHaveLength(0);
   });
 });
 
-describe('Chat Store — stream helpers (guard drops non-generating sessions)', () => {
-  it('handleStreamChunk ignores a non-generating session — no state change', () => {
-    const before = useChatStore.getState();
-    const chunks: string[] = [];
-    useChatStore.getState().handleStreamChunk({
+describe('Chat Store — applyStreamEvent (routing and turn isolation)', () => {
+  it('drops an event for a session with no open turn', async () => {
+    useChatStore.getState().applyStreamEvent({
       sessionId: 'ghost',
-      chunk: 'x',
-      chunks,
-      activeSessionId: 'test-session',
+      turnId: 'whatever',
+      round: 0,
+      event: { type: 'done', content: 'x' },
     });
-    expect(useChatStore.getState().streamingText).toBe(before.streamingText);
-    expect(chunks).toEqual([]);
-    expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
-  });
-
-  it('handleStreamDone ignores a non-generating session — no persist, no toast', () => {
-    useChatStore.getState().handleStreamDone({
-      sessionId: 'ghost',
-      content: 'x',
-      activeSessionId: 'test-session',
-      chunks: ['x'],
-    });
+    await flush();
     expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
     expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
     expect(useChatStore.getState().pendingResponses.size).toBe(0);
   });
 
-  it('handleStreamError ignores a non-generating session — no persist, no toast', () => {
-    useChatStore.getState().handleStreamError({
-      sessionId: 'ghost',
-      error: 'boom',
-      activeSessionId: 'test-session',
+  it('drops an event from a superseded turn of the SAME session', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Hello');
+    const live = requireTurn('test-session').turnId;
+
+    // A late event from an older turn must not touch the live one.
+    useChatStore.getState().applyStreamEvent({
+      sessionId: 'test-session',
+      turnId: 'stale-turn',
+      round: 0,
+      event: { type: 'text-delta', text: 'ghost text' },
     });
-    expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
-    expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
+
+    expect(requireTurn('test-session').turnId).toBe(live);
+    expect(answerText(requireTurn('test-session'))).toBe('');
+
+    h.fireDone('test-session', '');
+    await flush();
   });
 
-  it('handleStreamError on a generating session triggers checkBackendConnection (fire-and-forget)', async () => {
+  it('a failure re-checks backend connectivity (fire-and-forget)', async () => {
     const settings = mockedSettings();
     settings.checkBackendConnection.mockClear();
     settings.checkBackendConnection.mockResolvedValue(undefined);
 
-    // Register a generating session so the guard passes
-    useChatStore.setState({
-      generatingSessions: new Map([['test-session', { abortController: new AbortController(), startedAt: Date.now() }]]),
-    });
-
-    useChatStore.getState().handleStreamError({
-      sessionId: 'test-session',
-      error: 'Backend unreachable',
-      activeSessionId: 'test-session',
-    });
-
-    // Allow the fire-and-forget promise to resolve
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Hello');
+    h.fireError('test-session', 'unreachable');
+    await flush();
 
     expect(settings.checkBackendConnection).toHaveBeenCalledTimes(1);
   });
 
-  it('handleStreamError on a non-generating session does NOT trigger checkBackendConnection', async () => {
+  it('a dropped failure event does NOT re-check connectivity', async () => {
     const settings = mockedSettings();
     settings.checkBackendConnection.mockClear();
     settings.checkBackendConnection.mockResolvedValue(undefined);
 
-    // No generating sessions
-    useChatStore.setState({ generatingSessions: new Map() });
-
-    useChatStore.getState().handleStreamError({
+    useChatStore.getState().applyStreamEvent({
       sessionId: 'ghost',
-      error: 'boom',
-      activeSessionId: 'test-session',
+      turnId: 'whatever',
+      round: 0,
+      event: { type: 'error', kind: 'other', raw: 'boom' },
     });
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flush();
 
     expect(settings.checkBackendConnection).not.toHaveBeenCalled();
   });
@@ -968,24 +939,24 @@ describe('Chat Store — stream helpers (guard drops non-generating sessions)', 
 describe('Chat Store — abort', () => {
   it('stopGeneration() aborts the active generating session — partial + marker persisted', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireChunk('test-session', 'Partial');
     await flush();
 
     useChatStore.getState().stopGeneration();
-    await p;
+    await flush();
 
     expect(h.electron.abortStream).toHaveBeenCalledWith('test-session');
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
-    expect(useChatStore.getState().isLoading).toBe(false);
+    expect(useChatStore.getState().turns.size).toBe(0);
 
+    // Partial text survives the stop — with the old per-turn buffering it did
+    // not, because no chunk reached the renderer before the final round.
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
     expect(assistants[0].content).toBe('Partial');
     expect(systemCalls()).toHaveLength(1);
-    expect(systemCalls()[0].content).toBe('⏹ Generation stopped');
+    expect(systemCalls()[0].content).toBe(STOPPED_MARKER);
   });
 
   it('abortSession(B) aborts only B — A continues generating', async () => {
@@ -993,51 +964,45 @@ describe('Chat Store — abort', () => {
     const ss = mockedSessionState();
     ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
-    const pA = useChatStore.getState().sendMessage('message for A');
-    await flush();
+    await useChatStore.getState().sendMessage('message for A');
     ss.activeSessionId = 'B';
-    const pB = useChatStore.getState().sendMessage('message for B');
-    await flush();
-    expect(useChatStore.getState().generatingSessions.size).toBe(2);
+    await useChatStore.getState().sendMessage('message for B');
+    expect(useChatStore.getState().turns.size).toBe(2);
 
     useChatStore.getState().abortSession('B');
+    await flush();
 
-    // A untouched
-    const aEntry = useChatStore.getState().generatingSessions.get('A');
-    expect(aEntry).toBeDefined();
-    expect(aEntry?.abortController.signal.aborted).toBe(false);
-    // B removed + IPC abort for B only
-    expect(useChatStore.getState().generatingSessions.has('B')).toBe(false);
+    // A untouched, B settled + IPC abort for B only
+    expect(turnOf('A')).toBeDefined();
+    expect(useChatStore.getState().turns.has('B')).toBe(false);
     expect(h.electron.abortStream).toHaveBeenCalledTimes(1);
     expect(h.electron.abortStream).toHaveBeenCalledWith('B');
 
-    await pB; // B's race settled via abortPromise
     // A still completes normally afterwards
     h.fireDone('A', 'A done');
-    await pA;
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
+    await flush();
+    expect(useChatStore.getState().turns.size).toBe(0);
   });
 
-  it('abortSession on a non-generating session is a no-op (no IPC, no state change, no throw)', () => {
+  it('abortSession on a session with no open turn is a no-op (no IPC, no state change, no throw)', () => {
     const h = createStreamMock();
-    const generatingBefore = useChatStore.getState().generatingSessions;
+    const turnsBefore = useChatStore.getState().turns;
     useChatStore.getState().abortSession('ghost');
     expect(h.electron.abortStream).not.toHaveBeenCalled();
-    expect(useChatStore.getState().generatingSessions).toBe(generatingBefore);
-    expect(useChatStore.getState().generatingSessions.size).toBe(0);
+    expect(useChatStore.getState().turns).toBe(turnsBefore);
+    expect(useChatStore.getState().turns.size).toBe(0);
   });
 
   it('abort after the session was deleted — no orphaned persistence', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     h.fireChunk('test-session', 'Partial');
     await flush();
 
     // deleteSession removed the session (it also aborts; simulate the post-state)
     mockedSessionState().sessions = [];
     useChatStore.getState().stopGeneration();
-    await p;
+    await flush();
 
     // Only the user message was ever written — no partial, no marker
     expect(assistantCalls()).toHaveLength(0);
@@ -1048,7 +1013,7 @@ describe('Chat Store — abort', () => {
 describe('Chat Store — clearChat (F-04: display state only)', () => {
   it('clears display state — generation state is untouched', () => {
     const pending = new Map<string, PendingResponseEntry>([
-      ['other', { chunks: [], messageId: 'm1', createdAt: Date.now() }],
+      ['other', { messageId: 'm1', createdAt: Date.now() }],
     ]);
     const toast: BackgroundGenerationToast = {
       open: true,
@@ -1056,12 +1021,10 @@ describe('Chat Store — clearChat (F-04: display state only)', () => {
       sessionName: 'Other',
       createdAt: Date.now(),
     };
+    const otherTurn = createTurn('other', 'turn-other', 'streaming', 1);
     useChatStore.setState({
       messages: [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'x', createdAt: 1 }],
-      streamingText: 'partial',
-      isThinking: true,
-      isLoading: true,
-      generatingSessions: new Map([['other', { abortController: new AbortController(), startedAt: 1 }]]),
+      turns: new Map([['other', otherTurn]]),
       pendingResponses: pending,
       backgroundGenerationToast: toast,
     });
@@ -1069,33 +1032,17 @@ describe('Chat Store — clearChat (F-04: display state only)', () => {
     useChatStore.getState().clearChat();
 
     expect(useChatStore.getState().messages).toEqual([]);
-    expect(useChatStore.getState().streamingText).toBe('');
-    expect(useChatStore.getState().isThinking).toBe(false);
-    expect(useChatStore.getState().isLoading).toBe(false);
-    // Generation state untouched
-    expect(useChatStore.getState().generatingSessions.size).toBe(1);
+    // Generation state untouched — another session is still generating.
+    expect(useChatStore.getState().turns.get('other')).toBe(otherTurn);
     expect(useChatStore.getState().pendingResponses).toBe(pending);
     expect(useChatStore.getState().backgroundGenerationToast).toBe(toast);
   });
 });
 
 describe('Chat Store — setters', () => {
-  it('setStreamingText updates state', () => {
-    useChatStore.getState().setStreamingText('Streaming...');
-    expect(useChatStore.getState().streamingText).toBe('Streaming...');
-  });
-
-  it('setIsLoading updates state', () => {
-    useChatStore.getState().setIsLoading(true);
-    expect(useChatStore.getState().isLoading).toBe(true);
-  });
-
-  it('setIsThinking updates state', () => {
-    useChatStore.getState().setIsThinking(true);
-    expect(useChatStore.getState().isThinking).toBe(true);
-    useChatStore.getState().setIsThinking(false);
-    expect(useChatStore.getState().isThinking).toBe(false);
-  });
+  // setStreamingText / setIsLoading / setIsThinking are gone: those were
+  // three parallel fields the caller had to keep in sync. Streaming state is
+  // now derived from the session's TurnState (see turnReducer.test.ts).
 
   it('setBackgroundGenerationToast updates state', () => {
     const toast: BackgroundGenerationToast = {
@@ -1147,10 +1094,9 @@ describe('Chat Store — title generation on completion', () => {
     h.electron.generateTitle.mockResolvedValue('My Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
 
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     h.fireDone('test-session', 'Hi there');
-    await p;
+    await flush();
 
     await vi.waitFor(() => {
       expect(mockedSessionState().renameSession).toHaveBeenCalledWith('test-session', 'My Title');
@@ -1162,10 +1108,9 @@ describe('Chat Store — title generation on completion', () => {
     h.electron.generateTitle.mockResolvedValue('Numbered Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat #1')];
 
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     h.fireDone('test-session', 'Hi there');
-    await p;
+    await flush();
 
     await vi.waitFor(() => {
       expect(mockedSessionState().renameSession).toHaveBeenCalledWith('test-session', 'Numbered Title');
@@ -1176,10 +1121,9 @@ describe('Chat Store — title generation on completion', () => {
     const h = createStreamMock();
     mockedSessionState().sessions = [makeSession('test-session', 'My Custom Name')];
 
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
     h.fireDone('test-session', 'Hi there');
-    await p;
+    await flush();
     await flush();
 
     expect(h.electron.generateTitle).not.toHaveBeenCalled();
@@ -1191,10 +1135,8 @@ describe('Chat Store — title generation on completion', () => {
     h.electron.generateTitle.mockResolvedValue('New Chat');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
 
-    const p = useChatStore.getState().sendMessage('Hi');
-    await flush();
+    await useChatStore.getState().sendMessage('Hi');
     h.fireDone('test-session', ''); // empty response → heuristic also resolves to 'New Chat'
-    await p;
     await flush();
 
     expect(mockedSessionState().renameSession).not.toHaveBeenCalled();
@@ -1207,8 +1149,8 @@ describe('autoResolveIndicators (pure TTL check)', () => {
 
   it('removes stale pendingResponses and keeps fresh ones', () => {
     const pending = new Map<string, PendingResponseEntry>([
-      ['stale', { chunks: [], messageId: 'm1', createdAt: now - TOL }],
-      ['fresh', { chunks: [], messageId: 'm2', createdAt: now - 10 * 1000 }],
+      ['stale', { messageId: 'm1', createdAt: now - TOL }],
+      ['fresh', { messageId: 'm2', createdAt: now - 10 * 1000 }],
     ]);
     const update = autoResolveIndicators({ pendingResponses: pending, backgroundGenerationToast: null }, now);
     expect(update.pendingResponses?.size).toBe(1);
@@ -1235,7 +1177,7 @@ describe('autoResolveIndicators (pure TTL check)', () => {
       createdAt: now - 1000,
     };
     const pending = new Map<string, PendingResponseEntry>([
-      ['s1', { chunks: [], messageId: 'm1', createdAt: now - 1000 }],
+      ['s1', { messageId: 'm1', createdAt: now - 1000 }],
     ]);
     const update = autoResolveIndicators({ pendingResponses: pending, backgroundGenerationToast: toast }, now);
     expect(Object.keys(update)).toHaveLength(0);
@@ -1318,15 +1260,14 @@ describe('Hybrid Title Generation', () => {
 describe('Chat Store — per-request model persistence', () => {
   it('active done — the model from stream-done is persisted on the assistant message', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireChunk('test-session', 'Hello');
     h.fireChunk('test-session', ' back');
     await flush();
 
     h.fireDone('test-session', 'Hello back', 'served-model');
-    await p;
+    await flush();
 
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
@@ -1335,11 +1276,10 @@ describe('Chat Store — per-request model persistence', () => {
 
   it('active done — no model in the payload → nothing persisted (legacy-safe)', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireDone('test-session', 'Hi');
-    await p;
+    await flush();
 
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
@@ -1348,14 +1288,13 @@ describe('Chat Store — per-request model persistence', () => {
 
   it('abort without a configured model — the partial response is persisted with DEFAULT_MODEL', async () => {
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireChunk('test-session', 'Partial');
     await flush();
 
     useChatStore.getState().stopGeneration();
-    await p;
+    await flush();
 
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
@@ -1367,14 +1306,12 @@ describe('Chat Store — per-request model persistence', () => {
     const settings = mockedSettings();
     settings.selectedModel = 'm1';
     const h = createStreamMock();
-    const p = useChatStore.getState().sendMessage('Hello');
-    await flush();
+    await useChatStore.getState().sendMessage('Hello');
 
     h.fireChunk('test-session', 'Partial');
     await flush();
 
     useChatStore.getState().stopGeneration();
-    await p;
 
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
@@ -1404,101 +1341,48 @@ describe('Chat Store — per-request model persistence', () => {
 });
 
 
-describe('Chat Store — toolCalls (MCP agentic chips)', () => {
-  it('handleToolCall appends a new chip for an unknown callId', () => {
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'srv__echo',
-      serverName: 'Echo',
-      status: 'calling',
+describe('Chat Store — MCP tool chips on the turn', () => {
+  // The chip bookkeeping itself (insert, update by callId, ordering,
+  // preamble retraction) is a pure-reducer concern and lives in
+  // turnReducer.test.ts. What belongs here is that the store routes the
+  // events onto the right session's turn.
+  it('routes tool events onto the active session\'s turn and leaves the answer intact', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Read the file');
+
+    h.fireChunk('test-session', 'Let me check…', 0);
+    h.fireToolCall('test-session', { callId: 'c1', toolName: 'srv__echo', serverName: 'Echo' }, 0);
+    h.fireToolResult('test-session', { callId: 'c1', toolName: 'srv__echo', serverName: 'Echo', status: 'done', result: '42' }, 0);
+    h.fireChunk('test-session', 'The answer is 42.', 1);
+
+    const turn = requireTurn('test-session');
+    expect(toolBlocks(turn)).toHaveLength(1);
+    expect(toolBlocks(turn)[0]).toMatchObject({ callId: 'c1', status: 'done', result: '42' });
+    // The narration before the tool call is not part of the answer.
+    expect(answerText(turn)).toBe('The answer is 42.');
+
+    h.fireDone('test-session', 'The answer is 42.');
+    await flush();
+    expect(assistantCalls()[0].content).toBe('The answer is 42.');
+  });
+
+  it('records files a tool produced on the turn', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Convert it');
+
+    h.emit('test-session', {
+      type: 'artifact',
+      filename: 'out.pdf',
+      mimeType: 'application/pdf',
+      size: 10,
+      path: '/tmp/out.pdf',
     });
-    expect(useChatStore.getState().toolCalls).toEqual([
-      { callId: 'c1', toolName: 'srv__echo', serverName: 'Echo', status: 'calling' },
+
+    expect(requireTurn('test-session').artifacts).toEqual([
+      { sessionId: 'test-session', filename: 'out.pdf', mimeType: 'application/pdf', size: 10, path: '/tmp/out.pdf' },
     ]);
-  });
 
-  it('handleToolCall updates the existing chip (same callId) instead of duplicating', () => {
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'srv__echo',
-      serverName: 'Echo',
-      status: 'calling',
-    });
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'srv__echo',
-      serverName: 'Echo',
-      status: 'done',
-      result: '42',
-    });
-    const toolCalls = useChatStore.getState().toolCalls;
-    expect(toolCalls).toHaveLength(1);
-    expect(toolCalls[0]).toEqual({
-      callId: 'c1',
-      toolName: 'srv__echo',
-      serverName: 'Echo',
-      status: 'done',
-      result: '42',
-    });
-  });
-
-  it('keeps multiple independent tool calls in arrival order', () => {
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'a__x',
-      serverName: 'A',
-      status: 'calling',
-    });
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c2',
-      toolName: 'b__y',
-      serverName: 'B',
-      status: 'error',
-      error: 'boom',
-    });
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'a__x',
-      serverName: 'A',
-      status: 'done',
-      result: 'ok',
-    });
-    const toolCalls = useChatStore.getState().toolCalls;
-    expect(toolCalls.map((tc) => tc.callId)).toEqual(['c1', 'c2']);
-    expect(toolCalls[0].status).toBe('done');
-    expect(toolCalls[0].result).toBe('ok');
-    expect(toolCalls[1].status).toBe('error');
-    expect(toolCalls[1].error).toBe('boom');
-  });
-
-  it('omits result/error keys when the event carries none', () => {
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'a__x',
-      serverName: 'A',
-      status: 'calling',
-    });
-    const [entry] = useChatStore.getState().toolCalls;
-    expect(entry).not.toHaveProperty('result');
-    expect(entry).not.toHaveProperty('error');
-  });
-
-  it('clearToolCalls resets the list', () => {
-    useChatStore.getState().handleToolCall({
-      sessionId: 'test-session',
-      callId: 'c1',
-      toolName: 'a__x',
-      serverName: 'A',
-      status: 'calling',
-    });
-    useChatStore.getState().clearToolCalls();
-    expect(useChatStore.getState().toolCalls).toEqual([]);
+    h.fireDone('test-session', '');
+    await flush();
   });
 });

@@ -94,3 +94,41 @@ describe('UI Store — settings dialog', () => {
     expect(result.current.settingsOpen).toBe(false);
   });
 });
+
+describe('uiStore — toasts', () => {
+  beforeEach(() => {
+    useUiStore.setState({ toasts: [] });
+  });
+
+  it('showToast puts one message on screen and returns its id', () => {
+    const { result } = renderHook(() => useUiStore());
+    let id = '';
+    act(() => {
+      id = result.current.showToast({ severity: 'error', message: 'boom' });
+    });
+    expect(result.current.toasts).toEqual([{ id, severity: 'error', message: 'boom' }]);
+  });
+
+  it('a newer message replaces the one on screen instead of queueing behind it', () => {
+    const { result } = renderHook(() => useUiStore());
+    act(() => {
+      result.current.showToast({ severity: 'success', message: 'New chat created' });
+      result.current.showToast({ severity: 'error', message: 'Error 401: Authentication failed.' });
+    });
+    expect(result.current.toasts).toHaveLength(1);
+    expect(result.current.toasts[0].message).toBe('Error 401: Authentication failed.');
+  });
+
+  it('dismissing leaves nothing behind — an older message never pops back up', () => {
+    const { result } = renderHook(() => useUiStore());
+    let id = '';
+    act(() => {
+      result.current.showToast({ severity: 'success', message: 'New chat created' });
+      id = result.current.showToast({ severity: 'error', message: 'boom' });
+    });
+    act(() => {
+      result.current.dismissToast(id);
+    });
+    expect(result.current.toasts).toEqual([]);
+  });
+});

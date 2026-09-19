@@ -49,8 +49,11 @@ vi.mock('../../hooks/useSessions', () => ({
   }),
 }));
 
+/** The sidebar raises its messages through the shared toast queue now. */
+const mockShowToast = vi.fn();
 vi.mock('../../stores/uiStore', () => ({
-  useUiStore: vi.fn(),
+  useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+    selector ? selector({ showToast: mockShowToast }) : { showToast: mockShowToast },
 }));
 
 vi.mock('../../stores/sessionStore', () => ({
@@ -79,13 +82,7 @@ describe('Sidebar', () => {
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
       streamMessage: vi.fn(),
-      onStreamChunk: vi.fn(),
-      onStreamDone: vi.fn(),
-      onStreamError: vi.fn(),
-      onStreamThinking: vi.fn(),
-      onStreamThinkingDone: vi.fn(),
-      onStreamToolCall: vi.fn(),
-      onStreamToolResult: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
     };
   });
@@ -203,7 +200,8 @@ describe('Sidebar', () => {
       useSessions: () => emptySessionsMock,
     }));
     vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: vi.fn(),
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
     }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
@@ -295,7 +293,10 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_sessionId: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+    }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -349,7 +350,10 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((sessionId: string) => pendingResponses.has(sessionId)),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+    }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -401,7 +405,10 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+    }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -462,7 +469,10 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+    }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -521,7 +531,10 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({ useUiStore: vi.fn() }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
+        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
+    }));
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -579,7 +592,7 @@ describe('Sidebar — Error Handling', () => {
     fireEvent.click(addButton!);
 
     await waitFor(() => {
-      expect(screen.getByText('Electron API not available')).toBeInTheDocument();
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Electron API not available' });
     });
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

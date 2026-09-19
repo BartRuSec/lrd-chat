@@ -14,7 +14,7 @@ export const useSessions = () => {
   const switchSession = useSessionStore((s) => s.switchSession);
 
   // Per-session generation state from chatStore — single source of truth.
-  const generatingSessions = useChatStore((s) => s.generatingSessions);
+  const turns = useChatStore((s) => s.turns);
   const pendingResponses = useChatStore((s) => s.pendingResponses);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
@@ -25,14 +25,14 @@ export const useSessions = () => {
 
   // Memoized helper: the session has an in-flight generation (any session).
   const isSessionGenerating = React.useMemo(
-    () => (sessionId: string) => generatingSessions.has(sessionId),
-    [generatingSessions]
+    () => (sessionId: string) => turns.has(sessionId),
+    [turns]
   );
 
   // Background (non-active) session is generating — drives the blue sidebar badge.
   const isBackgroundGenerating = React.useMemo(
-    () => (sessionId: string) => generatingSessions.has(sessionId) && sessionId !== activeSessionId,
-    [generatingSessions, activeSessionId]
+    () => (sessionId: string) => turns.has(sessionId) && sessionId !== activeSessionId,
+    [turns, activeSessionId]
   );
 
   const hasPendingResponse = React.useMemo(

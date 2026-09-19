@@ -8,7 +8,7 @@
  *    (`CANNED_RESPONSE`), with per-scene hooks (`__mockAiResponse`,
  *    `__deadEndpoints`) and in-flight concurrency bookkeeping
  *    (`__maxConcurrentStreams`)
- *  – every `on*` event subscription (chunk/done/error/thinking/tool-call/…)
+ *  – the single `onStreamEvent` subscription (every kind of progress report)
  *  – MCP connect rules (echo fixture → connected + `echo` tool; http →
  *    connected; known runtime → stays `connecting`; bare unknown token →
  *    async "error" with the friendly ENOENT text)
@@ -61,16 +61,14 @@ window.electron = {
   _inFlightSessions: new Set(),
   __maxConcurrentStreams: 0,
 
-  // ── callback registries ──
-  _streamingCallbacks: [],
-  _doneCallbacks: [],
-  _errorCallbacks: [],
-  _thinkingCallbacks: [],
-  _thinkingDoneCallbacks: [],
+  // ── callback registry ──
+  // One channel, one registry: the renderer subscribes once and every kind
+  // of progress report arrives as a StreamEvent in a session/turn/round
+  // envelope (packages/shared/src/stream.ts).
+  _streamEventCallbacks: [],
+  _turnIds: {},
   _modelLoadedCallbacks: [],
   _modelUnloadedCallbacks: [],
-  _toolCallCallbacks: [],
-  _toolResultCallbacks: [],
 
   // ── scene hooks (settable from specs via page.evaluate / init snippets) ──
   __timeOffset: 0,
@@ -163,7 +161,14 @@ window.electron = {
   },
 
   // ── streaming (deterministic canned response) ──
-  streamMessage(sessionId, messages, apiEndpoint, temperature, maxTokens, model) {
+  /** Emits one StreamEvent for a session's current turn. */
+  _emit(sessionId, event, round) {
+    const envelope = { sessionId, turnId: this._turnIds[sessionId] || 'turn-0', round: round || 0, event };
+    this._streamEventCallbacks.forEach((cb) => cb(envelope));
+  },
+
+  streamMessage(sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model) {
+    this._turnIds[sessionId] = turnId;
     // Record the payload BEFORE any guard (context-window regression tests).
     if (Array.isArray(messages)) {
       this.__streamCalls.push({ sessionId, messages: messages.map((m) => ({ ...m })) });
@@ -173,7 +178,7 @@ window.electron = {
     // Empty messages → ai:stream-error (mirrors packages/electron/src/ipc/ai.ts).
     if (!Array.isArray(messages) || messages.length === 0) {
       setTimeout(() => {
-        this._errorCallbacks.forEach((cb) => cb({ sessionId, error: 'Empty messages array' }));
+        this._emit(sessionId, { type: 'error', kind: 'empty-messages', raw: 'Empty messages array' });
       }, 50);
       return;
     }
@@ -181,7 +186,7 @@ window.electron = {
     // Dead endpoint → ECONNREFUSED-style ai:stream-error.
     if (apiEndpoint && this.__deadEndpoints.includes(apiEndpoint)) {
       setTimeout(() => {
-        this._errorCallbacks.forEach((cb) => cb({ sessionId, error: 'connect ECONNREFUSED 127.0.0.1:19999' }));
+        this._emit(sessionId, { type: 'error', kind: 'unreachable', raw: 'connect ECONNREFUSED 127.0.0.1:19999' });
       }, 100);
       return;
     }
@@ -203,7 +208,7 @@ window.electron = {
     const startStreaming = (delay) => {
       setTimeout(() => {
         if (this._abortedSessionIds.has(sessionId)) return;
-        this._thinkingDoneCallbacks.forEach((cb) => cb({ sessionId }));
+        this._emit(sessionId, { type: 'thinking-end' });
         this._streamIntervals[sessionId] = setInterval(() => {
           if (this._abortedSessionIds.has(sessionId)) {
             clearInterval(this._streamIntervals[sessionId]);
@@ -211,18 +216,17 @@ window.electron = {
             return;
           }
           if (i < chunks.length) {
-            this._streamingCallbacks.forEach((cb) => cb({ sessionId, chunk: chunks[i] }));
+            this._emit(sessionId, { type: 'text-delta', text: chunks[i] });
             i++;
           } else {
             clearInterval(this._streamIntervals[sessionId]);
             delete this._streamIntervals[sessionId];
             this._inFlightSessions.delete(sessionId);
-            const done = { sessionId, content: response };
-            // Echo the requested model in stream-done (mirrors the real
-            // backend's SSE model field; specs may wrap onStreamDone to
-            // override it).
+            const done = { type: 'done', content: response };
+            // Echo the requested model (mirrors the real backend's SSE model
+            // field; specs may wrap onStreamEvent to override it).
             if (typeof model === 'string' && model.length > 0) done.model = model;
-            this._doneCallbacks.forEach((cb) => cb(done));
+            this._emit(sessionId, done);
           }
         }, 20);
       }, delay);
@@ -231,7 +235,7 @@ window.electron = {
     // Thinking phase.
     setTimeout(() => {
       if (this._abortedSessionIds.has(sessionId)) return;
-      this._thinkingCallbacks.forEach((cb) => cb({ sessionId }));
+      this._emit(sessionId, { type: 'thinking-start' });
     }, 100);
 
     // MCP tool-loop scene: the user message asks for the echo tool AND a
@@ -249,11 +253,11 @@ window.electron = {
       const serverName = echoServer.name;
       setTimeout(() => {
         if (this._abortedSessionIds.has(sessionId)) return;
-        this._toolCallCallbacks.forEach((cb) => cb({ sessionId, callId, toolName, serverName, status: 'calling' }));
+        this._emit(sessionId, { type: 'tool-call', callId, toolName, serverName });
       }, 200);
       setTimeout(() => {
         if (this._abortedSessionIds.has(sessionId)) return;
-        this._toolResultCallbacks.forEach((cb) => cb({ sessionId, callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' }));
+        this._emit(sessionId, { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' });
       }, 400);
       startStreaming(500);
     } else {
@@ -273,13 +277,10 @@ window.electron = {
   },
 
   // ── event subscriptions (all return an unsubscribe fn) ──
-  onStreamChunk(cb) { this._streamingCallbacks.push(cb); return () => { this._streamingCallbacks = this._streamingCallbacks.filter((c) => c !== cb); }; },
-  onStreamDone(cb) { this._doneCallbacks.push(cb); return () => { this._doneCallbacks = this._doneCallbacks.filter((c) => c !== cb); }; },
-  onStreamError(cb) { this._errorCallbacks.push(cb); return () => { this._errorCallbacks = this._errorCallbacks.filter((c) => c !== cb); }; },
-  onStreamThinking(cb) { this._thinkingCallbacks.push(cb); return () => { this._thinkingCallbacks = this._thinkingCallbacks.filter((c) => c !== cb); }; },
-  onStreamThinkingDone(cb) { this._thinkingDoneCallbacks.push(cb); return () => { this._thinkingDoneCallbacks = this._thinkingDoneCallbacks.filter((c) => c !== cb); }; },
-  onStreamToolCall(cb) { this._toolCallCallbacks.push(cb); return () => { this._toolCallCallbacks = this._toolCallCallbacks.filter((c) => c !== cb); }; },
-  onStreamToolResult(cb) { this._toolResultCallbacks.push(cb); return () => { this._toolResultCallbacks = this._toolResultCallbacks.filter((c) => c !== cb); }; },
+  onStreamEvent(cb) {
+    this._streamEventCallbacks.push(cb);
+    return () => { this._streamEventCallbacks = this._streamEventCallbacks.filter((c) => c !== cb); };
+  },
   onModelLoaded(cb) { this._modelLoadedCallbacks.push(cb); return () => { this._modelLoadedCallbacks = this._modelLoadedCallbacks.filter((c) => c !== cb); }; },
   onModelUnloaded(cb) { this._modelUnloadedCallbacks.push(cb); return () => { this._modelUnloadedCallbacks = this._modelUnloadedCallbacks.filter((c) => c !== cb); }; },
 
@@ -443,7 +444,6 @@ window.electron = {
     );
   },
   getPathForFile(file) { return '/fixtures/' + file.name; },
-  onStreamArtifact() { return () => {}; },
   saveArtifact() { return Promise.resolve(true); },
   readArtifact() { return Promise.resolve(null); },
   saveApiKey() { return Promise.resolve(); },
@@ -480,7 +480,7 @@ export const DEFAULT_ENDPOINT = 'http://localhost:8000/v1';
 /**
  * Tool-loop trigger: when the LAST user message contains this string AND a
  * connected echo fixture server exists, the mock emits one tool-call round
- * (onStreamToolCall → onStreamToolResult with the echoed string) before
+ * (tool-call → tool-result StreamEvents with the echoed string) before
  * streaming the canned response.
  */
 export const TOOL_LOOP_TRIGGER = 'MCP-E2E-HELLO';

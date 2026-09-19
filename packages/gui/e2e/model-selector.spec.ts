@@ -132,11 +132,11 @@ test.describe('Model Selector on AppBar', () => {
   // E2E test: model-load error is surfaced as an error Snackbar
   // ---------------------------------------------------------------------------
 
-  test('error Snackbar appears when a model-load error is reported', async ({ page }) => {
-    // switchModel() is now a synchronous setter (load/unload removed), so a
-    // "switch fails" trigger no longer exists. We instead drive the app's
-    // reachable model-load-error surface: a failed background generation, which
-    // reports through onModelLoadError -> the App model-load-error Snackbar.
+  test('a failed background generation surfaces as a toast with a way back to the chat', async ({ page }) => {
+    // A background failure used to travel through `backgroundGenerationToast`
+    // and an onModelLoadError callback into a second, separate Snackbar. It
+    // now goes straight to the one toast queue, with an action that switches
+    // to the session it happened in.
     const combobox = page.getByRole('combobox', { name: 'Select model' });
     await expect(combobox).toBeVisible({ timeout: 5000 });
 
@@ -151,28 +151,29 @@ test.describe('Model Selector on AppBar', () => {
     );
     expect(activeId).toBeTruthy();
 
-    // Seed a failed background-generation toast via the exposed chat store.
-    await page.evaluate(
-      (id: string) => {
-        (window as unknown as { _lrdChatStore: { setState: (p: unknown) => void } })._lrdChatStore.setState({
-          backgroundGenerationToast: {
-            sessionId: id,
-            sessionName: 'Err Session',
-            isError: true,
-            content: 'Model boom: 500',
-          },
-        });
-      },
-      activeId,
-    );
+    // Raise the failure the way the store does.
+    await page.evaluate((id: string) => {
+      (window as unknown as {
+        _lrdChatUiStore: { getState: () => { showToast: (t: unknown) => void } };
+        _lrdChatSessionStore: { getState: () => { switchSession: (id: string) => void } };
+      })._lrdChatUiStore.getState().showToast({
+        severity: 'error',
+        message: 'Err Session: Model boom: 500',
+        action: {
+          label: 'Open chat',
+          onClick: () =>
+            (window as unknown as {
+              _lrdChatSessionStore: { getState: () => { switchSession: (id: string) => void } };
+            })._lrdChatSessionStore.getState().switchSession(id),
+        },
+      });
+    }, activeId);
 
-    // The error toast is visible.
-    const errToast = page.getByText(/Background generation failed/);
-    await expect(errToast).toBeVisible({ timeout: 5000 });
-
-    // Clicking the error toast reports the model-load error -> error Snackbar.
-    await errToast.click();
-    await expect(page.getByText('Model boom: 500')).toBeVisible({ timeout: 5000 });
+    // One surface, carrying both the message and the way back to the session.
+    const toast = page.getByTestId('toast');
+    await expect(toast).toBeVisible({ timeout: 5000 });
+    await expect(toast).toContainText('Err Session: Model boom: 500');
+    await expect(toast.getByRole('button', { name: 'Open chat' })).toBeVisible();
   });
 
   // ---------------------------------------------------------------------------

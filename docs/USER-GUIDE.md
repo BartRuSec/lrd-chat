@@ -29,9 +29,28 @@ LRD Chat is a desktop AI chat client that connects to a local AI backend using a
 
 ### Streaming Responses
 
-- AI responses stream in real-time as you type
+- One answer bubble appears as soon as you send, and everything the turn produces lands inside it
+- AI responses stream in real-time, token by token — including after a tool call
 - A **Thinking...** indicator shows during the reasoning phase
 - A **Generating...** indicator shows during the response phase
+
+When the model uses an MCP tool, the **tool chip** appears in that same bubble, in the
+order things happened: the chip while the tool runs, then the answer streaming in below
+it. If the model narrates before calling a tool ("Let me check that file…"), that
+narration may flash briefly and then disappear — it is the model's aside, not part of
+the answer, so it is not kept.
+
+### When Generation Fails
+
+- The failure is reported as a **toast** at the bottom of the window, with the reason
+  (for example `AI server is not running. Start the backend on port 8000.`)
+- If nothing had been generated yet, the empty answer bubble **disappears** — no red
+  bubble is left behind
+- If part of the answer had already streamed in, that part is kept
+- The chat history gets one short line, `⚠ Generation failed`, so the turn is still
+  visible when you scroll back
+- A failure in a **background** session names that session in the toast and offers an
+  **Open chat** action to jump to it
 
 ### Model Shown in Messages
 
@@ -41,7 +60,9 @@ LRD Chat is a desktop AI chat client that connects to a local AI backend using a
 ### Stopping Generation
 
 - Click the **Stop** button during streaming to abort the current generation
-- The partial response is preserved in the chat history
+- Stop also works while an MCP tool is running — the turn ends there
+- Whatever had already streamed in is preserved in the chat history, followed by a
+  short `⏹ Generation stopped` line
 
 ### Session Switching During Generation
 

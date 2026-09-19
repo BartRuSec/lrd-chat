@@ -1,36 +1,27 @@
-/* eslint-disable react-hooks/purity */
 import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import MessageBubble from '../molecules/MessageBubble';
-import ToolCallList from '../molecules/ToolCallList';
-import ArtifactList from '../molecules/ArtifactList';
+import AssistantTurn from '../molecules/AssistantTurn';
 import type { Message } from '../../types';
+import type { TurnState } from '../../utils/turnReducer';
 
 interface MessageListProps {
   messages: Message[];
-  /** REQUIRED — the empty state renders only when messages.length === 0 && !isLoading. */
-  isLoading: boolean;
-  isThinking: boolean;
-  streamingText: string;
+  /** The active session's open turn — the one live answer bubble, or none. */
+  turn?: TurnState;
   activeSessionId: string | null;
 }
 
 /**
- * The scrollable message area: empty state, message bubbles, the
- * thinking/streaming bubble and the ToolCallList/ArtifactList (which
- * self-read the chat store, so they take no props here). Owns the
+ * The scrollable message area: empty state, persisted message bubbles and —
+ * while a generation is in flight — the single live `AssistantTurn` bubble,
+ * which carries its own tool chips and artifacts. Owns the
  * scroll-to-bottom logic: `stickToBottom` flips to false when the user
  * scrolls up to read history; a new session always starts pinned to the
  * bottom (render-phase reset — the documented pattern for adjusting state
  * when a prop changes).
  */
-const MessageList: React.FC<MessageListProps> = ({
-  messages,
-  isLoading,
-  isThinking,
-  streamingText,
-  activeSessionId,
-}) => {
+const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSessionId }) => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const [stickToBottom, setStickToBottom] = useState(true);
@@ -53,10 +44,10 @@ const MessageList: React.FC<MessageListProps> = ({
   useEffect(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
-    if (streamingText && stickToBottom) {
+    if (turn && stickToBottom) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [streamingText, stickToBottom]);
+  }, [turn, stickToBottom]);
 
   // Structural changes smooth-scroll to the latest content: a new USER
   // message always (you just sent it — show it even while reading history),
@@ -69,7 +60,7 @@ const MessageList: React.FC<MessageListProps> = ({
     if (lastMessage?.role === 'user' || stickToBottom) {
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     }
-  }, [messages, isThinking, stickToBottom]);
+  }, [messages, stickToBottom]);
 
   return (
     <Box
@@ -87,7 +78,7 @@ const MessageList: React.FC<MessageListProps> = ({
         minWidth: 0,
       }}
     >
-      {messages.length === 0 && !isLoading && (
+      {messages.length === 0 && !turn && (
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flexGrow: 1, opacity: 0.5 }}>
           <Typography variant="h5" color="text.secondary">
             Start a conversation
@@ -102,37 +93,9 @@ const MessageList: React.FC<MessageListProps> = ({
         <MessageBubble key={message.id} message={message} />
       ))}
 
-      {/* During thinking phase: show only the Thinking indicator inline */}
-      {isThinking && !streamingText && (
-        <MessageBubble
-          message={{
-            id: 'thinking',
-            sessionId: activeSessionId || '',
-            role: 'assistant',
-            content: '',
-            createdAt: Date.now(),
-          }}
-          isStreaming
-        />
-      )}
-
-      {/* After thinking: show streaming response */}
-      {!isThinking && streamingText && (
-        <MessageBubble
-          message={{
-            id: 'streaming',
-            sessionId: activeSessionId || '',
-            role: 'assistant',
-            content: streamingText,
-            createdAt: Date.now(),
-          }}
-          isStreaming
-        />
-      )}
-
-      {/* Tool usage chips during agentic generation (transient) */}
-      <ToolCallList />
-      <ArtifactList />
+      {/* The one live answer bubble — open across every agentic round, and
+          carrying the turn's tool chips and produced files. */}
+      {turn && <AssistantTurn turn={turn} />}
 
       <div ref={messagesEndRef} />
     </Box>

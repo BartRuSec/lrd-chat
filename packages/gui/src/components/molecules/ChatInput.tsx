@@ -6,25 +6,25 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { mimeFromFilename } from '@lrdchat/constants';
 import { useChat } from '../../hooks/useChat';
 import { useChatStore } from '../../stores/chatStore';
+import { useUiStore } from '../../stores/uiStore';
 import type { FileData } from '../../types';
 import PendingAttachmentChips from './PendingAttachmentChips';
 
 interface ChatInputProps {
-  onSendError?: (error: string) => void;
   isStreaming?: boolean;
   onStop?: () => void;
 }
 
 const ChatInput: React.FC<ChatInputProps> = ({
-  onSendError,
   isStreaming = false,
   onStop,
 }) => {
-const [inputValue, setInputValue] = useState('');
+  const [inputValue, setInputValue] = useState('');
   const attachmentFiles = useChatStore((s) => s.pendingFiles);
   const [isSending, setIsSending] = useState(false);
-  const { sendMessage } = useChat();
-  const isPreparing = useChatStore((s) => s.isPreparing);
+  const { sendMessage, turn } = useChat();
+  // MCP attachment extraction can take seconds before the stream opens.
+  const isPreparing = turn?.status === 'preparing';
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);
   const removePendingFile = useChatStore((s) => s.removePendingFile);
   const clearPendingFiles = useChatStore((s) => s.clearPendingFiles);
@@ -65,7 +65,7 @@ const [inputValue, setInputValue] = useState('');
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : 'Failed to send message';
       console.error('Failed to send message:', error);
-      onSendError?.(errorMsg);
+      useUiStore.getState().showToast({ severity: 'error', message: errorMsg });
     } finally {
       setIsSending(false);
     }

@@ -1,0 +1,54 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import AssistantTurn from './AssistantTurn';
+import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
+import { useSettingsStore } from '../../stores/settingsStore';
+
+const turnWith = (overrides: Partial<TurnState>): TurnState => ({
+  ...createTurn('s1', 't1', 'streaming', 0),
+  ...overrides,
+});
+
+describe('AssistantTurn', () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ selectedModel: 'local-model' });
+  });
+
+  it('streams the answer text with a cursor while the turn is open', () => {
+    render(<AssistantTurn turn={turnWith({ blocks: [{ kind: 'text', round: 0, text: 'Hello' }] })} />);
+    expect(screen.getByText(/Hello/)).toBeInTheDocument();
+    expect(screen.getByText(/▊/)).toBeInTheDocument();
+  });
+
+  it('drops the cursor once the turn has settled', () => {
+    render(
+      <AssistantTurn turn={turnWith({ status: 'done', blocks: [{ kind: 'text', round: 0, text: 'Hello' }] })} />,
+    );
+    expect(screen.queryByText(/▊/)).not.toBeInTheDocument();
+  });
+
+  it('shows the MCP tool chips inside the same bubble as the answer', () => {
+    const turn = withPreparedTools(turnWith({ blocks: [{ kind: 'text', round: 1, text: 'The answer.' }] }), [
+      { callId: 'c1', toolName: 'tika__extract', serverName: 'Tika', status: 'done', result: 'text' },
+    ]);
+    render(<AssistantTurn turn={turn} />);
+    expect(screen.getByTestId('tool-call-c1')).toHaveTextContent('Tika/tika__extract');
+    expect(screen.getByText(/The answer\./)).toBeInTheDocument();
+  });
+
+  it('lists files the tools produced', () => {
+    render(
+      <AssistantTurn
+        turn={turnWith({
+          artifacts: [{ sessionId: 's1', filename: 'out.pdf', mimeType: 'application/pdf', size: 2048, path: '/tmp/out.pdf' }],
+        })}
+      />,
+    );
+    expect(screen.getByText('out.pdf')).toBeInTheDocument();
+  });
+
+  it('labels the bubble with the model the backend served', () => {
+    render(<AssistantTurn turn={turnWith({ model: 'served-model' })} />);
+    expect(screen.getByText('served-model')).toBeInTheDocument();
+  });
+});

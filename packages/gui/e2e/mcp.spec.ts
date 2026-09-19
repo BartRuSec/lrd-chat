@@ -321,7 +321,7 @@ test.describe('MCP server management (mock)', () => {
     await expect(page.getByRole('button', { name: 'Retry Seeded' })).toHaveCount(0);
   });
 
-  test('edit rejected by IPC → dialog stays open + error snackbar shown', async ({ page }) => {
+  test('edit rejected by IPC → dialog stays open + error toast shown', async ({ page }) => {
     await setupPage(page, { seed: true, updateError: 'name already in use' });
     await openMcpSection(page);
     await expect(page.getByText('Seeded')).toBeVisible();
@@ -331,11 +331,12 @@ test.describe('MCP server management (mock)', () => {
     await page.getByLabel('Name').fill('Dup');
     await page.getByRole('button', { name: 'Save' }).click();
 
-    // The store's updateError surfaces as a snackbar and the dialog STAYS
-    // OPEN (unlike a successful edit) so the form can be fixed. (The mock
+    // The store raises the failure on the shared toast queue, and the dialog
+    // STAYS OPEN (unlike a successful edit) so the form can be fixed —
+    // `updateServer` resolving to false is what keeps it open. (The mock
     // rejects with the raw message — the real IPC handler adds the
     // "Failed to update MCP server:" prefix.)
-    await expect(page.getByText('name already in use')).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('toast')).toContainText('name already in use', { timeout: 5000 });
     await expect(page.getByText('Edit MCP Server')).toBeVisible();
 
     const calls = await page.evaluate(() =>

@@ -57,8 +57,10 @@ Full set in `docs/CONVENTIONS.md`. The ones that change your first action:
 - All functions are arrow functions.
 - **Atomic Design is mandatory** for GUI components: create each in the correct tier (`atoms/` → `molecules/` → `organisms/` → `layouts/`), composing downward only, and check `packages/gui/COMPONENTS.md` for an existing component before writing a new one.
 - IPC channel names are `domain:action` (`session:*`, `messages:*`, `ai:*`, `files:*`, `mcp:*`, `settings:*`). The renderer talks only through `window.electron` (contextBridge, `packages/electron/src/preload.ts`).
+- **All streaming progress rides one channel**, `ai:stream-event`, as a discriminated `StreamEvent`. Adding a kind of progress report means adding a union variant, never a channel.
+- **User-facing messages go to `uiStore.showToast`** — one queue, one `ToastHost`. Do not add a component-local `Snackbar` or drill an `onError` callback.
 - **Prefer reusing an existing IPC channel or store over adding one.**
-- Types are hand-duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` — change both.
+- Types are hand-duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` — change both. **The one exception is the AI streaming protocol**: `StreamEvent` / `StreamEnvelope` live once in `packages/shared/src/stream.ts` and are imported by both processes through the `@lrdchat/*` alias.
 
 ## Testing
 

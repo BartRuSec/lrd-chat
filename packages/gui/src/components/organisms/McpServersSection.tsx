@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   Box,
   Button,
   CircularProgress,
-  Snackbar,
   Typography,
 } from '@mui/material';
 import type { McpServer, McpServerStatus } from '../../types';
@@ -26,14 +24,10 @@ const McpServersSection: React.FC = () => {
   const servers = useMcpStore((s) => s.servers);
   const statuses = useMcpStore((s) => s.statuses);
   const isLoading = useMcpStore((s) => s.isLoading);
-  const addError = useMcpStore((s) => s.addError);
-  const updateError = useMcpStore((s) => s.updateError);
   const loadServers = useMcpStore((s) => s.loadServers);
   const setEnabled = useMcpStore((s) => s.setEnabled);
   const removeServer = useMcpStore((s) => s.removeServer);
   const connectServer = useMcpStore((s) => s.connectServer);
-  const clearAddError = useMcpStore((s) => s.clearAddError);
-  const clearUpdateError = useMcpStore((s) => s.clearUpdateError);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<McpServer | null>(null);
@@ -87,21 +81,6 @@ const McpServersSection: React.FC = () => {
         }}
       />
 
-      <Snackbar open={addError !== null} autoHideDuration={6000} onClose={() => clearAddError()}>
-        <Alert severity="error" onClose={() => clearAddError()} variant="filled">
-          {addError}
-        </Alert>
-      </Snackbar>
-
-      <Snackbar
-        open={updateError !== null}
-        autoHideDuration={6000}
-        onClose={() => clearUpdateError()}
-      >
-        <Alert severity="error" onClose={() => clearUpdateError()} variant="filled">
-          {updateError}
-        </Alert>
-      </Snackbar>
     </Box>
   );
 };

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { MCP_SETTLE_POLL_CAP_MS, MCP_SETTLE_POLL_INTERVAL_MS } from '@lrdchat/constants';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
+import { useUiStore } from './uiStore';
 
 /**
  * MCP server management state. Deliberately NOT persisted — SQLite (the
@@ -17,22 +18,19 @@ interface McpState {
   servers: McpServer[];
   statuses: Map<string, McpServerStatus>;
   isLoading: boolean;
-  addError: string | null;
-  /** Last `mcpUpdate` failure (snackbar); null when none. */
-  updateError: string | null;
   /** Internal single-flight flag for `refreshUntilSettled` — no component reads it. */
   polling: boolean;
   loadServers: () => Promise<void>;
-  addServer: (input: NewMcpServerInput) => Promise<void>;
-  updateServer: (id: string, input: NewMcpServerInput) => Promise<void>;
+  /** Resolves to whether the write succeeded; failures raise a toast. */
+  addServer: (input: NewMcpServerInput) => Promise<boolean>;
+  /** Resolves to whether the write succeeded; failures raise a toast. */
+  updateServer: (id: string, input: NewMcpServerInput) => Promise<boolean>;
   removeServer: (id: string) => Promise<void>;
   setEnabled: (id: string, enabled: boolean) => Promise<void>;
   connectServer: (id: string) => Promise<void>;
   refreshStatus: () => Promise<void>;
   applyStatus: (status: McpServerStatus) => void;
   refreshUntilSettled: () => Promise<void>;
-  clearAddError: () => void;
-  clearUpdateError: () => void;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -41,8 +39,6 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   servers: [],
   statuses: new Map(),
   isLoading: false,
-  addError: null,
-  updateError: null,
   polling: false,
 
   loadServers: async (): Promise<void> => {
@@ -62,26 +58,32 @@ export const useMcpStore = create<McpState>()((set, get) => ({
     await get().refreshUntilSettled();
   },
 
-  addServer: async (input: NewMcpServerInput): Promise<void> => {
+  // Both return whether the write succeeded: the dialog needs to know
+  // whether to close, and the message itself goes to the shared toast queue
+  // rather than a store field the section has to render and clear.
+  addServer: async (input: NewMcpServerInput): Promise<boolean> => {
     const electron = window.electron;
-    if (!electron) return;
+    if (!electron) return false;
     try {
       await electron.mcpAdd(input);
       await get().loadServers();
-      set({ addError: null });
+      return true;
     } catch (e) {
-      set({ addError: e instanceof Error ? e.message : String(e) });
+      useUiStore.getState().showToast({ severity: 'error', message: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   },
 
-  updateServer: async (id: string, input: NewMcpServerInput): Promise<void> => {
+  updateServer: async (id: string, input: NewMcpServerInput): Promise<boolean> => {
     const electron = window.electron;
-    if (!electron) return;
+    if (!electron) return false;
     try {
       await electron.mcpUpdate(id, input);
       await get().loadServers();
+      return true;
     } catch (e) {
-      set({ updateError: e instanceof Error ? e.message : String(e) });
+      useUiStore.getState().showToast({ severity: 'error', message: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   },
 
@@ -150,11 +152,4 @@ export const useMcpStore = create<McpState>()((set, get) => ({
     }
   },
 
-  clearAddError: (): void => {
-    set({ addError: null });
-  },
-
-  clearUpdateError: (): void => {
-    set({ updateError: null });
-  },
 }));

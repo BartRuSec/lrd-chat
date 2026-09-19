@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DEFAULT_MODEL, MCP_MAX_AGENTIC_ROUNDS } from '@lrdchat/constants';
-import type { AgenticMessage, LlmTool } from '../types.js';
+import type { AgenticMessage, ApiType, LlmTool } from '../types.js';
+import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
+import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 
 const mockIpcMain = {
   on: vi.fn(),
@@ -23,6 +25,39 @@ vi.mock('../mcp/manager.js', () => ({
 vi.stubGlobal('fetch', vi.fn());
 
 const { registerAIHandlers, streamOnce, buildOpenAIRequestBody } = await import('./ai.js');
+
+/**
+ * Everything now travels on ONE channel, so tests read the emitted
+ * `StreamEvent`s rather than filtering a handful of channel names.
+ */
+type SendSpy = { mock: { calls: unknown[][] } };
+
+const emittedEnvelopes = (send: SendSpy): StreamEnvelope[] =>
+  send.mock.calls.filter((c) => c[0] === STREAM_EVENT_CHANNEL).map((c) => c[1] as StreamEnvelope);
+
+const emittedEvents = (send: SendSpy): StreamEvent[] => emittedEnvelopes(send).map((e) => e.event);
+
+const eventsOfType = <T extends StreamEvent['type']>(
+  send: SendSpy,
+  type: T,
+): Array<Extract<StreamEvent, { type: T }>> =>
+  emittedEvents(send).filter((e): e is Extract<StreamEvent, { type: T }> => e.type === type);
+
+/** `streamOnce` takes an options object now; this keeps the call sites terse. */
+const runStreamOnce = (
+  sessionId: string,
+  messages: AgenticMessage[],
+  tools: LlmTool[] | undefined,
+  apiEndpoint: string,
+  type: ApiType,
+  apiKey: string | undefined,
+  model: string | undefined,
+  temperature: number | undefined,
+  maxTokens: number | undefined,
+  emit: (event: StreamEvent) => void,
+  fetchAbortController: AbortController,
+) =>
+  streamOnce({ sessionId, messages, tools, apiEndpoint, type, apiKey, model, temperature, maxTokens, emit, fetchAbortController });
 
 /** Default: no MCP servers connected — byte-identical pre-MCP behavior. */
 const resetMcpMocks = () => {
@@ -125,12 +160,7 @@ describe('AI IPC Handlers', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const sendCalls = event.sender.send.mock.calls;
-
-    const chunkCalls = sendCalls.filter(
-
-      (call: unknown[]) => call[0] === 'ai:stream-chunk'
-    );
+    const chunkCalls = eventsOfType(event.sender.send, 'text-delta');
 
     expect(chunkCalls.length).toBeGreaterThan(0);
     expect(fetchMock).toHaveBeenCalledWith(
@@ -276,38 +306,24 @@ describe('AI IPC Handlers', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const sendCalls = event.sender.send.mock.calls;
-
     // Should have thinking event
-    const thinkingCalls = sendCalls.filter(
-
-      (call: unknown[]) => call[0] === 'ai:stream-thinking'
-    );
+    const thinkingCalls = eventsOfType(event.sender.send, 'thinking-start');
     expect(thinkingCalls.length).toBe(1);
 
     // Should have thinking-done event when content starts
-    const thinkingDoneCalls = sendCalls.filter(
-
-      (call: unknown[]) => call[0] === 'ai:stream-thinking-done'
-    );
+    const thinkingDoneCalls = eventsOfType(event.sender.send, 'thinking-end');
     expect(thinkingDoneCalls.length).toBe(1);
 
     // Should have content chunks (not reasoning)
-    const chunkCalls = sendCalls.filter(
-
-      (call: unknown[]) => call[0] === 'ai:stream-chunk'
-    );
+    const chunkCalls = eventsOfType(event.sender.send, 'text-delta');
     expect(chunkCalls.length).toBe(2);
-    expect(chunkCalls[0][1].chunk).toBe('Hello');
-    expect(chunkCalls[1][1].chunk).toBe(' world');
+    expect(chunkCalls[0].text).toBe('Hello');
+    expect(chunkCalls[1].text).toBe(' world');
 
     // Should have stream-done with only content (no reasoning)
-    const doneCalls = sendCalls.filter(
-
-      (call: unknown[]) => call[0] === 'ai:stream-done'
-    );
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].content).toBe('Hello world');
+    expect(doneCalls[0].content).toBe('Hello world');
   });
 
   it('getModels handler includes Authorization header when apiKey provided', async () => {
@@ -529,9 +545,9 @@ describe('AI IPC Handlers', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].model).toBe('served-model');
+    expect(doneCalls[0].model).toBe('served-model');
   });
 
   it('ai:stream-done falls back to the requested model when the backend omits it', async () => {
@@ -547,9 +563,9 @@ describe('AI IPC Handlers', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].model).toBe('requested-model');
+    expect(doneCalls[0].model).toBe('requested-model');
   });
 
   it('ai:stream-done falls back to DEFAULT_MODEL when neither is present', async () => {
@@ -564,9 +580,9 @@ describe('AI IPC Handlers', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].model).toBe(DEFAULT_MODEL);
+    expect(doneCalls[0].model).toBe(DEFAULT_MODEL);
   });
 });
 
@@ -606,8 +622,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     return { event, fetchMock };
   };
 
-  const chunkCallsOf = (event: { sender: { send: { mock: { calls: unknown[][] } } } }) =>
-    event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-chunk') as unknown[] as [string, { chunk: string }][];
+  const chunkCallsOf = (event: { sender: { send: SendSpy } }) => eventsOfType(event.sender.send, 'text-delta');
 
   it('Anthropic stream happy path: /messages, x-api-key auth, top-level system + max_tokens', async () => {
     const events = [
@@ -636,12 +651,12 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     // Chunks in order
     const chunkCalls = chunkCallsOf(event);
-    expect(chunkCalls.map((c) => c[1].chunk)).toEqual(['Hello', ' world']);
+    expect(chunkCalls.map((c) => c.text)).toEqual(['Hello', ' world']);
 
     // Single stream-done with the joined text
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].content).toBe('Hello world');
+    expect(doneCalls[0].content).toBe('Hello world');
 
     // fetch went to {base}/messages with Anthropic auth (x-api-key, NOT Bearer)
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -697,17 +712,17 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const thinkingCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-thinking');
+    const thinkingCalls = eventsOfType(event.sender.send, 'thinking-start');
     expect(thinkingCalls.length).toBe(1);
-    const thinkingDoneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-thinking-done');
+    const thinkingDoneCalls = eventsOfType(event.sender.send, 'thinking-end');
     expect(thinkingDoneCalls.length).toBe(1);
 
     // Only text reaches the chunk channel (thinking never appended)
-    expect(chunkCallsOf(event).map((c) => c[1].chunk)).toEqual(['Answer', ' text']);
+    expect(chunkCallsOf(event).map((c) => c.text)).toEqual(['Answer', ' text']);
 
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].content).toBe('Answer text');
+    expect(doneCalls[0].content).toBe('Answer text');
   });
 
   it('Anthropic stream reflects message_start.message.model in stream-done', async () => {
@@ -727,9 +742,9 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].model).toBe('served-model');
+    expect(doneCalls[0].model).toBe('served-model');
   });
 
   it('Anthropic stream converts multimodal parts to image blocks in the request body', async () => {
@@ -782,10 +797,10 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    expect(chunkCallsOf(event).map((c) => c[1].chunk)).toEqual(['A', 'B']);
-    const doneCalls = event.sender.send.mock.calls.filter((call: unknown[]) => call[0] === 'ai:stream-done');
+    expect(chunkCallsOf(event).map((c) => c.text)).toEqual(['A', 'B']);
+    const doneCalls = eventsOfType(event.sender.send, 'done');
     expect(doneCalls.length).toBe(1);
-    expect(doneCalls[0][1].content).toBe('AB');
+    expect(doneCalls[0].content).toBe('AB');
   });
 
   it('ai:generateTitle (anthropic): POST /messages, system hoisted, parses content[0].text', async () => {
@@ -913,6 +928,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
 
   const basePayload = {
     sessionId: 's1',
+    turnId: 'turn-1',
     messages: [{ role: 'user' as const, content: 'hi' }],
     apiEndpoint: 'http://localhost:8000/v1',
     temperature: 0.7,
@@ -950,7 +966,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
       const send = vi.fn();
-      const result = await streamOnce(
+      const result = await runStreamOnce(
         's1',
         [{ role: 'user', content: 'hi' }],
         undefined,
@@ -964,11 +980,12 @@ describe('Agentic tool-calling loop (MCP)', () => {
         new AbortController(),
       );
       expect(result).toEqual({ text: 'Hello world', model: 'gpt-4o', toolCalls: [] });
-      expect(send).toHaveBeenCalledWith('ai:stream-chunk', { sessionId: 's1', chunk: 'Hello' });
-      expect(send).toHaveBeenCalledWith('ai:stream-chunk', { sessionId: 's1', chunk: ' world' });
+      // Every round emits live — there is no buffering left to hide a round.
+      expect(send).toHaveBeenCalledWith({ type: 'text-delta', text: 'Hello' });
+      expect(send).toHaveBeenCalledWith({ type: 'text-delta', text: ' world' });
     });
 
-    it('OpenAI: accumulates tool_calls deltas by index', async () => {
+            it('OpenAI: accumulates tool_calls deltas by index', async () => {
       const fetchMock = vi.fn(() =>
         Promise.resolve({
           ok: true,
@@ -999,7 +1016,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
       const send = vi.fn();
-      const result = await streamOnce(
+      const result = await runStreamOnce(
         's1',
         [{ role: 'user', content: 'hi' }],
         [
@@ -1033,7 +1050,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
       const send = vi.fn();
-      const result = await streamOnce(
+      const result = await runStreamOnce(
         's1',
         [{ role: 'user', content: 'hi' }],
         undefined,
@@ -1047,8 +1064,8 @@ describe('Agentic tool-calling loop (MCP)', () => {
         new AbortController(),
       );
       expect(result.text).toBe('The answer');
-      expect(send).toHaveBeenCalledWith('ai:stream-thinking', { sessionId: 's1' });
-      expect(send).toHaveBeenCalledWith('ai:stream-thinking-done', { sessionId: 's1' });
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-start' });
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-end' });
     });
 
     it('Anthropic: text + tool_use blocks → correct round result', async () => {
@@ -1074,7 +1091,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       const fetchMock = vi.fn(() => Promise.resolve({ ok: true, body }));
       vi.stubGlobal('fetch', fetchMock);
       const send = vi.fn();
-      const result = await streamOnce(
+      const result = await runStreamOnce(
         's1',
         [{ role: 'user', content: 'hi' }],
         [
@@ -1110,7 +1127,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       const fetchMock = vi.fn(() => Promise.resolve({ ok: true, body }));
       vi.stubGlobal('fetch', fetchMock);
       const send = vi.fn();
-      const result = await streamOnce(
+      const result = await runStreamOnce(
         's1',
         [{ role: 'user', content: 'hi' }],
         undefined,
@@ -1124,8 +1141,8 @@ describe('Agentic tool-calling loop (MCP)', () => {
         new AbortController(),
       );
       expect(result.text).toBe('done');
-      expect(send).toHaveBeenCalledWith('ai:stream-thinking', { sessionId: 's1' });
-      expect(send).toHaveBeenCalledWith('ai:stream-thinking-done', { sessionId: 's1' });
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-start' });
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-end' });
     });
   });
 
@@ -1140,10 +1157,9 @@ describe('Agentic tool-calling loop (MCP)', () => {
       handler(event, basePayload);
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      const sendCalls = event.sender.send.mock.calls as unknown as [string, unknown][];
-      expect(sendCalls.some((c) => c[0] === 'ai:stream-tool-call')).toBe(false);
-      expect(sendCalls.some((c) => c[0] === 'ai:stream-tool-result')).toBe(false);
-      expect(sendCalls).toContainEqual(['ai:stream-done', expect.objectContaining({ content: 'plain' })]);
+      expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(0);
+      expect(eventsOfType(event.sender.send, 'tool-result')).toHaveLength(0);
+      expect(eventsOfType(event.sender.send, 'done')[0]).toMatchObject({ content: 'plain' });
     });
 
     it('one round of tool calls → two model rounds, tool events with display serverName', async () => {
@@ -1186,17 +1202,15 @@ describe('Agentic tool-calling loop (MCP)', () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
 
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      const sendCalls = event.sender.send.mock.calls as unknown as [string, Record<string, unknown>][];
-      const callEvent = sendCalls.find((c) => c[0] === 'ai:stream-tool-call');
-      expect(callEvent?.[1]).toEqual({
-        sessionId: 's1',
+      const callEvent = eventsOfType(event.sender.send, 'tool-call')[0];
+      expect(callEvent).toEqual({
+        type: 'tool-call',
         callId: 'call_1',
         toolName: 'echo_server__echo',
         serverName: 'Echo Server', // display name — NOT the server UUID
-        status: 'calling',
       });
-      const resultEvent = sendCalls.find((c) => c[0] === 'ai:stream-tool-result');
-      expect(resultEvent?.[1]).toEqual(
+      const resultEvent = eventsOfType(event.sender.send, 'tool-result')[0];
+      expect(resultEvent).toEqual(
         expect.objectContaining({ callId: 'call_1', serverName: 'Echo Server', status: 'done', result: '42' }),
       );
       expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', { a: 1 });
@@ -1206,8 +1220,116 @@ describe('Agentic tool-calling loop (MCP)', () => {
       expect(body2.messages).toHaveLength(3);
       expect(body2.messages[1]).toMatchObject({ role: 'assistant', tool_calls: expect.any(Array) });
       expect(body2.messages[2]).toEqual({ role: 'tool', content: '42', tool_call_id: 'call_1' });
-      const done = sendCalls.find((c) => c[0] === 'ai:stream-done');
-      expect(done?.[1]).toEqual(expect.objectContaining({ content: 'final' }));
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'final' }));
+    });
+
+    it('intermediate (tool-calling) round text is streamed live but excluded from the answer', async () => {
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('42');
+
+      const fetchMock = vi.fn((url: string) => {
+        if (url === 'http://localhost:8000/v1/chat/completions') {
+          // Round 1: filler text + tool call (intermediate). Round 2: final text.
+          return fetchMock.mock.calls.length === 1
+            ? Promise.resolve({
+                ok: true,
+                body: openaiSse([
+                  { choices: [{ delta: { content: 'A user is asking you to search.' } }] },
+                  {
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            { index: 0, id: 'call_1', function: { name: 'echo_server__echo', arguments: '{"q":"x"}' } },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ]),
+              })
+            : Promise.resolve({ ok: true, body: openaiSse([{ choices: [{ delta: { content: 'final answer' } }] }]) });
+        }
+        return Promise.reject(new Error(`unexpected url ${url}`));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      const chunkCalls = eventsOfType(event.sender.send, 'text-delta');
+      // A round cannot be classified before it ends, so its filler IS emitted
+      // live — the renderer retracts it when the tool call for that round
+      // lands (turnReducer.test.ts covers that rule).
+      expect(chunkCalls.some((c) => c.text === 'A user is asking you to search.')).toBe(true);
+      // The final answer streams live too...
+      expect(chunkCalls.some((c) => c.text === 'final answer')).toBe(true);
+      // ...and the answer the main process assembles excludes the filler, so
+      // nothing but the final round is ever persisted.
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'final answer' }));
+    });
+
+    it('agentic loop: every round reports its thinking phase and streams live', async () => {
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('42');
+
+      const fetchMock = vi.fn((url: string) => {
+        if (url === 'http://localhost:8000/v1/chat/completions') {
+          return fetchMock.mock.calls.length === 1
+            ? Promise.resolve({
+                ok: true,
+                body: openaiSse([
+                  { choices: [{ delta: { reasoning_content: 'reasoning before tool' } }] },
+                  {
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            { index: 0, id: 'call_1', function: { name: 'echo_server__echo', arguments: '{}' } },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ]),
+              })
+            : Promise.resolve({
+                ok: true,
+                body: openaiSse([
+                  { choices: [{ delta: { reasoning_content: 'reasoning before answer' } }] },
+                  { choices: [{ delta: { content: 'final answer' } }] },
+                ]),
+              });
+        }
+        return Promise.reject(new Error(`unexpected url ${url}`));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      // Both rounds reason before answering, and both say so as it happens —
+      // nothing is withheld until the turn is over any more.
+      expect(eventsOfType(event.sender.send, 'thinking-start')).toHaveLength(2);
+      // Only the round that goes on to produce text closes its thinking phase.
+      expect(eventsOfType(event.sender.send, 'thinking-end')).toHaveLength(1);
+      // And the final answer streams live rather than arriving in one burst.
+      const chunkCalls = eventsOfType(event.sender.send, 'text-delta');
+      expect(chunkCalls.some((c) => c.text === 'final answer')).toBe(true);
     });
 
     it('tool error → error event sent, loop continues', async () => {
@@ -1244,18 +1366,16 @@ describe('Agentic tool-calling loop (MCP)', () => {
       const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
       handler(event, basePayload);
       await new Promise((resolve) => setTimeout(resolve, 250));
-
-      const sendCalls = event.sender.send.mock.calls as unknown as [string, Record<string, unknown>][];
-      const resultEvent = sendCalls.find((c) => c[0] === 'ai:stream-tool-result');
-      expect(resultEvent?.[1]).toEqual(
+      const resultEvent = eventsOfType(event.sender.send, 'tool-result')[0];
+      expect(resultEvent).toEqual(
         expect.objectContaining({ status: 'error', error: 'boom', serverName: 'Echo Server' }),
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
       const [, init2] = fetchMock.mock.calls[1] as unknown as [string, { body: string }];
       const body2 = JSON.parse(init2.body);
       expect(body2.messages[2]).toEqual({ role: 'tool', content: '[Tool error] boom', tool_call_id: 'call_1' });
-      const done = sendCalls.find((c) => c[0] === 'ai:stream-done');
-      expect(done?.[1]).toEqual(expect.objectContaining({ content: 'recovered' }));
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'recovered' }));
     });
 
     it('max agentic rounds reached → stops and sends done', async () => {
@@ -1293,9 +1413,66 @@ describe('Agentic tool-calling loop (MCP)', () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
 
       expect(fetchMock).toHaveBeenCalledTimes(MCP_MAX_AGENTIC_ROUNDS);
-      const sendCalls = event.sender.send.mock.calls as unknown as [string, unknown][];
-      const done = sendCalls.find((c) => c[0] === 'ai:stream-done');
+      const done = eventsOfType(event.sender.send, 'done')[0];
       expect(done).toBeDefined();
+    });
+
+    it('abort DURING an MCP tool call ends the turn — no result, no next round, no done', async () => {
+      // The gap this covers: the abort handle used to be registered inside
+      // streamOnce and released in its finally, so between rounds — exactly
+      // where a tool call runs — Stop found nothing to abort and the main
+      // process quietly finished the turn while the GUI looked stopped.
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+
+      // A tool that is still running when the user presses Stop.
+      let releaseTool: (value: string) => void = () => {};
+      mockMcpManager.callTool.mockImplementation(
+        () => new Promise<string>((resolve) => { releaseTool = resolve; }),
+      );
+
+      const fetchMock = vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          body: openaiSse([
+            {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: 'call_1', function: { name: 'echo_server__echo', arguments: '{}' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          ]),
+        }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const abortHandler = getAbortHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      // The tool is in flight: the call was reported, the result was not.
+      expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(1);
+      expect(eventsOfType(event.sender.send, 'tool-result')).toHaveLength(0);
+
+      abortHandler(null, { sessionId: 's1' });
+      releaseTool('42');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      // Neither the tool result nor a second round nor a completion follows.
+      expect(eventsOfType(event.sender.send, 'tool-result')).toHaveLength(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
+      expect(eventsOfType(event.sender.send, 'error')).toHaveLength(0);
     });
 
     it('abort mid-round → no further rounds, no done/error events', async () => {
@@ -1327,9 +1504,8 @@ describe('Agentic tool-calling loop (MCP)', () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      const sendCalls = event.sender.send.mock.calls as unknown as [string, unknown][];
-      expect(sendCalls.some((c) => c[0] === 'ai:stream-done')).toBe(false);
-      expect(sendCalls.some((c) => c[0] === 'ai:stream-error')).toBe(false);
+      expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
+      expect(eventsOfType(event.sender.send, 'error')).toHaveLength(0);
     });
   });
 });

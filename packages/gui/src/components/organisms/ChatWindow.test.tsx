@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import ChatWindow from './ChatWindow';
 import { useChatStore } from '../../stores/chatStore';
-import type { BackgroundGenerationToast, PendingResponseEntry, ArtifactEvent } from '../../types';
+import { createTurn, type TurnState } from '../../utils/turnReducer';
+import type { BackgroundGenerationToast, PendingResponseEntry } from '../../types';
 
 const mockMessages = [
   { id: 'm1', sessionId: 's1', role: 'user' as const, content: 'Hello', createdAt: Date.now() },
@@ -11,19 +12,11 @@ const mockMessages = [
 
 const mockChatStore = {
   messages: mockMessages,
-  isLoading: false,
-  isThinking: false,
-  streamingText: '',
-  generatingSessions: new Map<string, { abortController: AbortController; startedAt: number }>(),
-  pendingResponses: new Map<string, { chunks: string[]; messageId: string; createdAt: number }>(),
-  toolCalls: [] as Array<{ callId: string; toolName: string; serverName: string; status: 'calling' | 'done' | 'error'; result?: string; error?: string }>,
-  setStreamingText: vi.fn(),
-  setIsLoading: vi.fn(),
-  setIsThinking: vi.fn(),
+  turns: new Map<string, TurnState>(),
+  pendingResponses: new Map<string, PendingResponseEntry>(),
   addMessage: vi.fn(),
   loadMessages: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
-  artifacts: [] as ArtifactEvent[],
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
 };
@@ -35,21 +28,23 @@ const mockSessionStore = {
 
 const mockUseChatState = {
   messages: mockMessages,
-  isLoading: false,
-  isThinking: false,
-  streamingText: '',
+  turn: undefined as TurnState | undefined,
   isStreaming: false,
+  isThinking: false,
+  hasBackgroundGenerating: false,
   stopGeneration: vi.fn(),
   loadMessages: vi.fn(),
   addMessage: vi.fn(),
-  setStreamingText: vi.fn(),
-  setIsLoading: vi.fn(),
-  setIsThinking: vi.fn(),
   backgroundGenerationToast: null as BackgroundGenerationToast | null,
-  artifacts: [] as ArtifactEvent[],
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
 };
+
+/** The active session's live turn, in whatever state a case needs. */
+const activeTurn = (over: Partial<TurnState> = {}): TurnState => ({
+  ...createTurn('s1', 't1', 'streaming', 0),
+  ...over,
+});
 
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockUseChatState,
@@ -94,13 +89,7 @@ let scrollToSpy = vi.fn();
 const makeElectronMock = () => ({
   abortStream: vi.fn(),
   streamMessage: vi.fn(),
-  onStreamChunk: vi.fn(() => () => {}),
-  onStreamDone: vi.fn(() => () => {}),
-  onStreamError: vi.fn(() => () => {}),
-  onStreamThinking: vi.fn(() => () => {}),
-  onStreamThinkingDone: vi.fn(() => () => {}),
-  onStreamToolCall: vi.fn(() => () => {}),
-  onStreamToolResult: vi.fn(() => () => {}),
+  onStreamEvent: vi.fn(() => () => {}),
   getAllSessions: vi.fn(() => Promise.resolve([])),
   getMessages: vi.fn(() => Promise.resolve([])),
   addMessage: vi.fn((msg: { content: string }) => Promise.resolve({ ...msg, createdAt: Date.now() })),
@@ -120,13 +109,15 @@ describe('ChatWindow', () => {
       writable: true,
     });
     // Reset mock state
-    mockChatStore.isThinking = false;
-    mockChatStore.streamingText = '';
-    mockChatStore.isLoading = false;
     mockChatStore.backgroundGenerationToast = null;
-    mockChatStore.generatingSessions = new Map();
+    mockChatStore.turns = new Map();
     mockChatStore.pendingResponses = new Map();
+    mockUseChatState.messages = mockMessages;
     mockUseChatState.backgroundGenerationToast = null;
+    mockUseChatState.turn = undefined;
+    mockUseChatState.isStreaming = false;
+    mockUseChatState.isThinking = false;
+    mockUseChatState.hasBackgroundGenerating = false;
   });
 
   it('renders messages', () => {
@@ -189,7 +180,7 @@ describe('ChatWindow', () => {
   });
 
   it('streams with instant bottom-follow (no repeated smooth scrolls)', () => {
-    mockChatStore.streamingText = 'streaming…';
+    mockUseChatState.turn = activeTurn({ blocks: [{ kind: 'text', round: 0, text: 'streaming…' }] });
     render(<ChatWindow />);
 
     // Exactly one smooth scroll (the mount-time structural one). Per-chunk
@@ -206,9 +197,10 @@ describe('ChatWindow', () => {
     });
   });
 
-  it('shows thinking state when isThinking is true', () => {
-    mockChatStore.isThinking = true;
-    mockChatStore.isLoading = true;
+  it('shows thinking state while the turn is in its reasoning phase', () => {
+    mockUseChatState.isThinking = true;
+    mockUseChatState.isStreaming = true;
+    mockUseChatState.turn = activeTurn({ status: 'thinking' });
 
     render(<ChatWindow />);
 
@@ -217,9 +209,9 @@ describe('ChatWindow', () => {
   });
 
   it('shows streaming text when not thinking', () => {
-    mockChatStore.isThinking = false;
-    mockChatStore.streamingText = 'Hello world';
-    mockChatStore.isLoading = true;
+    mockUseChatState.isThinking = false;
+    mockUseChatState.isStreaming = true;
+    mockUseChatState.turn = activeTurn({ blocks: [{ kind: 'text', round: 0, text: 'Hello world' }] });
 
     render(<ChatWindow />);
 
@@ -232,13 +224,7 @@ describe('ChatWindow', () => {
     (window as any).electron = {
       abortStream: vi.fn(),
       streamMessage: vi.fn(),
-      onStreamChunk: vi.fn(() => () => {}),
-      onStreamDone: vi.fn(() => () => {}),
-      onStreamError: vi.fn(() => () => {}),
-      onStreamThinking: vi.fn(() => () => {}),
-      onStreamThinkingDone: vi.fn(() => () => {}),
-  onStreamToolCall: vi.fn(() => () => {}),
-  onStreamToolResult: vi.fn(() => () => {}),
+      onStreamEvent: vi.fn(() => () => {}),
       getAllSessions: vi.fn(() => Promise.resolve([])),
       getMessages: vi.fn(() => Promise.resolve([])),
       addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
@@ -263,13 +249,7 @@ describe('ChatWindow', () => {
     (window as any).electron = {
       abortStream: vi.fn(),
       streamMessage: vi.fn(),
-      onStreamChunk: vi.fn(() => () => {}),
-      onStreamDone: vi.fn(() => () => {}),
-      onStreamError: vi.fn(() => () => {}),
-      onStreamThinking: vi.fn(() => () => {}),
-      onStreamThinkingDone: vi.fn(() => () => {}),
-  onStreamToolCall: vi.fn(() => () => {}),
-  onStreamToolResult: vi.fn(() => () => {}),
+      onStreamEvent: vi.fn(() => () => {}),
       getAllSessions: vi.fn(() => Promise.resolve([])),
       getMessages: vi.fn(() => Promise.resolve([])),
       addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
@@ -294,13 +274,7 @@ describe('ChatWindow', () => {
     (window as any).electron = {
       abortStream: vi.fn(),
       streamMessage: vi.fn(),
-      onStreamChunk: vi.fn(() => () => {}),
-      onStreamDone: vi.fn(() => () => {}),
-      onStreamError: vi.fn(() => () => {}),
-      onStreamThinking: vi.fn(() => () => {}),
-      onStreamThinkingDone: vi.fn(() => () => {}),
-  onStreamToolCall: vi.fn(() => () => {}),
-  onStreamToolResult: vi.fn(() => () => {}),
+      onStreamEvent: vi.fn(() => () => {}),
       getAllSessions: vi.fn(() => Promise.resolve([])),
       getMessages: vi.fn(() => Promise.resolve([])),
       addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
@@ -321,7 +295,7 @@ describe('ChatWindow', () => {
     mockChatStore.backgroundGenerationToast = mockToast;
 
     // Set up pendingResponses
-    const mockPending = new Map<string, PendingResponseEntry>([['s1', { chunks: ['data'], messageId: 'm1', createdAt: Date.now() }]]);
+    const mockPending = new Map<string, PendingResponseEntry>([['s1', { messageId: 'm1', createdAt: Date.now() }]]);
     act(() => {
       useChatStore.setState({ pendingResponses: mockPending });
     });
@@ -375,19 +349,16 @@ describe('ChatWindow', () => {
     expect(useChatStore.getState().pendingResponses.size).toBe(0);
   });
 
-  it('shows "Generating in background..." derived from generatingSessions when the active session is idle (F-12)', () => {
+  it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).electron = makeElectronMock();
 
     // Active session (s1) is idle — the useChat mock reports isStreaming: false —
-    // but s2 is still tracked in generatingSessions, so the indicator must
-    // derive backgroundGenerating from the per-session map, not a stale boolean.
+    // but s2 still has a turn open, so the indicator must derive
+    // backgroundGenerating from the per-session turn map, not a stale boolean.
+    mockUseChatState.hasBackgroundGenerating = true;
     act(() => {
-      useChatStore.setState({
-        generatingSessions: new Map([
-          ['s2', { abortController: new AbortController(), startedAt: Date.now() }],
-        ]),
-      });
+      useChatStore.setState({ turns: new Map([['s2', createTurn('s2', 't2', 'streaming', Date.now())]]) });
     });
 
     render(<ChatWindow />);

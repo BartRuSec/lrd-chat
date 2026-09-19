@@ -75,15 +75,21 @@ test.describe('LRD Chat GUI E2E', () => {
   });
 
   test('assistant header shows the per-request model from stream-done', async ({ page }) => {
-    // Scoped to THIS test only: wrap onStreamDone so done payloads carry a
+    // Scoped to THIS test only: wrap onStreamEvent so `done` events carry a
     // per-request model (mirrors the main-process ai:stream-done payload).
     // The shared MOCK_ELECTRON_SCRIPT intentionally omits it.
     await page.addInitScript({
       content: `
         const _mock = window.electron;
-        const _origOnStreamDone = _mock.onStreamDone;
-        _mock.onStreamDone = (cb) =>
-          _origOnStreamDone.call(_mock, (d) => cb({ ...d, model: 'mock-model' }));
+        const _origOnStreamEvent = _mock.onStreamEvent;
+        _mock.onStreamEvent = (cb) =>
+          _origOnStreamEvent.call(_mock, (envelope) =>
+            cb(
+              envelope.event.type === 'done'
+                ? { ...envelope, event: { ...envelope.event, model: 'mock-model' } }
+                : envelope,
+            ),
+          );
       `,
     });
     // Re-navigate so BOTH init scripts run (the wrap must run after the mock

@@ -1,0 +1,70 @@
+import type { GenerationErrorKind } from '@lrdchat/stream';
+
+/**
+ * A non-OK HTTP response from the AI endpoint. Carrying the status on the
+ * error object is what lets `toStreamError` classify without parsing a
+ * message — the GUI used to regex `/returned (\d{3})/` out of a formatted
+ * string, which silently broke whenever the wording changed.
+ */
+export class StreamHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, statusText: string) {
+    super(`AI endpoint returned ${status} ${statusText}`);
+    this.name = 'StreamHttpError';
+    this.status = status;
+  }
+}
+
+/** Raised when the request succeeded but the body cannot be streamed. */
+export class NoResponseBodyError extends Error {
+  constructor() {
+    super('No response body reader');
+    this.name = 'NoResponseBodyError';
+  }
+}
+
+/** Raised when there is nothing to send. */
+export class EmptyMessagesError extends Error {
+  constructor() {
+    super('Empty messages array');
+    this.name = 'EmptyMessagesError';
+  }
+}
+
+const STATUS_KINDS: Record<number, GenerationErrorKind> = {
+  401: 'unauthorized',
+  403: 'forbidden',
+  404: 'not-found',
+  429: 'rate-limited',
+};
+
+const isAbort = (error: unknown): boolean =>
+  (error instanceof DOMException && error.name === 'AbortError') ||
+  (error instanceof Error && error.name === 'AbortError');
+
+/**
+ * Classify a thrown error into the wire shape the renderer renders. This is
+ * the SOLE owner of the error → kind mapping (mirroring `ai:testConnection`,
+ * which owns HTTP-status → `EndpointErrorKind`). The renderer only formats a
+ * received kind.
+ *
+ * `raw` is diagnostic only — logged, never displayed — so no credential can
+ * reach the UI through it.
+ */
+export const toStreamError = (error: unknown): { kind: GenerationErrorKind; status?: number; raw: string } => {
+  const raw = error instanceof Error ? error.message : String(error);
+
+  if (isAbort(error)) return { kind: 'aborted', raw };
+  if (error instanceof StreamHttpError) {
+    return { kind: STATUS_KINDS[error.status] ?? 'other', status: error.status, raw };
+  }
+  if (error instanceof NoResponseBodyError) return { kind: 'no-response', raw };
+  if (error instanceof EmptyMessagesError) return { kind: 'empty-messages', raw };
+
+  // Everything else that reaches here is a transport failure: the timeout
+  // rejection from fetchWithTimeout, or undici's opaque `fetch failed`.
+  if (/not reachable|fetch failed|ECONNREFUSED|ENOTFOUND/i.test(raw)) return { kind: 'unreachable', raw };
+
+  return { kind: 'other', raw };
+};

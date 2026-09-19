@@ -7,33 +7,25 @@ const {
   mockLoadServers,
   mockSetEnabled,
   mockRemoveServer,
-  mockClearAddError,
   mockAddServer,
   mockConnectServer,
-  mockClearUpdateError,
   storeRef,
 } = vi.hoisted(() => {
   const store: {
     servers: McpServer[];
     statuses: Map<string, McpServerStatus>;
     isLoading: boolean;
-    addError: string | null;
-    updateError: string | null;
   } = {
     servers: [],
     statuses: new Map(),
     isLoading: false,
-    addError: null,
-    updateError: null,
   };
   return {
     mockLoadServers: vi.fn(),
     mockSetEnabled: vi.fn(),
     mockRemoveServer: vi.fn(),
-    mockClearAddError: vi.fn(),
     mockAddServer: vi.fn().mockResolvedValue(undefined),
     mockConnectServer: vi.fn().mockResolvedValue(undefined),
-    mockClearUpdateError: vi.fn(),
     storeRef: { current: store },
   };
 });
@@ -45,10 +37,8 @@ vi.mock('../../stores/mcpStore', () => ({
       loadServers: mockLoadServers,
       setEnabled: mockSetEnabled,
       removeServer: mockRemoveServer,
-      clearAddError: mockClearAddError,
       addServer: mockAddServer,
       connectServer: mockConnectServer,
-      clearUpdateError: mockClearUpdateError,
     };
     return selector ? selector(state) : state;
   },
@@ -85,8 +75,6 @@ const resetStore = (partial: Partial<typeof storeRef.current> = {}) => {
     servers: [],
     statuses: new Map(),
     isLoading: false,
-    addError: null,
-    updateError: null,
     ...partial,
   };
 };
@@ -150,17 +138,6 @@ describe('McpServersSection', () => {
     render(<McpServersSection />);
     fireEvent.click(screen.getByRole('button', { name: 'Add Server' }));
     expect(screen.getByText('Add MCP Server')).toBeInTheDocument();
-  });
-
-  it('shows a snackbar with the add error and clears it on close', () => {
-    resetStore({ addError: 'Duplicate server name' });
-    render(<McpServersSection />);
-    expect(screen.getByText('Duplicate server name')).toBeInTheDocument();
-    // Alert close button (MUI filled Alert renders an X)
-    const alert = screen.getByText('Duplicate server name').closest('.MuiAlert-root');
-    expect(alert).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(mockClearAddError).toHaveBeenCalled();
   });
 
   describe('edit + retry', () => {
@@ -235,25 +212,9 @@ describe('McpServersSection', () => {
       expect(screen.getByTestId('mcp-status-dot-b')).toHaveAttribute('data-status', 'disconnected');
     });
 
-    it('shows the update-error snackbar and hides it once cleared', () => {
-      resetStore({ updateError: 'Failed to update MCP server: boom' });
-      const { rerender } = render(<McpServersSection />);
-      expect(
-        screen.getByText('Failed to update MCP server: boom'),
-      ).toBeInTheDocument();
-      resetStore({});
-      rerender(<McpServersSection />);
-      expect(
-        screen.queryByText('Failed to update MCP server: boom'),
-      ).not.toBeInTheDocument();
-    });
-
-    it('closing the update-error snackbar calls clearUpdateError', () => {
-      resetStore({ updateError: 'Failed to update MCP server: boom' });
-      render(<McpServersSection />);
-      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-      expect(mockClearUpdateError).toHaveBeenCalled();
-    });
+    // Add/update failures are raised as toasts by the store (covered in
+    // mcpStore.test.ts) and rendered by ToastHost — this section no longer
+    // owns a Snackbar of its own.
   describe('settings section + credential badges', () => {
     it('renders the MCP Servers section card with the Add Server action', () => {
       render(<McpServersSection />);

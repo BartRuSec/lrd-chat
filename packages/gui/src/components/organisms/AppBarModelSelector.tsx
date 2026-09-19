@@ -16,19 +16,13 @@ import type { Model } from '../../types';
 import ConnectionHint from '../molecules/ConnectionHint';
 import CustomModelField from '../molecules/CustomModelField';
 
-interface AppBarModelSelectorProps {
-  onSwitchError: (error: string) => void;
-}
-
 type ModelOption = { kind: 'model'; model: Model };
 type CustomOption = { kind: 'custom'; name?: string };
 type ModelSelectorOption = ModelOption | CustomOption;
 
 const CUSTOM_LABEL = '＋ Enter custom model…';
 
-const AppBarModelSelector: React.FC<AppBarModelSelectorProps> = ({
-  onSwitchError,
-}) => {
+const AppBarModelSelector: React.FC = () => {
   const [isSwitching, setIsSwitching] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
@@ -71,9 +65,10 @@ const AppBarModelSelector: React.FC<AppBarModelSelectorProps> = ({
       .then(
         () => {},
         (error: unknown) => {
-          onSwitchError(
-            error instanceof Error ? error.message : 'Failed to switch model',
-          );
+          useUiStore.getState().showToast({
+            severity: 'error',
+            message: error instanceof Error ? error.message : 'Failed to switch model',
+          });
         },
       )
       .finally(() => {

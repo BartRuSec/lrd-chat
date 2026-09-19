@@ -24,7 +24,7 @@ const RUN_SUFFIX = Date.now().toString(36);
  *  – connect rules: echo fixture → connected + `echo` tool; known runtime →
  *    stays `connecting`; bare unknown token → async `error` with the
  *    friendly ENOENT text (describeMcpConnectError contract)
- *  – the agentic tool-call round: onStreamToolCall → onStreamToolResult (the
+ *  – the agentic tool-call round: tool-call → tool-result StreamEvents (the
  *    echoed string) → canned assistant text
  *
  * No Electron, no MCP SDK, no child processes — fully offline.
@@ -211,8 +211,7 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
   test('full chat with tool calling → tool-call event received, assistant responds', async ({ page }) => {
     const name = `chat-${RUN_SUFFIX}`;
     const id = await addEchoServer(page, name);
-    let removeCall: (() => void) | null = null;
-    let removeResult: (() => void) | null = null;
+    let removeStream: (() => void) | null = null;
     try {
       // Make sure the fixture is connected before the chat round.
       const status = await connectServerById(page, id);
@@ -227,53 +226,32 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
         sessionName,
       );
 
-      // Capture tool-call progress events.
-      await page.evaluate(() => {
-        const w = window as unknown as {
-          electron: {
-            onStreamToolCall: (cb: (e: unknown) => void) => () => void;
-            onStreamToolResult: (cb: (e: unknown) => void) => () => void;
-          };
-          __toolEvents: unknown[];
-          __removeCall?: () => void;
-          __removeResult?: () => void;
-        };
-        w.__toolEvents = [];
-        w.__removeCall = w.electron.onStreamToolCall((e) =>
-          w.__toolEvents.push({ kind: 'call', ...(e as Record<string, unknown>) }),
-        );
-        w.__removeResult = w.electron.onStreamToolResult((e) =>
-          w.__toolEvents.push({ kind: 'result', ...(e as Record<string, unknown>) }),
-        );
-      });
-      removeCall = await page.evaluate(() => {
-        const fn = (window as unknown as { __removeCall?: () => void }).__removeCall;
-        return () => fn?.();
-      });
-      removeResult = await page.evaluate(() => {
-        const fn = (window as unknown as { __removeResult?: () => void }).__removeResult;
-        return () => fn?.();
-      });
-
-      // Capture stream chunk + error events. (Persistence to the DB is the
-      // renderer chatStore's job; this test drives streamMessage directly,
-      // so "assistant responds" is asserted on the streamed chunks.)
+      // One subscription captures the whole turn: tool progress, text and
+      // failures all arrive as StreamEvents on the same channel.
       await page.evaluate((sid: string) => {
         const w = window as unknown as {
-          electron: {
-            onStreamChunk: (cb: (e: { sessionId: string; chunk: string }) => void) => () => void;
-            onStreamError: (cb: (e: { sessionId: string; error: string }) => void) => () => void;
-          };
+          electron: { onStreamEvent: (cb: (e: Record<string, any>) => void) => () => void };
+          __toolEvents: unknown[];
           __streamChunks: string[];
           __streamErrors: unknown[];
+          __removeStream?: () => void;
         };
+        w.__toolEvents = [];
         w.__streamChunks = [];
         w.__streamErrors = [];
-        w.electron.onStreamChunk((e) => {
-          if (e.sessionId === sid) w.__streamChunks.push(e.chunk);
+        w.__removeStream = w.electron.onStreamEvent((envelope) => {
+          if (envelope.sessionId !== sid) return;
+          const ev = envelope.event;
+          if (ev.type === 'tool-call') w.__toolEvents.push({ kind: 'call', status: 'calling', ...ev });
+          else if (ev.type === 'tool-result') w.__toolEvents.push({ kind: 'result', ...ev });
+          else if (ev.type === 'text-delta') w.__streamChunks.push(ev.text);
+          else if (ev.type === 'error') w.__streamErrors.push(ev);
         });
-        w.electron.onStreamError((e) => w.__streamErrors.push(e));
       }, sessionId.id);
+      removeStream = await page.evaluate(() => {
+        const fn = (window as unknown as { __removeStream?: () => void }).__removeStream;
+        return () => fn?.();
+      });
 
       // Kick off the stream — the user message contains the tool-loop trigger
       // that the mock recognizes when a connected echo fixture is present.
@@ -284,6 +262,7 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
               electron: {
                 streamMessage: (
                   sessionId: string,
+                  turnId: string,
                   messages: Array<{ role: string; content: string }>,
                   apiEndpoint: string,
                   temperature?: number,
@@ -295,6 +274,7 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
           ).electron;
           electron.streamMessage(
             args.sid,
+            `turn-${args.sid}`,
             [
               {
                 role: 'user',
@@ -358,8 +338,7 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
         'assistant produced no streamed text; streamErrors=' + JSON.stringify(streamErrors),
       ).toBe(true);
     } finally {
-      removeCall?.();
-      removeResult?.();
+      removeStream?.();
       await deleteServer(page, id).catch(() => undefined);
     }
   });

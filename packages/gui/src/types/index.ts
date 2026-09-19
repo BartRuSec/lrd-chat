@@ -1,3 +1,11 @@
+/**
+ * The stream protocol is NOT duplicated here: `StreamEvent` / `StreamEnvelope`
+ * live once in `packages/shared/src/stream.ts` and are imported by both
+ * processes through the `@lrdchat/*` alias.
+ */
+export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrdchat/stream';
+import type { StreamEnvelope } from '@lrdchat/stream';
+
 export interface Session {
   id: string;
   name: string;
@@ -120,6 +128,18 @@ export interface EndpointCheckResult {
   message?: string;
 }
 
+/** A queued notification. Rendered by the single `ToastHost`. */
+export interface Toast {
+  id: string;
+  severity: 'success' | 'info' | 'warning' | 'error';
+  message: string;
+  /** Optional single action button, e.g. "Open chat" on a background failure. */
+  action?: { label: string; onClick: () => void };
+}
+
+/** A toast as callers raise it — the id is assigned by the store. */
+export type ToastInput = Omit<Toast, 'id'>;
+
 export interface Theme {
   mode: 'dark' | 'light';
   skin: ThemeSkin;
@@ -175,15 +195,13 @@ export interface BackgroundGenerationToast {
   createdAt: number;
 }
 
-/** One in-flight generation for a session. */
-export interface GeneratingSessionEntry {
-  abortController: AbortController;
-  startedAt: number;
-}
+/**
+ * In-flight generations are tracked as `TurnState` records
+ * (`utils/turnReducer.ts`), keyed by session in `chatStore.turns`.
+ */
 
 /** A completed background response awaiting user attention. */
 export interface PendingResponseEntry {
-  chunks: string[];
   messageId: string;
   createdAt: number;
 }
@@ -239,30 +257,10 @@ export interface McpToolInfo {
 }
 
 /**
- * Transient tool-call UI state during agentic generation (in-memory only,
- * never persisted to the DB).
+ * Transient tool-call UI state now lives on the turn as a `TurnBlock` of kind
+ * 'tool' (`utils/turnReducer.ts`) — it is part of the answer's block list,
+ * not a parallel array.
  */
-export interface ToolCallState {
-  callId: string;
-  /** Qualified tool name (`sanitizedServerName__toolName`). */
-  toolName: string;
-  /** Display name of the owning MCP server. */
-  serverName: string;
-  status: 'calling' | 'done' | 'error';
-  result?: string;
-  error?: string;
-}
-
-/** Tool-call progress event received from the main process. */
-export interface ToolCallEvent {
-  sessionId: string;
-  callId: string;
-  toolName: string;
-  serverName: string;
-  status: 'calling' | 'done' | 'error';
-  result?: string;
-  error?: string;
-}
 
 export interface LRDChatAPI {
   createSession: (name: string, model: string, systemPrompt?: string) => Promise<Session>;
@@ -274,6 +272,7 @@ export interface LRDChatAPI {
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   streamMessage: (
     sessionId: string,
+    turnId: string,
     messages: ChatMessage[],
     apiEndpoint: string,
     temperature?: number,
@@ -284,14 +283,10 @@ export interface LRDChatAPI {
     // `apiKey?`; the main process guards a missing value with DEFAULT_API_TYPE.
     apiType?: ApiType,
   ) => void;
-  onStreamChunk: (cb: (data: { sessionId: string; chunk: string }) => void) => () => void;
-  onStreamDone: (cb: (data: { sessionId: string; content: string; model?: string }) => void) => () => void;
-  onStreamError: (cb: (data: { sessionId: string; error: string }) => void) => () => void;
-  onStreamThinking: (cb: (data: { sessionId: string }) => void) => () => void;
-  onStreamThinkingDone: (cb: (data: { sessionId: string }) => void) => () => void;
+  /** The ONE streaming subscription — every progress report arrives here. */
+  onStreamEvent: (cb: (envelope: StreamEnvelope) => void) => () => void;
   addAttachment: (messageId: string, file: FileData) => Promise<AttachmentMeta>;
   prepareAttachments: (req: PrepareAttachmentsRequest) => Promise<PreparedAttachment[]>;
-  onStreamArtifact: (cb: (data: ArtifactEvent) => void) => () => void;
   saveArtifact: (filePath: string, suggestedName: string) => Promise<boolean>;
   readArtifact: (filePath: string) => Promise<FileData | null>;
   getPathForFile: (file: File) => string;
@@ -320,6 +315,4 @@ export interface LRDChatAPI {
   mcpStatus: () => Promise<McpServerStatus[]>;
   mcpConnect: (id: string) => Promise<McpServerStatus>;
   mcpDisconnect: (id: string) => Promise<void>;
-  onStreamToolCall: (cb: (data: ToolCallEvent) => void) => () => void;
-  onStreamToolResult: (cb: (data: ToolCallEvent) => void) => () => void;
 }

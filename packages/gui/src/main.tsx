@@ -14,8 +14,15 @@ import { useUiStore } from './stores/uiStore';
 // The mock `window.electron` calls these store methods so that sidebar and
 // chat window re-render when sessions are created or messages are streamed.
 if (typeof window !== 'undefined') {
-  (window as unknown as { _lrdChatSessionStore?: typeof useSessionStore; _lrdChatStore?: typeof useChatStore })._lrdChatSessionStore = useSessionStore;
-  (window as unknown as { _lrdChatStore?: typeof useChatStore })._lrdChatStore = useChatStore;
+  const w = window as unknown as {
+    _lrdChatSessionStore?: typeof useSessionStore;
+    _lrdChatStore?: typeof useChatStore;
+    _lrdChatUiStore?: typeof useUiStore;
+  };
+  w._lrdChatSessionStore = useSessionStore;
+  w._lrdChatStore = useChatStore;
+  // Notifications now live in uiStore, so specs drive them from here.
+  w._lrdChatUiStore = useUiStore;
 }
 
 const Root: React.FC = () => {

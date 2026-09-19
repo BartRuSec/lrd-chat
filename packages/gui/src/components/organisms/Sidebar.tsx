@@ -12,8 +12,6 @@ import {
   DialogActions,
   TextField,
   Divider,
-  Alert,
-  Snackbar,
   InputAdornment,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -21,6 +19,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import { useSessions } from '../../hooks/useSessions';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import SessionRow from '../molecules/SessionRow';
 
@@ -36,11 +35,7 @@ const Sidebar: React.FC = () => {
   const [editingSession, setEditingSession] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
-    open: false,
-    message: '',
-    severity: 'success',
-  });
+  const showToast = useUiStore((s) => s.showToast);
 
   const handleNewChat = async () => {
     try {
@@ -51,10 +46,10 @@ const Sidebar: React.FC = () => {
       const nextNumber = nextNewChatNumber(useSessionStore.getState().sessions);
       const session = await createSession('New Chat', '', '', nextNumber); // persisted as `New Chat #${nextNumber}`
       switchSession(session.id);
-      setSnackbar({ open: true, message: 'New chat created', severity: 'success' });
+      showToast({ severity: 'success', message: 'New chat created' });
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to create chat';
-      setSnackbar({ open: true, message, severity: 'error' });
+      showToast({ severity: 'error', message });
     }
   };
 
@@ -67,7 +62,7 @@ const Sidebar: React.FC = () => {
   const handleRenameSubmit = () => {
     if (editingSession && newName.trim()) {
       renameSession(editingSession, newName.trim());
-      setSnackbar({ open: true, message: 'Chat renamed', severity: 'success' });
+      showToast({ severity: 'success', message: 'Chat renamed' });
     }
     setRenameDialogOpen(false);
     setEditingSession(null);
@@ -88,9 +83,9 @@ const Sidebar: React.FC = () => {
         if (wasActive) {
           useChatStore.getState().clearChat();
         }
-        setSnackbar({ open: true, message: 'Chat deleted', severity: 'success' });
+        showToast({ severity: 'success', message: 'Chat deleted' });
       } catch {
-        setSnackbar({ open: true, message: 'Failed to delete chat', severity: 'error' });
+        showToast({ severity: 'error', message: 'Failed to delete chat' });
       } finally {
         setDeleteDialogOpen(false);
         setEditingSession(null);
@@ -203,20 +198,6 @@ const Sidebar: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={3000}
-        onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <Alert
-          severity={snackbar.severity}
-          onClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-          sx={{ width: '100%' }}
-        >
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
     </Box>
   );
 };

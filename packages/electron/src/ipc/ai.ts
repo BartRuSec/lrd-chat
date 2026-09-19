@@ -1,8 +1,11 @@
 import { ipcMain } from 'electron';
 import type { Model, EndpointCheckResult, ChatMessage, ApiType, AgenticMessage, LlmTool } from '../types.js';
+import type { StreamEvent } from '@lrdchat/stream';
+import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, FETCH_TIMEOUT, MCP_MAX_AGENTIC_ROUNDS } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/manager.js';
 import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/artifacts.js';
+import { EmptyMessagesError, NoResponseBodyError, StreamHttpError, toStreamError } from './streamError.js';
 import {
   anthropicAuthHeaders,
   buildAnthropicRequestBody,
@@ -17,8 +20,25 @@ import {
 // behavior is unchanged by introducing FETCH_TIMEOUT (15s) for the latter.
 const STREAM_FETCH_TIMEOUT = 60000;
 
-// Track active stream readers for abort capability
-const activeStreamReaders: Map<string, { reader: ReadableStreamDefaultReader; controller: AbortController }> = new Map();
+/**
+ * In-flight generation turns, keyed by session.
+ *
+ * Registered for the WHOLE turn (not per round): the agentic loop spends most
+ * of its wall time inside `mcpManager.callTool`, between rounds, and an entry
+ * scoped to a single round leaves `ai:abortStream` with nothing to abort
+ * exactly there — Stop would look like it worked while the main process
+ * quietly finished the turn.
+ */
+interface ActiveTurn {
+  turnId: string;
+  controller: AbortController;
+  /** Set only while a round's SSE body is being consumed. */
+  reader?: ReadableStreamDefaultReader;
+}
+const activeTurns: Map<string, ActiveTurn> = new Map();
+
+/** Emits one `StreamEvent` for a session/turn/round onto the single channel. */
+export type StreamEmit = (event: StreamEvent) => void;
 
 const TITLE_INSTRUCTION =
   'Generate a concise title (max 6 words) for this chat session based on the users first message. Return only the title, nothing else.';
@@ -69,7 +89,6 @@ function authHeaderMap(apiKey?: string): Record<string, string> {
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }
 
-
 /** Result of one model round — the streamed text plus any requested tool calls. */
 export interface StreamRoundResult {
   text: string;
@@ -100,26 +119,47 @@ export const buildOpenAIRequestBody = (
   return body;
 };
 
+export interface StreamOnceOptions {
+  sessionId: string;
+  messages: AgenticMessage[];
+  tools: LlmTool[] | undefined;
+  apiEndpoint: string;
+  type: ApiType;
+  apiKey?: string;
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  emit: StreamEmit;
+  fetchAbortController: AbortController;
+}
+
 /**
  * One model round: POST the (agentic) messages, stream the response, and
- * return the accumulated text plus any requested tool calls. Sends
- * `ai:stream-chunk` / `ai:stream-thinking` / `ai:stream-thinking-done` as
- * deltas arrive. Fetch/SSE errors propagate to the caller (`ai:stream`
- * handler); an aborted controller breaks the loop silently.
+ * return the accumulated text plus any requested tool calls.
+ *
+ * Text and thinking events are emitted LIVE, in every round — including
+ * tool-calling rounds. Nothing is buffered here: a round cannot be classified
+ * as intermediate before it ends (a model may narrate and only then call a
+ * tool), so buffering to hide that narration also withholds the FINAL round,
+ * which is the whole answer. The renderer instead drops a round's text once a
+ * `tool-call` for that round arrives — see `turnReducer`.
+ *
+ * Fetch/SSE errors propagate to the caller (`ai:stream` handler); an aborted
+ * controller breaks the loop silently.
  */
-export const streamOnce = async (
-  sessionId: string,
-  messages: AgenticMessage[],
-  tools: LlmTool[] | undefined,
-  apiEndpoint: string,
-  type: ApiType,
-  apiKey: string | undefined,
-  model: string | undefined,
-  temperature: number | undefined,
-  maxTokens: number | undefined,
-  send: (channel: string, payload: unknown) => void,
-  fetchAbortController: AbortController,
-): Promise<StreamRoundResult> => {
+export const streamOnce = async ({
+  sessionId,
+  messages,
+  tools,
+  apiEndpoint,
+  type,
+  apiKey,
+  model,
+  temperature,
+  maxTokens,
+  emit,
+  fetchAbortController,
+}: StreamOnceOptions): Promise<StreamRoundResult> => {
   const isAnthropic = type === 'anthropic';
 
   const response = await fetchWithTimeout(getChatUrl(apiEndpoint, type), {
@@ -146,16 +186,17 @@ export const streamOnce = async (
   }, STREAM_FETCH_TIMEOUT);
 
   if (!response.ok) {
-    throw new Error(`AI endpoint returned ${response.status} ${response.statusText}`);
+    throw new StreamHttpError(response.status, response.statusText);
   }
 
   const reader = response.body?.getReader();
   if (!reader) {
-    throw new Error('No response body reader');
+    throw new NoResponseBodyError();
   }
 
-  // Register reader for potential abort
-  activeStreamReaders.set(sessionId, { reader, controller: fetchAbortController });
+  // Hand the reader to the turn entry so `ai:abortStream` can release it.
+  const turn = activeTurns.get(sessionId);
+  if (turn) turn.reader = reader;
 
   const decoder = new TextDecoder();
   let text = '';
@@ -170,6 +211,18 @@ export const streamOnce = async (
   // per-index `partial_json` — finalized when the block stops).
   const openaiToolAcc: Map<number, { id: string; name: string; arguments: string }> = new Map();
   const anthropicToolAcc: Map<number, { id: string; name: string; arguments: string }> = new Map();
+
+  /** Thinking → answer transition, emitted once per round. */
+  const startThinking = (): void => {
+    if (reasoningStarted) return;
+    reasoningStarted = true;
+    emit({ type: 'thinking-start' });
+  };
+  const startContent = (): void => {
+    if (contentStarted) return;
+    contentStarted = true;
+    if (reasoningStarted) emit({ type: 'thinking-end' });
+  };
 
   try {
     while (true) {
@@ -230,20 +283,11 @@ export const streamOnce = async (
             }
           } else if (d.thinkingDelta) {
             // thinking phase — signal it, but never include in text
-            if (!reasoningStarted) {
-              reasoningStarted = true;
-              send('ai:stream-thinking', { sessionId });
-            }
+            startThinking();
           } else if (d.textDelta) {
-            if (reasoningStarted && !contentStarted) {
-              contentStarted = true;
-              send('ai:stream-thinking-done', { sessionId });
-            }
-            if (!contentStarted) {
-              contentStarted = true;
-            }
+            startContent();
             text += d.textDelta;
-            send('ai:stream-chunk', { sessionId, chunk: d.textDelta });
+            emit({ type: 'text-delta', text: d.textDelta });
           }
           // message_stop — stop consuming lines; the server closes the
           // stream and the outer loop ends on reader `done`.
@@ -270,25 +314,16 @@ export const streamOnce = async (
 
           // reasoning_content — thinking phase
           if (delta?.reasoning_content) {
-            if (!reasoningStarted) {
-              reasoningStarted = true;
-              send('ai:stream-thinking', { sessionId });
-            }
+            startThinking();
             // Don't include reasoning in text
             continue;
           }
 
           // content — actual response
           if (delta?.content) {
-            if (reasoningStarted && !contentStarted) {
-              contentStarted = true;
-              send('ai:stream-thinking-done', { sessionId });
-            }
-            if (!contentStarted) {
-              contentStarted = true;
-            }
+            startContent();
             text += delta.content;
-            send('ai:stream-chunk', { sessionId, chunk: delta.content });
+            emit({ type: 'text-delta', text: delta.content });
           }
 
           // tool_calls — accumulate per index (id once, name/arguments appended)
@@ -309,7 +344,8 @@ export const streamOnce = async (
     }
   } finally {
     reader.releaseLock();
-    activeStreamReaders.delete(sessionId);
+    const entry = activeTurns.get(sessionId);
+    if (entry?.reader === reader) entry.reader = undefined;
   }
 
   for (const acc of openaiToolAcc.values()) {
@@ -320,8 +356,9 @@ export const streamOnce = async (
 };
 
 export function registerAIHandlers(): void {
-  ipcMain.on('ai:stream', async (event, { sessionId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }: {
+  ipcMain.on('ai:stream', async (event, { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }: {
     sessionId: string;
+    turnId: string;
     messages: ChatMessage[];
     apiEndpoint: string;
     temperature?: number;
@@ -333,16 +370,24 @@ export function registerAIHandlers(): void {
     // Type guard: a missing/legacy value defaults to openai (backward compat).
     const type: ApiType = apiType || DEFAULT_API_TYPE;
     // A closed/hidden window destroys the sender mid-stream; guard every send.
-    const send = (channel: string, payload: unknown): void => {
-      if (!event.sender.isDestroyed()) event.sender.send(channel, payload);
+    let round = 0;
+    const emit: StreamEmit = (streamEvent) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(STREAM_EVENT_CHANNEL, { sessionId, turnId, round, event: streamEvent });
+      }
     };
+
+    const fetchAbortController = new AbortController();
+    // Registered for the whole turn — see `activeTurns`. Must happen before
+    // the first await so a Stop arriving during attachment-less startup or
+    // between rounds always finds an entry to abort.
+    activeTurns.set(sessionId, { turnId, controller: fetchAbortController });
+
     try {
       if (messages.length === 0) {
-        send('ai:stream-error', { sessionId, error: 'Empty messages array' });
-        return;
+        throw new EmptyMessagesError();
       }
 
-      const fetchAbortController = new AbortController();
       // MCP tools (if any connected server exposes them) drive the agentic
       // loop; with none connected the request is byte-identical to pre-MCP.
       const { tools, toolToServer } = mcpManager.getLlmToolsBundle();
@@ -352,100 +397,107 @@ export function registerAIHandlers(): void {
       let allText = '';
       let responseModel: string | undefined;
 
-      for (let round = 0; round < MCP_MAX_AGENTIC_ROUNDS; round++) {
+      for (round = 0; round < MCP_MAX_AGENTIC_ROUNDS; round++) {
         if (fetchAbortController.signal.aborted) break;
-        const result = await streamOnce(
+        const result = await streamOnce({
           sessionId,
-          workingMessages,
-          mcpTools,
+          messages: workingMessages,
+          tools: mcpTools,
           apiEndpoint,
           type,
           apiKey,
           model,
           temperature,
           maxTokens,
-          send,
+          emit,
           fetchAbortController,
-        );
-        allText += result.text;
-        if (result.model && !responseModel) responseModel = result.model;
-        if (result.toolCalls.length === 0 || fetchAbortController.signal.aborted) break;
-
-        // Append the assistant tool-call round, then execute each call.
-        workingMessages.push({
-          role: 'assistant',
-          content: null,
-          tool_calls: result.toolCalls.map((tc) => ({
-            id: tc.id,
-            type: 'function',
-            function: { name: tc.name, arguments: tc.arguments },
-          })),
         });
+        if (result.model && !responseModel) responseModel = result.model;
 
-        for (const tc of result.toolCalls) {
-          if (fetchAbortController.signal.aborted) break;
-          const serverName = toolToServer.get(tc.name)?.name ?? 'unknown';
-          send('ai:stream-tool-call', {
-            sessionId,
-            callId: tc.id,
-            toolName: tc.name,
-            serverName,
-            status: 'calling',
+        // A round that produced tool calls is intermediate: its text was the
+        // model's "thinking out loud" and is not part of the answer. It has
+        // already been streamed live (the round could not be classified any
+        // earlier); the renderer drops it when the `tool-call` below lands,
+        // and it is excluded from `allText` here.
+        if (result.toolCalls.length > 0) {
+          // Append the assistant tool-call round, then execute each call.
+          workingMessages.push({
+            role: 'assistant',
+            content: null,
+            tool_calls: result.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: 'function',
+              function: { name: tc.name, arguments: tc.arguments },
+            })),
           });
-          try {
-            const args = parseToolArguments(tc.arguments);
-            // The app dictates no output directory, so a produced file is
-            // noticed only where the model itself said it would write.
-            const candidates = outputCandidates(args);
-            const before = snapshotCandidates(candidates);
-            const toolResult = await mcpManager.callTool(tc.name, args);
-            for (const artifact of detectProducedArtifacts(candidates, before)) {
-              send('ai:stream-artifact', { sessionId, ...artifact });
+
+          for (const tc of result.toolCalls) {
+            if (fetchAbortController.signal.aborted) break;
+            const serverName = toolToServer.get(tc.name)?.name ?? 'unknown';
+            emit({ type: 'tool-call', callId: tc.id, toolName: tc.name, serverName });
+            try {
+              const args = parseToolArguments(tc.arguments);
+              // The app dictates no output directory, so a produced file is
+              // noticed only where the model itself said it would write.
+              const candidates = outputCandidates(args);
+              const before = snapshotCandidates(candidates);
+              const toolResult = await mcpManager.callTool(tc.name, args);
+              // Stop pressed while the tool was running: the turn is over,
+              // so neither the result nor any artifact is reported.
+              if (fetchAbortController.signal.aborted) break;
+              for (const artifact of detectProducedArtifacts(candidates, before)) {
+                emit({ type: 'artifact', ...artifact });
+              }
+              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'done', result: toolResult });
+              workingMessages.push({ role: 'tool', content: toolResult, tool_call_id: tc.id });
+            } catch (error) {
+              if (fetchAbortController.signal.aborted) break;
+              const errMsg = error instanceof Error ? error.message : String(error);
+              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'error', error: errMsg });
+              workingMessages.push({ role: 'tool', content: `[Tool error] ${errMsg}`, tool_call_id: tc.id });
             }
-            send('ai:stream-tool-result', {
-              sessionId,
-              callId: tc.id,
-              toolName: tc.name,
-              serverName,
-              status: 'done',
-              result: toolResult,
-            });
-            workingMessages.push({ role: 'tool', content: toolResult, tool_call_id: tc.id });
-          } catch (error) {
-            const errMsg = error instanceof Error ? error.message : String(error);
-            send('ai:stream-tool-result', {
-              sessionId,
-              callId: tc.id,
-              toolName: tc.name,
-              serverName,
-              status: 'error',
-              error: errMsg,
-            });
-            workingMessages.push({ role: 'tool', content: `[Tool error] ${errMsg}`, tool_call_id: tc.id });
           }
+          continue;
         }
+
+        // Final round (no tool calls): its text already streamed live and is
+        // the answer the GUI shows and persists.
+        allText += result.text;
+        break;
       }
 
-      // If aborted, don't send stream-done — GUI already cleared state
+      // If aborted, don't send done — GUI already cleared state
       if (fetchAbortController.signal.aborted) return;
 
-      send('ai:stream-done', { sessionId, content: allText, model: responseModel || model || DEFAULT_MODEL });
+      emit({ type: 'done', content: allText, model: responseModel || model || DEFAULT_MODEL });
     } catch (error) {
-      // If aborted, don't send error — the GUI already cleared state
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      send('ai:stream-error', { sessionId, error: String(error) });
+      const streamError = toStreamError(error);
+      // An abort is a user action, not a failure: the GUI already settled the
+      // turn, so nothing is reported for it.
+      if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
+      console.error('AI stream failed:', streamError.raw);
+      emit({ type: 'error', ...streamError });
+    } finally {
+      // Only clear the entry if it is still ours — a later turn for the same
+      // session must not have its abort handle removed by an older one.
+      if (activeTurns.get(sessionId)?.turnId === turnId) activeTurns.delete(sessionId);
     }
   });
 
 
-  // Abort stream event handler — GUI fires this when user clicks Stop
+  // Abort stream event handler — GUI fires this when user clicks Stop.
+  // Aborts the whole TURN: the in-flight fetch, the SSE reader if one is
+  // open, and (via the shared signal) the agentic loop between rounds.
   ipcMain.on('ai:abortStream', (_event, { sessionId }: { sessionId: string }) => {
-    const readerData = activeStreamReaders.get(sessionId);
-    if (readerData) {
-      readerData.controller.abort();
-      readerData.reader.releaseLock();
-      activeStreamReaders.delete(sessionId);
+    const turn = activeTurns.get(sessionId);
+    if (!turn) return;
+    turn.controller.abort();
+    try {
+      turn.reader?.releaseLock();
+    } catch {
+      // The round's `finally` may have released it already — harmless.
     }
+    activeTurns.delete(sessionId);
   });
 
   // Generic model listing — uses the PASSED apiEndpoint (fixed the hardcoded

@@ -3,13 +3,13 @@ import { Box, Chip, Typography } from '@mui/material';
 import CheckIcon from '@mui/icons-material/Check';
 import ErrorIcon from '@mui/icons-material/Error';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
-import type { ToolCallState } from '../../types';
+import type { ToolBlock } from '../../utils/turnReducer';
 
 /** Result previews longer than this are truncated until "show more" is clicked. */
 const RESULT_VISIBLE_CHARS = 500;
 
 interface ToolCallChipProps {
-  toolCall: ToolCallState;
+  toolCall: ToolBlock;
   isExpanded: boolean;
   isFullyShown: boolean;
   onToggle: (callId: string) => void;

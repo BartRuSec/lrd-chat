@@ -8,6 +8,7 @@
     "baseUrl": ".",
     "paths": {
       "@lrdchat/constants": ["../shared/src/constants.ts"],
+      "@lrdchat/stream": ["../shared/src/stream.ts"],
       "@lrdchat/*": ["../shared/src/*"]
     }
   },

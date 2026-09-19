@@ -18,13 +18,8 @@ vi.mock('../../stores/uiStore', () => ({
   ),
 }));
 
-const selectorProps: { onSwitchError?: (error: string) => void } = {};
-
 vi.mock('../organisms/AppBarModelSelector', () => ({
-  default: (props: { onSwitchError: (error: string) => void }) => {
-    selectorProps.onSwitchError = props.onSwitchError;
-    return <div data-testid="model-selector">Model Selector</div>;
-  },
+  default: () => <div data-testid="model-selector">Model Selector</div>,
 }));
 
 describe('AppTopBar', () => {
@@ -35,7 +30,7 @@ describe('AppTopBar', () => {
   });
 
   it('renders the mobile menu button with the Open chats aria-label and toggles the sidebar', () => {
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     const menu = screen.getByRole('button', { name: 'Open chats' });
     expect(menu).toBeInTheDocument();
     fireEvent.click(menu);
@@ -43,7 +38,7 @@ describe('AppTopBar', () => {
   });
 
   it('shows the Switch to white mode toggle in dark mode and switches to light', () => {
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     const toggle = screen.getByRole('button', { name: 'Switch to white mode' });
     fireEvent.click(toggle);
     expect(mockUiState.setThemeMode).toHaveBeenCalledWith('light');
@@ -51,19 +46,19 @@ describe('AppTopBar', () => {
 
   it('shows the Switch to dark mode toggle in light mode and switches to dark', () => {
     mockUiState.theme.mode = 'light';
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     const toggle = screen.getByRole('button', { name: 'Switch to dark mode' });
     fireEvent.click(toggle);
     expect(mockUiState.setThemeMode).toHaveBeenCalledWith('dark');
   });
 
   it('renders the model selector', () => {
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     expect(screen.getByTestId('model-selector')).toBeInTheDocument();
   });
 
   it('clicking the Settings gear opens settings when closed', () => {
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(mockUiState.openSettings).toHaveBeenCalled();
     expect(mockUiState.closeSettings).not.toHaveBeenCalled();
@@ -71,17 +66,14 @@ describe('AppTopBar', () => {
 
   it('clicking the Settings gear closes settings when open', () => {
     mockUiState.settingsOpen = true;
-    render(<AppTopBar onSwitchError={vi.fn()} />);
+    render(<AppTopBar />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(mockUiState.closeSettings).toHaveBeenCalled();
     expect(mockUiState.openSettings).not.toHaveBeenCalled();
   });
 
-  it('forwards onSwitchError to the model selector', () => {
-    const onSwitchError = vi.fn();
-    render(<AppTopBar onSwitchError={onSwitchError} />);
-    expect(selectorProps.onSwitchError).toBeDefined();
-    selectorProps.onSwitchError?.('boom');
-    expect(onSwitchError).toHaveBeenCalledWith('boom');
+  it('renders the model selector without drilling any error callback through it', () => {
+    render(<AppTopBar />);
+    expect(screen.getByTestId('model-selector')).toBeInTheDocument();
   });
 });

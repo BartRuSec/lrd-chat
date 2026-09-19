@@ -31,6 +31,13 @@ export default defineConfig({
         external: ['electron'],
       },
     },
+    // The preload now imports a VALUE from the shared package (the stream
+    // channel name), not just erased types, so it needs the alias too.
+    resolve: {
+      alias: {
+        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+      },
+    },
   },
   renderer: {
     root: 'packages/gui',

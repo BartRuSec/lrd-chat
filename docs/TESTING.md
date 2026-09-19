@@ -17,17 +17,18 @@ Components render with `@testing-library/react`; stores and hooks are exercised 
 These four are non-obvious and cause tests that pass while the production path is broken:
 
 - **Copy-semantics mocks.** Mocks for anything reading through `db` must return copies (`.slice()` plus a small async delay) to mirror real IPC deserialization. Sharing a reference makes a test pass that would fail across the IPC serialization boundary.
-- **Stale-closure tests must use `setState`.** Stream handlers read `activeSessionId` via `useSessionStore.getState()` on *each* callback, so tests must set it with `useSessionStore.setState()` — changing a mock's return value does nothing.
+- **Stale-closure tests must use `setState`.** Cross-store reads go through `useSessionStore.getState()` at call time, so tests must set state with `useSessionStore.setState()` — changing a mock's return value does nothing.
 - **Mock state must be mutable.** A frozen mock cannot record the state change an assertion is checking for.
 - **StrictMode double-mount.** `recoverInterruptedGenerations` coalesces concurrent calls through a module-level `recoveryInFlight` promise. A concurrent double-invocation must produce exactly **one** `⏹ Generation stopped` marker and **one** `addMessage` call.
 
-### `Promise.race` completion needs no fake timers
+### Streaming: test the reducer, not the store
 
-`chatStore.sendMessage` races a `completionPromise` against an `abortPromise` and resolves to `'done' | 'error' | 'aborted'` (the `AbortSignal` is wrapped in a real promise because it is not one). Both resolve **synchronously** from `onStreamDone` / `onStreamError`, so:
+The streaming state machine is a pure function — `utils/turnReducer.ts` (`applyStreamEvent`, `answerText`, `toolBlocks`). It takes a `TurnState` and a `StreamEnvelope` and returns the next `TurnState`, with no store, no IPC and no React involved.
 
-- Do not reach for `vi.useFakeTimers()` on the completion path.
-- Tests must actually call the captured `resolveCompletion` — otherwise the async flow never unblocks.
-- Fake timers are only needed for the 30-second safety-net timeout; if you enable them, clean up with `vi.useRealTimers()`.
+- **Rules about streaming behaviour belong in `turnReducer.test.ts`**, written as a table of (events in) → (blocks out). That covers delta accumulation, preamble retraction on a round's first `tool-call`, tool-result matching, artifact de-duplication and terminal transitions — no mocks at all.
+- **`chatStore.test.ts` covers what the store adds on top**: routing an envelope to the right session's turn, dropping events from a session with no turn or from a superseded `turnId`, and the settlement policy in `stores/chat/finalizeTurn.ts` (which rows are written, which toast is raised).
+- **`sendMessage` is fire-and-forget.** Awaiting it means "the request was dispatched", not "the turn finished". Drive completion by emitting a `done` / `error` envelope and then flushing the microtask queue; there is no completion promise to await and no `Promise.race` to unblock.
+- Emit envelopes with the `turnId` the store handed to `streamMessage` — `chatStore.test.ts`'s `createStreamMock` reads it back from the mock's call args.
 
 ### MUI Autocomplete in jsdom
 

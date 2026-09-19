@@ -56,13 +56,8 @@ describe('MessageBubble', () => {
     expect(screen.getByText('Some message content')).toBeInTheDocument();
   });
 
-  it('renders streaming cursor when isStreaming is true', () => {
-    const message = createMessage({ role: 'assistant', content: 'Streaming' });
-    const { container } = render(<MessageBubble message={message} isStreaming />);
-
-    const textElement = container.querySelector('.MuiTypography-body1');
-    expect(textElement).toHaveTextContent('Streaming');
-  });
+  // The streaming cursor moved to `AssistantTurn` — MessageBubble only ever
+  // renders persisted history now, which is never mid-stream.
 
   it('handles null createdAt without showing Invalid Date', () => {
     const message = createMessage({ createdAt: undefined });

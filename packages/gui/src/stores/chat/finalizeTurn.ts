@@ -1,0 +1,157 @@
+import { DEFAULT_MODEL } from '@lrdchat/constants';
+import * as db from '../../db/client';
+import { useSessionStore } from '../sessionStore';
+import { useSettingsStore } from '../settingsStore';
+import { useUiStore } from '../uiStore';
+import { isNewChatName } from '../../utils/naming';
+import { formatGenerationError } from '../../utils/generationErrors';
+import { answerText, type TurnState } from '../../utils/turnReducer';
+import type { BackgroundGenerationToast, PendingResponseEntry } from '../../types';
+import { generateSessionTitle, generateTitleWithAI } from './title';
+
+/** History marker for a generation the user stopped. */
+export const STOPPED_MARKER = '⏹ Generation stopped';
+/** History marker for a generation that failed. */
+export const FAILED_MARKER = '⚠ Generation failed';
+
+/**
+ * What `finalizeTurn` needs from the chat store. Passed in rather than
+ * imported so this module stays free of a store cycle and can be tested with
+ * a plain object.
+ */
+export interface TurnFinalizeContext {
+  /** Drop the settled turn from the per-session map. */
+  clearTurn: (sessionId: string) => void;
+  loadMessages: (sessionId: string) => Promise<void>;
+  setPendingResponse: (sessionId: string, entry: PendingResponseEntry) => void;
+  setBackgroundToast: (toast: BackgroundGenerationToast) => void;
+}
+
+/**
+ * The single settlement path for a turn — success, failure and stop alike.
+ *
+ * Persistence policy (one row per outcome, never two for the same text):
+ *
+ * | outcome            | assistant row | system row           | toast |
+ * |--------------------|---------------|----------------------|-------|
+ * | done               | full answer   | —                    | —     |
+ * | aborted, some text | partial       | ⏹ Generation stopped | —     |
+ * | aborted, no text   | —             | ⏹ Generation stopped | —     |
+ * | error, some text   | partial       | ⚠ Generation failed  | yes   |
+ * | error, no text     | —             | ⚠ Generation failed  | yes   |
+ *
+ * The short marker is deliberate on both failure rows: the actionable message
+ * (with its error code) goes to the toast, while history keeps a one-line
+ * trace. It cannot be omitted entirely — `recoverInterruptedGenerations`
+ * treats a session whose last row is a `user` message as an interrupted
+ * generation and would append a misleading "stopped" marker on next launch.
+ */
+export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): Promise<void> => {
+  const { sessionId, status } = turn;
+  ctx.clearTurn(sessionId);
+
+  const sessionStore = useSessionStore.getState();
+  const isActive = sessionStore.activeSessionId === sessionId;
+  // Re-read per write, never captured: the delete flow aborts the turn and
+  // then removes the session, so a row written from a stale snapshot would
+  // hit a session that is already gone.
+  const sessionExists = (): boolean => useSessionStore.getState().sessions.some((s) => s.id === sessionId);
+  const text = answerText(turn);
+
+  if (sessionExists()) {
+    if (text) {
+      // On a completed turn the backend told us what it actually served, and
+      // a legacy backend that told us nothing must stay unlabelled rather
+      // than be labelled with a guess. An interrupted turn never got that
+      // far, so it falls back to what was configured.
+      const model =
+        status === 'done'
+          ? turn.model
+          : turn.model || useSettingsStore.getState().selectedModel || DEFAULT_MODEL;
+      await db
+        .addMessage({ id: crypto.randomUUID(), sessionId, role: 'assistant', content: text, model })
+        .catch((e) => console.error('Failed to persist response:', e));
+    }
+
+    const marker = status === 'aborted' ? STOPPED_MARKER : status === 'error' ? FAILED_MARKER : null;
+    if (marker && sessionExists()) {
+      await db
+        .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker })
+        .catch((e) => console.error('Failed to persist turn marker:', e));
+    }
+  }
+
+  if (status === 'error') {
+    // The backend may have gone away mid-session — re-check connectivity
+    // (fire-and-forget; only mutates settingsStore).
+    useSettingsStore.getState().checkBackendConnection().catch(() => {});
+
+    const message = formatGenerationError(turn.error?.kind ?? 'other', turn.error?.status);
+    const session = sessionStore.sessions.find((s) => s.id === sessionId);
+    useUiStore.getState().showToast({
+      severity: 'error',
+      message: isActive ? message : `${session?.name ?? 'Chat'}: ${message}`,
+      // A failure in a background session is only actionable once you are
+      // looking at that session.
+      ...(isActive ? {} : { action: { label: 'Open chat', onClick: () => sessionStore.switchSession(sessionId) } }),
+    });
+  }
+
+  if (isActive) {
+    await ctx.loadMessages(sessionId);
+  } else if (status === 'done' && sessionExists()) {
+    // Background success: the answer is already in the DB, so the user only
+    // needs a way back to it.
+    const session = sessionStore.sessions.find((s) => s.id === sessionId);
+    ctx.setPendingResponse(sessionId, { messageId: crypto.randomUUID(), createdAt: Date.now() });
+    ctx.setBackgroundToast({
+      open: true,
+      sessionId,
+      sessionName: session?.name || 'Unknown',
+      isError: false,
+      content: text,
+      createdAt: Date.now(),
+    });
+  }
+
+  if (status === 'done') await promoteAndTitle(sessionId, turn);
+};
+
+/**
+ * Promote a deferred ("New Chat") session and give it an AI-generated title —
+ * only after a turn actually succeeded, so a failed first message never
+ * renames anything.
+ */
+const promoteAndTitle = async (sessionId: string, turn: TurnState): Promise<void> => {
+  const ss = useSessionStore.getState();
+  if (ss.pendingSessionId === sessionId) ss.promotePendingToActive();
+
+  const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+  if (!session || !isNewChatName(session.name)) return;
+
+  const messages = await db.getMessages(sessionId).catch(() => []);
+  const userMsg = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+  if (!userMsg) return;
+
+  const settings = useSettingsStore.getState();
+  try {
+    const title = await generateTitleWithAI(
+      userMsg,
+      settings.apiEndpoint,
+      settings.selectedModel,
+      settings.systemPrompt,
+      settings.temperature,
+      settings.maxTokens,
+      settings.apiKey,
+      settings.apiType,
+    );
+    if (title && title !== 'New Chat') {
+      await ss.renameSession(sessionId, title);
+      return;
+    }
+    const fallback = await generateSessionTitle(userMsg, answerText(turn), settings.apiEndpoint, settings.selectedModel);
+    if (fallback && fallback !== 'New Chat') await ss.renameSession(sessionId, fallback);
+  } catch (e) {
+    console.error('Failed to generate AI title, falling back to heuristic:', e);
+  }
+};

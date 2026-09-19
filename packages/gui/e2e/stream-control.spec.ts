@@ -216,10 +216,10 @@ test.describe('Stream Control E2E', () => {
     // Wait for B to start streaming
     await page.waitForTimeout(800);
 
-    // Both A and B should be generating — verify via store
+    // Both A and B should be generating — verify via the per-session turn map
     const generatingCount = await page.evaluate(() => {
-      const store = (window as unknown as { _lrdChatStore: { getState: () => { generatingSessions: Map<string, unknown> } } })._lrdChatStore;
-      return store.getState().generatingSessions.size;
+      const store = (window as unknown as { _lrdChatStore: { getState: () => { turns: Map<string, unknown> } } })._lrdChatStore;
+      return store.getState().turns.size;
     });
     expect(generatingCount).toBe(2);
 

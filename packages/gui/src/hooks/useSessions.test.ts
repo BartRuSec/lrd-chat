@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useSessions } from './useSessions';
-import type { Session, GeneratingSessionEntry, PendingResponseEntry } from '../types';
+import type { Session, PendingResponseEntry } from '../types';
+import { createTurn, type TurnState } from '../utils/turnReducer';
 
 vi.mock('../stores/sessionStore', () => ({
   useSessionStore: vi.fn(),
@@ -24,9 +25,8 @@ const makeSession = (id: string, name: string): Session => ({
   updatedAt: 0,
 });
 
-const entry = (): GeneratingSessionEntry => ({ abortController: new AbortController(), startedAt: 0 });
 
-const pendingEntry = (): PendingResponseEntry => ({ chunks: ['data'], messageId: 'm1', createdAt: 0 });
+const pendingEntry = (): PendingResponseEntry => ({ messageId: 'm1', createdAt: 0 });
 
 const mockSessionStore = (over: {
   sessions?: Session[];
@@ -54,14 +54,14 @@ const mockSessionStore = (over: {
 };
 
 const mockChatStore = (over: { generating?: string[]; pending?: string[] }): void => {
-  const generating = new Map<string, GeneratingSessionEntry>();
-  for (const id of over.generating ?? []) generating.set(id, entry());
+  const turns = new Map<string, TurnState>();
+  for (const id of over.generating ?? []) turns.set(id, createTurn(id, `turn-${id}`, 'streaming', 0));
   const pending = new Map<string, PendingResponseEntry>();
   for (const id of over.pending ?? []) pending.set(id, pendingEntry());
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (useChatStore as any).mockImplementation(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (selector: (s: any) => any) => selector({ generatingSessions: generating, pendingResponses: pending }),
+    (selector: (s: any) => any) => selector({ turns, pendingResponses: pending }),
   );
 };
 

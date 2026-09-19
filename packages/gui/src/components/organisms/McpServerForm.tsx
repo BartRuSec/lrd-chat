@@ -124,14 +124,10 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setErrors({});
     setSubmitting(true);
     try {
-      if (server) {
-        await updateServer(server.id, input);
-        // updateServer surfaces failures as the store's `updateError`
-        // (snackbar) — keep the dialog open so the form can be fixed.
-        if (useMcpStore.getState().updateError !== null) return;
-      } else {
-        await addServer(input);
-      }
+      // A failed write raises its own toast; keep the dialog open so the
+      // form can be fixed rather than losing what the user typed.
+      const saved = server ? await updateServer(server.id, input) : await addServer(input);
+      if (!saved) return;
       resetForm();
       onClose();
     } finally {

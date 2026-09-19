@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Box, Paper, useTheme, useMediaQuery, Snackbar, Alert } from '@mui/material';
+import React, { useEffect } from 'react';
+import { Box, Paper, useTheme, useMediaQuery } from '@mui/material';
 import Sidebar from './components/organisms/Sidebar';
 import ChatWindow from './components/organisms/ChatWindow';
 import SettingsPanel from './components/organisms/SettingsPanel';
+import ToastHost from './components/organisms/ToastHost';
 import AppTopBar from './components/layouts/AppTopBar';
 import { useUiStore } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
+import { useStreamEvents } from './hooks/useStreamEvents';
 
 const DRAWER_WIDTH = 248;
 const SETTINGS_WIDTH = 336;
@@ -21,11 +23,10 @@ const App: React.FC = () => {
   const loadMessages = useChatStore((s) => s.loadMessages);
   const muiTheme = useTheme();
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
-  const [sendError, setSendError] = useState<string | null>(null);
-  const [modelLoadError, setModelLoadError] = useState<string | null>(null);
-
   // Global 5-min TTL backstop for pendingResponses + background toast (D-8).
   useAutoResolveIndicators();
+  // The app's single AI-stream subscription — mounted once, for every session.
+  useStreamEvents();
 
   const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
   const apiKey = useSettingsStore((s) => s.apiKey);
@@ -50,9 +51,9 @@ const App: React.FC = () => {
     loadSessions().then(() => useSessionStore.getState().recoverInterruptedGenerations());
   }, [loadSessions]);
   useEffect(() => {
-    // Clear previous session's transient display state before loading the new session.
-    // streamingText from the previous session would otherwise bleed into the new window.
-    useChatStore.setState({ streamingText: '', isThinking: false, isLoading: false });
+    // Per-session turns live in `chatStore.turns`, so switching sessions no
+    // longer needs a transient-state reset here — the new session simply has
+    // no turn, or has its own still running in the background.
     if (activeSessionId) {
       loadMessages(activeSessionId);
     } else {
@@ -76,11 +77,11 @@ const App: React.FC = () => {
         <Sidebar />
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
-        <AppTopBar onSwitchError={setModelLoadError} />
+        <AppTopBar />
         <Box sx={{ display: 'flex', flexGrow: 1, overflow: 'hidden', position: 'relative' }}>
           <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <Paper sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 0 }}>
-              <ChatWindow onSendError={setSendError} onModelLoadError={setModelLoadError} />
+              <ChatWindow />
             </Paper>
           </Box>
           {settingsOpen && (
@@ -104,15 +105,7 @@ const App: React.FC = () => {
           )}
         </Box>
       </Box>
-      <Snackbar open={!!sendError} autoHideDuration={6000} onClose={() => setSendError(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
-        <Alert severity="error" onClose={() => setSendError(null)} sx={{ width: '100%' }}>{sendError}</Alert>
-      </Snackbar>
-      {/* Model loading error Snackbar */}
-      <Snackbar open={!!modelLoadError} autoHideDuration={8000} onClose={() => setModelLoadError(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
-        <Alert severity="error" onClose={() => setModelLoadError(null)} sx={{ width: '100%' }}>
-          {modelLoadError}
-        </Alert>
-      </Snackbar>
+      <ToastHost />
     </Box>
   );
 };

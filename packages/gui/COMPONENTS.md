@@ -31,26 +31,27 @@ reading the whole `src/components/` tree. All paths are relative to
 | SettingsSection | `components/atoms/SettingsSection.tsx` | Settings card: title, optional trailing `action`, content children. | `title`, `action?`, `children` | — / `SettingsPanel` sections | `SettingsSection.test.tsx` |
 | ShikiCodeBlock | `components/atoms/ShikiCodeBlock.tsx` | Syntax-highlighted code block (Shiki, async highlight, plain-`<pre>` fallback). | `code`, `lang` | — / `MarkdownRenderer` | `ShikiCodeBlock.test.tsx` |
 | StreamingIndicator | `components/atoms/StreamingIndicator.tsx` | Animated thinking / generating indicator (inline dots + optional label). | `thinking?`, `generating?`, `backgroundGenerating?` | — / `ChatWindow` | `StreamingIndicator.test.tsx` |
-| ToolCallChip | `components/atoms/ToolCallChip.tsx` | One tool-call chip with expandable args/result and a "show full" toggle. | `toolCall`, `isExpanded`, `isFullyShown`, `onToggle`, `onShowFull` | — / `ToolCallList` | `ToolCallChip.test.tsx` |
+| ToolCallChip | `components/atoms/ToolCallChip.tsx` | One tool-call chip with expandable args/result and a "show full" toggle. | `toolCall: ToolBlock`, `isExpanded`, `isFullyShown`, `onToggle`, `onShowFull` | — / `ToolCallList` | `ToolCallChip.test.tsx` |
 | ArtifactRow | `components/atoms/ArtifactRow.tsx` | One artifact row: chip, size, "Save as…" / "Attach" actions. | `artifact`, `isBusy`, `onSave`, `onAttach` | — / `ArtifactList` | `ArtifactRow.test.tsx` |
+| ChatBubble | `components/atoms/ChatBubble.tsx` | The bubble shell: geometry, colors, label/time header. Shared so the live answer does not change shape when it is persisted. | `variant: 'user'\|'assistant'`, `label`, `time?`, `children` | — / `MessageBubble`, `AssistantTurn` | — (covered via its consumers) |
 
 ## Molecules (`components/molecules/`)
 
 | Component | File | Purpose | Key props | Consumes / Consumed-by | Test file |
 |---|---|---|---|---|---|
-| ArtifactList | `components/molecules/ArtifactList.tsx` | List of `ArtifactRow`; reads `chatStore` (`artifacts`, `addPendingFiles`); renders `null` when empty. | — (store-driven) | `ArtifactRow`, `chatStore` / `MessageList` | `ArtifactList.test.tsx` |
-| ChatInput | `components/molecules/ChatInput.tsx` | Composer: auto-growing textarea, attach button, send/stop, pending-attachment chip row (reads `chatStore` for files/state). | `onSendError?`, `isStreaming?`, `onStop?` | `PendingAttachmentChips`, `chatStore` / `ChatWindow` | `ChatInput.test.tsx` |
+| ArtifactList | `components/molecules/ArtifactList.tsx` | List of `ArtifactRow` for one turn; renders `null` when empty. | `artifacts: ArtifactEvent[]` | `ArtifactRow`, `chatStore` (staging only) / `AssistantTurn` | `ArtifactList.test.tsx` |
+| AssistantTurn | `components/molecules/AssistantTurn.tsx` | The live answer bubble — one container from send until the turn settles, holding the MCP tool chips, produced files and the streaming text. | `turn: TurnState` | `ChatBubble`, `MarkdownRenderer`, `ToolCallList`, `ArtifactList` / `MessageList` | `AssistantTurn.test.tsx` |
+| ChatInput | `components/molecules/ChatInput.tsx` | Composer: auto-growing textarea, attach button, send/stop, pending-attachment chip row (reads `chatStore` for files/state). A send failure raises a toast itself. | `isStreaming?`, `onStop?` | `PendingAttachmentChips`, `chatStore`, `uiStore` / `ChatWindow` | `ChatInput.test.tsx` |
 | ConnectionHint | `components/molecules/ConnectionHint.tsx` | "Not connected to the AI backend" hint with Open Settings / Retry. | `onOpenSettings`, `onRetry` | — / `AppBarModelSelector` | `ConnectionHint.test.tsx` |
 | CustomModelField | `components/molecules/CustomModelField.tsx` | Custom-model-name field with Cancel / "Load model" (Enter loads). | `value`, `onChange`, `onLoad`, `onCancel` | — / `AppBarModelSelector` | `CustomModelField.test.tsx` |
 | EnvVarRows | `components/molecules/EnvVarRows.tsx` | Stdio env key/value row editor + "Add variable" + env error + bordered container. | rows value + change/add/remove, `error?` | — / `McpServerForm` | `EnvVarRows.test.tsx` |
 | MarkdownRenderer | `components/molecules/MarkdownRenderer.tsx` | Markdown → React (react-markdown) with `ShikiCodeBlock` for code fences. | `content`, streaming caret flag | `ShikiCodeBlock` / `MessageBubble` | `MarkdownRenderer.test.tsx` |
 | McpConnectionFields | `components/molecules/McpConnectionFields.tsx` | MCP dialog Transport `Select` (`mcp-type-label`) + Name + Command/URL conditional trio (controlled). | `type`, `onTypeChange`, `name`, `onNameChange`, `command`, `onCommandChange`, `url`, `onUrlChange`, `errors` | — / `McpServerForm` | `McpConnectionFields.test.tsx` |
 | McpServerRow | `components/molecules/McpServerRow.tsx` | One MCP server row: status dot, name (width-truncated with a full-name tooltip), type/env/key badges, crossed-out attachment badge (no files), enable switch, retry (on error), edit, delete, error caption. | `server`, `status`, `onToggleEnabled`, `onRetry`, `onEdit`, `onDelete` | — / `McpServersSection` | `McpServerRow.test.tsx` |
-| MessageBubble | `components/molecules/MessageBubble.tsx` | One message bubble: role chip (You / model / Assistant), timestamp, user text vs assistant `MarkdownRenderer`; system messages render as a centered caption. | `message`, `isStreaming?` | `MarkdownRenderer`, `settingsStore` (selected model) / `MessageList` | `MessageBubble.test.tsx` |
+| MessageBubble | `components/molecules/MessageBubble.tsx` | One **persisted** message: role label, timestamp, user text vs assistant `MarkdownRenderer`; system messages (`⏹ Generation stopped`, `⚠ Generation failed`) render as a centered caption. Live streaming belongs to `AssistantTurn`. | `message` | `ChatBubble`, `MarkdownRenderer`, `settingsStore` / `MessageList` | `MessageBubble.test.tsx` |
 | PendingAttachmentChips | `components/molecules/PendingAttachmentChips.tsx` | Pending-attachment preview row (chips + remove) above the composer. | `files: File[]`, `onRemove(index)` | `AttachmentChip` / `ChatInput` | `PendingAttachmentChips.test.tsx` |
 | SessionRow | `components/molecules/SessionRow.tsx` | One session `ListItemButton`: icon, `MarqueeTitle`, `SessionBadges`, per-row `Menu` (owns hover/menu state). | `session`, `isActive`, active/background/pending flags, `onClick`, `onRename`, `onDelete` | `MarqueeTitle`, `SessionBadges` / `Sidebar` | `SessionRow.test.tsx` |
-| SettingsSnack | `components/molecules/SettingsSnack.tsx` | Settings-panel Reset button + panel-level snackbar/`Alert` (controlled). | `onReset`, `snackbar` `{open, message, severity}`, `onSnackbarClose` | — / `SettingsPanel` | `SettingsSnack.test.tsx` |
-| ToolCallList | `components/molecules/ToolCallList.tsx` | List of `ToolCallChip`; reads `chatStore` (`toolCalls`); renders `null` when empty. | — (store-driven) | `ToolCallChip`, `chatStore` / `MessageList` | `ToolCallList.test.tsx` |
+| ToolCallList | `components/molecules/ToolCallList.tsx` | List of `ToolCallChip` for one turn; renders `null` when empty. | `toolCalls: ToolBlock[]` | `ToolCallChip` / `AssistantTurn` | `ToolCallList.test.tsx` |
 
 ## Organisms (`components/organisms/`)
 
@@ -61,13 +62,14 @@ reading the whole `src/components/` tree. All paths are relative to
 | AppearanceSettingsSection | `components/organisms/AppearanceSettingsSection.tsx` | Color-skin select (`THEME_SKINS`). | `themeSkin`, `onThemeSkinChange` | `SettingsSection` / `SettingsPanel` | `AppearanceSettingsSection.test.tsx` |
 | AttachmentsSection | `components/organisms/AttachmentsSection.tsx` | "Attachments" settings section listing persisted files with delete. | (store-driven) | `SettingsSection`, `chatStore` / `SettingsPanel` | `AttachmentsSection.test.tsx` |
 | BackgroundGenerationToast | `components/organisms/BackgroundGenerationToast.tsx` | Background "ready" bar + background-generation toast box (click → view). | `toast: BackgroundGenerationToast \| null`, `onClick` | — / `ChatWindow` | `BackgroundGenerationToast.test.tsx` |
-| ChatWindow | `components/organisms/ChatWindow.tsx` | Chat screen composition: `MessageList` + `BackgroundGenerationToast` + `StreamingIndicator` + `ChatInput`; wires `chatStore`. | `onSendError?`, `onModelLoadError?` | everything below / `App` | `ChatWindow.test.tsx` |
+| ChatWindow | `components/organisms/ChatWindow.tsx` | Chat screen composition: `MessageList` + `BackgroundGenerationToast` + `StreamingIndicator` + `ChatInput`; wires `chatStore`. Errors go to `uiStore.showToast`, not to props. | — (store-driven) | everything below / `App` | `ChatWindow.test.tsx` |
 | ConnectionSettingsSection | `components/organisms/ConnectionSettingsSection.tsx` | Connection card: endpoint, API type, API key, "Test connection", last-check alert. | endpoint/key/apiType values + callbacks, `isTesting`, `lastCheck` | `SettingsSection` / `SettingsPanel` | `ConnectionSettingsSection.test.tsx` |
 | GenerationSettingsSection | `components/organisms/GenerationSettingsSection.tsx` | Generation card: system prompt, temperature slider, max/context token fields. | prompt/temperature/tokens values + callbacks, `onBlur`, error flags | `SettingsSection` / `SettingsPanel` | `GenerationSettingsSection.test.tsx` |
 | McpServerForm | `components/organisms/McpServerForm.tsx` | MCP dialog form body: field state, validation, submit (env block via `EnvVarRows`). | `open`, `onClose`, editing server | `McpConnectionFields`, `EnvVarRows`, `mcpStore` / `AddMcpDialog` | `McpServerForm.test.tsx` |
 | McpServersSection | `components/organisms/McpServersSection.tsx` | MCP servers section: list of `McpServerRow` + "Add Server" + `AddMcpDialog`. | (store-driven) | `McpServerRow`, `AddMcpDialog`, `mcpStore` / `SettingsPanel` | `McpServersSection.test.tsx` |
-| MessageList | `components/organisms/MessageList.tsx` | Scrollable message area: empty state, bubbles, thinking/streaming bubble, `ToolCallList` + `ArtifactList`, scroll-to-bottom logic. | `messages`, `isLoading`, `isThinking`, `streamingText`, `activeSessionId` | `MessageBubble`, `ToolCallList`, `ArtifactList` / `ChatWindow` | `MessageList.test.tsx` |
-| SettingsPanel | `components/organisms/SettingsPanel.tsx` | Settings dialog body: all sections + save/discard; owns settings field state. | — (store-driven) | the three settings sections, `McpServersSection`, `AttachmentsSection`, `SettingsSnack`, `settingsStore` / `App` | `SettingsPanel.test.tsx` |
+| MessageList | `components/organisms/MessageList.tsx` | Scrollable message area: empty state, persisted bubbles, the one live `AssistantTurn`, scroll-to-bottom logic. | `messages`, `turn?`, `activeSessionId` | `MessageBubble`, `AssistantTurn` / `ChatWindow` | `MessageList.test.tsx` |
+| ToastHost | `components/organisms/ToastHost.tsx` | The app's single notification surface: renders the single `uiStore.toasts` entry as a `Snackbar`/`Alert` with one dwell time and an optional action button. | — (store-driven) | `uiStore` / `App` | `App.test.tsx`, `stores/uiStore.test.ts` |
+| SettingsPanel | `components/organisms/SettingsPanel.tsx` | Settings dialog body: all sections + save/discard; owns settings field state. | — (store-driven) | the three settings sections, `McpServersSection`, `AttachmentsSection`, `settingsStore`, `uiStore` / `App` | `SettingsPanel.test.tsx` |
 | Sidebar | `components/organisms/Sidebar.tsx` | Session-list column: New chat, search, list of `SessionRow`, rename/delete dialogs, snackbar. | — (store-driven) | `SessionRow`, `useSessions`, `sessionStore`, `chatStore`, `uiStore` / `App` | `Sidebar.test.tsx` |
 
 ## Layouts (`components/layouts/`)
@@ -93,6 +95,8 @@ E2E (`packages/gui/e2e/`) and unit tests rely on **stable** `data-testid` /
 |---|---|
 | `messages-container` | `organisms/MessageList.tsx` |
 | `artifact-list` | `molecules/ArtifactList.tsx` |
+| `tool-call-list` | `molecules/ToolCallList.tsx` |
+| `toast` | `organisms/ToastHost.tsx` |
 | `mcp-status-dot-${id}`, `mcp-env-badge-${id}`, `mcp-apikey-badge-${id}`, `mcp-nofiles-badge-${id}`, `mcp-error-caption` | `molecules/McpServerRow.tsx` |
 | `mcp-env-error` | `molecules/EnvVarRows.tsx` |
 | `tool-call-${callId}`, `tool-call-more-${callId}` | `atoms/ToolCallChip.tsx` |

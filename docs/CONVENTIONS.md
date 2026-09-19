@@ -197,7 +197,7 @@ const handleSaveOnBlur = () => {
 - **Box** instead of div (with sx prop)
 - **Paper** for chat bubbles
 - **Dialog** for confirmations
-- **Snackbar/Alert** for notifications
+- **`uiStore.showToast()`** for notifications (one queue, rendered by `ToastHost`)
 - **LinearProgress** for streaming indicator
 - **Autocomplete** for model selector
 - **Slider** for temperature control
@@ -278,7 +278,7 @@ Conventions for writing tests — colocation, store-test rules, the mock E2E pro
 
 - **try/catch** for async operations
 - **Error boundaries** for React tree
-- **Snackbar/Alert** for user-facing errors
+- **`uiStore.showToast()`** for user-facing errors — one queue rendered by the single `ToastHost`. Never a component-local `Snackbar` or a drilled `onError` callback
 - **Console.error** for dev debugging
 - **Explicit error types** in IPC handlers
 

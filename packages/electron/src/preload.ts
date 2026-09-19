@@ -1,12 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType } from './types.js';
-import type { McpServer, McpServerStatus, NewMcpServerInput, ToolCallEvent, ArtifactEvent } from './types.js';
+import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
+import type { StreamEnvelope } from '@lrdchat/stream';
+import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
-
-type StreamChunkCallback = (data: { sessionId: string; chunk: string }) => void;
-type StreamDoneCallback = (data: { sessionId: string; content: string; model?: string }) => void;
-type StreamErrorCallback = (data: { sessionId: string; error: string }) => void;
-type StreamThinkingCallback = (data: { sessionId: string }) => void;
 
 const lrdChatApi = {
   createSession: (name: string, model: string, systemPrompt?: string): Promise<Session> =>
@@ -25,32 +22,17 @@ const lrdChatApi = {
     ipcRenderer.invoke('messages:add', message),
   // apiType is optional — a required parameter may not follow `apiKey?`; the
   // main process guards a missing value with DEFAULT_API_TYPE.
-  streamMessage: (sessionId: string, messages: ChatMessage[], apiEndpoint: string, temperature?: number, maxTokens?: number, model?: string, apiKey?: string, apiType?: ApiType): void =>
-    ipcRenderer.send('ai:stream', { sessionId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }),
-  onStreamChunk: (cb: StreamChunkCallback): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string; chunk: string }) => cb(data);
-    ipcRenderer.on('ai:stream-chunk', handler);
-    return () => ipcRenderer.removeListener('ai:stream-chunk', handler);
-  },
-  onStreamDone: (cb: StreamDoneCallback): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string; content: string; model?: string }) => cb(data);
-    ipcRenderer.on('ai:stream-done', handler);
-    return () => ipcRenderer.removeListener('ai:stream-done', handler);
-  },
-  onStreamError: (cb: StreamErrorCallback): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string; error: string }) => cb(data);
-    ipcRenderer.on('ai:stream-error', handler);
-    return () => ipcRenderer.removeListener('ai:stream-error', handler);
-  },
-  onStreamThinking: (cb: StreamThinkingCallback): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string }) => cb(data);
-    ipcRenderer.on('ai:stream-thinking', handler);
-    return () => ipcRenderer.removeListener('ai:stream-thinking', handler);
-  },
-  onStreamThinkingDone: (cb: StreamThinkingCallback): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string }) => cb(data);
-    ipcRenderer.on('ai:stream-thinking-done', handler);
-    return () => ipcRenderer.removeListener('ai:stream-thinking-done', handler);
+  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], apiEndpoint: string, temperature?: number, maxTokens?: number, model?: string, apiKey?: string, apiType?: ApiType): void =>
+    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }),
+  /**
+   * The ONE streaming subscription. Every kind of progress report — text,
+   * thinking, tool calls, artifacts, completion, failure — arrives here as a
+   * discriminated `StreamEvent` inside a session/turn/round envelope.
+   */
+  onStreamEvent: (cb: (envelope: StreamEnvelope) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, envelope: StreamEnvelope) => cb(envelope);
+    ipcRenderer.on(STREAM_EVENT_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(STREAM_EVENT_CHANNEL, handler);
   },
   addAttachment: (messageId: string, file: FileData): Promise<AttachmentMeta> =>
     ipcRenderer.invoke('files:addAttachment', messageId, file),
@@ -109,25 +91,10 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:connect', id),
   mcpDisconnect: (id: string): Promise<void> =>
     ipcRenderer.invoke('mcp:disconnect', id),
-  onStreamToolCall: (cb: (data: ToolCallEvent) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: ToolCallEvent) => cb(data);
-    ipcRenderer.on('ai:stream-tool-call', handler);
-    return () => ipcRenderer.removeListener('ai:stream-tool-call', handler);
-  },
-  onStreamArtifact: (cb: (data: ArtifactEvent) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: ArtifactEvent) => cb(data);
-    ipcRenderer.on('ai:stream-artifact', handler);
-    return () => ipcRenderer.removeListener('ai:stream-artifact', handler);
-  },
   saveArtifact: (filePath: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('files:saveArtifact', filePath, suggestedName),
   readArtifact: (filePath: string): Promise<FileData | null> =>
     ipcRenderer.invoke('files:readArtifact', filePath),
-  onStreamToolResult: (cb: (data: ToolCallEvent) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, data: ToolCallEvent) => cb(data);
-    ipcRenderer.on('ai:stream-tool-result', handler);
-    return () => ipcRenderer.removeListener('ai:stream-tool-result', handler);
-  },
 };
 
 contextBridge.exposeInMainWorld('electron', lrdChatApi);

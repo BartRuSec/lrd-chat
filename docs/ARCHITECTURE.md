@@ -62,11 +62,11 @@ webPreferences: {
 - Exposes `window.electron` as these method groups:
   - **sessions** — createSession, deleteSession, renameSession, getSession, getAllSessions
   - **messages** — getMessages, addMessage, streamMessage
-  - **AI streaming** — onStreamChunk, onStreamDone, onStreamError, onStreamThinking, onStreamThinkingDone
+  - **AI streaming** — `onStreamEvent`: ONE subscription carrying every kind of progress report (see [AI Streaming Protocol](#ai-streaming-protocol))
   - **files** — addAttachment, getFile (there is no file picker in the preload)
   - **API key** — loadApiKey, saveApiKey
   - **AI** — getAvailableModels, generateTitle, testConnection, abortStream. `streamMessage`, `getAvailableModels`, `testConnection` and `generateTitle` take an optional `apiType` (`'openai'` | `'anthropic'`, default `openai`) selecting the request/response format + auth scheme
-  - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke) + `onStreamToolCall`, `onStreamToolResult` (event subscribers for the agentic tool-calling loop)
+  - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
 
 ## Renderer (GUI)
 
@@ -109,11 +109,11 @@ Architectural wiring only:
 
 | Store | Responsibility | Invariants worth knowing |
 |---|---|---|
-| `chatStore` | Messages, streaming, `sendMessage` (full flow incl. deferred session creation and the token-windowed context via `buildContextWindow`), abort, background generation | `generatingSessions: Map<sessionId, {abortController, startedAt}>` is the single source of truth for in-flight generations. Stream callbacks re-read `activeSessionId` from the store on **every** invocation (never close over it), and each send filters events by its own `targetSessionId`. Background sessions are written **straight to the DB** via `db.addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
+| `chatStore` | Messages, `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Background sessions are written **straight to the DB** via `db.addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
 | `sessionStore` | Session list, active + pending session, CRUD, `switchSession`, orphan detection, `recoverInterruptedGenerations()` | `deleteSession` removes the session synchronously and does **not** re-read the DB afterwards (a refresh resurrects ghost rows); it calls `abortSession(id)` before `db.deleteSession(id)` so the post-abort persist path finds the session already gone. Recovery coalesces concurrent calls through a module-level `recoveryInFlight` promise (StrictMode double-mounts). |
 | `settingsStore` | `apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`, the fetched `models` cache, `connectionStatus`, `checkBackendConnection()` | `persist` uses a `partialize` **allow-list**: only the real settings are stored under `lrd-chat-settings`; `connectionStatus` and `models` are transient and must stay out. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
-| `uiStore` | `sidebarOpen`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` | — |
-| `mcpStore` | MCP server list + live statuses | Not persisted — SQLite is the source of truth. `refreshUntilSettled()` is a bounded, single-flight settle-poll (1.5 s interval, ≤ 20 s cap) wired into `loadServers()` so a stuck `connecting` dot always resolves. |
+| `uiStore` | `sidebarOpen`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()`, and the app's ONE notification slot (`toasts`, `showToast()`, `dismissToast()`) | `partialize` persists only `theme` — toasts are transient and must stay out. `toasts` holds **at most one** entry: `showToast` replaces what is on screen rather than queueing behind it, so a stale success never sits in front of a fresh failure — and dismissing that failure cannot bring the stale one back. |
+| `mcpStore` | MCP server list + live statuses | Not persisted — SQLite is the source of truth. `refreshUntilSettled()` is a bounded, single-flight settle-poll (1.5 s interval, ≤ 20 s cap) wired into `loadServers()` so a stuck `connecting` dot always resolves. `addServer`/`updateServer` **resolve to whether the write succeeded** (failures raise a toast) — the edit dialog uses that to decide whether to close. |
 
 Pattern: `create<State>()` with selectors for granular re-renders.
 `settingsStore` uses `persist` middleware with localStorage key `lrd-chat-settings` and a **`partialize`** allow-list — only the seven real settings (`apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`) are persisted; transient `connectionStatus`/`models` are excluded.
@@ -129,30 +129,62 @@ The full `SessionState` interface is in `packages/gui/src/stores/sessionStore.ts
 
 See [Pending Session Lifecycle](#pending-session-lifecycle) for the full flow.
 
-#### chatStore — streaming and background generation
+#### chatStore — the turn model
 
 State fields are in `packages/gui/src/stores/chatStore.ts`. The design constraints behind them:
 
-- **Stream handlers take context as parameters, not closures.** `handleStreamChunk` / `handleStreamDone` / `handleStreamError` each receive `{ sessionId, activeSessionId, … }` and compare the two; anything captured in a closure goes stale the moment the user switches sessions mid-stream.
-- **Background sessions are written straight to the DB.** `handleStreamDone` / `handleStreamError` call `db.addMessage()` directly rather than `get().addMessage()`, which would push another session's reply into the active session's `messages` array. User messages still go through `store.addMessage`.
-- **`generatingSessions`** (`Map<sessionId, {abortController, startedAt}>`) is the single source of truth for in-flight generations; `abortSession()` looks its entry up there and is called by `deleteSession`.
-- **Every send filters events by its own `targetSessionId`.** Stream channels are shared, so each listener returns early on `data.sessionId !== targetSessionId` — without it, concurrent sends double-fire.
-- **`sendMessage` completes via `Promise.race`** of a completion promise against an abort promise, resolving `'done' | 'error' | 'aborted'`. There is no polling loop; do not add one.
-- **Map and Set mutations must create new instances** or zustand will not re-render.
+- **One record per in-flight generation.** `turns: Map<sessionId, TurnState>` replaced the parallel `streamingText` / `isThinking` / `isLoading` / `isPreparing` / `toolCalls` / `artifacts` / `streamError` / `generatingSessions` fields, which every call site had to keep in sync by hand. `isStreaming`, `isThinking` and the answer text are now **selectors** over the active session's turn (`hooks/useChat.ts`).
+- **The state machine is a pure function.** `utils/turnReducer.ts` (`applyStreamEvent`, `answerText`, `toolBlocks`) has no store, no IPC and no React, so it is table-testable — `turnReducer.test.ts` is where the streaming rules belong.
+- **A turn is an ordered list of blocks** (`text` | `tool`), not a string plus a detached chip array. That is why `AssistantTurn` can render tool chips inside the answer bubble.
+- **One subscription, mounted once.** `hooks/useStreamEvents.ts` forwards every envelope to `applyStreamEvent`; the store drops events whose `sessionId` has no open turn or whose `turnId` is stale. Eight per-send listeners with duplicated session filtering are gone.
+- **`sendMessage` is fire-and-forget.** It persists the user message, builds the context window, opens the turn and returns. The terminal event (`done` / `error` / `aborted`) runs `stores/chat/finalizeTurn.ts`, which owns persistence, the toast, pending-session promotion and title generation. There is no `Promise.race`, and no polling loop — do not add one.
+- **Background sessions are written straight to the DB.** `finalizeTurn` calls `db.addMessage()` directly rather than `get().addMessage()`, which would push another session's reply into the active session's `messages` array. User messages still go through `store.addMessage`.
+- **Map mutations must create new instances** or zustand will not re-render.
 - **`pendingResponses` entries survive until the toast is dismissed or the TTL expires** — the green sidebar dot reads `hasPendingResponse()` off that Map. Cleanup happens in `ChatWindow.handleToastClick` or in `autoResolveIndicators` (a pure function using a 5-minute TTL).
-- **`clearChat()` must reset every streaming field** — `generatingSessions`, `pendingResponses`, `backgroundGenerationToast`, `streamAborted`, `streamingText`, `isLoading`, `isThinking`, `backgroundStreamingSessions`, `backgroundErrorSessions`. A missed field leaves a phantom spinner.
-- An abort persists `⏹ Generation stopped` as a **system** message, rendered as a centred muted caption rather than a bubble.
+- **`clearChat()` clears display state only** (`messages`). Generation state lives per session in `turns`, so another session's in-flight turn is untouched by construction.
+
+##### Turn settlement policy
+
+One table, applied by `finalizeTurn` for every outcome:
+
+| Outcome | assistant row | system row | toast |
+|---|---|---|---|
+| `done` | full answer | — | — |
+| `aborted`, some text | partial | `⏹ Generation stopped` | — |
+| `aborted`, no text | — | `⏹ Generation stopped` | — |
+| `error`, some text | partial | `⚠ Generation failed` | yes |
+| `error`, no text | — (the bubble just disappears) | `⚠ Generation failed` | yes |
+
+The short marker on the failure rows is deliberate: the actionable message with its error code goes to the toast, history keeps a one-line trace, and the user is never told the same thing twice. It cannot be dropped entirely — `recoverInterruptedGenerations` treats a session whose last row is a `user` message as an interrupted generation and would append a misleading "stopped" marker on the next launch. System rows render as centred muted captions rather than bubbles.
+
+### AI Streaming Protocol
+
+`packages/shared/src/stream.ts` is the **single** declaration of the protocol — unlike the rest of the cross-process types it is not hand-duplicated, because both packages import it through the `@lrdchat/*` alias.
+
+Everything travels on one channel, `ai:stream-event`, inside a `StreamEnvelope`:
+
+```ts
+interface StreamEnvelope { sessionId: string; turnId: string; round: number; event: StreamEvent }
+```
+
+`StreamEvent` is a discriminated union: `thinking-start`, `thinking-end`, `text-delta`, `tool-call`, `tool-result`, `artifact`, `done`, `error`. Adding a kind of progress report means adding one variant — not a channel, a preload method, a subscription and two duplicated types.
+
+- **`error` is structured**, `{ kind, status?, raw }`. The main process owns the classification (`ipc/streamError.ts`), where the HTTP status and the thrown error actually live; the renderer only formats a received `kind` into a sentence (`utils/generationErrors.ts`). Same ownership split as `ai:testConnection` → `EndpointErrorKind`. `raw` is for `console.error` only and must never reach the UI or carry a credential.
+- **`round` makes the agentic round boundary a fact**, not something the renderer infers from event ordering.
+- **Every round streams live**, including tool-calling rounds. A round cannot be classified before it ends — a model may narrate and only then call a tool — so buffering to hide that narration also withholds the FINAL round, which is the entire answer. Instead the renderer retracts it: on the round's first `tool-call`, `turnReducer` drops that round's open text block. The visible cost is a brief flash when the model narrates before calling a tool; that is intended behaviour, not a defect.
+- **Abort is turn-scoped.** `activeTurns` in `ipc/ai.ts` is registered for the whole `ai:stream` handler, not per round, so `ai:abortStream` still has something to abort while an MCP tool is running between rounds.
 
 ### Custom Hooks
 
 | Hook | Description |
 |------|-------------|
-| `useChat` | Selectors from chatStore + sendMessage, loadMessages, **isStreaming**, **stopGeneration**, **backgroundGenerationToast** |
-| `useSessions` | Selectors from sessionStore + loadSessions, createSession, **filtered displayedSessions**, **generatingSessions selector**, **isSessionGenerating()** memoized helper, **backgroundStreamingSessions**, **backgroundErrorSessions**, **hasPendingResponse()** memoized helper |
+| `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration**, **backgroundGenerationToast** |
+| `useStreamEvents` | The app's single `onStreamEvent` subscription, mounted once in `App.tsx`; forwards every envelope to `chatStore.applyStreamEvent` |
+| `useSessions` | Selectors from sessionStore + loadSessions, createSession, **filtered displayedSessions**, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (all derived from `chatStore.turns` and `pendingResponses`) |
 | `useSettings` | Selectors from settingsStore (incl. `apiKey`, `connectionStatus`) + updateSetting, resetSettings, switchModel, testConnection, resetForEndpointSwitch, **checkBackendConnection** |
 | `useAutoResolveIndicators` | Interval-based cleanup (30s) for `pendingResponses` and `backgroundGenerationToast` entries older than 5 minutes; returns cleanup function for unmount |
 
-The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead of raw `sessions`. Pending "New Chat" sessions are hidden from the sidebar automatically. It also exposes `generatingSessions` (Map), `backgroundStreamingSessions` (Set), `backgroundErrorSessions` (Set), `hasPendingResponse()` (memoized function checking `pendingResponses.has(sessionId)`), and `isSessionGenerating()` (memoized function checking `generatingSessions.has(sessionId)`).
+The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead of raw `sessions`. Pending "New Chat" sessions are hidden from the sidebar automatically. It also exposes `hasPendingResponse()` (checks `pendingResponses.has(sessionId)`) and `isSessionGenerating()` / `isBackgroundGenerating()` (check `turns.has(sessionId)`), all memoized.
 
 ### StreamingIndicator States
 
@@ -160,14 +192,14 @@ The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead
 
 | State | Props | Icon | Label | Trigger |
 |-------|-------|------|-------|---------|
-| `thinking` | `thinking={true}` | PendingActionsIcon (spinning) | "Thinking..." | `ai:stream-thinking` event (reasoning_content phase) |
+| `thinking` | `thinking={true}` | PendingActionsIcon (spinning) | "Thinking..." | The active turn's status is `thinking` (a `thinking-start` event) |
 | `generating` | `generating={true}` | AutorenewIcon (spinning) | "Generating..." | Tokens streaming for active session |
-| `backgroundGenerating` | `backgroundGenerating={true}` | AutorenewIcon (spinning) | "Generating in background..." | `backgroundStreamingSessions.size > 0` and no active session streaming |
+| `backgroundGenerating` | `backgroundGenerating={true}` | AutorenewIcon (spinning) | "Generating in background..." | Another session has an open turn and the active one does not |
 | `idle` | — | — | — (hidden) | No streaming activity |
 
 Returns `null` when idle. Each state has a distinct spinning icon animation (CSS `@keyframes spin`).
 
-**Wiring in ChatWindow:** `backgroundGenerating` prop is `true` when `isStreaming` is false (or thinking) AND `backgroundStreamingSessions.size > 0`. This ensures the background indicator only shows when the active session is NOT currently streaming.
+**Wiring in ChatWindow:** `backgroundGenerating` is `true` when the active session has no open turn AND `useChat().hasBackgroundGenerating` is true (some other session's id is in `turns`). This ensures the background indicator only shows when the active session is NOT currently streaming.
 
 ### Settings Blur-Autosave
 
@@ -206,12 +238,8 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `messages:add` | renderer→main | handle | Add message |
 | `settings:loadApiKey` | renderer→main | handle | Read the encrypted API key from disk |
 | `settings:saveApiKey` | renderer→main | handle | Persist the API key, encrypted |
-| `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, messages: ChatMessage[], apiEndpoint, … }` (GUI builds the windowed messages array) |
-| `ai:stream-chunk` | main→renderer | send | Response chunk |
-| `ai:stream-done` | main→renderer | send | Stream end |
-| `ai:stream-error` | main→renderer | send | Stream error |
-| `ai:stream-thinking` | main→renderer | send | Thinking phase started |
-| `ai:stream-thinking-done` | main→renderer | send | Thinking phase ended |
+| `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, turnId, messages: ChatMessage[], apiEndpoint, … }` (GUI builds the windowed messages array and mints the turnId) |
+| `ai:stream-event` | main→renderer | send | **The only** streaming channel — a `StreamEnvelope` carrying one `StreamEvent` (`thinking-start` / `thinking-end` / `text-delta` / `tool-call` / `tool-result` / `artifact` / `done` / `error`). See [AI Streaming Protocol](#ai-streaming-protocol) |
 | `ai:getModels` | renderer→main | handle | Fetch models (type-aware auth: `x-api-key` for Anthropic, `Bearer` for OpenAI) |
 | `ai:testConnection` | renderer→main | handle | Reachability probe (`GET {base}/models`) → `{ ok, compatible, models }` |
 | `ai:generateTitle` | renderer→main | handle | Generate session title via LLM |
@@ -229,9 +257,6 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
 | `mcp:disconnect` | renderer→main | handle | Disconnect a single MCP server |
 | `mcp:update` | renderer→main | handle | Update an MCP server's persisted config (`mcp:update`); disconnects any live connection then reconnects if enabled, returning the updated record
-| `ai:stream-tool-call` | main→renderer | send | Agentic tool call started (transient, not persisted) |
-| `ai:stream-tool-result` | main→renderer | send | Agentic tool call finished (`done` / `error`) |
-| `ai:stream-artifact` | main→renderer | send | A tool wrote a file at a path the model named |
 
 
 > **Do not add a channel for the connection gate** — it reuses the existing `ai:getModels` handler as a side-effect-free `GET {endpoint}/models` probe. The heavier `ai:testConnection` probe is deliberately not used for the gate.
@@ -330,10 +355,10 @@ never throwing:
 The handler is **detected, never configured** — an earlier iteration surfaced
 the detection table in Settings and it told the user nothing ("pdf, docx, doc,
 xlsx → office-converter › …, path argument: file_path"). The result is reported
-back with its server and tool name so `chatStore` can render the same tool chip
-the agentic loop produces: pre-processing happens *before* the stream opens, so
-it emits no `ai:stream-tool-call` of its own and the user would otherwise see no
-sign that a document had been through Tika at all.
+back with its server and tool name so the turn can carry the same tool chip the
+agentic loop produces (seeded via `withPreparedTools`): pre-processing happens
+*before* the stream opens, so it emits no `tool-call` event of its own and the
+user would otherwise see no sign that a document had been through Tika at all.
 
 **Invariant:** text that came from a *tool* (`extractedBy` set) is returned
 **without** `localPath`. Handing the model a path to a file whose text it
@@ -376,8 +401,8 @@ stop resolving after a rename.
 holding a path, sampled before the call so a pre-existing file is not claimed
 as new. This needs no dictated output directory, works wherever the tool
 actually wrote, and cannot claim a file the tool did not produce. Surfaced as
-`ai:stream-artifact` → a chip with "Save as…" and "Attach" (which *stages* the
-file in the composer; it does not send a turn).
+an `artifact` event → a row with "Save as…" and "Attach" (which *stages* the
+file in the composer; it does not send a turn), rendered inside the turn bubble.
 
 ### Token budget
 
@@ -489,15 +514,15 @@ App reload / SPA navigation
 3. SSE parsing:
    - **OpenAI**: `data: {...}` → `delta.content` or `delta.reasoning_content`
    - **Anthropic**: `data: {...}` frames → `parseAnthropicSSEData` (`message_start`, `content_block_delta` with `text_delta`/`thinking_delta`, `message_stop`; other event types ignored)
-4. **Thinking phase**: OpenAI `delta.reasoning_content` / Anthropic `thinking_delta` triggers `ai:stream-thinking` (first occurrence), then `ai:stream-thinking-done` when content deltas start
-5. **Content phase**: content deltas trigger `ai:stream-chunk` (each chunk), `ai:stream-done` (end), `ai:stream-error` (error)
+4. **Thinking phase**: OpenAI `delta.reasoning_content` / Anthropic `thinking_delta` emits `thinking-start` (first occurrence), then `thinking-end` when content deltas start
+5. **Content phase**: content deltas emit `text-delta` (each chunk), then `done` at the end, or `error`
 6. Only content text is stored in the message (reasoning/thinking is excluded)
 
-The `ai:stream` IPC channel and all `ai:stream-*` event channels are identical for both API types — the renderer is unaware of `apiType` except when passing it through.
+The `ai:stream` and `ai:stream-event` channels are identical for both API types — the renderer is unaware of `apiType` except when passing it through.
 
 ### Per-Request Model in the Header
 
-The `ai:stream-done` payload now carries a `model` field: `{ sessionId, content, model }`. The main process captures the **first non-empty chunk-level `parsed.model`** from the SSE stream (the backend echoes the model it actually served — proxies may omit it) and ships `model: echoed ?? requested ?? DEFAULT_MODEL`, which is always non-empty. `ai:stream-error` is unchanged (no `model` field).
+The `done` event carries a `model` field: `{ type: 'done', content, model }`. The main process captures the **first non-empty chunk-level `parsed.model`** from the SSE stream (the backend echoes the model it actually served — proxies may omit it) and ships `model: echoed ?? requested ?? DEFAULT_MODEL`, which is always non-empty. The `error` event carries no model.
 
 The GUI persists it on the assistant message (new `messages.model` column, schema v3) and `MessageBubble` renders:
 
@@ -528,12 +553,12 @@ db.getMessages(sessionId)          [DB = source of truth; current user turn alre
   → filter to user/assistant       [DB system markers (e.g. `⏹ Generation stopped`) excluded]
   → fallback chain: DB error → store messages → single current user message
   → buildContextWindow(systemPrompt, history, maxContextTokens, maxTokens)
-  → electron.streamMessage(sessionId, window, ...)   [ai:stream payload `messages: ChatMessage[]`]
+  → electron.streamMessage(sessionId, turnId, window, ...)   [ai:stream payload `messages: ChatMessage[]`]
 ```
 
 **Token budget source:** `maxContextTokens` comes from the endpoint's `/v1/models` (`max_context_tokens`), cached in `settingsStore.models` (populated by the `App.tsx` connection effect and the Settings panel fetch — no extra IPC round-trip). Endpoints not reporting it fall back to `DEFAULT_CONTEXT_TOKENS = 8192`.
 
-**Guards:** an empty `messages` array is rejected in main with `ai:stream-error` (`'Empty messages array'`) before any fetch. The heuristic can under-estimate tokens for CJK/code-heavy text; such requests surface through the existing `ai:stream-error` path (persisted as `[Generation failed: …]`).
+**Guards:** an empty `messages` array is rejected in main with an `error` event (`kind: 'empty-messages'`) before any fetch. The heuristic can under-estimate tokens for CJK/code-heavy text; such requests surface through the same `error` path (a toast plus a `⚠ Generation failed` marker — see [Turn settlement policy](#turn-settlement-policy)).
 
 ### Title Generation
 
@@ -563,14 +588,14 @@ sendMessage completes → session.name === 'New Chat' → generateTitleWithAI()
 Since `AbortController` signals cannot cross IPC boundaries, a dedicated event is used:
 1. GUI: `stopGeneration(sessionId)` → `window.electron.abortStream(sessionId)` (send)
 2. Preload: `ipcRenderer.send('ai:abortStream', { sessionId })`
-3. Main: `ipcMain.on('ai:abortStream', ...)` → looks up `activeStreamReaders.get(sessionId)` → calls `controller.abort()` and `reader.releaseLock()`
-4. Main SSE loop checks `fetchAbortController.signal.aborted` each iteration → breaks loop
-5. If aborted, main does NOT send `ai:stream-done` or `ai:stream-error` (GUI already cleared state)
-6. `activeStreamReaders` Map in main process tracks `{ reader, controller }` per sessionId; cleaned up in `finally` block
+3. Main: `ipcMain.on('ai:abortStream', ...)` → looks up `activeTurns.get(sessionId)` → calls `controller.abort()` and releases the reader if one is open
+4. Main SSE loop checks `fetchAbortController.signal.aborted` each iteration → breaks loop; the agentic loop also checks it before each round and right after every `callTool`
+5. If aborted, main does NOT send `done` or `error` (GUI already settled the turn)
+6. `activeTurns` tracks `{ turnId, controller, reader? }` per sessionId and is registered for the **whole** `ai:stream` handler, not per round — scoping it to a round left Stop with nothing to abort while an MCP tool was running between rounds, so the turn kept going while the GUI looked stopped
 
 ### Backend connectivity gate
 
-`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `settingsStore` (`selectedModel`, `models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). Its only prop is `onSwitchError`, which reuses the existing error Snackbar.
+`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `settingsStore` (`selectedModel`, `models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). It takes no props: a failed switch goes to `uiStore.showToast`, the app's one notification surface.
 
 `isDisabled = connectionStatus !== 'connected' || isSwitching || models.length === 0`, so a connected backend reporting zero models still disables the selector. The three rendered states are described in [USER-GUIDE.md](USER-GUIDE.md#model-selection).
 
@@ -640,16 +665,19 @@ if tools.length > 0 (MCP servers connected):
     streamOnce(...)            # OpenAI or Anthropic SSE parse
     if no tool_calls: break
     for each tool_call:
-      send('ai:stream-tool-call', { ..., status: 'calling' })
+      emit({ type: 'tool-call', ... })
       mcpManager.callTool(name, args)
-      send('ai:stream-tool-result', { ..., status: 'done' | 'error' })
+      if aborted: break                     # Stop pressed while the tool ran
+      emit({ type: 'tool-result', status: 'done' | 'error', ... })
     append assistant(tool_calls) + tool messages to workingMessages
-send('ai:stream-done', { content: allText, model })
+emit({ type: 'done', content: allText, model })
 ```
 
 - `streamOnce()` (extracted) accumulates text deltas + partial tool args; it is called for both OpenAI and Anthropic backends.
 - When **no** MCP servers are connected, `tools` is empty → the `tools` key is omitted from the request body → byte-identical to prior behavior.
-- The `fetchAbortController` is shared across rounds; `ai:abortStream` aborts the in-flight fetch, and the loop checks `signal.aborted` before each round.
+- **Every round emits live** — text and thinking alike, tool-calling rounds included. Nothing is buffered in the main process. A round cannot be classified before it ends (a model may narrate and only then call a tool), so buffering to hide that narration also withholds the final round, which is the entire answer; the renderer retracts the narration instead (see [AI Streaming Protocol](#ai-streaming-protocol)).
+- `allText` accumulates the **final** (tool-call-free) round only, so an intermediate round's text never reaches `done.content` or the database.
+- The `fetchAbortController` is shared across rounds and registered in `activeTurns` for the whole turn; `ai:abortStream` aborts the in-flight fetch, and the loop checks `signal.aborted` before each round and after every tool call.
 - Tool results are capped at `MCP_TOOL_RESULT_CAP` (20,000) chars; the loop is capped at `MCP_MAX_AGENTIC_ROUNDS` (8) rounds.
 
 ### GUI → Main Flow
@@ -670,13 +698,14 @@ Connect / Retry → mcpStore.connectServer(id)
     → mcpManager.connect()
   → mcpStore.loadServers() + refreshUntilSettled()
 
-Send message → chatStore.sendMessage(sessionId, …)
-  → window.electron.streamMessage(sessionId, …)  [ai:stream]
+Send message → chatStore.sendMessage(content, …)
+  → window.electron.streamMessage(sessionId, turnId, …)  [ai:stream]
     → mcpManager.getLlmToolsBundle()
-    → agentic loop (above), streaming:
-        ai:stream-chunk / ai:stream-done / …
-        ai:stream-tool-call / ai:stream-tool-result
-      → chatStore.handleToolCall() → toolCalls state → ToolCallList chips
+    → agentic loop (above), emitting on ai:stream-event:
+        text-delta / thinking-* / done / error
+        tool-call / tool-result / artifact
+      → useStreamEvents → chatStore.applyStreamEvent
+      → turnReducer → TurnState.blocks → AssistantTurn (chips + answer, one bubble)
 ```
 
 ### Types
@@ -685,7 +714,7 @@ Send message → chatStore.sendMessage(sessionId, …)
 
 - `McpServer` — persisted config (`id`, `name`, `type: 'stdio'|'http'`, `command`/`args` for stdio, `url`/`headers` for http, `enabled`, timestamps), plus per-server credentials: `env` (stdio, environment variables applied to the spawned process) and `apiKey` (http, sent as `Authorization: Bearer <key>`).
 - `McpServerStatus` — live connection state (`connected` | `disconnected` | `connecting` | `error`), optional `error`, and listed `tools`.
-- `ToolCallEvent` — transient payload for `ai:stream-tool-call` / `ai:stream-tool-result` (`sessionId`, `callId`, qualified `toolName`, display `serverName`, `status: 'calling'|'done'|'error'`, optional `result`/`error`).
+- Tool-call progress is **not** a type of its own here: it is the `tool-call` / `tool-result` variant of `StreamEvent` in `packages/shared/src/stream.ts` (qualified `toolName`, display `serverName`, optional `result`/`error`), and in the renderer a `TurnBlock` of kind `'tool'`.
 - `LlmTool` — the OpenAI `tools[]` entry shape injected into the request body.
 
 ### Constants

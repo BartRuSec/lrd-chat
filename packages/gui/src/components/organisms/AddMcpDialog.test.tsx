@@ -3,32 +3,23 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AddMcpDialog from './AddMcpDialog';
 import type { McpServer, NewMcpServerInput } from '../../types';
 
-const mockAddServer = vi.fn().mockResolvedValue(undefined);
-const mockUpdateServer = vi.fn().mockResolvedValue(undefined);
+// Both resolve to whether the write succeeded — the dialog closes only on true.
+const mockAddServer = vi.fn().mockResolvedValue(true);
+const mockUpdateServer = vi.fn().mockResolvedValue(true);
 const mockOnClose = vi.fn();
 
 /**
  * Mutable mocked-store state — tests assign `servers` (the live rows the
- * dialog re-reads on save) and `updateError` (keeps the dialog open on
- * update failure) BEFORE rendering.
+ * dialog re-reads on save) BEFORE rendering. Whether the dialog closes now
+ * comes from what addServer/updateServer resolve to, not from a store field.
  */
-const storeState: { servers: McpServer[]; updateError: string | null } = {
-  servers: [],
-  updateError: null,
-};
+const storeState: { servers: McpServer[] } = { servers: [] };
 
 vi.mock('../../stores/mcpStore', () => ({
-  useMcpStore: Object.assign(
-    (selector?: (s: unknown) => unknown) => {
-      const state = {
-        addServer: mockAddServer,
-        updateServer: mockUpdateServer,
-        servers: storeState.servers,
-      };
-      return selector ? selector(state) : state;
-    },
-    { getState: () => ({ updateError: storeState.updateError }) },
-  ),
+  useMcpStore: (selector?: (s: unknown) => unknown) => {
+    const state = { addServer: mockAddServer, updateServer: mockUpdateServer, servers: storeState.servers };
+    return selector ? selector(state) : state;
+  },
 }));
 
 const openDialog = (server?: McpServer | null) =>
@@ -78,10 +69,9 @@ const addEnvRow = (key: string, value: string) => {
 describe('AddMcpDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAddServer.mockResolvedValue(undefined);
-    mockUpdateServer.mockResolvedValue(undefined);
+    mockAddServer.mockResolvedValue(true);
+    mockUpdateServer.mockResolvedValue(true);
     storeState.servers = [];
-    storeState.updateError = null;
   });
 
   it('renders nothing when closed', () => {
@@ -316,9 +306,9 @@ describe('AddMcpDialog', () => {
       expect(mockAddServer).not.toHaveBeenCalled();
     });
 
-    it('an update failure keeps the dialog open (snackbar shows via updateError)', async () => {
+    it('an update failure keeps the dialog open (the store raises the toast)', async () => {
       storeState.servers = [editServer];
-      storeState.updateError = 'boom-update';
+      mockUpdateServer.mockResolvedValueOnce(false);
       openDialog(editServer);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 

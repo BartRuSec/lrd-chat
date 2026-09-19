@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act } from '@testing-library/react';
 import { MCP_SETTLE_POLL_INTERVAL_MS } from '@lrdchat/constants';
 import { useMcpStore } from './mcpStore';
+import { useUiStore } from './uiStore';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
 
 const mockMcpList = vi.fn();
@@ -45,10 +46,9 @@ describe('mcpStore', () => {
         servers: [],
         statuses: new Map(),
         isLoading: false,
-        addError: null,
-        updateError: null,
         polling: false,
       });
+      useUiStore.setState({ toasts: [] });
     });
   });
 
@@ -83,31 +83,35 @@ describe('mcpStore', () => {
     spy.mockRestore();
   });
 
-  it('addServer persists, reloads and clears the error state', async () => {
+  it('addServer persists, reloads and reports success', async () => {
     mockMcpAdd.mockResolvedValue(server);
     mockMcpList.mockResolvedValue([server]);
     mockMcpStatus.mockResolvedValue([]);
-    act(() => {
-      useMcpStore.setState({ addError: 'stale' });
-    });
 
+    let saved: boolean | undefined;
     await act(async () => {
-      await useMcpStore.getState().addServer(newInput);
+      saved = await useMcpStore.getState().addServer(newInput);
     });
 
     expect(mockMcpAdd).toHaveBeenCalledWith(newInput);
     expect(mockMcpList).toHaveBeenCalled(); // reload
-    expect(useMcpStore.getState().addError).toBeNull();
+    expect(saved).toBe(true);
+    expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
-  it('addServer stores the rejection message in addError', async () => {
+  it('addServer raises an error toast and reports failure', async () => {
     mockMcpAdd.mockRejectedValue(new Error('Duplicate server name'));
 
+    let saved: boolean | undefined;
     await act(async () => {
-      await useMcpStore.getState().addServer(newInput);
+      saved = await useMcpStore.getState().addServer(newInput);
     });
 
-    expect(useMcpStore.getState().addError).toBe('Duplicate server name');
+    expect(saved).toBe(false);
+    expect(useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1]).toMatchObject({
+      severity: 'error',
+      message: 'Duplicate server name',
+    });
   });
 
   it('addServer passes env (stdio) and apiKey (http) fields through to mcpAdd verbatim', async () => {
@@ -176,15 +180,7 @@ describe('mcpStore', () => {
     expect(statuses.get('s2')).toEqual({ serverId: 's2', status: 'disconnected' });
   });
 
-  it('clearAddError resets addError', () => {
-    act(() => {
-      useMcpStore.setState({ addError: 'x' });
-      useMcpStore.getState().clearAddError();
-    });
-    expect(useMcpStore.getState().addError).toBeNull();
-  });
-
-  it('updateServer persists via mcpUpdate, reloads, and keeps updateError null', async () => {
+  it('updateServer persists via mcpUpdate, reloads, and raises no toast', async () => {
     mockMcpUpdate.mockResolvedValue(server);
     mockMcpList.mockResolvedValue([server]);
     mockMcpStatus.mockResolvedValue([connectedStatus]);
@@ -195,21 +191,19 @@ describe('mcpStore', () => {
 
     expect(mockMcpUpdate).toHaveBeenCalledWith('s1', newInput);
     expect(mockMcpList).toHaveBeenCalled(); // reload
-    expect(useMcpStore.getState().updateError).toBeNull();
+    expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
-  it('updateServer stores the rejection message in updateError; clearUpdateError resets it', async () => {
+  it('updateServer raises an error toast and reports failure', async () => {
     mockMcpUpdate.mockRejectedValue(new Error('boom-update'));
 
+    let saved: boolean | undefined;
     await act(async () => {
-      await useMcpStore.getState().updateServer('s1', newInput);
+      saved = await useMcpStore.getState().updateServer('s1', newInput);
     });
 
-    expect(useMcpStore.getState().updateError).toBe('boom-update');
-    act(() => {
-      useMcpStore.getState().clearUpdateError();
-    });
-    expect(useMcpStore.getState().updateError).toBeNull();
+    expect(saved).toBe(false);
+    expect(useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1]).toMatchObject({ severity: 'error', message: 'boom-update' });
   });
 
   it('connectServer connects via mcpConnect and reloads statuses', async () => {

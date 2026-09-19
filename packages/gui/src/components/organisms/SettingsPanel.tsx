@@ -1,15 +1,14 @@
 import React, { useState } from 'react';
-import { Box, Typography, Paper } from '@mui/material';
-import SettingsSnack, { type SettingsSnackbarState } from '../molecules/SettingsSnack';
+import { Box, Button, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
+import { useUiStore } from '../../stores/uiStore';
 import type { EndpointCheckResult, ApiType } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
-import { useUiStore } from '../../stores/uiStore';
 import McpServersSection from './McpServersSection';
 import AttachmentsSection from './AttachmentsSection';
 import ConnectionSettingsSection from './ConnectionSettingsSection';
@@ -60,11 +59,6 @@ const SettingsPanel: React.FC = () => {
   const [localContextTokens, setLocalContextTokens] = useState(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
-  const [snackbar, setSnackbar] = useState<SettingsSnackbarState>({
-    open: false,
-    message: '',
-    severity: 'success',
-  });
   // Per-field validation flags driving the MUI `error` red border. When any
   // guarded field is invalid the whole save is blocked (all-or-nothing).
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({
@@ -77,7 +71,7 @@ const SettingsPanel: React.FC = () => {
   const toDigits = (value: string) => value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
 
   const openSnackbar = (message: string, severity: 'success' | 'error') => {
-    setSnackbar({ open: true, message, severity });
+    useUiStore.getState().showToast({ severity, message });
   };
 
   // Switching the API type is treated like an endpoint change: persist the
@@ -98,7 +92,6 @@ const SettingsPanel: React.FC = () => {
     // Double-click guard: a single probe per attempt. Clear any prior alert so
     // there is at most one Alert per attempt.
     if (isTesting) return;
-    setSnackbar({ open: false, message: '', severity: 'success' });
     setIsTesting(true);
     const endpoint = normalizeEndpoint(localEndpoint);
     try {
@@ -153,7 +146,6 @@ const SettingsPanel: React.FC = () => {
   const handleEndpointBlur = async () => {
     const saved = handleSaveOnBlur();
     if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
-      setSnackbar((prev) => ({ ...prev, open: false }));
       try {
         await resetForEndpointSwitch();
         void checkBackendConnection();
@@ -223,11 +215,11 @@ const SettingsPanel: React.FC = () => {
 
       <AppearanceSettingsSection themeSkin={themeSkin} onThemeSkinChange={setThemeSkin} />
 
-      <SettingsSnack
-        onReset={handleReset}
-        snackbar={snackbar}
-        onSnackbarClose={() => setSnackbar((prev) => ({ ...prev, open: false }))}
-      />
+      <Box sx={{ display: 'flex', gap: 1 }}>
+        <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>
+          Reset
+        </Button>
+      </Box>
     </Paper>
   );
 };

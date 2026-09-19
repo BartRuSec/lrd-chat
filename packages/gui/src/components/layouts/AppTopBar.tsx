@@ -16,7 +16,7 @@ const APPBAR_HEIGHT = 36;
  * (xs: inline, sm: hidden) — NOT an isMobile conditional (byte-for-byte
  * behavior preserved from the pre-refactor App bar).
  */
-const AppTopBar: React.FC<{ onSwitchError: (error: string) => void }> = ({ onSwitchError }) => {
+const AppTopBar: React.FC = () => {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const openSettings = useUiStore((s) => s.openSettings);
@@ -54,7 +54,7 @@ const AppTopBar: React.FC<{ onSwitchError: (error: string) => void }> = ({ onSwi
           <MenuIcon fontSize="small" />
         </IconButton>
         <Box sx={{ flexGrow: 1 }} />
-        <AppBarModelSelector onSwitchError={onSwitchError} />
+        <AppBarModelSelector />
         <Tooltip title={themeMode === 'dark' ? 'Switch to white mode' : 'Switch to dark mode'}>
           <IconButton
             color="inherit"

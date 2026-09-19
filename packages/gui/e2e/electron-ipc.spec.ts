@@ -121,38 +121,32 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
           let fullContent = '';
           let doneModel: string | null = null;
 
-          const removeChunk = electron.onStreamChunk((data: { sessionId: string; chunk: string }) => {
-            if (data.sessionId === sId) {
-              chunks.push(data.chunk);
-              fullContent += data.chunk;
-            }
-          });
-
-          const removeDone = electron.onStreamDone((data: { sessionId: string; content: string; model?: string }) => {
-            if (data.sessionId === sId) {
+          // One subscription for the whole turn — text, completion and
+          // failure all arrive as StreamEvents on the same channel.
+          const remove = electron.onStreamEvent((envelope: any) => {
+            if (envelope.sessionId !== sId) return;
+            const ev = envelope.event;
+            if (ev.type === 'text-delta') {
+              chunks.push(ev.text);
+              fullContent += ev.text;
+            } else if (ev.type === 'done') {
               done = true;
-              fullContent = data.content;
-              doneModel = data.model ?? null;
-            }
-          });
-
-          const removeError = electron.onStreamError((data: { sessionId: string; error: string }) => {
-            if (data.sessionId === sId) {
-              error = data.error;
+              fullContent = ev.content;
+              doneModel = ev.model ?? null;
+            } else if (ev.type === 'error') {
+              error = ev.kind;
               done = true;
             }
           });
 
           // Send message AFTER setting up listeners
-          electron.streamMessage(sId, [{ role: 'user', content: c }], ep, temp, mt, mdl);
+          electron.streamMessage(sId, `turn-${sId}`, [{ role: 'user', content: c }], ep, temp, mt, mdl);
 
           const startTime = Date.now();
           const interval = setInterval(() => {
             if (done || Date.now() - startTime > t) {
               clearInterval(interval);
-              removeChunk();
-              removeDone();
-              removeError();
+              remove();
               resolve({ chunks, done, error, fullContent, model: doneModel });
             }
           }, 50);
@@ -318,26 +312,22 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
             let done = false;
             let error: string | null = null;
 
-            const removeChunk = electron.onStreamChunk((d: { sessionId: string; chunk: string }) => {
-              if (d.sessionId === sessionId) chunks.push(d.chunk);
-            });
-            const removeDone = electron.onStreamDone((d: { sessionId: string }) => {
-              if (d.sessionId === sessionId) done = true;
-            });
-            const removeError = electron.onStreamError((d: { sessionId: string; error: string }) => {
-              if (d.sessionId === sessionId) { error = d.error; done = true; }
+            const remove = electron.onStreamEvent((envelope: any) => {
+              if (envelope.sessionId !== sessionId) return;
+              const ev = envelope.event;
+              if (ev.type === 'text-delta') chunks.push(ev.text);
+              else if (ev.type === 'done') done = true;
+              else if (ev.type === 'error') { error = ev.kind; done = true; }
             });
 
-            // Fire the stream (listeners already set up)
-            electron.streamMessage(sessionId, [{ role: 'user', content }], ep, undefined, undefined, '');
+            // Fire the stream (listener already set up)
+            electron.streamMessage(sessionId, `turn-${sessionId}`, [{ role: 'user', content }], ep, undefined, undefined, '');
 
             const startTime = Date.now();
             const interval = setInterval(() => {
               if (done || Date.now() - startTime > t) {
                 clearInterval(interval);
-                removeChunk();
-                removeDone();
-                removeError();
+                remove();
                 resolve({ chunks, done, error, fullContent: chunks.join('') });
               }
             }, 50);
@@ -397,15 +387,16 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
         error: [] as string[],
         chunkChars: {} as Record<string, number>,
       };
-      electron.onStreamChunk((d: { sessionId: string; chunk: string }) => {
+      electron.onStreamEvent((envelope: any) => {
         const o = (window as any).__ipcObservation;
-        o.chunkChars[d.sessionId] = (o.chunkChars[d.sessionId] || 0) + d.chunk.length;
-      });
-      electron.onStreamDone((d: { sessionId: string }) => {
-        (window as any).__ipcObservation.done.push(d.sessionId);
-      });
-      electron.onStreamError((d: { sessionId: string }) => {
-        (window as any).__ipcObservation.error.push(d.sessionId);
+        const ev = envelope.event;
+        if (ev.type === 'text-delta') {
+          o.chunkChars[envelope.sessionId] = (o.chunkChars[envelope.sessionId] || 0) + ev.text.length;
+        } else if (ev.type === 'done') {
+          o.done.push(envelope.sessionId);
+        } else if (ev.type === 'error') {
+          o.error.push(envelope.sessionId);
+        }
       });
     });
 
@@ -519,16 +510,19 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
       (window as any)._lrdChatStore.getState().sendMessage(c);
     }, 'Error test 1');
 
-    // s1: the error must be persisted to s1 as [Generation failed: …]
+    // s1: history keeps a short marker for the failed turn (the actionable
+    // message with its error code lives in the toast, not in the transcript),
+    // and no empty assistant bubble is written.
     await expect
       .poll(
         async () => {
           const msgs = await getMessages(page, s1.id);
-          return msgs.filter((m: any) => m.role === 'assistant' && typeof m.content === 'string' && m.content.startsWith('[Generation failed:')).length;
+          return msgs.filter((m: any) => m.role === 'system' && m.content === '⚠ Generation failed').length;
         },
         { timeout: 10000 },
       )
       .toBe(1);
+    expect((await getMessages(page, s1.id)).filter((m: any) => m.role === 'assistant')).toHaveLength(0);
 
     // s1: the user message is persisted alongside the error
     const s1Msgs = await getMessages(page, s1.id);
@@ -556,7 +550,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
       .poll(
         async () => {
           const msgs = await getMessages(page, s2.id);
-          return msgs.some((m: any) => m.role === 'assistant' && typeof m.content === 'string' && m.content.length > 0 && !m.content.startsWith('[Generation failed:'));
+          return msgs.some((m: any) => m.role === 'assistant' && typeof m.content === 'string' && m.content.length > 0);
         },
         { timeout: 10000 },
       )
@@ -567,12 +561,11 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     const s2Assistant = s2Msgs.find((m: any) => m.role === 'assistant');
     expect(s2Assistant.content).toBe(CANNED_RESPONSE);
 
-    // s1 still holds exactly its own error — no cross-attribution, and no
-    // spurious completion after the endpoint switched to healthy.
+    // s1 still holds exactly its own failure marker — no cross-attribution,
+    // and no spurious completion after the endpoint switched to healthy.
     const s1MsgsAfter = await getMessages(page, s1.id);
-    const s1Assistants = s1MsgsAfter.filter((m: any) => m.role === 'assistant');
-    expect(s1Assistants.length).toBe(1);
-    expect(s1Assistants.every((m: any) => m.content.startsWith('[Generation failed:'))).toBe(true);
+    expect(s1MsgsAfter.filter((m: any) => m.role === 'assistant')).toHaveLength(0);
+    expect(s1MsgsAfter.filter((m: any) => m.role === 'system' && m.content === '⚠ Generation failed')).toHaveLength(1);
 
     await deleteSession(page, s1.id);
     await deleteSession(page, s2.id);
@@ -607,16 +600,14 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
           let error: string | null = null;
           let fullContent = '';
 
-          const removeDone = electron.onStreamDone((data: { sessionId: string; content: string }) => {
-            if (data.sessionId === sId) {
+          const remove = electron.onStreamEvent((envelope: any) => {
+            if (envelope.sessionId !== sId) return;
+            const ev = envelope.event;
+            if (ev.type === 'done') {
               done = true;
-              fullContent = data.content;
-            }
-          });
-
-          const removeError = electron.onStreamError((data: { sessionId: string; error: string }) => {
-            if (data.sessionId === sId) {
-              error = data.error;
+              fullContent = ev.content;
+            } else if (ev.type === 'error') {
+              error = ev.kind;
               done = true;
             }
           });
@@ -627,14 +618,13 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
             { role: 'assistant', content: a1m },
             { role: 'user', content: u2m },
           ];
-          electron.streamMessage(sId, messages, ep, undefined, undefined, mdl);
+          electron.streamMessage(sId, `turn-${sId}`, messages, ep, undefined, undefined, mdl);
 
           const startTime = Date.now();
           const interval = setInterval(() => {
             if (done || Date.now() - startTime > 15000) {
               clearInterval(interval);
-              removeDone();
-              removeError();
+              remove();
               resolve({ done, error, fullContent });
             }
           }, 100);
@@ -658,9 +648,9 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     await deleteSession(page, session.id);
   });
 
-  // ── Empty messages array propagates ai:stream-error ───────────────────────
+  // ── Empty messages array propagates a structured stream error ─────────────
 
-  test('empty messages array propagates ai:stream-error', async ({ page }) => {
+  test('empty messages array propagates a structured stream error', async ({ page }) => {
     const session = await createSession(page, 'IPC Empty Msgs');
 
     const result = await page.evaluate(
@@ -671,28 +661,23 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
           let error: string | null = null;
           let settled = false;
 
-          const removeDone = electron.onStreamDone((data: { sessionId: string; content: string }) => {
-            if (data.sessionId === sId) {
-              streamDone = true;
-            }
-          });
-
-          const removeError = electron.onStreamError((data: { sessionId: string; error: string }) => {
-            if (data.sessionId === sId) {
-              error = data.error;
+          const remove = electron.onStreamEvent((envelope: any) => {
+            if (envelope.sessionId !== sId) return;
+            const ev = envelope.event;
+            if (ev.type === 'done') streamDone = true;
+            else if (ev.type === 'error') {
+              error = ev.kind;
               settled = true;
             }
           });
 
-          // 6 args: sessionId, messages, apiEndpoint, temperature, maxTokens, model
-          electron.streamMessage(sId, [], ep, undefined, undefined, mdl);
+          electron.streamMessage(sId, `turn-${sId}`, [], ep, undefined, undefined, mdl);
 
           const startTime = Date.now();
           const interval = setInterval(() => {
             if (settled || Date.now() - startTime > 10000) {
               clearInterval(interval);
-              removeDone();
-              removeError();
+              remove();
               resolve({ streamDone, error });
             }
           }, 100);
@@ -701,9 +686,9 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
       { sId: session.id, ep: DEFAULT_ENDPOINT, mdl: '' },
     );
 
-    // The ai:stream-done event must NOT fire (only ai:stream-error)
+    // The `done` event must NOT fire — only a structured `error`.
     expect(result.streamDone).toBe(false);
-    expect(result.error).toContain('Empty messages');
+    expect(result.error).toBe('empty-messages');
 
     await deleteSession(page, session.id);
   });
@@ -711,15 +696,21 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
   // ── Per-request model (stream-done payload → DB row → rendered header) ────
 
   test('per-request model: stream-done carries the served model, header shows it', async ({ page }) => {
-    // Scoped to THIS test only: wrap onStreamDone so done payloads carry a
+    // Scoped to THIS test only: wrap onStreamEvent so `done` events carry a
     // per-request model (mirrors the main-process ai:stream-done payload).
     // The shared mock omits it by default.
     await page.addInitScript({
       content: `
         const _mock = window.electron;
-        const _origOnStreamDone = _mock.onStreamDone;
-        _mock.onStreamDone = (cb) =>
-          _origOnStreamDone.call(_mock, (d) => cb({ ...d, model: 'mock-model' }));
+        const _origOnStreamEvent = _mock.onStreamEvent;
+        _mock.onStreamEvent = (cb) =>
+          _origOnStreamEvent.call(_mock, (envelope) =>
+            cb(
+              envelope.event.type === 'done'
+                ? { ...envelope, event: { ...envelope.event, model: 'mock-model' } }
+                : envelope,
+            ),
+          );
       `,
     });
 
@@ -751,7 +742,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
       .poll(
         async () => {
           const msgs = await getMessages(page, session.id);
-          return msgs.filter((m: any) => m.role === 'assistant' && typeof m.content === 'string' && !m.content.startsWith('[Generation failed:')).length;
+          return msgs.filter((m: any) => m.role === 'assistant' && typeof m.content === 'string').length;
         },
         { timeout: 15000 },
       )

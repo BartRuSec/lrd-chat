@@ -17,6 +17,9 @@ const mockUiState = {
   setTheme: vi.fn(),
   setThemeMode: vi.fn(),
   setThemeSkin: vi.fn(),
+  toasts: [] as Array<{ id: string; severity: 'error' | 'success' | 'info' | 'warning'; message: string }>,
+  showToast: vi.fn(),
+  dismissToast: vi.fn(),
 };
 
 const mockSessionState = {
@@ -27,10 +30,9 @@ const mockSessionState = {
 
 const mockChatState = {
   loadMessages: mockLoadMessages,
-  streamingText: '',
-  isThinking: false,
-  isLoading: false,
+  turns: new Map(),
   messages: [],
+  applyStreamEvent: vi.fn(),
 };
 
 const mockSettingsState = {
@@ -123,6 +125,21 @@ describe('App', () => {
     mockSettingsState.apiEndpoint = DEFAULT_API_ENDPOINT;
     mockSettingsState.apiKey = '';
     mockCheckBackendConnection.mockClear();
+    mockUiState.toasts = [];
+  });
+
+  it('renders no toast surface while the queue is empty', async () => {
+    const App = (await import('./App')).default;
+    render(<App />);
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+  });
+
+  it('renders the single ToastHost for whatever is queued', async () => {
+    mockUiState.toasts = [{ id: 't1', severity: 'error', message: 'Error 401: Authentication failed. Check your API key.' }];
+    const App = (await import('./App')).default;
+    render(<App />);
+    const toast = await screen.findByTestId('toast');
+    expect(toast).toHaveTextContent('Error 401: Authentication failed. Check your API key.');
   });
 
   it('renders a Settings IconButton in the AppBar', async () => {

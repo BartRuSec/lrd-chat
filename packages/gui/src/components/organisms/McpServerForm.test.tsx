@@ -3,26 +3,21 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import McpServerForm from './McpServerForm';
 import type { McpServer } from '../../types';
 
-const mockAddServer = vi.fn().mockResolvedValue(undefined);
-const mockUpdateServer = vi.fn().mockResolvedValue(undefined);
+// Both resolve to whether the write succeeded — the dialog closes only on true.
+const mockAddServer = vi.fn().mockResolvedValue(true);
+const mockUpdateServer = vi.fn().mockResolvedValue(true);
 
-const storeState: { servers: McpServer[]; updateError: string | null } = {
-  servers: [],
-  updateError: null,
-};
+/**
+ * Mutable mocked-store state. Whether the dialog closes now comes from what
+ * addServer/updateServer resolve to, not from a store error field.
+ */
+const storeState: { servers: McpServer[] } = { servers: [] };
 
 vi.mock('../../stores/mcpStore', () => ({
-  useMcpStore: Object.assign(
-    (selector?: (s: unknown) => unknown) => {
-      const state = {
-        addServer: mockAddServer,
-        updateServer: mockUpdateServer,
-        servers: storeState.servers,
-      };
-      return selector ? selector(state) : state;
-    },
-    { getState: () => ({ updateError: storeState.updateError }) },
-  ),
+  useMcpStore: (selector?: (s: unknown) => unknown) => {
+    const state = { addServer: mockAddServer, updateServer: mockUpdateServer, servers: storeState.servers };
+    return selector ? selector(state) : state;
+  },
 }));
 
 const editServer: McpServer = {
@@ -44,7 +39,6 @@ describe('McpServerForm', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     storeState.servers = [];
-    storeState.updateError = null;
   });
 
   it('add mode renders the add title with empty defaults (stdio transport)', () => {
@@ -111,6 +105,18 @@ describe('McpServerForm', () => {
       expect.objectContaining({ name: 'Seeded', command: 'node seeded.js --port 9000', enabled: true }),
     );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('keeps the dialog open when the write fails, so the form can be fixed', async () => {
+    mockUpdateServer.mockResolvedValueOnce(false);
+    storeState.servers = [editServer];
+    const onClose = vi.fn();
+    renderForm(editServer, onClose);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockUpdateServer).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('cancel calls onClose without submitting', () => {

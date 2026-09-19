@@ -22,9 +22,12 @@ const mockStoreState = {
 
 const mockUiState = {
   openSettings: vi.fn(),
+  // A failed model switch now raises a toast instead of calling a drilled prop.
+  showToast: vi.fn(),
 };
 
-const mockOnSwitchError = vi.fn();
+const lastToastMessage = (): string | undefined =>
+  mockUiState.showToast.mock.calls[mockUiState.showToast.mock.calls.length - 1]?.[0]?.message as string | undefined;
 
 vi.mock('../../stores/settingsStore', () => ({
   useSettingsStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
@@ -33,8 +36,11 @@ vi.mock('../../stores/settingsStore', () => ({
 }));
 
 vi.mock('../../stores/uiStore', () => ({
-  useUiStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-    selector(mockUiState as unknown as Record<string, unknown>),
+  useUiStore: Object.assign(
+    vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
+      selector(mockUiState as unknown as Record<string, unknown>),
+    ),
+    { getState: () => mockUiState },
   ),
 }));
 
@@ -51,7 +57,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('renders enabled Autocomplete with model name populated', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     await waitFor(() => {
       const combobox = screen.getByRole('combobox');
@@ -61,7 +67,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('shows no hint text when connected', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.queryByText('Not connected to the AI backend')).not.toBeInTheDocument();
     expect(screen.queryByText('Open Settings')).not.toBeInTheDocument();
@@ -69,7 +75,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('displays ownedBy chips in dropdown options', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -82,7 +88,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('shows Active chip for selected model', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -93,7 +99,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('calls switchModel when a different model is selected', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -107,7 +113,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('no-op when selecting the same model', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -118,10 +124,10 @@ describe('AppBarModelSelector — connected state', () => {
     expect(mockStoreState.switchModel).not.toHaveBeenCalled();
   });
 
-  it('calls onSwitchError when switchModel fails', async () => {
+  it('raises an error toast when switchModel fails', async () => {
     mockStoreState.switchModel.mockRejectedValue(new Error('Failed to load model'));
 
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -130,7 +136,7 @@ describe('AppBarModelSelector — connected state', () => {
     fireEvent.click(llamaOption);
 
     await waitFor(() => {
-      expect(mockOnSwitchError).toHaveBeenCalledWith('Failed to load model');
+      expect(lastToastMessage()).toBe('Failed to load model');
     });
   });
 
@@ -139,7 +145,7 @@ describe('AppBarModelSelector — connected state', () => {
       () => new Promise((resolve) => setTimeout(resolve, 100)),
     );
 
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -165,7 +171,7 @@ describe('AppBarModelSelector — connected but empty', () => {
   });
 
   it('Autocomplete is disabled when connected but no models', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     await waitFor(() => {
@@ -186,20 +192,20 @@ describe('AppBarModelSelector — connecting state', () => {
   });
 
   it('Autocomplete is disabled during connecting', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.getByRole('combobox')).toBeDisabled();
   });
 
   it('shows a CircularProgress indicator', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     // MUI CircularProgress has role="progressbar"
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('does not show the disconnected hint', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.queryByText('Not connected to the AI backend')).not.toBeInTheDocument();
   });
@@ -218,31 +224,31 @@ describe('AppBarModelSelector — disconnected state', () => {
   });
 
   it('Autocomplete is disabled when disconnected', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.getByRole('combobox')).toBeDisabled();
   });
 
   it('shows the "Not connected to the AI backend" hint', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.getByText('Not connected to the AI backend')).toBeInTheDocument();
   });
 
   it('shows the "Open Settings" button', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.getByText('Open Settings')).toBeInTheDocument();
   });
 
   it('shows the "Retry" button', () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     expect(screen.getByText('Retry')).toBeInTheDocument();
   });
 
   it('clicking "Open Settings" calls useUiStore.openSettings', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const openSettingsBtn = screen.getByText('Open Settings');
     fireEvent.click(openSettingsBtn);
@@ -251,7 +257,7 @@ describe('AppBarModelSelector — disconnected state', () => {
   });
 
   it('clicking "Retry" calls checkBackendConnection', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const retryBtn = screen.getByText('Retry');
     fireEvent.click(retryBtn);
@@ -272,7 +278,7 @@ describe('AppBarModelSelector — keyboard navigation', () => {
   });
 
   it('opens dropdown with click on focused combobox', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     await userEvent.click(combobox);
@@ -283,7 +289,7 @@ describe('AppBarModelSelector — keyboard navigation', () => {
   });
 
   it('selects option with keyboard', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     await userEvent.click(combobox);
@@ -301,7 +307,7 @@ describe('AppBarModelSelector — keyboard navigation', () => {
   });
 
   it('closes dropdown with Escape key', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     await userEvent.click(combobox);
@@ -330,7 +336,7 @@ describe('AppBarModelSelector — refresh & custom model', () => {
   });
 
   it('refresh button re-fetches models via checkBackendConnection', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const refresh = screen.getByRole('button', { name: /refresh models/i });
     await userEvent.click(refresh);
@@ -341,7 +347,7 @@ describe('AppBarModelSelector — refresh & custom model', () => {
   });
 
   it('shows a custom entry and reveals a field when chosen', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -353,7 +359,7 @@ describe('AppBarModelSelector — refresh & custom model', () => {
   });
 
   it('loads a custom model name via the Load button', async () => {
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -371,10 +377,10 @@ describe('AppBarModelSelector — refresh & custom model', () => {
     });
   });
 
-  it('surfaces a custom load failure via onSwitchError', async () => {
+  it('surfaces a custom load failure via a toast', async () => {
     mockStoreState.switchModel.mockRejectedValue(new Error('Model not found'));
 
-    render(<AppBarModelSelector onSwitchError={mockOnSwitchError} />);
+    render(<AppBarModelSelector />);
 
     const combobox = screen.getByRole('combobox');
     fireEvent.mouseDown(combobox);
@@ -386,7 +392,7 @@ describe('AppBarModelSelector — refresh & custom model', () => {
     await userEvent.click(screen.getByRole('button', { name: /load model/i }));
 
     await waitFor(() => {
-      expect(mockOnSwitchError).toHaveBeenCalledWith('Model not found');
+      expect(lastToastMessage()).toBe('Model not found');
     });
   });
 });

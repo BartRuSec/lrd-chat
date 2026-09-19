@@ -148,27 +148,6 @@ export interface PreparedAttachment {
 }
 
 
-export interface StreamingChunk {
-  sessionId: string;
-  chunk: string;
-  done: boolean;
-  messageId?: string;
-}
-
-export interface ElectronAPI {
-  createSession: (name: string, model: string, systemPrompt?: string) => Promise<Session>;
-  deleteSession: (id: string) => Promise<void>;
-  renameSession: (id: string, name: string) => Promise<void>;
-  getSession: (id: string) => Promise<Session | null>;
-  getAllSessions: () => Promise<Session[]>;
-  getMessages: (sessionId: string) => Promise<Message[]>;
-  sendMessage: (sessionId: string, content: string, attachments?: Attachment[]) => AsyncIterable<string>;
-  regenerateResponse: (messageId: string) => AsyncIterable<string>;
-  addAttachment: (messageId: string, file: FileData) => Promise<void>;
-  getFile: (attachmentId: string) => Promise<{ data: Uint8Array; mime: string }>;
-  getAvailableModels: () => Promise<Model[]>;
-}
-
 // ── MCP (Model Context Protocol) ─────────────────────────────────────────────
 /** MCP transport type. (Duplicated in the GUI types — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
@@ -229,15 +208,9 @@ export interface LlmTool {
   };
 }
 
-/** Tool-call progress event sent to the renderer during agentic generation (transient, not persisted). */
-export interface ToolCallEvent {
-  sessionId: string;
-  callId: string;
-  /** Qualified tool name (`sanitizedServerName__toolName`). */
-  toolName: string;
-  /** Display name of the owning MCP server. */
-  serverName: string;
-  status: 'calling' | 'done' | 'error';
-  result?: string;
-  error?: string;
-}
+/**
+ * The stream protocol is NOT duplicated here: `StreamEvent` / `StreamEnvelope`
+ * live once in `packages/shared/src/stream.ts` and are imported by both
+ * processes through the `@lrdchat/*` alias.
+ */
+export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrdchat/stream';
