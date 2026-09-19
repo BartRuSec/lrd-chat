@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -22,6 +22,8 @@ const iconPath = (name: string): string =>
     : path.join(__dirname, '..', '..', 'packages', 'electron', 'build', 'icons', name);
 
 const VITE_DEV_SERVER_URL = 'http://localhost:5173';
+
+const EXTERNAL_URL = /^https?:\/\//i;
 
 let mainWindow: BrowserWindow | null = null;
 // Guard against re-entrant quit (X -> close -> app.quit() -> ...).
@@ -52,6 +54,25 @@ function createWindow(): BrowserWindow {
   });
 
   setMainWindow(win);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (EXTERNAL_URL.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    const allowed = app.isPackaged
+      ? url.startsWith('file://')
+      : url.startsWith(VITE_DEV_SERVER_URL);
+    if (!allowed) {
+      event.preventDefault();
+      if (EXTERNAL_URL.test(url)) {
+        void shell.openExternal(url);
+      }
+    }
+  });
 
   if (app.isPackaged) {
     win.loadFile(getGuiURL());
