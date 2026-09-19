@@ -5,6 +5,7 @@ import ShikiCodeBlock from './ShikiCodeBlock';
 const mocks = vi.hoisted(() => ({
   codeToHtml: vi.fn(),
   createHighlighter: vi.fn(),
+  loadLanguage: vi.fn(),
 }));
 
 vi.mock('shiki', () => ({
@@ -14,8 +15,13 @@ vi.mock('shiki', () => ({
 beforeEach(() => {
   mocks.codeToHtml.mockReset();
   mocks.createHighlighter.mockReset();
+  mocks.loadLanguage.mockReset();
   mocks.codeToHtml.mockImplementation((code: string) => `<pre class="shiki-hl"><code>${code}</code></pre>`);
-  mocks.createHighlighter.mockResolvedValue({ codeToHtml: mocks.codeToHtml });
+  mocks.loadLanguage.mockResolvedValue(undefined);
+  mocks.createHighlighter.mockResolvedValue({
+    codeToHtml: mocks.codeToHtml,
+    loadLanguage: mocks.loadLanguage,
+  });
 });
 
 afterEach(() => {
@@ -36,24 +42,33 @@ describe('ShikiCodeBlock', () => {
     expect(container.querySelector('.shiki-hl')).toHaveTextContent('const x = 42;');
   });
 
-  it('resolves language aliases (js -> javascript) when calling shiki', async () => {
-    const { container } = render(<ShikiCodeBlock code={'const x = 42;'} lang="js" />);
+  it('loads the language on demand and passes the lowercased label to shiki', async () => {
+    const { container } = render(<ShikiCodeBlock code={'const x = 42;'} lang="JS" />);
     await waitFor(() => expect(container.querySelector('.shiki-hl')).toBeInTheDocument());
+    expect(mocks.loadLanguage).toHaveBeenCalledWith('js');
     expect(mocks.codeToHtml).toHaveBeenCalledWith(
       'const x = 42;',
-      expect.objectContaining({ lang: 'javascript', theme: 'github-dark' }),
+      expect.objectContaining({ lang: 'js', theme: 'github-dark' }),
     );
   });
 
-  it('falls back to plain text when the language is not loadable', async () => {
-    // First call (the requested language) throws; the fallback ('text') succeeds.
-    mocks.codeToHtml.mockImplementationOnce(() => {
-      throw new Error('Unknown language');
-    });
+  it('falls back to plain text when the language cannot be loaded', async () => {
+    // loadLanguage rejects for the requested language; the fallback ('text') is used.
+    mocks.loadLanguage.mockRejectedValueOnce(new Error('Unknown language'));
     const { container } = render(<ShikiCodeBlock code={'some text'} lang="notareallang" />);
     await waitFor(() => expect(container.querySelector('.shiki-hl')).toBeInTheDocument());
     expect(mocks.codeToHtml).toHaveBeenLastCalledWith(
       'some text',
+      expect.objectContaining({ lang: 'text', theme: 'github-dark' }),
+    );
+  });
+
+  it('does not load a grammar for plain/special languages', async () => {
+    const { container } = render(<ShikiCodeBlock code={'hello'} lang="text" />);
+    await waitFor(() => expect(container.querySelector('.shiki-hl')).toBeInTheDocument());
+    expect(mocks.loadLanguage).not.toHaveBeenCalled();
+    expect(mocks.codeToHtml).toHaveBeenCalledWith(
+      'hello',
       expect.objectContaining({ lang: 'text', theme: 'github-dark' }),
     );
   });

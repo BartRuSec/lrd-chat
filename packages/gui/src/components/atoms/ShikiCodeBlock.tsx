@@ -1,54 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Box } from '@mui/material';
-import { createHighlighter } from 'shiki';
+import { createHighlighter, type BundledLanguage } from 'shiki';
 import CopyCodeButton from './CopyCodeButton';
 
 type HighlighterInstance = Awaited<ReturnType<typeof createHighlighter>>;
 
 const THEME = 'github-dark';
 
-const LANGS = [
-  'javascript', 'typescript', 'jsx', 'tsx', 'json', 'jsonc', 'python',
-  'bash', 'shell', 'sh', 'zsh', 'shellscript', 'markdown', 'mdx', 'html',
-  'vue', 'css', 'scss', 'less', 'sql', 'go', 'rust', 'java', 'c', 'cpp',
-  'csharp', 'cs', 'ruby', 'php', 'swift', 'kotlin', 'yaml', 'yml', 'toml',
-  'ini', 'dockerfile', 'graphql', 'xml', 'diff', 'lua', 'r', 'perl',
-  'scala', 'elixir', 'zig', 'haskell', 'powershell', 'ps1', 'proto',
-  'make', 'cmake', 'nginx', 'terraform', 'batch', 'cmd', 'properties',
-];
-
-// Map common fenced-block language labels to the shiki IDs we load above.
-const LANG_ALIASES: Record<string, string> = {
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  py: 'python',
-  rb: 'ruby',
-  rs: 'rust',
-  golang: 'go',
-  'c++': 'cpp',
-  'c#': 'csharp',
-  md: 'markdown',
-  console: 'shell',
-  terminal: 'shell',
-  docker: 'dockerfile',
-  txt: 'text',
-  plain: 'text',
-  plaintext: 'text',
-};
+// Special languages Shiki always understands without loading a grammar.
+const SPECIAL_LANGS = new Set(['text', 'plaintext', 'txt', 'plain', 'ansi']);
 
 let highlighterPromise: Promise<HighlighterInstance> | null = null;
 function getHighlighter(): Promise<HighlighterInstance> {
   if (!highlighterPromise) {
-    highlighterPromise = createHighlighter({ themes: [THEME], langs: LANGS });
+    // No eager language list — grammars load on demand via loadLanguage.
+    highlighterPromise = createHighlighter({ themes: [THEME], langs: [] });
   }
   return highlighterPromise;
-}
-
-function resolveLang(raw: string): string {
-  const lower = raw.toLowerCase();
-  return LANG_ALIASES[lower] || lower;
 }
 
 const MONO = "'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace";
@@ -75,17 +43,21 @@ const ShikiCodeBlock: React.FC<ShikiCodeBlockProps> = ({ code, lang }) => {
 
   useEffect(() => {
     let cancelled = false;
-    const resolved = resolveLang(lang);
+    const resolved = lang.toLowerCase();
     getHighlighter()
-      .then((highlighter) => {
+      .then(async (highlighter) => {
         if (cancelled) return;
         let out: string;
         try {
+          if (!SPECIAL_LANGS.has(resolved)) {
+            await highlighter.loadLanguage(resolved as BundledLanguage);
+          }
           out = highlighter.codeToHtml(code, { lang: resolved, theme: THEME });
         } catch {
-          // Language not loaded — fall back to plain text rather than failing.
+          // Unknown language or grammar failed to load — fall back to plain text.
           out = highlighter.codeToHtml(code, { lang: 'text', theme: THEME });
         }
+        if (cancelled) return;
         setHtml(out);
       })
       .catch(() => {
