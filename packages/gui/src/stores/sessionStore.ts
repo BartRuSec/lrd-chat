@@ -11,6 +11,7 @@ interface SessionState {
   loadSessions: () => Promise<void>;
   createSession: (name: string, model: string, systemPrompt?: string, number?: number) => Promise<Session>;
   deleteSession: (id: string) => Promise<void>;
+  deleteSessions: (ids: string[]) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
   switchSession: (id: string) => void;
   setPendingSessionId: (id: string | null) => void;
@@ -106,6 +107,42 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
     const toast = useChatStore.getState().backgroundGenerationToast;
     if (toast && toast.sessionId === id) {
+      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
+    }
+  },
+
+  // Batch delete: N x the existing `session:delete` channel (no new IPC).
+  // Abort ALL in-flight generations BEFORE any DB delete (mirrors the single
+  // path's abort-before-delete contract), then ONE state update filtering
+  // every id out — all-or-nothing by design (a partial failure leaves the
+  // list untouched rather than desyncing it from the DB truth).
+  deleteSessions: async (ids: string[]) => {
+    if (ids.length === 0) return;
+
+    for (const id of ids) {
+      useChatStore.getState().abortSession(id);
+    }
+
+    await Promise.all(ids.map((id) => db.deleteSession(id))); // deletes messages (FK) + session rows
+
+    const idSet = new Set(ids);
+    set((state) => ({
+      sessions: state.sessions.filter((s) => !idSet.has(s.id)),
+      activeSessionId: state.activeSessionId !== null && idSet.has(state.activeSessionId) ? null : state.activeSessionId,
+      pendingSessionId: state.pendingSessionId !== null && idSet.has(state.pendingSessionId) ? null : state.pendingSessionId,
+    }));
+
+    // Clean up chatStore references to the deleted sessions (batched).
+    const chatState = useChatStore.getState();
+    if (ids.some((id) => chatState.pendingResponses.has(id))) {
+      const newPending = new Map(chatState.pendingResponses);
+      for (const id of ids) {
+        newPending.delete(id);
+      }
+      useChatStore.setState({ pendingResponses: newPending });
+    }
+    const toast = useChatStore.getState().backgroundGenerationToast;
+    if (toast && idSet.has(toast.sessionId)) {
       useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
     }
   },

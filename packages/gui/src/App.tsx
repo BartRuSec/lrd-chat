@@ -5,18 +5,21 @@ import ChatWindow from './components/organisms/ChatWindow';
 import SettingsPanel from './components/organisms/SettingsPanel';
 import ToastHost from './components/organisms/ToastHost';
 import AppTopBar from './components/layouts/AppTopBar';
-import { useUiStore } from './stores/uiStore';
+import SidebarResizeHandle from './components/atoms/SidebarResizeHandle';
+import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
 
-const DRAWER_WIDTH = 248;
+const COLLAPSED_DRAWER_WIDTH = 48;
 const SETTINGS_WIDTH = 336;
 
 const App: React.FC = () => {
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth);
+  const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadSessions = useSessionStore((s) => s.loadSessions);
@@ -65,16 +68,21 @@ const App: React.FC = () => {
     <Box sx={{ display: 'flex', flexDirection: 'row', height: '100vh', width: '100vw', overflow: 'hidden', position: 'relative' }}>
       {/* Left: session-list column — full height, top-left. FIRST child of root. */}
       <Box
+        data-testid="sidebar-column"
         sx={{
-          width: DRAWER_WIDTH,
+          width: isMobile ? DEFAULT_SIDEBAR_WIDTH : (sidebarOpen ? sidebarWidth : COLLAPSED_DRAWER_WIDTH),
           flexShrink: 0,
           borderRight: 1,
           borderColor: 'divider',
           backgroundColor: 'background.paper',
           display: isMobile ? (sidebarOpen ? 'block' : 'none') : 'block',
+          position: 'relative',
         }}
       >
         <Sidebar />
+        {sidebarOpen && !isMobile && (
+          <SidebarResizeHandle currentWidth={sidebarWidth} onWidthChange={setSidebarWidth} />
+        )}
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1, overflow: 'hidden' }}>
         <AppTopBar />

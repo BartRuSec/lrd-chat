@@ -10,6 +10,7 @@ export const useSessions = () => {
   const loadSessions = useSessionStore((s) => s.loadSessions);
   const createSession = useSessionStore((s) => s.createSession);
   const deleteSession = useSessionStore((s) => s.deleteSession);
+  const deleteSessions = useSessionStore((s) => s.deleteSessions);
   const renameSession = useSessionStore((s) => s.renameSession);
   const switchSession = useSessionStore((s) => s.switchSession);
 
@@ -52,6 +53,7 @@ export const useSessions = () => {
     loadSessions,
     createSession,
     deleteSession,
+    deleteSessions,
     renameSession,
     switchSession,
   };

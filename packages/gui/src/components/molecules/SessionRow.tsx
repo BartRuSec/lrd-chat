@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, IconButton, ListItem, ListItemButton, Menu, MenuItem } from '@mui/material';
+import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem } from '@mui/material';
 import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import MarqueeTitle from '../atoms/MarqueeTitle';
@@ -16,12 +16,20 @@ interface SessionRowProps {
   onSelect: (id: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  /** Multi-select mode: a checkbox leads the row; clicking the row toggles the selection. */
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
 }
 
 /**
  * One session `ListItemButton` + icon + MarqueeTitle + SessionBadges + the
  * per-row Menu (Rename/Delete). Owns its own hover + menu open/anchor state,
  * so the parent list only handles selection and the rename/delete dialogs.
+ *
+ * In `selectMode` the leading icon is replaced by a checkbox, a row click
+ * toggles the selection instead of switching sessions, and the per-row menu
+ * is hidden (no rename/single-delete inside select mode).
  */
 const SessionRow: React.FC<SessionRowProps> = ({
   session,
@@ -32,6 +40,9 @@ const SessionRow: React.FC<SessionRowProps> = ({
   onSelect,
   onRename,
   onDelete,
+  selectMode = false,
+  selected = false,
+  onToggleSelect,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
@@ -52,13 +63,13 @@ const SessionRow: React.FC<SessionRowProps> = ({
       <ListItem disablePadding>
         <ListItemButton
           selected={isActive}
-          onClick={() => onSelect(session.id)}
+          onClick={() => (selectMode ? onToggleSelect?.(session.id) : onSelect(session.id))}
           className="session-row"
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
           sx={{
-             py: 0.5,
-             pr: 0.5,
+            py: 0.5,
+            pr: 0.5,
             '&:hover .session-menu': { opacity: 1 },
             '& .session-title-container': {
               maskImage: 'linear-gradient(to right, black 96%, transparent)',
@@ -70,15 +81,40 @@ const SessionRow: React.FC<SessionRowProps> = ({
             },
           }}
         >
-           <ChatIcon sx={{ mr: 0.75, color: 'text.secondary', flexShrink: 0, fontSize: 17 }} />
-
-            <Box
-              className="session-title-container"
-              sx={{
-                flex: 1,
-                minWidth: 0,
-                overflow: 'hidden',
+          {selectMode ? (
+            <Checkbox
+              size="small"
+              checked={selected}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect?.(session.id);
               }}
+              inputProps={
+                {
+                  'data-testid': `session-checkbox-${session.id}`,
+                  'aria-label': `session-checkbox-${session.id}`,
+                } as React.InputHTMLAttributes<HTMLInputElement>
+              }
+              sx={{
+                padding: 0,
+                mr: 0.75,
+                width: 17,
+                height: 17,
+                flexShrink: 0,
+                '& .MuiSvgIcon-root': { fontSize: 17 },
+              }}
+            />
+          ) : (
+            <ChatIcon sx={{ mr: 0.75, color: 'text.secondary', flexShrink: 0, fontSize: 17 }} />
+          )}
+
+          <Box
+            className="session-title-container"
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+            }}
           >
             <MarqueeTitle
               name={session.name}
@@ -92,42 +128,46 @@ const SessionRow: React.FC<SessionRowProps> = ({
             hasPendingResponse={hasPendingResponse}
           />
 
-          <Box sx={{ ml: 'auto', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
-            <IconButton
-              edge="end"
-              size="small"
-              onClick={openMenu}
-              aria-label={`Menu for ${session.name}`}
-              className="session-menu"
-              sx={{ opacity: 0, color: 'text.secondary' }}
-            >
-              <MoreVertIcon fontSize="small" data-testid="SessionMenuIcon" />
-            </IconButton>
-          </Box>
+          {!selectMode && (
+            <Box sx={{ ml: 'auto', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+              <IconButton
+                edge="end"
+                size="small"
+                onClick={openMenu}
+                aria-label={`Menu for ${session.name}`}
+                className="session-menu"
+                sx={{ opacity: 0, color: 'text.secondary' }}
+              >
+                <MoreVertIcon fontSize="small" data-testid="SessionMenuIcon" />
+              </IconButton>
+            </Box>
+          )}
         </ListItemButton>
       </ListItem>
-      <Menu
-        anchorEl={menuAnchorEl}
-        open={menuOpen}
-        onClose={closeMenu}
-      >
-        <MenuItem
-          onClick={() => {
-            closeMenu();
-            onRename(session.id, session.name);
-          }}
+      {!selectMode && (
+        <Menu
+          anchorEl={menuAnchorEl}
+          open={menuOpen}
+          onClose={closeMenu}
         >
-          Rename
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            closeMenu();
-            onDelete(session.id);
-          }}
-        >
-          Delete
-        </MenuItem>
-      </Menu>
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              onRename(session.id, session.name);
+            }}
+          >
+            Rename
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              onDelete(session.id);
+            }}
+          >
+            Delete
+          </MenuItem>
+        </Menu>
+      )}
     </React.Fragment>
   );
 };

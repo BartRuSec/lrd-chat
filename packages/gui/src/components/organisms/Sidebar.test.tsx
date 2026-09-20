@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Sidebar from './Sidebar';
 
 const mockChatStoreClearChat = vi.fn();
@@ -30,6 +30,7 @@ const createMockSessions = (sessions: { id: string; name: string; model: string;
     updatedAt: Date.now(),
   })),
   deleteSession: vi.fn(() => Promise.resolve()),
+  deleteSessions: vi.fn(() => Promise.resolve()),
   renameSession: vi.fn(() => Promise.resolve()),
   switchSession: vi.fn(),
 });
@@ -51,10 +52,28 @@ vi.mock('../../hooks/useSessions', () => ({
 
 /** The sidebar raises its messages through the shared toast queue now. */
 const mockShowToast = vi.fn();
+const mockToggleSidebar = vi.fn();
+const mockUiStoreState = {
+  showToast: mockShowToast,
+  sidebarOpen: true,
+  toggleSidebar: mockToggleSidebar,
+};
 vi.mock('../../stores/uiStore', () => ({
-  useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-    selector ? selector({ showToast: mockShowToast }) : { showToast: mockShowToast },
+  useUiStore: (selector?: (s: { showToast: unknown; sidebarOpen: boolean; toggleSidebar: () => void }) => unknown) =>
+    selector ? selector(mockUiStoreState) : mockUiStoreState,
 }));
+
+/**
+ * Runtime (doMock) uiStore factory for the resetModules + dynamic-import
+ * tests. `sidebarOpen` defaults to `true` so every expanded-view test keeps
+ * rendering the full list unless a test opts into the collapsed strip.
+ */
+const uiStoreMock = (over: { sidebarOpen?: boolean } = {}) => ({
+  useUiStore: (selector?: (s: { showToast: unknown; sidebarOpen: boolean; toggleSidebar: () => void }) => unknown) => {
+    const state = { showToast: vi.fn(), sidebarOpen: true, toggleSidebar: vi.fn(), ...over };
+    return selector ? selector(state) : state;
+  },
+});
 
 vi.mock('../../stores/sessionStore', () => ({
   useSessionStore: {
@@ -65,6 +84,7 @@ vi.mock('../../stores/sessionStore', () => ({
       loadSessions: vi.fn(),
       createSession: vi.fn(),
       deleteSession: vi.fn(),
+      deleteSessions: vi.fn(),
       renameSession: vi.fn(),
       switchSession: vi.fn(),
       setPendingSessionId: vi.fn(),
@@ -87,7 +107,7 @@ describe('Sidebar', () => {
     };
   });
 
-  it('renders session list', () => {
+  it('renders session list with the header action row (select / collapse)', () => {
     render(<Sidebar />);
 
     expect(screen.getByText('Chat One')).toBeInTheDocument();
@@ -95,6 +115,10 @@ describe('Sidebar', () => {
     expect(screen.getByText('Recent')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
     expect(screen.getByLabelText('Search chats')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select chats' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse chats' })).toBeInTheDocument();
+    // The batch delete icon only exists in select mode.
+    expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
   });
 
   it('filters sessions by name', () => {
@@ -121,7 +145,7 @@ describe('Sidebar', () => {
     });
   });
 
-  it('delete session confirmation works', async () => {
+  it('single delete is direct — no confirmation dialog', async () => {
     const { container } = render(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
@@ -130,18 +154,14 @@ describe('Sidebar', () => {
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     fireEvent.click(menuButton!);
 
-    const deleteMenuItem = screen.getByRole('menuitem', { name: /delete/i });
-    fireEvent.click(deleteMenuItem);
-
-    expect(screen.getByText('Delete Chat')).toBeInTheDocument();
-    expect(screen.getByText(/delete this chat/i)).toBeInTheDocument();
-
-    const deleteConfirmButton = screen.getByRole('button', { name: 'Delete' });
-    fireEvent.click(deleteConfirmButton);
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }));
 
     await waitFor(() => {
       expect(mockStore.deleteSession).toHaveBeenCalledWith('s1');
     });
+    // The confirm dialog was removed for single-session deletes.
+    expect(screen.queryByText('Delete Chat')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('opens the session menu with Rename and Delete, and rename opens the dialog', async () => {
@@ -186,6 +206,7 @@ describe('Sidebar', () => {
         updatedAt: Date.now(),
       })),
       deleteSession: vi.fn(() => Promise.resolve()),
+      deleteSessions: vi.fn(() => Promise.resolve()),
       renameSession: vi.fn(() => Promise.resolve()),
       switchSession: vi.fn(),
       isSessionGenerating: vi.fn((_sessionId: string) => false),
@@ -199,10 +220,7 @@ describe('Sidebar', () => {
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => emptySessionsMock,
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -212,6 +230,7 @@ describe('Sidebar', () => {
           loadSessions: vi.fn(),
           createSession: vi.fn(),
           deleteSession: vi.fn(),
+          deleteSessions: vi.fn(),
           renameSession: vi.fn(),
           switchSession: vi.fn(),
           setPendingSessionId: vi.fn(),
@@ -245,7 +264,7 @@ describe('Sidebar', () => {
     expect(screen.queryByText('Send a message to create your first chat.')).not.toBeInTheDocument();
   });
 
-  it('handleDeleteConfirm calls deleteSession before clearChat for active session', async () => {
+  it('single delete calls deleteSession before clearChat for active session', async () => {
     const { container } = render(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
@@ -255,13 +274,10 @@ describe('Sidebar', () => {
     fireEvent.click(menuButton!);
 
     fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }));
-    expect(screen.getByText('Delete Chat')).toBeInTheDocument();
-
-    const deleteConfirmButton = screen.getByRole('button', { name: 'Delete' });
-    fireEvent.click(deleteConfirmButton);
 
     await waitFor(() => {
-      // deleteSession is called first, then clearChat for active session
+      // deleteSession is called first, then clearChat for the active session —
+      // no dialog step in between anymore.
       expect(mockStore.deleteSession).toHaveBeenCalledWith('s1');
       expect(mockChatStore.getState().clearChat).toHaveBeenCalled();
       // Verify order: deleteSession must be called before clearChat
@@ -269,6 +285,219 @@ describe('Sidebar', () => {
       const clearCallOrder = mockChatStoreClearChat.mock.invocationCallOrder[0];
       expect(deleteCallOrder).toBeLessThan(clearCallOrder);
     });
+  });
+
+  it('single delete of the active session clears chat and toasts success', async () => {
+    const { container } = render(<Sidebar />);
+
+    const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
+    const menuButton = menuIcons[0]?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(menuButton!);
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }));
+
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat deleted' });
+    });
+    expect(mockChatStoreClearChat).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('the Collapse chats button calls the uiStore toggleSidebar', () => {
+    render(<Sidebar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse chats' }));
+
+    expect(mockToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Sidebar — Multi-select', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+    };
+  });
+
+  it('entering select mode renders one checkbox per session and hides the row menus', () => {
+    const { container } = render(<Sidebar />);
+    expect(container.querySelectorAll('input[data-testid^="session-checkbox"]')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+
+    expect(container.querySelectorAll('input[data-testid^="session-checkbox"]')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-testid="SessionMenuIcon"]')).toHaveLength(0);
+  });
+
+  it('row click in select mode toggles selection and does not call switchSession', () => {
+    const { container } = render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+
+    const rows = container.querySelectorAll('.session-row');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(rows[0]!);
+    expect(mockStore.switchSession).not.toHaveBeenCalled();
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(container.querySelector('input[data-testid="session-checkbox-s1"]')).toBeChecked();
+
+    // Clicking the same row again deselects it.
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(rows[0]!);
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    expect(container.querySelector('input[data-testid="session-checkbox-s1"]')).not.toBeChecked();
+  });
+
+  it('the Delete selected chats icon is disabled at 0 selected and enabled after checking a row', () => {
+    render(<Sidebar />);
+    // Outside select mode the icon is not rendered at all.
+    expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    expect(screen.getByRole('button', { name: 'Delete selected chats' })).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('session-checkbox-s1'));
+    expect(screen.getByRole('button', { name: 'Delete selected chats' })).toBeEnabled();
+  });
+
+  it('confirming the batch delete calls deleteSessions with the selected ids, toasts the count and exits select mode', async () => {
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    fireEvent.click(screen.getByTestId('session-checkbox-s1'));
+    fireEvent.click(screen.getByTestId('session-checkbox-s2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
+
+    expect(screen.getByText('Delete Chats')).toBeInTheDocument();
+    expect(screen.getByText(/2 chats/)).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(mockStore.deleteSessions).toHaveBeenCalledWith(['s1', 's2']);
+    });
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '2 chats deleted' });
+    // Select mode exited after confirm.
+    expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('cancelling the batch delete does not delete, keeps the sessions and exits select mode', () => {
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    fireEvent.click(screen.getByTestId('session-checkbox-s1'));
+    fireEvent.click(screen.getByTestId('session-checkbox-s2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+
+    expect(mockStore.deleteSessions).not.toHaveBeenCalled();
+    expect(screen.getByText('Chat One')).toBeInTheDocument();
+    expect(screen.getByText('Chat Two')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('the batch dialog shows the singular count for exactly one selected session', () => {
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    fireEvent.click(screen.getByTestId('session-checkbox-s1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
+
+    expect(screen.getByText(/1 chat/)).toBeInTheDocument();
+    expect(mockStore.deleteSessions).not.toHaveBeenCalled();
+  });
+});
+
+describe('Sidebar — Collapsed strip', () => {
+  /** Re-imports Sidebar with the uiStore mocked to `sidebarOpen: false`. */
+  const importCollapsedSidebar = async (hooksOver: Record<string, unknown> = {}) => {
+    vi.resetModules();
+    vi.doMock('../../hooks/useSessions', () => ({
+      useSessions: () => ({
+        ...mockStore,
+        isSessionGenerating: vi.fn((_id: string) => false),
+        isBackgroundGenerating: vi.fn((_id: string) => false),
+        pendingSessionId: null,
+        hasPendingResponse: vi.fn((_id: string) => false),
+        ...hooksOver,
+      }),
+    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock({ sidebarOpen: false }));
+    vi.doMock('../../stores/sessionStore', () => ({
+      useSessionStore: {
+        getState: () => ({
+          activeSessionId: 's1',
+          sessions: [],
+          pendingSessionId: null,
+          loadSessions: vi.fn(),
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          deleteSessions: vi.fn(),
+          renameSession: vi.fn(),
+          switchSession: vi.fn(),
+          setPendingSessionId: vi.fn(),
+          promotePendingToActive: vi.fn(),
+        }),
+      },
+    }));
+    vi.doMock('../../stores/chatStore', () => ({
+      useChatStore: {
+        getState: () => ({
+          clearChat: mockChatStoreClearChat,
+        }),
+      },
+    }));
+    const { default: SidebarModule } = await import('./Sidebar');
+    return SidebarModule;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+    };
+  });
+
+  it('collapsed render shows the Expand + New chat icon buttons and no Recent label or search', async () => {
+    const SidebarModule = await importCollapsedSidebar();
+    render(<SidebarModule />);
+
+    expect(screen.getByRole('button', { name: 'Expand chats' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
+    expect(screen.queryByText('Recent')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search chats')).not.toBeInTheDocument();
+  });
+
+  it('collapsed render shows one icon button per session with the name in the tooltip', async () => {
+    const SidebarModule = await importCollapsedSidebar();
+    render(<SidebarModule />);
+
+    const one = screen.getByRole('button', { name: 'Chat One' });
+    expect(screen.getByRole('button', { name: 'Chat Two' })).toBeInTheDocument();
+
+    fireEvent.mouseOver(one);
+    await waitFor(() => {
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Chat One');
+    });
+  });
+
+  it('clicking a collapsed icon switches to that session', async () => {
+    const SidebarModule = await importCollapsedSidebar();
+    render(<SidebarModule />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chat Two' }));
+    expect(mockStore.switchSession).toHaveBeenCalledWith('s2');
   });
 });
 
@@ -293,10 +522,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_sessionId: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -350,10 +576,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((sessionId: string) => pendingResponses.has(sessionId)),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -405,10 +628,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -469,10 +689,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({
@@ -531,10 +748,7 @@ describe('Sidebar — Background Streaming Badges', () => {
         hasPendingResponse: vi.fn((_id: string) => false),
       }),
     }));
-    vi.doMock('../../stores/uiStore', () => ({
-      useUiStore: (selector?: (s: { showToast: unknown }) => unknown) =>
-        selector ? selector({ showToast: vi.fn() }) : { showToast: vi.fn() },
-    }));
+    vi.doMock('../../stores/uiStore', () => uiStoreMock());
     vi.doMock('../../stores/sessionStore', () => ({
       useSessionStore: {
         getState: () => ({

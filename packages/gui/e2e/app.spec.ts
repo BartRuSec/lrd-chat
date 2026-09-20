@@ -208,7 +208,8 @@ test.describe('LRD Chat GUI E2E', () => {
     const row = page.locator('li.MuiListItem-root').filter({ hasText: 'New Chat #1' }).first();
     await row.locator('button[aria-label^="Menu for"]').click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    // Single delete is direct — the confirm dialog only remains for batch deletes.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.waitForTimeout(500);
 
     // "No chats yet" should be visible again
@@ -408,5 +409,30 @@ test.describe('LRD Chat GUI E2E', () => {
     await gear.click();
     // Conditional render removes the <aside> from the DOM — toBeHidden passes when detached.
     await expect(page.getByLabel('API Endpoint')).toBeHidden();
+  });
+
+  test('drags the right-edge handle to resize the session column (persisted)', async ({ page }) => {
+    const column = page.getByTestId('sidebar-column');
+    const before = (await column.boundingBox())!.width;
+
+    const handle = page.getByTestId('sidebar-resize-handle');
+    await expect(handle).toBeVisible();
+    const hb = (await handle.boundingBox())!;
+    const x = hb.x + hb.width / 2;
+
+    await page.mouse.move(x, hb.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, hb.y + 200, { steps: 5 });
+    await page.mouse.up();
+
+    const after = (await column.boundingBox())!.width;
+    expect(after).toBeGreaterThan(before + 40);
+
+    // The width is persisted (localStorage) and survives a reload.
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await new Promise((r) => setTimeout(r, 500));
+    const reloaded = (await column.boundingBox())!.width;
+    expect(reloaded).toBeGreaterThan(before + 40);
   });
 });

@@ -40,7 +40,8 @@ test.describe('Session Reliability', () => {
     await expect(sessionItem).toBeVisible({ timeout: 5000 });
     await sessionItem.locator('button[aria-label^="Menu for"]').click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    // Single delete is direct — the confirm dialog only remains for batch deletes.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.waitForTimeout(500);
 
     content = await page.evaluate(() => document.body.innerText);
@@ -57,7 +58,8 @@ test.describe('Session Reliability', () => {
     const sessionItem = page.locator('li.MuiListItem-root').filter({ hasText: 'New Chat' }).first();
     await sessionItem.locator('button[aria-label^="Menu for"]').click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    // Single delete is direct — the confirm dialog only remains for batch deletes.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.waitForTimeout(500);
 
     // Create new
@@ -102,7 +104,8 @@ test.describe('Session Reliability', () => {
     const sessionItem = page.locator('li.MuiListItem-root').filter({ hasText: 'New Chat' }).first();
     await sessionItem.locator('button[aria-label^="Menu for"]').click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    // Single delete is direct — the confirm dialog only remains for batch deletes.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.waitForTimeout(500);
 
     // Verify: empty state, no errors, no orphan "Generating" indicator
@@ -145,7 +148,8 @@ test.describe('Session Reliability', () => {
     const sessionA = page.locator('li.MuiListItem-root').filter({ hasText: 'New Chat #1' }).first();
     await sessionA.locator('button[aria-label^="Menu for"]').click();
     await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    // Single delete is direct — the confirm dialog only remains for batch deletes.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.waitForTimeout(500);
 
     // Verify: B is still visible and active, no errors

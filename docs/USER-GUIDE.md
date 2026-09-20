@@ -86,9 +86,14 @@ the answer, so it is not kept.
 
 ### Deleting Sessions
 
-- Click the trash icon next to a session name
-- A confirmation dialog appears before deletion
+- **Single:** open the **⋮** menu on a session row and click **Delete** — the session is deleted immediately, with no confirmation dialog
+- **Batch:** click the **select** icon in the session list header, tick the sessions to remove, then click the **trash** icon — a confirmation dialog shows the count; **Cancel** keeps them, **Delete** removes all of them
 - Deleting the active session clears the chat window
+
+### Collapsing & Resizing the Session List
+
+- Click the **collapse** icon in the session list header to shrink the column to a 48 px icon strip (one icon per session, name in a tooltip on hover); the **expand** icon in the strip restores the full list
+- On desktop, drag the right edge of the column to make it narrower or wider (200–420 px); the width is remembered across restarts
 
 ### Session Indicators
 

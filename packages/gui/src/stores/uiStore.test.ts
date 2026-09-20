@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useUiStore } from './uiStore';
+import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './uiStore';
 
 describe('UI Store', () => {
   beforeEach(() => {
@@ -132,3 +132,23 @@ describe('uiStore — toasts', () => {
     expect(result.current.toasts).toEqual([]);
   });
 });
+
+describe('uiStore — sidebar width', () => {
+  beforeEach(() => {
+    useUiStore.setState({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH });
+  });
+
+  it('defaults to DEFAULT_SIDEBAR_WIDTH', () => {
+    const { result } = renderHook(() => useUiStore());
+    expect(result.current.sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
+  });
+
+  it('setSidebarWidth updates the column width', () => {
+    const { result } = renderHook(() => useUiStore());
+    act(() => {
+      result.current.setSidebarWidth(320);
+    });
+    expect(result.current.sidebarWidth).toBe(320);
+  });
+});
+

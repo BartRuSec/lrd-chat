@@ -2,8 +2,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Theme, ThemeSkin, Toast, ToastInput } from '../types';
 
+export const DEFAULT_SIDEBAR_WIDTH = 248;
+
 interface UiState {
   sidebarOpen: boolean;
+  /** Session column width in px — right-edge drag handle, persisted. */
+  sidebarWidth: number;
   settingsOpen: boolean;
   theme: Theme;
   /**
@@ -23,6 +27,7 @@ interface UiState {
   showToast: (toast: ToastInput) => string;
   dismissToast: (id: string) => void;
   toggleSidebar: () => void;
+  setSidebarWidth: (width: number) => void;
   openSettings: () => void;
   closeSettings: () => void;
   setTheme: (theme: Theme) => void;
@@ -32,6 +37,7 @@ interface UiState {
 
 export const useUiStore = create<UiState>()(persist((set) => ({
   sidebarOpen: true,
+  sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   settingsOpen: false,
   theme: { mode: 'dark', skin: 'graphite' },
   toasts: [],
@@ -50,6 +56,10 @@ export const useUiStore = create<UiState>()(persist((set) => ({
     set((state) => ({ sidebarOpen: !state.sidebarOpen }));
   },
 
+  setSidebarWidth: (width) => {
+    set({ sidebarWidth: width });
+  },
+
   openSettings: () => {
     set({ settingsOpen: true });
   },
@@ -66,5 +76,7 @@ export const useUiStore = create<UiState>()(persist((set) => ({
   setThemeSkin: (skin) => set((state) => ({ theme: { ...state.theme, skin } })),
 }), {
   name: 'lrd-chat-ui',
-  partialize: (state) => ({ theme: state.theme }),
+  // sidebarOpen + sidebarWidth persist so the layout choice survives a restart.
+  // Pre-feature localStorage entries lack the keys and merge over the defaults (no migration).
+  partialize: (state) => ({ theme: state.theme, sidebarOpen: state.sidebarOpen, sidebarWidth: state.sidebarWidth }),
 }));

@@ -13,29 +13,61 @@ import {
   TextField,
   Divider,
   InputAdornment,
+  IconButton,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
+import DeleteIcon from '@mui/icons-material/Delete';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import SelectAllIcon from '@mui/icons-material/SelectAll';
 import { useSessions } from '../../hooks/useSessions';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import SessionRow from '../molecules/SessionRow';
+import CollapsedSessionList from '../molecules/CollapsedSessionList';
 
 /**
- * Session list: New-chat button, search field, "Recent" list (one `SessionRow`
- * per session) and the rename/delete confirmation dialogs. Per-row hover,
- * marquee title and badges live in `molecules/SessionRow` (+ atoms).
+ * Session-list column. Expanded: New-chat button, search field, a "Recent"
+ * list (one `SessionRow` per session) and the batch-delete confirmation
+ * dialog (the ONE dialog left — single delete is direct, no confirm).
+ * Collapsed (`uiStore.sidebarOpen === false`, desktop): a 48 px icon strip —
+ * expand, new-chat and `CollapsedSessionList` (one icon per session).
+ *
+ * Multi-select mode + selection are transient view state (local `useState`,
+ * deliberately NOT a store — no new store, no cycle with the
+ * settingsStore → sessionStore dynamic import).
+ *
+ * Per-row hover, marquee title, badges and select-mode checkboxes live in
+ * `molecules/SessionRow` (+ atoms); the collapsed strip in
+ * `molecules/CollapsedSessionList`.
  */
 const Sidebar: React.FC = () => {
-  const { sessions, activeSessionId, createSession, deleteSession, renameSession, switchSession, isSessionGenerating, isBackgroundGenerating, hasPendingResponse } = useSessions();
+  const {
+    sessions,
+    activeSessionId,
+    createSession,
+    deleteSession,
+    deleteSessions,
+    renameSession,
+    switchSession,
+    isSessionGenerating,
+    isBackgroundGenerating,
+    hasPendingResponse,
+  } = useSessions();
+  const showToast = useUiStore((s) => s.showToast);
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [editingSession, setEditingSession] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const showToast = useUiStore((s) => s.showToast);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const handleNewChat = async () => {
     try {
@@ -68,28 +100,18 @@ const Sidebar: React.FC = () => {
     setEditingSession(null);
   };
 
-  const handleDelete = (id: string) => {
-    setEditingSession(id);
-    setDeleteDialogOpen(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (editingSession) {
-      try {
-        const sessionStore = useSessionStore.getState();
-        const wasActive = sessionStore.activeSessionId === editingSession;
-
-        await deleteSession(editingSession);
-        if (wasActive) {
-          useChatStore.getState().clearChat();
-        }
-        showToast({ severity: 'success', message: 'Chat deleted' });
-      } catch {
-        showToast({ severity: 'error', message: 'Failed to delete chat' });
-      } finally {
-        setDeleteDialogOpen(false);
-        setEditingSession(null);
+  const handleDelete = async (id: string) => {
+    // Direct delete — the single-session confirm dialog was removed (friction).
+    // Batch delete is the only remaining dialog.
+    const wasActive = useSessionStore.getState().activeSessionId === id;
+    try {
+      await deleteSession(id);
+      if (wasActive) {
+        useChatStore.getState().clearChat();
       }
+      showToast({ severity: 'success', message: 'Chat deleted' });
+    } catch {
+      showToast({ severity: 'error', message: 'Failed to delete chat' });
     }
   };
 
@@ -97,10 +119,88 @@ const Sidebar: React.FC = () => {
     switchSession(id);
   };
 
+  // ── Multi-select ─────────────────────────────────────────────────────────
+  const handleToggleSelectMode = () => {
+    if (selectMode) {
+      setSelectMode(false);
+      setSelectedIds([]);
+    } else {
+      setSelectMode(true);
+    }
+  };
+
+  const handleToggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+  };
+
+  const handleBatchDeleteConfirm = async () => {
+    const ids = selectedIds;
+    if (ids.length === 0) {
+      setDeleteDialogOpen(false);
+      return;
+    }
+    const wasActive = activeSessionId !== null && ids.includes(activeSessionId);
+    try {
+      await deleteSessions(ids);
+      if (wasActive) {
+        useChatStore.getState().clearChat();
+      }
+      showToast({ severity: 'success', message: `${ids.length} ${ids.length === 1 ? 'chat' : 'chats'} deleted` });
+    } catch {
+      showToast({ severity: 'error', message: 'Failed to delete chats' });
+    } finally {
+      setDeleteDialogOpen(false);
+      exitSelectMode();
+    }
+  };
+
+  const handleBatchDeleteCancel = () => {
+    setDeleteDialogOpen(false);
+    exitSelectMode();
+  };
+
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredSessions = normalizedSearchQuery
     ? sessions.filter((session) => session.name.toLocaleLowerCase().includes(normalizedSearchQuery))
     : sessions;
+
+  // ── Collapsed: 48 px icon strip (desktop-only by construction — App hides
+  // the whole column when sidebarOpen === false on mobile) ─────────────────
+  if (!sidebarOpen) {
+    return (
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          height: '100%',
+          width: '100%',
+          px: 0.5,
+          py: 1,
+          gap: 1,
+        }}
+      >
+        <IconButton size="small" onClick={toggleSidebar} aria-label="Expand chats">
+          <ChevronRightIcon fontSize="small" />
+        </IconButton>
+        <IconButton size="small" onClick={handleNewChat} aria-label="New chat">
+          <AddIcon fontSize="small" />
+        </IconButton>
+        <Divider orientation="vertical" sx={{ flexGrow: 1, height: 0 }} />
+        <CollapsedSessionList
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          isGenerating={(id) => isSessionGenerating(id) || isBackgroundGenerating(id)}
+          onSelect={handleSessionClick}
+        />
+      </Box>
+    );
+  }
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%' }}>
@@ -135,12 +235,38 @@ const Sidebar: React.FC = () => {
 
       <Divider />
 
-      <Typography
-        variant="overline"
-        sx={{ px: 1.5, pt: 1.25, color: 'text.secondary', letterSpacing: '0.12em' }}
-      >
-        Recent
-      </Typography>
+      {/* Header action row: "Recent" label + select / delete-selected / collapse */}
+      <Box sx={{ px: 1.5, pt: 1.25, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <Typography
+          variant="overline"
+          sx={{ mr: 'auto', color: 'text.secondary', letterSpacing: '0.12em' }}
+        >
+          Recent
+        </Typography>
+        {selectMode && (
+          <IconButton
+            size="small"
+            onClick={() => setDeleteDialogOpen(true)}
+            aria-label="Delete selected chats"
+            color="error"
+            disabled={selectedIds.length === 0}
+          >
+            <DeleteIcon fontSize="small" />
+          </IconButton>
+        )}
+        <IconButton
+          size="small"
+          onClick={handleToggleSelectMode}
+          aria-label="Select chats"
+          color={selectMode ? 'primary' : 'default'}
+        >
+          <SelectAllIcon fontSize="small" />
+        </IconButton>
+        
+        <IconButton size="small" onClick={toggleSidebar} aria-label="Collapse chats">
+          <ChevronLeftIcon fontSize="small" />
+        </IconButton>
+      </Box>
 
       <List sx={{ flexGrow: 1, overflow: 'auto', px: 0.5, pt: 0.5 }}>
         {filteredSessions.length === 0 && (
@@ -165,6 +291,9 @@ const Sidebar: React.FC = () => {
             onSelect={handleSessionClick}
             onRename={handleRename}
             onDelete={handleDelete}
+            selectMode={selectMode}
+            selected={selectedIds.includes(session.id)}
+            onToggleSelect={handleToggleSelect}
           />
         ))}
       </List>
@@ -187,17 +316,18 @@ const Sidebar: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={deleteDialogOpen} onClose={() => setDeleteDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Delete Chat</DialogTitle>
+      <Dialog open={deleteDialogOpen} onClose={handleBatchDeleteCancel} maxWidth="sm" fullWidth>
+        <DialogTitle>Delete Chats</DialogTitle>
         <DialogContent>
-          <Typography>Are you sure you want to delete this chat? This action cannot be undone.</Typography>
+          <Typography>
+            Are you sure you want to delete {selectedIds.length} {selectedIds.length === 1 ? 'chat' : 'chats'}? This action cannot be undone.
+          </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDeleteDialogOpen(false)}>Cancel</Button>
-          <Button onClick={handleDeleteConfirm} variant="contained" color="error">Delete</Button>
+          <Button onClick={handleBatchDeleteCancel}>Cancel</Button>
+          <Button onClick={handleBatchDeleteConfirm} variant="contained" color="error">Delete</Button>
         </DialogActions>
       </Dialog>
-
     </Box>
   );
 };

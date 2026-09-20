@@ -9,6 +9,8 @@ const mockLoadMessages = vi.fn().mockResolvedValue(undefined);
 
 const mockUiState = {
   sidebarOpen: true,
+  sidebarWidth: 248,
+  setSidebarWidth: vi.fn(),
   settingsOpen: false,
   theme: { mode: 'dark' as const, skin: 'graphite' as const },
   toggleSidebar: vi.fn(),
@@ -235,5 +237,22 @@ describe('App', () => {
 
     // The settings panel should NOT be in the DOM
     expect(screen.queryByTestId('settings-panel')).toBeNull();
+  });
+
+  it('sizes the sidebar column from the store and shows the resize handle when open', async () => {
+    mockUiState.sidebarWidth = 320;
+    const App = (await import('./App')).default;
+    render(<App />);
+
+    expect(screen.getByTestId('sidebar-column')).toHaveStyle({ width: '320px' });
+    expect(screen.getByTestId('sidebar-resize-handle')).toBeInTheDocument();
+  });
+
+  it('hides the resize handle when the sidebar is collapsed', async () => {
+    mockUiState.sidebarOpen = false;
+    const App = (await import('./App')).default;
+    render(<App />);
+
+    expect(screen.queryByTestId('sidebar-resize-handle')).not.toBeInTheDocument();
   });
 });
