@@ -27,6 +27,7 @@ import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
+import { reorderList } from '../../utils/reorderList';
 import type { SessionSearchHit } from '../../types';
 import SessionRow from '../molecules/SessionRow';
 import CollapsedSessionList from '../molecules/CollapsedSessionList';
@@ -35,8 +36,9 @@ import CollapsedSessionList from '../molecules/CollapsedSessionList';
 const SEARCH_DEBOUNCE_MS = 300;
 
 /**
- * Session-list column. Expanded: New-chat button, search field, a "Recent"
- * list (one `SessionRow` per session) and the batch-delete confirmation
+ * Session-list column. Expanded: New-chat button, search field, a "Chats"
+ * list (one `SessionRow` per session, user-reorderable via drag & drop) and
+ * the batch-delete confirmation
  * dialog (the ONE dialog left — single delete is direct, no confirm).
  * Collapsed (`uiStore.sidebarOpen === false`, desktop): a 48 px icon strip —
  * expand, new-chat and `CollapsedSessionList` (one icon per session).
@@ -61,6 +63,7 @@ const Sidebar: React.FC = () => {
     deleteSession,
     deleteSessions,
     renameSession,
+    reorderSessions,
     switchSession,
     isSessionGenerating,
     isBackgroundGenerating,
@@ -77,6 +80,8 @@ const Sidebar: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Transient drag view state (same rule as selectMode — NOT a store).
+  const [drag, setDrag] = useState<{ sourceId: string; overId: string | null; edge: 'top' | 'bottom' } | null>(null);
 
   // Content search (async, debounced): hits from the main-process FTS search,
   // unioned with the synchronous name filter below. `latestContentQuery` is
@@ -104,6 +109,9 @@ const Sidebar: React.FC = () => {
   };
 
   const trimmedQuery = searchQuery.trim();
+  // Never drag a filtered subset — a search result has no unambiguous target
+  // list, and select mode redefines the row click.
+  const dragEnabled = !trimmedQuery && !selectMode;
   useEffect(() => {
     if (!trimmedQuery) return;
     latestContentQuery.current = trimmedQuery;
@@ -217,6 +225,43 @@ const Sidebar: React.FC = () => {
     exitSelectMode();
   };
 
+  // ── Drag & drop reorder (native HTML5 events; full id list over IPC) ───
+  const handleRowDragStart = (id: string) => {
+    if (!dragEnabled) return;
+    setDrag({ sourceId: id, overId: id, edge: 'bottom' });
+  };
+
+  const handleRowDragOver = (id: string, e: React.DragEvent) => {
+    if (!drag) return;
+    e.preventDefault(); // required to allow the drop
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+    setDrag((prev) => (prev && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
+  };
+
+  const handleRowDrop = (id: string, e: React.DragEvent) => {
+    e.preventDefault();
+    const final = drag;
+    setDrag(null);
+    if (!final || final.sourceId === id) return; // self-drop
+    const from = sessions.findIndex((s) => s.id === final.sourceId);
+    const targetIndex = sessions.findIndex((s) => s.id === id);
+    if (from === -1 || targetIndex === -1) return;
+    const insertAt = final.edge === 'top' ? targetIndex : targetIndex + 1;
+    const to = insertAt > from ? insertAt - 1 : insertAt;
+    const next = reorderList(sessions, from, to);
+    if (next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) {
+      return; // no-op drop — no IPC
+    }
+    reorderSessions(next.map((s) => s.id)).catch(() => {
+      showToast({ severity: 'error', message: 'Failed to reorder chats' });
+    });
+  };
+
+  const handleRowDragEnd = () => {
+    setDrag(null);
+  };
+
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const contentHitById = useMemo(
     () => new Map<string, SessionSearchHit>(contentHits.map((h) => [h.sessionId, h])),
@@ -296,13 +341,13 @@ const Sidebar: React.FC = () => {
 
       <Divider />
 
-      {/* Header action row: "Recent" label + select / delete-selected / collapse */}
+      {/* Header action row: "Chats" label + select / delete-selected / collapse */}
       <Box sx={{ px: 1.5, pt: 1.25, display: 'flex', alignItems: 'center', gap: 0.5 }}>
         <Typography
           variant="overline"
           sx={{ mr: 'auto', color: 'text.secondary', letterSpacing: '0.12em' }}
         >
-          Recent
+          Chats
         </Typography>
         {selectMode && (
           <IconButton
@@ -356,6 +401,16 @@ const Sidebar: React.FC = () => {
             selected={selectedIds.includes(session.id)}
             onToggleSelect={handleToggleSelect}
             searchSnippet={contentHitById.get(session.id)?.snippet ?? null}
+            isDragSource={drag?.sourceId === session.id}
+            dragIndicator={drag && drag.overId === session.id ? drag.edge : null}
+            {...(dragEnabled
+              ? {
+                  onDragStartRow: handleRowDragStart,
+                  onDragOverRow: handleRowDragOver,
+                  onDropRow: handleRowDrop,
+                  onDragEndRow: handleRowDragEnd,
+                }
+              : {})}
           />
         ))}
       </List>

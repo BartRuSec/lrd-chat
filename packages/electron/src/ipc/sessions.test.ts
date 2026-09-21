@@ -13,6 +13,7 @@ const mockDb = {
   renameSession: vi.fn(),
   getSession: vi.fn(),
   getAllSessions: vi.fn(() => mockSessions),
+  reorderSessions: vi.fn(),
   searchSessionsByContent: vi.fn(() => [] as Array<{ sessionId: string; matchCount: number; snippet: string | null }>),
 };
 
@@ -28,6 +29,7 @@ vi.mock('../db/db', () => ({
   renameSession: mockDb.renameSession,
   getSession: mockDb.getSession,
   getAllSessions: mockDb.getAllSessions,
+  reorderSessions: mockDb.reorderSessions,
   searchSessionsByContent: mockDb.searchSessionsByContent,
 }));
 
@@ -95,6 +97,34 @@ describe('Session IPC Handlers', () => {
     handler({}, 'session-123', 'New Name');
 
     expect(mockDb.renameSession).toHaveBeenCalledWith('session-123', 'New Name');
+  });
+
+  it('reorderSessions handler', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:reorder'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    handler({}, ['a', 'b', 'c']);
+
+    expect(mockDb.reorderSessions).toHaveBeenCalledWith(['a', 'b', 'c']);
+  });
+
+  it('reorderSessions handler wraps db errors', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:reorder'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    mockDb.reorderSessions.mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    expect(() => handler({}, ['a'])).toThrow('Failed to reorder sessions:');
   });
 
   it('searchSessionsByContent handler', () => {

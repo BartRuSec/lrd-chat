@@ -23,6 +23,15 @@ interface SessionRowProps {
   /** Excerpt of the first message matching the current search — rendered as a
    *  plain-text caption under the title when this row is a content match. */
   searchSnippet?: string | null;
+  /** True while this row is the active drag source (row dims). */
+  isDragSource?: boolean;
+  /** Insertion indicator edge on this row while another row is dragged over it. */
+  dragIndicator?: 'top' | 'bottom' | null;
+  /** Presentational drag pass-throughs — all DnD logic stays in the parent. */
+  onDragStartRow?: (id: string, e: React.DragEvent) => void;
+  onDragOverRow?: (id: string, e: React.DragEvent) => void;
+  onDropRow?: (id: string, e: React.DragEvent) => void;
+  onDragEndRow?: () => void;
 }
 
 /**
@@ -47,6 +56,12 @@ const SessionRow: React.FC<SessionRowProps> = ({
   selected = false,
   onToggleSelect,
   searchSnippet = null,
+  isDragSource = false,
+  dragIndicator = null,
+  onDragStartRow,
+  onDragOverRow,
+  onDropRow,
+  onDragEndRow,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
@@ -69,11 +84,34 @@ const SessionRow: React.FC<SessionRowProps> = ({
           selected={isActive}
           onClick={() => (selectMode ? onToggleSelect?.(session.id) : onSelect(session.id))}
           className="session-row"
+          data-testid={`session-row-${session.id}`}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
+          draggable={onDragStartRow ? true : undefined}
+          onDragStart={
+            onDragStartRow
+              ? (e) => {
+                  e.dataTransfer.setData('text/plain', session.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  onDragStartRow(session.id, e);
+                }
+              : undefined
+          }
+          onDragOver={onDragOverRow ? (e) => onDragOverRow(session.id, e) : undefined}
+          onDrop={onDropRow ? (e) => onDropRow(session.id, e) : undefined}
+          onDragEnd={onDragEndRow ? () => onDragEndRow() : undefined}
           sx={{
             py: 0.5,
             pr: 0.5,
+            opacity: isDragSource ? 0.4 : 1,
+            ...(dragIndicator === 'top' && {
+              borderTop: '2px solid',
+              borderColor: 'primary.main',
+            }),
+            ...(dragIndicator === 'bottom' && {
+              borderBottom: '2px solid',
+              borderColor: 'primary.main',
+            }),
             '&:hover .session-menu': { opacity: 1 },
             '& .session-title-container': {
               maskImage: 'linear-gradient(to right, black 96%, transparent)',

@@ -49,6 +49,14 @@ export function registerSessionHandlers(): void {
     }
   });
 
+  ipcMain.handle('session:reorder', (_event, orderedIds: string[]): void => {
+    try {
+      db.reorderSessions(orderedIds);
+    } catch (error) {
+      throw new Error(`Failed to reorder sessions: ${error}`);
+    }
+  });
+
   ipcMain.handle('session:search', (_event, query: string): SessionSearchHit[] => {
     try {
       return db.searchSessionsByContent(query);

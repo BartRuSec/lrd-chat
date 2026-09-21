@@ -12,6 +12,7 @@ export const useSessions = () => {
   const deleteSession = useSessionStore((s) => s.deleteSession);
   const deleteSessions = useSessionStore((s) => s.deleteSessions);
   const renameSession = useSessionStore((s) => s.renameSession);
+  const reorderSessions = useSessionStore((s) => s.reorderSessions);
   const switchSession = useSessionStore((s) => s.switchSession);
 
   // Per-session generation state from chatStore — single source of truth.
@@ -55,6 +56,7 @@ export const useSessions = () => {
     deleteSession,
     deleteSessions,
     renameSession,
+    reorderSessions,
     switchSession,
   };
 };

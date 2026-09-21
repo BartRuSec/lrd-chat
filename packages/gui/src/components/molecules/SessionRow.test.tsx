@@ -89,3 +89,63 @@ describe('SessionRow', () => {
     expect(screen.getByText('Delete')).toBeTruthy();
   });
 });
+
+describe('SessionRow — drag & drop pass-through', () => {
+  it('is draggable and fires onDragStartRow with the session id when DnD props are passed', () => {
+    const onDragStartRow = vi.fn();
+    const { utils } = renderRow({}, { onDragStartRow });
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    expect(row).toHaveAttribute('draggable', 'true');
+    expect(row).toHaveAttribute('data-testid', 'session-row-s1');
+    fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn() } });
+    expect(onDragStartRow).toHaveBeenCalledWith('s1', expect.anything());
+  });
+
+  it('is not draggable without DnD props (backward compatible)', () => {
+    const { utils } = renderRow();
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    expect(row).not.toHaveAttribute('draggable');
+  });
+
+  it('dims the row when isDragSource and still fires onSelect on click', () => {
+    const { utils, onSelect } = renderRow({}, { isDragSource: true });
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    expect(window.getComputedStyle(row).opacity).toBe('0.4');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('s1');
+  });
+
+  it('renders the bottom insertion indicator (2px line) and still fires onSelect on click', () => {
+    const { utils, onSelect } = renderRow({}, { dragIndicator: 'bottom' });
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    expect(window.getComputedStyle(row).borderBottomWidth).toBe('2px');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('s1');
+  });
+
+  it('renders the top insertion indicator (2px line) and still fires onSelect on click', () => {
+    const { utils, onSelect } = renderRow({}, { dragIndicator: 'top' });
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    expect(window.getComputedStyle(row).borderTopWidth).toBe('2px');
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith('s1');
+  });
+
+  it('fires onDragOverRow / onDropRow / onDragEndRow when passed', () => {
+    const onDragOverRow = vi.fn();
+    const onDropRow = vi.fn();
+    const onDragEndRow = vi.fn();
+    const { utils } = renderRow(
+      {},
+      { onDragStartRow: vi.fn(), onDragOverRow, onDropRow, onDragEndRow },
+    );
+    const row = utils.container.querySelector('.session-row') as HTMLElement;
+    fireEvent.dragOver(row, { dataTransfer: { setData: vi.fn() } });
+    expect(onDragOverRow).toHaveBeenCalledWith('s1', expect.anything());
+    fireEvent.drop(row, { dataTransfer: { setData: vi.fn() } });
+    expect(onDropRow).toHaveBeenCalledWith('s1', expect.anything());
+    fireEvent.dragEnd(row, { dataTransfer: { setData: vi.fn() } });
+    expect(onDragEndRow).toHaveBeenCalled();
+  });
+});
+

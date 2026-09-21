@@ -122,6 +122,8 @@ window.electron = {
   __mcpUpdateCalls: [],
   // Every mcpAdd call, with the deterministic id it was given (limit tests).
   __mcpAddCalls: [],
+  // Every session:reorder id list (top-first) — drag & drop spec asserts it.
+  __reorderCalls: [],
   __setEnabledCalls: [],
   __mcpConnectTimers: {},
   // Tool-loop scene: how many rounds to emit (default 1 — the plain scene).
@@ -134,7 +136,8 @@ window.electron = {
       name, model, systemPrompt: systemPrompt || '',
       createdAt: Date.now(), updatedAt: Date.now(),
     };
-    this._sessions.push(session);
+    // Top of the list — mirrors the v10 DB (sort_order = MIN - 1).
+    this._sessions.unshift(session);
     this._messages[session.id] = [];
     __saveMockState();
     return Promise.resolve(session);
@@ -166,7 +169,20 @@ window.electron = {
   },
 
   getAllSessions() {
-    return Promise.resolve([...this._sessions].sort((a, b) => b.updatedAt - a.updatedAt));
+    // Array order IS the sort_order order (mirrors the v10 DB query) — the
+    // updatedAt sort was dropped when ordering became user-defined.
+    return Promise.resolve(this._sessions.slice());
+  },
+
+  reorderSessions(orderedIds) {
+    (this.__reorderCalls = this.__reorderCalls || []).push(orderedIds.slice());
+    for (const id of orderedIds) {
+      if (!this._sessions.some((s) => s.id === id)) throw new Error('unknown session id: ' + id);
+    }
+    const kept = this._sessions.filter((s) => !orderedIds.includes(s.id)); // pending stays on top
+    this._sessions = kept.concat(orderedIds.map((id) => this._sessions.find((s) => s.id === id)));
+    __saveMockState();
+    return Promise.resolve();
   },
 
   // Chat content search — mirrors the real contract (case-insensitive

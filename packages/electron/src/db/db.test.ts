@@ -407,15 +407,17 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the full v9 schema including mcp_servers, the extraction cache and messages_fts', () => {
+  it('creates the full v10 schema including mcp_servers, the extraction cache and messages_fts', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     // The FTS5 shadow table is a virtual table, but it still appears in
     // sqlite_master with type = 'table' — the existing helper sees it.
     expect(tableNames(d)).toContain('messages_fts');
+    const sessionCols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((r) => r.name);
+    expect(sessionCols).toContain('sort_order');
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
     expect(cols).toContain('api_key');
@@ -423,18 +425,18 @@ describe('initSchema — fresh install', () => {
     d.close();
   });
 
-  it('is a no-op when the schema is already at v9', () => {
+  it('is a no-op when the schema is already at v10', () => {
     const file = path.join(tmpDir, 'fresh2.db');
     const d = new Database(file);
     db.initSchema(d);
     db.initSchema(d); // second run must early-return without error
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     d.close();
   });
 });
 
 describe('initSchema — legacy migrations', () => {
-  it('unversioned legacy DB (v0 with tables) migrates to v9 with mcp_servers, data intact', () => {
+  it('unversioned legacy DB (v0 with tables) migrates to v10 with mcp_servers, data intact', () => {
     const file = path.join(tmpDir, 'legacy0.db');
     const d = createLegacyV1(file);
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -445,7 +447,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     const sessions = d.prepare('SELECT id, name FROM sessions').all() as Array<{ id: string; name: string }>;
     expect(sessions).toEqual([{ id: 's1', name: 'Old Chat' }]);
@@ -454,7 +456,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v1 DB migrates to v9 with mcp_servers', () => {
+  it('v1 DB migrates to v10 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy1.db');
     const d = seedVersioned(file, 1, 'v1');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -462,13 +464,13 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     expect((d.prepare('SELECT name FROM sessions').all() as Array<{ name: string }>)[0].name).toBe('V1 Chat');
     d.close();
   });
 
-  it('v2 DB migrates to v9 with mcp_servers', () => {
+  it('v2 DB migrates to v10 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy2.db');
     const d = seedVersioned(file, 2, 'v2');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -478,7 +480,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     // v2→v3 added the model column
     const cols = (d.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
@@ -486,7 +488,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v3 DB migrates to v9 with mcp_servers', () => {
+  it('v3 DB migrates to v10 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy3.db');
     const d = seedVersioned(file, 3, 'v3');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -496,7 +498,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     const msgs = d.prepare('SELECT model FROM messages').all() as Array<{ model: string }>;
     expect(msgs[0].model).toBe('gpt-4');
@@ -508,12 +510,12 @@ describe('initSchema — legacy migrations', () => {
     const d = seedVersioned(file, 3, 'v3');
     db.initSchema(d);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('mcp_servers');
     d.close();
   });
 
-  it('v4 DB migrates to v9 adding env/api_key, extraction and attachment-access columns, existing row intact', () => {
+  it('v4 DB migrates to v10 adding env/api_key, extraction and attachment-access columns, existing row intact', () => {
     const file = path.join(tmpDir, 'legacy4.db');
     const d = createV4Db(file);
     d.prepare(
@@ -522,7 +524,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
     expect(cols).toContain('api_key');
@@ -537,7 +539,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v5 DB migrates to v9 adding the extraction cache, attachment row intact', () => {
+  it('v5 DB migrates to v10 adding the extraction cache, attachment row intact', () => {
     const file = path.join(tmpDir, 'legacy5.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -551,7 +553,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     const cols = (d.prepare('PRAGMA table_info(attachments)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('extracted_text');
     expect(cols).toContain('extracted_by');
@@ -565,7 +567,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v6 DB migrates to v9 adding mcp_servers.allow_attachments, defaulting to on', () => {
+  it('v6 DB migrates to v10 adding mcp_servers.allow_attachments, defaulting to on', () => {
     const file = path.join(tmpDir, 'legacy6.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -577,7 +579,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('allow_attachments');
     // An existing server keeps working on attachments — the default is on.
@@ -590,7 +592,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v7 DB migrates to v9 adding mcp_servers.max_tool_calls, legacy row defaults to 8', () => {
+  it('v7 DB migrates to v10 adding mcp_servers.max_tool_calls, legacy row defaults to 8', () => {
     const file = path.join(tmpDir, 'legacy7.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -603,7 +605,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('max_tool_calls');
     // The existing server keeps the default 8 — the value the app applied
@@ -618,7 +620,7 @@ describe('initSchema — legacy migrations', () => {
   });
 
 
-  it('v8 DB migrates to v9 adding messages_fts, backfilling user/assistant rows only', () => {
+  it('v8 DB migrates to v10 adding messages_fts, backfilling user/assistant rows only', () => {
     const file = path.join(tmpDir, 'legacy8.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -637,7 +639,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(9);
+    expect(userVersion(d)).toBe(10);
     expect(tableNames(d)).toContain('messages_fts');
     // The backfill indexed the PRE-EXISTING user/assistant rows…
     const alphaHits = searchChatContent(d, 'alpha-needle');
@@ -655,6 +657,121 @@ describe('initSchema — legacy migrations', () => {
     d.pragma('user_version = 99');
     expect(() => db.initSchema(d)).toThrow('Unsupported database schema version: 99');
     d.close();
+  });
+});
+
+describe('sessions — sort_order (schema v10)', () => {
+  it('v9 → v10 backfill freezes the current updated_at DESC order (id ASC tie-break)', () => {
+    const file = path.join(tmpDir, 'backfill.db');
+    const d = createV4Db(file);
+    const ins = d.prepare(
+      'INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    ins.run('s1', 'A', 'gpt-4', '', 1, 100);
+    ins.run('s2', 'B', 'gpt-4', '', 1, 200);
+    ins.run('s3', 'C', 'gpt-4', '', 1, 300);
+    ins.run('s4', 'D', 'gpt-4', '', 1, 300);
+    d.pragma('user_version = 9');
+
+    db.initSchema(d);
+
+    expect(userVersion(d)).toBe(10);
+    // Time-desc freeze: s3/s4 tie on updated_at → id ASC breaks the tie.
+    const rows = d
+      .prepare('SELECT id, sort_order FROM sessions ORDER BY sort_order ASC')
+      .all() as Array<{ id: string; sort_order: number }>;
+    expect(rows).toEqual([
+      { id: 's3', sort_order: 0 },
+      { id: 's4', sort_order: 1 },
+      { id: 's2', sort_order: 2 },
+      { id: 's1', sort_order: 3 },
+    ]);
+    d.close();
+  });
+
+  it('createSession lands on top (0 for the first, MIN(sort_order) - 1 after)', () => {
+    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    const b = db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    const c = db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    expect(db.getAllSessions().map((s) => s.id)).toEqual([c.id, b.id, a.id]);
+    const raw = db
+      .getDb()
+      .prepare('SELECT id, sort_order FROM sessions')
+      .all() as Array<{ id: string; sort_order: number }>;
+    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
+    expect(byId.get('a')).toBe(0);
+    expect(byId.get('b')).toBe(-1);
+    expect(byId.get('c')).toBe(-2);
+  });
+
+  it('getAllSessions orders by sort_order, not updated_at (rename does not move a session)', () => {
+    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    // Bumps a.updated_at to now — under the old ordering this would jump to top.
+    db.renameSession(a.id, 'Renamed A');
+    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('reorderSessions rewrites positions 0..n-1 over the provided ids (top-first)', () => {
+    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    const b = db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    const c = db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    expect(db.getAllSessions().map((s) => s.id)).toEqual([c.id, b.id, a.id]);
+
+    db.reorderSessions([a.id, c.id, b.id]);
+
+    expect(db.getAllSessions().map((s) => s.id)).toEqual([a.id, c.id, b.id]);
+    const raw = db
+      .getDb()
+      .prepare('SELECT id, sort_order FROM sessions')
+      .all() as Array<{ id: string; sort_order: number }>;
+    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
+    expect(byId.get('a')).toBe(0);
+    expect(byId.get('c')).toBe(1);
+    expect(byId.get('b')).toBe(2);
+  });
+
+  it('reorderSessions with a partial list keeps the omitted session on top', () => {
+    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    // Visible order is [C, B, A]; omitting C keeps its negative sort_order ahead.
+    db.reorderSessions(['a', 'b']);
+    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('reorderSessions with an unknown id throws in the pre-check and leaves the order untouched', () => {
+    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+
+    expect(() => db.reorderSessions(['a', 'nope'])).toThrow('unknown session id');
+
+    // The check runs BEFORE BEGIN — nothing was written, order unchanged.
+    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('deleting a session preserves the others relative order and values (no renumbering)', () => {
+    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    db.createSession({ id: 'd', name: 'D', model: 'gpt-4', systemPrompt: '' });
+    db.reorderSessions(['c', 'a', 'd', 'b']);
+    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'a', 'd', 'b']);
+
+    db.deleteSession('a');
+
+    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'd', 'b']);
+    const raw = db
+      .getDb()
+      .prepare('SELECT id, sort_order FROM sessions')
+      .all() as Array<{ id: string; sort_order: number }>;
+    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
+    // Gap at 1 is fine — ordering is by value, not index.
+    expect(byId.get('c')).toBe(0);
+    expect(byId.get('d')).toBe(2);
+    expect(byId.get('b')).toBe(3);
   });
 });
 

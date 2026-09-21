@@ -83,6 +83,14 @@ the answer, so it is not kept.
 - **Inline editing:** Click on a session name in the sidebar to edit it directly
 - **Dialog edit:** Click the pencil icon next to a session name to open a rename dialog
 - AI-generated titles can be accepted or modified
+- Renaming a session no longer moves it to the top of the list — order is now user-defined (drag), not recency
+
+### Reordering Sessions
+
+- Saved sessions in the sidebar are reordered by **dragging a row** to a new position — the list is now user-defined, not based on recency, so the header reads **"Chats"** (not "Recent").
+- A **new** session always appears on top; you can later drag it down.
+- Dragging is disabled while **searching** or in **select** mode — the list is not draggable in those states.
+- If a reorder fails, the toast **"Failed to reorder chats"** appears and the order is left unchanged.
 
 ### Deleting Sessions
 

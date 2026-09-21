@@ -20,6 +20,11 @@ export async function getAllSessions(): Promise<Session[]> {
   return electron.getAllSessions();
 }
 
+export async function reorderSessions(orderedIds: string[]): Promise<void> {
+  const electron = checkElectron();
+  return electron.reorderSessions(orderedIds);
+}
+
 export async function createSession(session: {
   id: string;
   name: string;

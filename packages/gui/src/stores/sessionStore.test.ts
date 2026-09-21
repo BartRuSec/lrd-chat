@@ -30,6 +30,7 @@ vi.mock('../db/client', () => ({
   createSession: vi.fn((session: any) => Promise.resolve({ ...session, createdAt: Date.now(), updatedAt: Date.now() })),
   deleteSession: vi.fn(() => Promise.resolve()),
   renameSession: vi.fn(() => Promise.resolve()),
+  reorderSessions: vi.fn(() => Promise.resolve()),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   getMessages: vi.fn(() => Promise.resolve([] as any[])),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -454,6 +455,74 @@ describe('createSession numbering', () => {
   });
 });
 
+
+describe('reorderSessions', () => {
+  const makeSession = (id: string, name: string): Session => ({
+    id,
+    name,
+    model: 'm1',
+    systemPrompt: '',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { reorderSessions } = await import('../db/client');
+    (reorderSessions as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A'), makeSession('b', 'B'), makeSession('c', 'C')],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+    });
+  });
+
+  it('persists the id list and reorders local sessions to match', async () => {
+    const { reorderSessions } = await import('../db/client');
+
+    await act(async () => {
+      await useSessionStore.getState().reorderSessions(['c', 'b', 'a']);
+    });
+
+    expect(reorderSessions).toHaveBeenCalledWith(['c', 'b', 'a']);
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('keeps a session absent from the id list (the hidden pending) on top', async () => {
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [
+          makeSession('pending', 'New Chat'),
+          makeSession('a', 'A'),
+          makeSession('b', 'B'),
+          makeSession('c', 'C'),
+        ],
+      });
+    });
+
+    await act(async () => {
+      await useSessionStore.getState().reorderSessions(['a', 'c', 'b']);
+    });
+
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['pending', 'a', 'c', 'b']);
+  });
+
+  it('re-throws when the db call rejects and leaves sessions in the original order', async () => {
+    const { reorderSessions } = await import('../db/client');
+    (reorderSessions as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom'));
+
+    await expect(
+      act(async () => {
+        await useSessionStore.getState().reorderSessions(['c', 'a', 'b']);
+      })
+    ).rejects.toThrow('boom');
+
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['a', 'b', 'c']);
+  });
+});
 describe('deleteSession abort contract', () => {
   beforeEach(() => {
     vi.clearAllMocks();

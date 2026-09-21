@@ -68,6 +68,8 @@ Specs live in `packages/gui/e2e/*.spec.ts` and cover app load and messaging, att
 
 `packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, and model-list / test-connection flags.
 
+Session ordering is **user-defined**: `getAllSessions` returns sessions in array order (array order *is* the sort order — no `updatedAt` sort), a new session is `unshift`ed to the top, and `reorderSessions(orderedIds)` records each call in `__reorderCalls`, throws on an unknown id, and keeps omitted (pending) ids on top. The `session-reorder.spec.ts` exercises drag & drop against this mock: because Playwright has no native HTML5 drag, it dispatches real `DragEvent` / `DataTransfer` objects in-page, with small flush ticks between events so React re-reads the drag state before the next event.
+
 | Export | Use |
 |---|---|
 | `MOCK_ELECTRON_SCRIPT` | The `window.electron` implementation to inject |

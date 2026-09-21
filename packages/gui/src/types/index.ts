@@ -283,6 +283,8 @@ export interface LRDChatAPI {
   renameSession: (id: string, name: string) => Promise<void>;
   getSession: (id: string) => Promise<Session | null>;
   getAllSessions: () => Promise<Session[]>;
+  /** Rewrites sidebar row order over the full id list (top-first); persists to the DB. */
+  reorderSessions: (orderedIds: string[]) => Promise<void>;
   /** Sessions whose user/assistant message content matches the query (case-insensitive substring). */
   searchSessions: (query: string) => Promise<SessionSearchHit[]>;
   getMessages: (sessionId: string) => Promise<Message[]>;

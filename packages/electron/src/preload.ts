@@ -16,6 +16,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('session:get', id),
   getAllSessions: (): Promise<Session[]> =>
     ipcRenderer.invoke('session:getAll'),
+  reorderSessions: (orderedIds: string[]): Promise<void> =>
+    ipcRenderer.invoke('session:reorder', orderedIds),
   searchSessions: (query: string): Promise<SessionSearchHit[]> =>
     ipcRenderer.invoke('session:search', query),
   getMessages: (sessionId: string): Promise<Message[]> =>

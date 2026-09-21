@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
 
 const mockChatStoreClearChat = vi.fn();
@@ -32,6 +32,7 @@ const createMockSessions = (sessions: { id: string; name: string; model: string;
   deleteSession: vi.fn(() => Promise.resolve()),
   deleteSessions: vi.fn(() => Promise.resolve()),
   renameSession: vi.fn(() => Promise.resolve()),
+  reorderSessions: vi.fn(() => Promise.resolve()),
   switchSession: vi.fn(),
 });
 
@@ -113,7 +114,7 @@ describe('Sidebar', () => {
 
     expect(screen.getByText('Chat One')).toBeInTheDocument();
     expect(screen.getByText('Chat Two')).toBeInTheDocument();
-    expect(screen.getByText('Recent')).toBeInTheDocument();
+    expect(screen.getByText('Chats')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
     expect(screen.getByLabelText('Search chats')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Select chats' })).toBeInTheDocument();
@@ -472,13 +473,13 @@ describe('Sidebar — Collapsed strip', () => {
     };
   });
 
-  it('collapsed render shows the Expand + New chat icon buttons and no Recent label or search', async () => {
+  it('collapsed render shows the Expand + New chat icon buttons and no Chats label or search', async () => {
     const SidebarModule = await importCollapsedSidebar();
     render(<SidebarModule />);
 
     expect(screen.getByRole('button', { name: 'Expand chats' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
-    expect(screen.queryByText('Recent')).not.toBeInTheDocument();
+    expect(screen.queryByText('Chats')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Search chats')).not.toBeInTheDocument();
   });
 
@@ -988,5 +989,289 @@ describe('Sidebar — Content search', () => {
     await waitFor(() => {
       expect(screen.getByText('…the quantum caption…')).toBeInTheDocument();
     });
+  });
+});
+
+describe('Sidebar — drag & drop reorder', () => {
+  type DnDSession = {
+    id: string;
+    name: string;
+    model: string;
+    systemPrompt: string;
+    createdAt: number;
+    updatedAt: number;
+  };
+
+  const makeDndSession = (id: string, name: string): DnDSession => ({
+    id,
+    name,
+    model: 'gpt-4',
+    systemPrompt: '',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  const mockDndShowToast = vi.fn();
+
+  /**
+   * Installs a useSessions mock whose `sessions` array is LIVE and whose
+   * `reorderSessions` re-applies the given id order to it (mirroring the real
+   * store action — a static seed would never re-render). Returns the module,
+   * the reorder mock and the mutable array.
+   */
+  const importReorderSidebar = async (
+    seed: DnDSession[],
+    reorderMock?: ReturnType<typeof vi.fn>,
+  ) => {
+    vi.resetModules();
+    const mutable: DnDSession[] = seed.map((s) => ({ ...s }));
+    const mockReorder =
+      reorderMock ??
+      vi.fn((ids: string[]) => {
+        const byId = new Map(mutable.map((s) => [s.id, s]));
+        // Mirror the store: ids absent from the list stay on top.
+        const kept = mutable.filter((s) => !ids.includes(s.id));
+        const reordered: DnDSession[] = [];
+        for (const id of ids) {
+          const found = byId.get(id);
+          if (found) reordered.push(found);
+        }
+        mutable.length = 0;
+        mutable.push(...kept, ...reordered);
+        return Promise.resolve();
+      });
+    vi.doMock('../../hooks/useSessions', () => ({
+      useSessions: () => ({
+        sessions: mutable,
+        activeSessionId: 's1',
+        createSession: vi.fn(),
+        deleteSession: vi.fn(),
+        deleteSessions: vi.fn(),
+        renameSession: vi.fn(),
+        reorderSessions: mockReorder,
+        switchSession: vi.fn(),
+        isSessionGenerating: vi.fn((_id: string) => false),
+        isBackgroundGenerating: vi.fn((_id: string) => false),
+        pendingSessionId: null,
+        hasPendingResponse: vi.fn((_id: string) => false),
+      }),
+    }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown; sidebarOpen: boolean; toggleSidebar: () => void }) => unknown) => {
+        const state = { showToast: mockDndShowToast, sidebarOpen: true, toggleSidebar: vi.fn() };
+        return selector ? selector(state) : state;
+      },
+    }));
+    vi.doMock('../../stores/sessionStore', () => ({
+      useSessionStore: {
+        getState: () => ({
+          activeSessionId: 's1',
+          sessions: [],
+          pendingSessionId: null,
+          loadSessions: vi.fn(),
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          deleteSessions: vi.fn(),
+          renameSession: vi.fn(),
+          switchSession: vi.fn(),
+          setPendingSessionId: vi.fn(),
+          promotePendingToActive: vi.fn(),
+        }),
+      },
+    }));
+    vi.doMock('../../stores/chatStore', () => ({
+      useChatStore: {
+        getState: () => ({
+          clearChat: vi.fn(),
+        }),
+      },
+    }));
+    const { default: SidebarModule } = await import('./Sidebar');
+    return { SidebarModule, mockReorder, mutable };
+  };
+
+  const rowIds = (container: HTMLElement): string[] =>
+    Array.from(container.querySelectorAll('[data-testid^="session-row-"]')).map(
+      (el) => {
+        const testid = (el as HTMLElement).dataset.testid;
+        return testid ? testid.replace('session-row-', '') : '';
+      },
+    );
+
+  const rowEl = (container: HTMLElement, id: string): HTMLElement => {
+    const el = container.querySelector(`[data-testid="session-row-${id}"]`);
+    if (!el) throw new Error(`row for ${id} not found`);
+    return el as HTMLElement;
+  };
+
+  /** jsdom rows have zero size — pin a 40 px rect on the target for edge math. */
+  const pinRect = (row: HTMLElement) => {
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+      ...row.getBoundingClientRect(),
+      top: 0,
+      bottom: 40,
+      height: 40,
+    });
+  };
+
+  /**
+   * jsdom has no DragEvent with coordinates (and testing-library's
+   * fireEvent drops clientY for non-mouse events) — dispatch a native event
+   * carrying clientY as an own property (the handler's edge math needs it).
+   */
+  const fireDragOver = (row: HTMLElement, clientY: number) => {
+    const evt = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY });
+    // act() flushes the setDrag state update so the next handler's closure
+    // sees the fresh indicator (a bare dispatchEvent would defer it).
+    act(() => {
+      row.dispatchEvent(evt);
+    });
+  };
+
+  const seed = (): DnDSession[] => [
+    makeDndSession('s1', 'Chat One'),
+    makeDndSession('s2', 'Chat Two'),
+    makeDndSession('s3', 'Chat Three'),
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
+    };
+  });
+
+  it('rows are draggable when no search and no select mode', async () => {
+    const { SidebarModule } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+    expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
+    for (const id of ['s1', 's2', 's3']) {
+      expect(rowEl(container, id)).toHaveAttribute('draggable', 'true');
+    }
+  });
+
+  it('bottom-edge drag reorders the list and calls the store with the new id order', async () => {
+    const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    const source = rowEl(container, 's1');
+    const target = rowEl(container, 's3');
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 30);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() }, clientY: 30 });
+
+    await waitFor(() => {
+      expect(mockReorder).toHaveBeenCalledWith(['s2', 's3', 's1']);
+    });
+    await waitFor(() => {
+      expect(rowIds(container)).toEqual(['s2', 's3', 's1']);
+    });
+  });
+
+  it('top-edge drag inserts before the target', async () => {
+    const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    const source = rowEl(container, 's3');
+    const target = rowEl(container, 's1');
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 10);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() }, clientY: 10 });
+
+    await waitFor(() => {
+      expect(mockReorder).toHaveBeenCalledWith(['s3', 's1', 's2']);
+    });
+    await waitFor(() => {
+      expect(rowIds(container)).toEqual(['s3', 's1', 's2']);
+    });
+  });
+
+  it('a self-drop does not call the store', async () => {
+    const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    const row = rowEl(container, 's2');
+    pinRect(row);
+
+    fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn() } });
+    fireEvent.drop(row, { dataTransfer: { setData: vi.fn() }, clientY: 30 });
+
+    await waitFor(() => {
+      expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
+    });
+    expect(mockReorder).not.toHaveBeenCalled();
+  });
+
+  it('an adjacent no-op drop (source directly above target, edge top) does not call the store', async () => {
+    const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    const source = rowEl(container, 's2');
+    const target = rowEl(container, 's3');
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 10);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() }, clientY: 10 });
+
+    await waitFor(() => {
+      expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
+    });
+    expect(mockReorder).not.toHaveBeenCalled();
+  });
+
+  it('rows are not draggable while a search query is active', async () => {
+    const { SidebarModule } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
+
+    expect(rowEl(container, 's1')).not.toHaveAttribute('draggable');
+    expect(screen.queryByText('Chat Two')).not.toBeInTheDocument();
+  });
+
+  it('rows are not draggable in select mode', async () => {
+    const { SidebarModule } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+
+    for (const id of ['s1', 's2', 's3']) {
+      expect(rowEl(container, id)).not.toHaveAttribute('draggable');
+    }
+  });
+
+  it('a rejected reorder toasts the error and leaves the order unchanged', async () => {
+    const failingReorder = vi.fn(() => Promise.reject(new Error('boom')));
+    const { SidebarModule } = await importReorderSidebar(seed(), failingReorder);
+    const { container } = render(<SidebarModule />);
+
+    const source = rowEl(container, 's1');
+    const target = rowEl(container, 's3');
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 30);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() }, clientY: 30 });
+
+    await waitFor(() => {
+      expect(mockDndShowToast).toHaveBeenCalledWith({
+        severity: 'error',
+        message: 'Failed to reorder chats',
+      });
+    });
+    expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
   });
 });

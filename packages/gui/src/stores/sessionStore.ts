@@ -13,6 +13,7 @@ interface SessionState {
   deleteSession: (id: string) => Promise<void>;
   deleteSessions: (ids: string[]) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
+  reorderSessions: (orderedIds: string[]) => Promise<void>;
   switchSession: (id: string) => void;
   setPendingSessionId: (id: string | null) => void;
   promotePendingToActive: () => void;
@@ -156,6 +157,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // Clear pending if renaming the pending session
       pendingSessionId: state.pendingSessionId === id ? null : state.pendingSessionId,
     }));
+  },
+
+  reorderSessions: async (orderedIds: string[]) => {
+    await db.reorderSessions(orderedIds); // throws on failure — the caller toasts
+    const position = new Map(orderedIds.map((id, index) => [id, index]));
+    set((state) => {
+      const reordered = state.sessions
+        .filter((s) => position.has(s.id))
+        .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+      // Sessions NOT in the list (the hidden pending "New Chat") stay at the
+      // top — the DB keeps their negative sort_order ahead of the 0..n-1 block.
+      const kept = state.sessions.filter((s) => !position.has(s.id));
+      return { sessions: [...kept, ...reordered] };
+    });
   },
 
   switchSession: (id: string) => {

@@ -10,7 +10,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -279,6 +279,25 @@ const MESSAGES_FTS_V9_DDL = `
 const CREATE_SCHEMA_V9 = CREATE_SCHEMA_V8 + MESSAGES_FTS_V9_DDL;
 
 /**
+ * v9 → v10 migration: `sessions.sort_order` — the user-defined sidebar row
+ * order (drag & drop). Lower value = higher in the list. The backfill
+ * freezes the CURRENT visible order (`updated_at DESC`, tie-break `id ASC`)
+ * into `sort_order`, so existing installs see exactly the list they had
+ * before the upgrade; a no-op on fresh installs (no rows).
+ */
+const SESSIONS_V10_DDL = `
+  ALTER TABLE sessions ADD COLUMN sort_order INTEGER;
+  UPDATE sessions SET sort_order = (
+    SELECT COUNT(*) FROM sessions s2
+    WHERE s2.updated_at > sessions.updated_at
+       OR (s2.updated_at = sessions.updated_at AND s2.id < sessions.id)
+  );
+`;
+
+/** Full schema for fresh installs at v10. */
+const CREATE_SCHEMA_V10 = CREATE_SCHEMA_V9 + SESSIONS_V10_DDL;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -385,6 +404,16 @@ function migrateV8ToV9(db: Database.Database): void {
   db.pragma('user_version = 9');
 }
 
+/**
+ * v9 → v10: add `sessions.sort_order` (user-defined sidebar order, lower =
+ * higher) and freeze the current `updated_at DESC` (id ASC tie-break) order
+ * into it. Non-destructive ALTER TABLE + one-shot backfill.
+ */
+function migrateV9ToV10(db: Database.Database): void {
+  db.exec(SESSIONS_V10_DDL);
+  db.pragma('user_version = 10');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -405,9 +434,10 @@ export function initSchema(db: Database.Database): void {
       migrateV6ToV7(db);
       migrateV7ToV8(db);
       migrateV8ToV9(db);
+      migrateV9ToV10(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V9);
+    db.exec(CREATE_SCHEMA_V10);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -421,6 +451,7 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
@@ -432,6 +463,7 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
@@ -442,6 +474,7 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
@@ -451,6 +484,7 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
@@ -459,6 +493,7 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
@@ -466,17 +501,25 @@ export function initSchema(db: Database.Database): void {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
   if (version === 7) {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
     return;
   }
 
   if (version === 8) {
     migrateV8ToV9(db);
+    migrateV9ToV10(db);
+    return;
+  }
+
+  if (version === 9) {
+    migrateV9ToV10(db);
     return;
   }
 
@@ -486,9 +529,14 @@ export function initSchema(db: Database.Database): void {
 export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>): Session {
   const now = Date.now();
   const db = getDb();
+  // Top of the list: below the current minimum (0 for the first session).
+  // Values drift negative over the app's life — intentional, harmless
+  // (order is by value, unbounded INTEGER); every drag rewrites 0..n-1.
+  const minRow = db.prepare('SELECT MIN(sort_order) AS min_so FROM sessions').get() as { min_so: number | null };
+  const sortOrder = minRow.min_so === null ? 0 : minRow.min_so - 1;
   const stmt = db.prepare(`
-    INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     session.id,
@@ -496,7 +544,8 @@ export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>)
     session.model,
     session.systemPrompt || null,
     now,
-    now
+    now,
+    sortOrder
   );
   return { ...session, createdAt: now, updatedAt: now };
 }
@@ -533,8 +582,37 @@ export function getSession(id: string): Session | null {
 
 export function getAllSessions(): Session[] {
   const db = getDb();
-  const stmt = db.prepare('SELECT * FROM sessions ORDER BY updated_at DESC');
+  const stmt = db.prepare('SELECT * FROM sessions ORDER BY sort_order ASC, id ASC');
   return (stmt.all() as SessionRow[]).map(rowToSession);
+}
+
+/**
+ * Rewrites `sort_order` over the provided ids (index = list position,
+ * top-first). Only the provided ids are rewritten — omitted sessions (only
+ * the hidden pending "New Chat" can be omitted; its negative sort_order
+ * keeps it ahead of the 0..n-1 block) keep their stored value. Every
+ * provided id must exist: the unknown-id check is a PRE-CHECK before
+ * `BEGIN`, so on failure nothing is written and the order is simply
+ * untouched (there is no rollback to speak of).
+ */
+export function reorderSessions(orderedIds: string[]): void {
+  const db = getDb();
+  const stored = (db.prepare('SELECT id FROM sessions').all() as Array<{ id: string }>).map((r) => r.id);
+  const storedSet = new Set(stored);
+  for (const id of orderedIds) {
+    if (!storedSet.has(id)) throw new Error(`reorderSessions: unknown session id '${id}'`);
+  }
+  // Explicit BEGIN/COMMIT, same reason as deleteSession: the node:sqlite
+  // test shim has no .transaction() method.
+  db.exec('BEGIN');
+  try {
+    const stmt = db.prepare('UPDATE sessions SET sort_order = ? WHERE id = ?');
+    orderedIds.forEach((id, index) => stmt.run(index, id));
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
 }
 
 export function addMessage(message: Omit<Message, 'createdAt'>): Message {
