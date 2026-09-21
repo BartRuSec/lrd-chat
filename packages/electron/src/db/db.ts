@@ -2,14 +2,15 @@ import Database from 'better-sqlite3';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
-import type { Session, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput } from '../types.js';
+import type { Session, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import { searchChatContent } from './ftsSearch.js';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 
 export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'lrd-chat');
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -253,6 +254,31 @@ const MCP_SERVERS_V8_MIGRATION = `
 const CREATE_SCHEMA_V8 = CREATE_SCHEMA_V7 + MCP_SERVERS_V8_MIGRATION;
 
 /**
+ * v8 → v9 migration: FTS5 shadow table over user/assistant message content
+ * (chat content search). The `trigram` tokenizer gives case-insensitive
+ * substring `MATCH`; `message_id`/`session_id`/`role` ride along UNINDEXED
+ * (the table is populated with user/assistant rows only — `session_id` is
+ * the delete-by-session key). The backfill is a no-op on fresh installs
+ * (no message rows exist yet) and a one-shot bulk index build on existing
+ * installs — paid once, on the next launch.
+ */
+const MESSAGES_FTS_V9_DDL = `
+  CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    message_id UNINDEXED,
+    session_id UNINDEXED,
+    role UNINDEXED,
+    content,
+    tokenize = 'trigram'
+  );
+  INSERT INTO messages_fts (message_id, session_id, role, content)
+    SELECT id, session_id, role, content
+    FROM messages WHERE role IN ('user', 'assistant');
+`;
+
+/** Full schema for fresh installs at v9. */
+const CREATE_SCHEMA_V9 = CREATE_SCHEMA_V8 + MESSAGES_FTS_V9_DDL;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -348,6 +374,17 @@ function migrateV7ToV8(db: Database.Database): void {
   db.pragma('user_version = 8');
 }
 
+/**
+ * v8 → v9: add the `messages_fts` FTS5 shadow table (chat content search)
+ * and backfill it from the existing user/assistant rows (system rows are
+ * never indexed). Non-destructive — sessions/messages/attachments are
+ * untouched.
+ */
+function migrateV8ToV9(db: Database.Database): void {
+  db.exec(MESSAGES_FTS_V9_DDL);
+  db.pragma('user_version = 9');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -367,9 +404,10 @@ export function initSchema(db: Database.Database): void {
       migrateV5ToV6(db);
       migrateV6ToV7(db);
       migrateV7ToV8(db);
+      migrateV8ToV9(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V8);
+    db.exec(CREATE_SCHEMA_V9);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -382,6 +420,7 @@ export function initSchema(db: Database.Database): void {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
@@ -392,6 +431,7 @@ export function initSchema(db: Database.Database): void {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
@@ -401,6 +441,7 @@ export function initSchema(db: Database.Database): void {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
@@ -409,6 +450,7 @@ export function initSchema(db: Database.Database): void {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
@@ -416,17 +458,25 @@ export function initSchema(db: Database.Database): void {
     migrateV5ToV6(db);
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
   if (version === 6) {
     migrateV6ToV7(db);
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
     return;
   }
 
   if (version === 7) {
     migrateV7ToV8(db);
+    migrateV8ToV9(db);
+    return;
+  }
+
+  if (version === 8) {
+    migrateV8ToV9(db);
     return;
   }
 
@@ -453,8 +503,19 @@ export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>)
 
 export function deleteSession(id: string): void {
   const db = getDb();
-  // Cascades (schema v2) remove messages and their attachments in one statement.
-  db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  // Explicit BEGIN/COMMIT rather than db.transaction(): the two deletes must
+  // be atomic together (the FTS shadow table has no FK to sessions), and
+  // the shimmed node:sqlite test handle has no .transaction() method.
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM messages_fts WHERE session_id = ?').run(id);
+    // Cascades (schema v2) remove messages and their attachments in one statement.
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
 }
 
 export function renameSession(id: string, name: string): void {
@@ -484,7 +545,21 @@ export function addMessage(message: Omit<Message, 'createdAt'>): Message {
     VALUES (?, ?, ?, ?, ?, ?)
   `);
   stmt.run(message.id, message.sessionId, message.role, message.content, message.model ?? null, now);
+  // FTS shadow table: index every row EXCEPT system markers (search scope is
+  // user + assistant only — the single write path for all message roles).
+  if (message.role !== 'system') {
+    db.prepare('INSERT INTO messages_fts (message_id, session_id, role, content) VALUES (?, ?, ?, ?)')
+      .run(message.id, message.sessionId, message.role, message.content);
+  }
   return { ...message, createdAt: now };
+}
+
+/**
+ * Chat content search (all sessions, user/assistant messages only) — the
+ * backing query for the `session:search` IPC channel.
+ */
+export function searchSessionsByContent(rawQuery: string): SessionSearchHit[] {
+  return searchChatContent(getDb(), rawQuery);
 }
 
 export function getMessages(sessionId: string): Message[] {

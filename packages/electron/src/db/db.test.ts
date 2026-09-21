@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { NewMcpServerInput } from '../types.js';
+import { searchChatContent, resetFtsBrokenForTests } from './ftsSearch.js';
 
 interface ShimStatement {
   run: (...params: unknown[]) => unknown;
@@ -406,12 +407,15 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the full v8 schema including mcp_servers and the extraction cache', () => {
+  it('creates the full v9 schema including mcp_servers, the extraction cache and messages_fts', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
+    // The FTS5 shadow table is a virtual table, but it still appears in
+    // sqlite_master with type = 'table' — the existing helper sees it.
+    expect(tableNames(d)).toContain('messages_fts');
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
     expect(cols).toContain('api_key');
@@ -419,18 +423,18 @@ describe('initSchema — fresh install', () => {
     d.close();
   });
 
-  it('is a no-op when the schema is already at v8', () => {
+  it('is a no-op when the schema is already at v9', () => {
     const file = path.join(tmpDir, 'fresh2.db');
     const d = new Database(file);
     db.initSchema(d);
     db.initSchema(d); // second run must early-return without error
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     d.close();
   });
 });
 
 describe('initSchema — legacy migrations', () => {
-  it('unversioned legacy DB (v0 with tables) migrates to v8 with mcp_servers, data intact', () => {
+  it('unversioned legacy DB (v0 with tables) migrates to v9 with mcp_servers, data intact', () => {
     const file = path.join(tmpDir, 'legacy0.db');
     const d = createLegacyV1(file);
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -441,7 +445,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
     const sessions = d.prepare('SELECT id, name FROM sessions').all() as Array<{ id: string; name: string }>;
     expect(sessions).toEqual([{ id: 's1', name: 'Old Chat' }]);
@@ -450,7 +454,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v1 DB migrates to v8 with mcp_servers', () => {
+  it('v1 DB migrates to v9 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy1.db');
     const d = seedVersioned(file, 1, 'v1');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -458,13 +462,13 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
     expect((d.prepare('SELECT name FROM sessions').all() as Array<{ name: string }>)[0].name).toBe('V1 Chat');
     d.close();
   });
 
-  it('v2 DB migrates to v8 with mcp_servers', () => {
+  it('v2 DB migrates to v9 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy2.db');
     const d = seedVersioned(file, 2, 'v2');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -474,7 +478,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
     // v2→v3 added the model column
     const cols = (d.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
@@ -482,7 +486,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v3 DB migrates to v8 with mcp_servers', () => {
+  it('v3 DB migrates to v9 with mcp_servers', () => {
     const file = path.join(tmpDir, 'legacy3.db');
     const d = seedVersioned(file, 3, 'v3');
     d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -492,7 +496,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
     const msgs = d.prepare('SELECT model FROM messages').all() as Array<{ model: string }>;
     expect(msgs[0].model).toBe('gpt-4');
@@ -504,12 +508,12 @@ describe('initSchema — legacy migrations', () => {
     const d = seedVersioned(file, 3, 'v3');
     db.initSchema(d);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     expect(tableNames(d)).toContain('mcp_servers');
     d.close();
   });
 
-  it('v4 DB migrates to v8 adding env/api_key, extraction and attachment-access columns, existing row intact', () => {
+  it('v4 DB migrates to v9 adding env/api_key, extraction and attachment-access columns, existing row intact', () => {
     const file = path.join(tmpDir, 'legacy4.db');
     const d = createV4Db(file);
     d.prepare(
@@ -518,7 +522,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('env');
     expect(cols).toContain('api_key');
@@ -533,7 +537,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v5 DB migrates to v8 adding the extraction cache, attachment row intact', () => {
+  it('v5 DB migrates to v9 adding the extraction cache, attachment row intact', () => {
     const file = path.join(tmpDir, 'legacy5.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -547,7 +551,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     const cols = (d.prepare('PRAGMA table_info(attachments)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('extracted_text');
     expect(cols).toContain('extracted_by');
@@ -561,7 +565,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v6 DB migrates to v8 adding mcp_servers.allow_attachments, defaulting to on', () => {
+  it('v6 DB migrates to v9 adding mcp_servers.allow_attachments, defaulting to on', () => {
     const file = path.join(tmpDir, 'legacy6.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -573,7 +577,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('allow_attachments');
     // An existing server keeps working on attachments — the default is on.
@@ -586,7 +590,7 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
-  it('v7 DB migrates to v8 adding mcp_servers.max_tool_calls, legacy row defaults to 8', () => {
+  it('v7 DB migrates to v9 adding mcp_servers.max_tool_calls, legacy row defaults to 8', () => {
     const file = path.join(tmpDir, 'legacy7.db');
     const d = createV4Db(file);
     d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
@@ -599,7 +603,7 @@ describe('initSchema — legacy migrations', () => {
 
     db.initSchema(d);
 
-    expect(userVersion(d)).toBe(8);
+    expect(userVersion(d)).toBe(9);
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(cols).toContain('max_tool_calls');
     // The existing server keeps the default 8 — the value the app applied
@@ -613,11 +617,189 @@ describe('initSchema — legacy migrations', () => {
     d.close();
   });
 
+
+  it('v8 DB migrates to v9 adding messages_fts, backfilling user/assistant rows only', () => {
+    const file = path.join(tmpDir, 'legacy8.db');
+    const d = createV4Db(file);
+    d.exec('ALTER TABLE mcp_servers ADD COLUMN env TEXT; ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;');
+    d.exec('ALTER TABLE attachments ADD COLUMN extracted_text TEXT; ALTER TABLE attachments ADD COLUMN extracted_by TEXT;');
+    d.exec('ALTER TABLE mcp_servers ADD COLUMN allow_attachments INTEGER NOT NULL DEFAULT 1;');
+    d.exec('ALTER TABLE mcp_servers ADD COLUMN max_tool_calls INTEGER NOT NULL DEFAULT 8;');
+    d.prepare('INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('s1', 'Legacy Chat', 'gpt-4', '', 1, 1);
+    d.prepare('INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('m1', 's1', 'user', 'alpha-needle text', 1);
+    d.prepare('INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('m2', 's1', 'assistant', 'beta-needle text', 1);
+    d.prepare('INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('m3', 's1', 'system', 'gamma-needle text', 1);
+    d.pragma('user_version = 8');
+
+    db.initSchema(d);
+
+    expect(userVersion(d)).toBe(9);
+    expect(tableNames(d)).toContain('messages_fts');
+    // The backfill indexed the PRE-EXISTING user/assistant rows…
+    const alphaHits = searchChatContent(d, 'alpha-needle');
+    expect(alphaHits).toHaveLength(1);
+    expect(alphaHits[0].sessionId).toBe('s1');
+    expect(searchChatContent(d, 'beta-needle')).toHaveLength(1);
+    // …and never the system row.
+    expect(searchChatContent(d, 'gamma-needle')).toEqual([]);
+    d.close();
+  });
+
   it('throws on an unsupported future version', () => {
     const file = path.join(tmpDir, 'future.db');
     const d = new Database(file);
     d.pragma('user_version = 99');
     expect(() => db.initSchema(d)).toThrow('Unsupported database schema version: 99');
     d.close();
+  });
+});
+
+describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no skip)', () => {
+  // The ftsBroken flag is module state — reset it between tests so one
+  // scenario's degradation can never leak into the next (isolate-safe).
+  beforeEach(() => {
+    resetFtsBrokenForTests();
+  });
+
+  it('addMessage indexes user and assistant rows immediately, excludes system rows', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world from user' });
+    db.addMessage({ id: 'm2', sessionId: session.id, role: 'assistant', content: 'hello world from assistant' });
+    db.addMessage({ id: 'm3', sessionId: session.id, role: 'system', content: '⏹ Generation stopped' });
+
+    const hits = db.searchSessionsByContent('hello world');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sessionId).toBe(session.id);
+    expect(hits[0].matchCount).toBe(2);
+    expect(hits[0].snippet).toContain('hello world');
+
+    // System markers are never indexed.
+    expect(db.searchSessionsByContent('Generation stopped')).toEqual([]);
+  });
+
+  it('deleteSession removes the FTS rows too (explicit BEGIN/COMMIT path)', () => {
+    const s1 = db.createSession({ id: 's1', name: 'Gone', model: 'gpt-4', systemPrompt: '' });
+    const s2 = db.createSession({ id: 's2', name: 'Kept', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'delete-me-phrase here' });
+    db.addMessage({ id: 'm2', sessionId: s2.id, role: 'user', content: 'keep-me-phrase here' });
+    expect(db.searchSessionsByContent('delete-me-phrase')).toHaveLength(1);
+
+    db.deleteSession(s1.id);
+
+    expect(db.searchSessionsByContent('delete-me-phrase')).toEqual([]);
+    expect(db.searchSessionsByContent('keep-me-phrase')).toHaveLength(1);
+    expect(db.getSession(s1.id)).toBeNull();
+  });
+
+  it('matches a substring inside a word via the trigram index', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
+    const hits = db.searchSessionsByContent('ell');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].matchCount).toBe(1);
+  });
+
+  it('a 2-char query falls back to LIKE and still finds the row', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
+    const hits = db.searchSessionsByContent('wo');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sessionId).toBe(session.id);
+  });
+
+  it('is case-insensitive in both directions', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'Hello world' });
+    expect(db.searchSessionsByContent('HELLO')).toHaveLength(1);
+    expect(db.searchSessionsByContent('hello')).toHaveLength(1);
+  });
+
+  it('requires phrase adjacency (true substring, not a word set)', () => {
+    const sa = db.createSession({ id: 'sa', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    const sb = db.createSession({ id: 'sb', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: sa.id, role: 'user', content: 'foo bar together' });
+    db.addMessage({ id: 'm2', sessionId: sb.id, role: 'user', content: 'foo baz bar' });
+    const hits = db.searchSessionsByContent('foo bar');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sessionId).toBe('sa');
+    expect(hits[0].matchCount).toBe(1);
+  });
+
+  it('handles special characters without FTS syntax errors', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'C++ (fast) * 50%' });
+    const hits = db.searchSessionsByContent('C++ (fast) * 50%');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].snippet).toContain('C++');
+  });
+
+  it('finds content that contains double quotes (""-doubling escape)', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'say "hi there" now' });
+    const hits = db.searchSessionsByContent('say "hi there" now');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].snippet).toContain('hi there');
+  });
+
+  it('empty and whitespace-only queries return no hits', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'anything' });
+    expect(db.searchSessionsByContent('')).toEqual([]);
+    expect(db.searchSessionsByContent('   ')).toEqual([]);
+  });
+
+  it('returns matchCount and a snippet from the FIRST matching message (rowid order)', () => {
+    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'first zebra crossing text' });
+    db.addMessage({ id: 'm2', sessionId: session.id, role: 'user', content: 'second zebra crossing text' });
+    db.addMessage({ id: 'm3', sessionId: session.id, role: 'user', content: 'unrelated text' });
+    const hits = db.searchSessionsByContent('zebra crossing');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sessionId).toBe(session.id);
+    expect(hits[0].matchCount).toBe(2);
+    expect(hits[0].snippet).toContain('zebra crossing');
+    expect(hits[0].snippet).toContain('first');
+  });
+
+  it('searches 10,000 seeded messages in < 2000 ms (inverted index, not a scan)', { timeout: 20000 }, () => {
+    const needle = 'needle-phrase-xyz';
+    // The distinctive phrase appears in exactly 5 messages — one per session.
+    const needleSessions = new Set([7, 23, 42, 55, 91]);
+    for (let i = 0; i < 100; i += 1) {
+      const session = db.createSession({ id: `scale-s${i}`, name: `Scale ${i}`, model: 'gpt-4', systemPrompt: '' });
+      for (let j = 0; j < 100; j += 1) {
+        const content =
+          needleSessions.has(i) && j === 50
+            ? `Filling line fifty with the ${needle} for session ${i}.`
+            : `Filling line ${j} of session ${i} — deterministic filler text, no needle.`;
+        db.addMessage({
+          id: `scale-m${i}-${j}`,
+          sessionId: session.id,
+          role: j % 2 === 0 ? 'user' : 'assistant',
+          content,
+        });
+      }
+    }
+    // 100 sessions × 100 messages = 10,000 rows, all through the REAL
+    // write path (createSession + addMessage incl. the FTS insert).
+
+    // The clock starts AFTER the seed completes — the seed cost is never
+    // counted; the bound is on the search itself.
+    const startedAt = performance.now();
+    const hits = db.searchSessionsByContent(needle);
+    const durationMs = performance.now() - startedAt;
+
+    const expected = [...needleSessions].map((i) => `scale-s${i}`).sort();
+    expect(hits).toHaveLength(5);
+    for (const hit of hits) {
+      expect(hit.matchCount).toBe(1);
+      expect(hit.snippet).toContain(needle);
+    }
+    expect(hits.map((h) => h.sessionId).sort()).toEqual(expected);
+    expect(durationMs).toBeLessThan(2000);
   });
 });

@@ -1,4 +1,4 @@
-import type { Session, Message, FileData, AttachmentMeta, LRDChatAPI } from '../types';
+import type { Session, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -48,6 +48,11 @@ export async function getSession(id: string): Promise<Session | null> {
 export async function getMessages(sessionId: string): Promise<Message[]> {
   const electron = checkElectron();
   return electron.getMessages(sessionId);
+}
+
+export async function searchSessions(query: string): Promise<SessionSearchHit[]> {
+  const electron = checkElectron();
+  return electron.searchSessions(query);
 }
 
 export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {

@@ -13,6 +13,7 @@ const mockDb = {
   renameSession: vi.fn(),
   getSession: vi.fn(),
   getAllSessions: vi.fn(() => mockSessions),
+  searchSessionsByContent: vi.fn(() => [] as Array<{ sessionId: string; matchCount: number; snippet: string | null }>),
 };
 
 vi.mock('electron', () => ({
@@ -27,6 +28,7 @@ vi.mock('../db/db', () => ({
   renameSession: mockDb.renameSession,
   getSession: mockDb.getSession,
   getAllSessions: mockDb.getAllSessions,
+  searchSessionsByContent: mockDb.searchSessionsByContent,
 }));
 
 const { registerSessionHandlers } = await import('./sessions.js');
@@ -93,5 +95,40 @@ describe('Session IPC Handlers', () => {
     handler({}, 'session-123', 'New Name');
 
     expect(mockDb.renameSession).toHaveBeenCalledWith('session-123', 'New Name');
+  });
+
+  it('searchSessionsByContent handler', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:search'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    mockDb.searchSessionsByContent.mockReturnValue([
+      { sessionId: 'session-123', matchCount: 2, snippet: '…the matched phrase…' },
+    ]);
+
+    const result = handler({}, 'matched phrase');
+
+    expect(mockDb.searchSessionsByContent).toHaveBeenCalledWith('matched phrase');
+    expect(result).toEqual([
+      { sessionId: 'session-123', matchCount: 2, snippet: '…the matched phrase…' },
+    ]);
+  });
+
+  it('searchSessionsByContent handler wraps db errors', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:search'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    mockDb.searchSessionsByContent.mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    expect(() => handler({}, 'boom query')).toThrow('Failed to search sessions:');
   });
 });

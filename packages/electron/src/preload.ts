@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType } from './types.js';
+import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -16,6 +16,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('session:get', id),
   getAllSessions: (): Promise<Session[]> =>
     ipcRenderer.invoke('session:getAll'),
+  searchSessions: (query: string): Promise<SessionSearchHit[]> =>
+    ipcRenderer.invoke('session:search', query),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>

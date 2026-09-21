@@ -71,4 +71,21 @@ describe('SessionRow', () => {
     fireEvent.click(screen.getByText('Delete'));
     expect(onDelete).toHaveBeenCalledWith('s1');
   });
+
+  it('renders the searchSnippet as a caption line under the title', () => {
+    renderRow({}, { searchSnippet: '…the matched phrase…' });
+    expect(screen.getByText('…the matched phrase…')).toBeInTheDocument();
+  });
+
+  it('renders no snippet line when searchSnippet is null', () => {
+    renderRow({}, { searchSnippet: null });
+    expect(screen.queryByText('…the matched phrase…')).not.toBeInTheDocument();
+  });
+
+  it('the snippet line does not break the row menu (rename/delete still work)', () => {
+    renderRow({}, { searchSnippet: '…the matched phrase…' });
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    expect(screen.getByText('Rename')).toBeTruthy();
+    expect(screen.getByText('Delete')).toBeTruthy();
+  });
 });

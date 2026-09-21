@@ -7,6 +7,15 @@ export interface Session {
   updatedAt: number;
 }
 
+/** One session whose user/assistant messages contain the search query. */
+export interface SessionSearchHit {
+  sessionId: string;
+  /** Number of indexed (user/assistant) messages in this session that match. */
+  matchCount: number;
+  /** Short excerpt from the first matching message around the match, or null. */
+  snippet: string | null;
+}
+
 export interface Message {
   id: string;
   sessionId: string;
@@ -152,7 +161,7 @@ export interface PreparedAttachment {
 /** MCP transport type. (Duplicated in the GUI types — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
 
-/** A configured MCP server — persisted in SQLite (schema v8). */
+/** A configured MCP server — persisted in SQLite (schema v9). */
 export interface McpServer {
   id: string;
   name: string;

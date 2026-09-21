@@ -15,6 +15,15 @@ export interface Session {
   updatedAt: number;
 }
 
+/** One session whose user/assistant messages contain the search query. */
+export interface SessionSearchHit {
+  sessionId: string;
+  /** Number of indexed (user/assistant) messages in this session that match. */
+  matchCount: number;
+  /** Short excerpt from the first matching message around the match, or null. */
+  snippet: string | null;
+}
+
 export interface Message {
   id: string;
   sessionId: string;
@@ -210,7 +219,7 @@ export interface PendingResponseEntry {
 /** MCP transport type. (Duplicated in electron/src/types.ts — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
 
-/** A configured MCP server — persisted in SQLite (schema v8). */
+/** A configured MCP server — persisted in SQLite (schema v9). */
 export interface McpServer {
   id: string;
   name: string;
@@ -274,6 +283,8 @@ export interface LRDChatAPI {
   renameSession: (id: string, name: string) => Promise<void>;
   getSession: (id: string) => Promise<Session | null>;
   getAllSessions: () => Promise<Session[]>;
+  /** Sessions whose user/assistant message content matches the query (case-insensitive substring). */
+  searchSessions: (query: string) => Promise<SessionSearchHit[]>;
   getMessages: (sessionId: string) => Promise<Message[]>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   streamMessage: (

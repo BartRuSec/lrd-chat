@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
-import type { Session } from '../types.js';
+import type { Session, SessionSearchHit } from '../types.js';
 
 export function registerSessionHandlers(): void {
   ipcMain.handle('session:create', (_event, name: string, model: string, systemPrompt?: string): Session => {
@@ -46,6 +46,14 @@ export function registerSessionHandlers(): void {
       return db.getAllSessions();
     } catch (error) {
       throw new Error(`Failed to get all sessions: ${error}`);
+    }
+  });
+
+  ipcMain.handle('session:search', (_event, query: string): SessionSearchHit[] => {
+    try {
+      return db.searchSessionsByContent(query);
+    } catch (error) {
+      throw new Error(`Failed to search sessions: ${error}`);
     }
   });
 }

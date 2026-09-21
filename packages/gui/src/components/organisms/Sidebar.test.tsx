@@ -104,6 +104,7 @@ describe('Sidebar', () => {
       streamMessage: vi.fn(),
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
     };
   });
 
@@ -323,6 +324,7 @@ describe('Sidebar — Multi-select', () => {
       streamMessage: vi.fn(),
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
     };
   });
 
@@ -466,6 +468,7 @@ describe('Sidebar — Collapsed strip', () => {
       streamMessage: vi.fn(),
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
     };
   });
 
@@ -811,5 +814,179 @@ describe('Sidebar — Error Handling', () => {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).electron = originalElectron;
+  });
+});
+
+describe('Sidebar — Content search', () => {
+  /** Controllable IPC mock for the debounced content search. */
+  const mockSearchSessions = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchSessions.mockImplementation(() => Promise.resolve([]));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+      searchSessions: mockSearchSessions,
+    };
+  });
+
+  it('debounces the query and calls searchSessions once with the trimmed query', async () => {
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: '  quantum  ' } });
+
+    // Nothing is sent before the debounce elapses…
+    expect(mockSearchSessions).not.toHaveBeenCalled();
+    // …and exactly one call goes out, with the trimmed query.
+    await waitFor(() => {
+      expect(mockSearchSessions).toHaveBeenCalledTimes(1);
+    });
+    expect(mockSearchSessions).toHaveBeenCalledWith('quantum');
+  });
+
+  it('a content hit surfaces a session whose name does not contain the query (union)', async () => {
+    mockSearchSessions.mockImplementation(() =>
+      Promise.resolve([{ sessionId: 's2', matchCount: 1, snippet: null }]),
+    );
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('Chat Two')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Chat One')).not.toBeInTheDocument();
+  });
+
+  it('a name-only match is visible immediately, before the content search resolves', async () => {
+    let resolveSearch: ((value: unknown) => void) | null = null;
+    mockSearchSessions.mockImplementation(
+      () => new Promise((resolve) => { resolveSearch = resolve; }),
+    );
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
+
+    // Synchronous name filter — visible before the debounced IPC call even fires.
+    expect(screen.getByText('Chat One')).toBeInTheDocument();
+    expect(screen.queryByText('Chat Two')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(mockSearchSessions).toHaveBeenCalledTimes(1);
+    });
+    // Until the (still pending) content search settles, the name match holds.
+    expect(screen.getByText('Chat One')).toBeInTheDocument();
+
+    const resolve = ((): ((value: unknown) => void) => {
+      if (!resolveSearch) throw new Error('searchSessions deferred was never armed');
+      return resolveSearch;
+    })();
+    resolve([]);
+    await waitFor(() => {
+      expect(screen.getByText('Chat One')).toBeInTheDocument();
+    });
+  });
+
+  it('a session matching both name and content appears exactly once', async () => {
+    mockSearchSessions.mockImplementation(() =>
+      Promise.resolve([{ sessionId: 's1', matchCount: 1, snippet: null }]),
+    );
+    render(<Sidebar />);
+
+    // 'chat' matches BOTH names; s1 is a content hit on top.
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'chat' } });
+
+    await waitFor(() => {
+      expect(mockSearchSessions).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getAllByText('Chat One')).toHaveLength(1);
+    expect(screen.getByText('Chat Two')).toBeInTheDocument();
+  });
+
+  it('an empty or whitespace-only query never calls searchSessions and shows the full list', async () => {
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: '   ' } });
+
+    // Let the debounce window elapse — a blank query must never reach IPC.
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+
+    expect(mockSearchSessions).not.toHaveBeenCalled();
+    expect(screen.getByText('Chat One')).toBeInTheDocument();
+    expect(screen.getByText('Chat Two')).toBeInTheDocument();
+  });
+
+  it('ignores a stale content response that resolves after a newer query', async () => {
+    let resolveStale: ((value: unknown) => void) | null = null;
+    let resolveNew: ((value: unknown) => void) | null = null;
+    mockSearchSessions.mockImplementation(
+      (query: string) =>
+        new Promise((resolve) => {
+          if (query === 'stalequery') resolveStale = resolve;
+          else resolveNew = resolve;
+        }),
+    );
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'stalequery' } });
+    await waitFor(() => { expect(resolveStale).not.toBeNull(); });
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'newquery' } });
+    await waitFor(() => { expect(resolveNew).not.toBeNull(); });
+
+    // The OLDER response resolves LAST — the stale guard must drop it.
+    // (read through a function — the assignment happens inside a closure,
+    // which TS control-flow analysis does not track)
+    // (read through an IIFE — the assignment happens inside a closure, which
+    // TS control-flow analysis does not track)
+    const stale = ((): ((value: unknown) => void) => {
+      if (!resolveStale) throw new Error('stale deferred was never armed');
+      return resolveStale;
+    })();
+    stale([{ sessionId: 's1', matchCount: 1, snippet: null }]);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    expect(screen.queryByText('Chat One')).not.toBeInTheDocument();
+
+    // The newer response wins.
+    const newer = ((): ((value: unknown) => void) => {
+      if (!resolveNew) throw new Error('new deferred was never armed');
+      return resolveNew;
+    })();
+    newer([{ sessionId: 's2', matchCount: 1, snippet: null }]);
+    await waitFor(() => {
+      expect(screen.getByText('Chat Two')).toBeInTheDocument();
+    });
+  });
+
+  it('a rejected content search shows the error toast and falls back to the name filter', async () => {
+    mockSearchSessions.mockImplementation(() => Promise.reject(new Error('ipc down')));
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
+
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to search chats' });
+    });
+    // The name filter is unaffected — the name match survives the failed search.
+    expect(screen.getByText('Chat One')).toBeInTheDocument();
+    expect(screen.queryByText('Chat Two')).not.toBeInTheDocument();
+  });
+
+  it('passes the hit snippet through to the row as a caption', async () => {
+    mockSearchSessions.mockImplementation(() =>
+      Promise.resolve([{ sessionId: 's2', matchCount: 2, snippet: '…the quantum caption…' }]),
+    );
+    render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('…the quantum caption…')).toBeInTheDocument();
+    });
   });
 });

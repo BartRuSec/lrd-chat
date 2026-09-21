@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem } from '@mui/material';
+import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem, Typography } from '@mui/material';
 import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import MarqueeTitle from '../atoms/MarqueeTitle';
@@ -20,6 +20,9 @@ interface SessionRowProps {
   selectMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
+  /** Excerpt of the first message matching the current search — rendered as a
+   *  plain-text caption under the title when this row is a content match. */
+  searchSnippet?: string | null;
 }
 
 /**
@@ -43,6 +46,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
   selectMode = false,
   selected = false,
   onToggleSelect,
+  searchSnippet = null,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
@@ -120,6 +124,11 @@ const SessionRow: React.FC<SessionRowProps> = ({
               name={session.name}
               isHovered={hovered}
             />
+            {searchSnippet && (
+              <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
+                {searchSnippet}
+              </Typography>
+            )}
           </Box>
 
           <SessionBadges

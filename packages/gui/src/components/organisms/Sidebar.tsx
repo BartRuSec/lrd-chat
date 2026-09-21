@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   List,
@@ -22,12 +22,17 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import SelectAllIcon from '@mui/icons-material/SelectAll';
 import { useSessions } from '../../hooks/useSessions';
+import { searchSessions as dbSearchSessions } from '../../db/client';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
+import type { SessionSearchHit } from '../../types';
 import SessionRow from '../molecules/SessionRow';
 import CollapsedSessionList from '../molecules/CollapsedSessionList';
+
+/** Debounce for the (async) content search — the synchronous name filter never waits. */
+const SEARCH_DEBOUNCE_MS = 300;
 
 /**
  * Session-list column. Expanded: New-chat button, search field, a "Recent"
@@ -39,6 +44,10 @@ import CollapsedSessionList from '../molecules/CollapsedSessionList';
  * Multi-select mode + selection are transient view state (local `useState`,
  * deliberately NOT a store — no new store, no cycle with the
  * settingsStore → sessionStore dynamic import).
+ *
+ * Search: the name filter is synchronous; the message-CONTENT search is a
+ * debounced (300 ms) main-process FTS call, unioned with the name filter,
+ * with errors raised through the shared toast queue (`uiStore.showToast`).
  *
  * Per-row hover, marquee title, badges and select-mode checkboxes live in
  * `molecules/SessionRow` (+ atoms); the collapsed strip in
@@ -68,6 +77,50 @@ const Sidebar: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Content search (async, debounced): hits from the main-process FTS search,
+  // unioned with the synchronous name filter below. `latestContentQuery` is
+  // the stale-response guard — a slow older response can never clobber the
+  // hits of a newer query.
+  const [contentHits, setContentHits] = useState<SessionSearchHit[]>([]);
+  const latestContentQuery = useRef<string | null>(null);
+  // The toast callback rides a ref (not an effect dep) so the debounce effect
+  // below only re-runs on query changes — `showToast` reference churn would
+  // otherwise re-arm the effect on every render.
+  const showToastRef = useRef(showToast);
+  useEffect(() => {
+    showToastRef.current = showToast;
+  });
+
+  /** Query goes blank → drop the stale hits right here (event handler), so
+   *  the effect below never sets state synchronously. */
+  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value;
+    setSearchQuery(value);
+    if (!value.trim()) {
+      latestContentQuery.current = null;
+      setContentHits([]);
+    }
+  };
+
+  const trimmedQuery = searchQuery.trim();
+  useEffect(() => {
+    if (!trimmedQuery) return;
+    latestContentQuery.current = trimmedQuery;
+    const timer = setTimeout(() => {
+      dbSearchSessions(trimmedQuery)
+        .then((hits) => {
+          if (latestContentQuery.current === trimmedQuery) setContentHits(hits);
+        })
+        .catch(() => {
+          if (latestContentQuery.current === trimmedQuery) {
+            setContentHits([]);
+            showToastRef.current({ severity: 'error', message: 'Failed to search chats' });
+          }
+        });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [trimmedQuery]);
 
   const handleNewChat = async () => {
     try {
@@ -165,8 +218,16 @@ const Sidebar: React.FC = () => {
   };
 
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
+  const contentHitById = useMemo(
+    () => new Map<string, SessionSearchHit>(contentHits.map((h) => [h.sessionId, h])),
+    [contentHits],
+  );
   const filteredSessions = normalizedSearchQuery
-    ? sessions.filter((session) => session.name.toLocaleLowerCase().includes(normalizedSearchQuery))
+    ? sessions.filter(
+        (session) =>
+          session.name.toLocaleLowerCase().includes(normalizedSearchQuery) ||
+          contentHitById.has(session.id),
+      )
     : sessions;
 
   // ── Collapsed: 48 px icon strip (desktop-only by construction — App hides
@@ -220,7 +281,7 @@ const Sidebar: React.FC = () => {
           size="small"
           placeholder="Search chats..."
           value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
+          onChange={handleSearchChange}
           inputProps={{ 'aria-label': 'Search chats' }}
           InputProps={{
             startAdornment: (
@@ -294,6 +355,7 @@ const Sidebar: React.FC = () => {
             selectMode={selectMode}
             selected={selectedIds.includes(session.id)}
             onToggleSelect={handleToggleSelect}
+            searchSnippet={contentHitById.get(session.id)?.snippet ?? null}
           />
         ))}
       </List>

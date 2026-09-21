@@ -59,6 +59,16 @@ function __normalizeMaxToolCalls(v) {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 8;
 }
 
+// Plain-text window of the message content around the first match (radius 40,
+// ellipsis on each clipped side) — mirrors buildSnippet in
+// packages/electron/src/db/ftsSearch.ts (same radius / clip semantics).
+function __snippet(content, idx, qLen) {
+  const radius = 40;
+  const start = Math.max(0, idx - radius);
+  const end = Math.min(content.length, idx + qLen + radius);
+  return (start > 0 ? '…' : '') + content.slice(start, end) + (end < content.length ? '…' : '');
+}
+
 window.electron = {
   // ── state ──
   _sessions: [],
@@ -157,6 +167,30 @@ window.electron = {
 
   getAllSessions() {
     return Promise.resolve([...this._sessions].sort((a, b) => b.updatedAt - a.updatedAt));
+  },
+
+  // Chat content search — mirrors the real contract (case-insensitive
+  // substring over user/assistant message content, grouped per session).
+  // Read-only; resolves in _sessions order (the GUI re-sorts the hits).
+  searchSessions(query) {
+    const q = String(query == null ? '' : query).trim().toLowerCase();
+    if (!q) return Promise.resolve([]);
+    const hits = [];
+    for (const session of this._sessions) {
+      const messages = this._messages[session.id] || [];
+      let matchCount = 0;
+      let snippet = null;
+      for (const m of messages) {
+        if (m.role !== 'user' && m.role !== 'assistant') continue; // system excluded
+        const content = typeof m.content === 'string' ? m.content : '';
+        const idx = content.toLowerCase().indexOf(q);
+        if (idx === -1) continue;
+        matchCount++;
+        if (snippet === null) snippet = __snippet(content, idx, q.length);
+      }
+      if (matchCount > 0) hits.push({ sessionId: session.id, matchCount, snippet });
+    }
+    return Promise.resolve(hits);
   },
 
   getMessages(sessionId) {
