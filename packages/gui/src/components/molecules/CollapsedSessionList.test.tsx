@@ -11,6 +11,7 @@ const makeSession = (over: Partial<Session> = {}): Session => ({
   createdAt: 1700000000000,
   updatedAt: 1700000000001,
   ...over,
+  categoryId: over.categoryId ?? null,
 });
 
 const renderList = (

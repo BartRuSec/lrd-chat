@@ -108,6 +108,7 @@ const makeSession = (id: string, name: string): Session => ({
   name,
   model: '',
   systemPrompt: '',
+  categoryId: null,
   createdAt: 1,
   updatedAt: 1,
 });

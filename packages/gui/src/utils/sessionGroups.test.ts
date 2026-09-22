@@ -1,0 +1,99 @@
+import { describe, it, expect } from 'vitest';
+import { buildSessionGroups } from './sessionGroups';
+import type { Category, Session } from '../types';
+
+const makeSession = (id: string, over: Partial<Session> = {}): Session => ({
+  id,
+  name: `Chat ${id}`,
+  model: 'gpt-4',
+  systemPrompt: '',
+  categoryId: null,
+  createdAt: 1,
+  updatedAt: 1,
+  ...over,
+});
+
+const makeCategory = (id: string, name: string): Category => ({
+  id,
+  name,
+  createdAt: 1,
+  updatedAt: 1,
+});
+
+describe('buildSessionGroups', () => {
+  it('no categories → all sessions top-level, input order preserved', () => {
+    const a = makeSession('a');
+    const b = makeSession('b');
+    const c = makeSession('c');
+
+    const { topLevelSessions, groups } = buildSessionGroups([a, b, c], []);
+
+    expect(topLevelSessions).toEqual([a, b, c]);
+    expect(groups).toEqual([]);
+  });
+
+  it('sessions grouped by categoryId; groups ordered by the categories array order', () => {
+    const work = makeCategory('work', 'Work');
+    const home = makeCategory('home', 'Home');
+    const s1 = makeSession('s1', { categoryId: 'work' });
+    const s2 = makeSession('s2', { categoryId: 'home' });
+    const s3 = makeSession('s3', { categoryId: 'work' });
+    const s4 = makeSession('s4', { categoryId: null });
+
+    // categories order [work, home] — NOT id/creation order
+    const { topLevelSessions, groups } = buildSessionGroups([s1, s2, s3, s4], [work, home]);
+
+    expect(topLevelSessions).toEqual([s4]);
+    expect(groups.map((g) => g.category.id)).toEqual(['work', 'home']);
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(['s1', 's3']);
+    expect(groups[1].sessions.map((s) => s.id)).toEqual(['s2']);
+  });
+
+  it('within a group: updatedAt DESC, id ASC tie-break (fresh session on top)', () => {
+    const work = makeCategory('work', 'Work');
+    const older = makeSession('b-old', { categoryId: 'work', updatedAt: 100 });
+    const newer = makeSession('a-new', { categoryId: 'work', updatedAt: 300 });
+    const tieA = makeSession('a-tie', { categoryId: 'work', updatedAt: 200 });
+    const tieB = makeSession('b-tie', { categoryId: 'work', updatedAt: 200 });
+
+    const { groups } = buildSessionGroups([older, newer, tieA, tieB], [work]);
+
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(['a-new', 'a-tie', 'b-tie', 'b-old']);
+  });
+
+  it('a session whose categoryId matches no loaded category lands in topLevelSessions (defensive fallback)', () => {
+    const work = makeCategory('work', 'Work');
+    const orphan = makeSession('orphan', { categoryId: 'deleted-cat' });
+    const home = makeSession('home', { categoryId: null });
+
+    const { topLevelSessions, groups } = buildSessionGroups([orphan, home], [work]);
+
+    expect(topLevelSessions).toEqual([orphan, home]);
+    expect(groups).toEqual([{ category: work, sessions: [] }]);
+  });
+
+  it('empty categories still appear as groups with sessions: [] (header stays visible)', () => {
+    const work = makeCategory('work', 'Work');
+    const home = makeCategory('home', 'Home');
+    const s1 = makeSession('s1', { categoryId: 'work' });
+
+    const { topLevelSessions, groups } = buildSessionGroups([s1], [work, home]);
+
+    expect(topLevelSessions).toEqual([]);
+    expect(groups).toEqual([
+      { category: work, sessions: [s1] },
+      { category: home, sessions: [] },
+    ]);
+  });
+
+  it('does not mutate the input sessions array', () => {
+    const work = makeCategory('work', 'Work');
+    const older = makeSession('older', { categoryId: 'work', updatedAt: 1 });
+    const newer = makeSession('newer', { categoryId: 'work', updatedAt: 2 });
+    const input = [older, newer];
+
+    buildSessionGroups(input, [work]);
+
+    expect(input.map((s) => s.id)).toEqual(['older', 'newer']);
+  });
+});

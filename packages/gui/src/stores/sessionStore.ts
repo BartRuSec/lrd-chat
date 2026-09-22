@@ -14,6 +14,16 @@ interface SessionState {
   deleteSessions: (ids: string[]) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
   reorderSessions: (orderedIds: string[]) => Promise<void>;
+  /** Reassigns a session to a category (`null` = top level); errors propagate to the caller. */
+  setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<void>;
+  /**
+   * Removes the given session ids from every piece of session/chat state
+   * (list, active/pending, pendingResponses, backgroundGenerationToast) —
+   * the post-delete cleanup, extracted so category deletion can reuse the
+   * exact same contract. Pure state update, new arrays/maps. An empty id
+   * list is a safe no-op (empty category deleted with its sessions).
+   */
+  purgeSessionsFromState: (ids: string[]) => void;
   switchSession: (id: string) => void;
   setPendingSessionId: (id: string | null) => void;
   promotePendingToActive: () => void;
@@ -93,23 +103,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     useChatStore.getState().abortSession(id);
 
     await db.deleteSession(id); // deletes messages (FK) + session row
-    set((state) => ({
-      sessions: state.sessions.filter((s) => s.id !== id),
-      activeSessionId: state.activeSessionId === id ? null : state.activeSessionId,
-      pendingSessionId: state.pendingSessionId === id ? null : state.pendingSessionId,
-    }));
-
-    // Clean up chatStore references to the deleted session.
-    const chatState = useChatStore.getState();
-    if (chatState.pendingResponses.has(id)) {
-      const newPending = new Map(chatState.pendingResponses);
-      newPending.delete(id);
-      useChatStore.setState({ pendingResponses: newPending });
-    }
-    const toast = useChatStore.getState().backgroundGenerationToast;
-    if (toast && toast.sessionId === id) {
-      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
-    }
+    get().purgeSessionsFromState([id]);
   },
 
   // Batch delete: N x the existing `session:delete` channel (no new IPC).
@@ -125,27 +119,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
 
     await Promise.all(ids.map((id) => db.deleteSession(id))); // deletes messages (FK) + session rows
-
-    const idSet = new Set(ids);
-    set((state) => ({
-      sessions: state.sessions.filter((s) => !idSet.has(s.id)),
-      activeSessionId: state.activeSessionId !== null && idSet.has(state.activeSessionId) ? null : state.activeSessionId,
-      pendingSessionId: state.pendingSessionId !== null && idSet.has(state.pendingSessionId) ? null : state.pendingSessionId,
-    }));
-
-    // Clean up chatStore references to the deleted sessions (batched).
-    const chatState = useChatStore.getState();
-    if (ids.some((id) => chatState.pendingResponses.has(id))) {
-      const newPending = new Map(chatState.pendingResponses);
-      for (const id of ids) {
-        newPending.delete(id);
-      }
-      useChatStore.setState({ pendingResponses: newPending });
-    }
-    const toast = useChatStore.getState().backgroundGenerationToast;
-    if (toast && idSet.has(toast.sessionId)) {
-      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
-    }
+    get().purgeSessionsFromState(ids);
   },
 
   renameSession: async (id: string, name: string) => {
@@ -171,6 +145,37 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const kept = state.sessions.filter((s) => !position.has(s.id));
       return { sessions: [...kept, ...reordered] };
     });
+  },
+
+  setSessionCategory: async (sessionId: string, categoryId: string | null) => {
+    const updated = await db.setSessionCategory(sessionId, categoryId); // throws on failure — the caller toasts
+    set((state) => ({
+      sessions: state.sessions.map((s) => (s.id === sessionId ? updated : s)),
+    }));
+  },
+
+  purgeSessionsFromState: (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    set((state) => ({
+      sessions: state.sessions.filter((s) => !idSet.has(s.id)),
+      activeSessionId: state.activeSessionId !== null && idSet.has(state.activeSessionId) ? null : state.activeSessionId,
+      pendingSessionId: state.pendingSessionId !== null && idSet.has(state.pendingSessionId) ? null : state.pendingSessionId,
+    }));
+
+    // Clean up chatStore references to the purged sessions (batched).
+    const chatState = useChatStore.getState();
+    if (ids.some((id) => chatState.pendingResponses.has(id))) {
+      const newPending = new Map(chatState.pendingResponses);
+      for (const id of ids) {
+        newPending.delete(id);
+      }
+      useChatStore.setState({ pendingResponses: newPending });
+    }
+    const toast = useChatStore.getState().backgroundGenerationToast;
+    if (toast && idSet.has(toast.sessionId)) {
+      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
+    }
   },
 
   switchSession: (id: string) => {

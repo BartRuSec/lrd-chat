@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
-import type { Session, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import type { Session, Category, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 
@@ -10,7 +10,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -43,6 +43,7 @@ interface SessionRow {
   name: string;
   model: string;
   system_prompt: string | null;
+  category_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -88,6 +89,24 @@ function rowToSession(row: SessionRow): Session {
     name: row.name,
     model: row.model,
     systemPrompt: row.system_prompt ?? '',
+    categoryId: row.category_id ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface CategoryRow {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+function rowToCategory(row: CategoryRow): Category {
+  return {
+    id: row.id,
+    name: row.name,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -298,6 +317,29 @@ const SESSIONS_V10_DDL = `
 const CREATE_SCHEMA_V10 = CREATE_SCHEMA_V9 + SESSIONS_V10_DDL;
 
 /**
+ * v10 → v11 migration: named session categories — a `categories` table plus
+ * the nullable `sessions.category_id` FK. `ON DELETE SET NULL` unassigns a
+ * category's sessions when the category is deleted (the `'only'` delete mode
+ * is a single un-transactioned DELETE — FK enforcement rides on `getDb()`'s
+ * connection-level `PRAGMA foreign_keys = ON`). Non-destructive: existing
+ * sessions keep their data and read back as top level (`category_id` NULL).
+ */
+const CATEGORIES_V11_DDL = `
+  CREATE TABLE IF NOT EXISTS categories (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    created_at INTEGER,
+    updated_at INTEGER
+  );
+  ALTER TABLE sessions ADD COLUMN category_id TEXT REFERENCES categories(id) ON DELETE SET NULL;
+  CREATE INDEX IF NOT EXISTS idx_sessions_category ON sessions(category_id);
+`;
+
+/** Full schema for fresh installs at v11. */
+const CREATE_SCHEMA_V11 = CREATE_SCHEMA_V10 + CATEGORIES_V11_DDL;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -414,6 +456,17 @@ function migrateV9ToV10(db: Database.Database): void {
   db.pragma('user_version = 10');
 }
 
+/**
+ * v10 → v11: add the `categories` table and the nullable
+ * `sessions.category_id` FK (see CATEGORIES_V11_DDL). Non-destructive
+ * CREATE + ALTER — every existing session lands at the top level
+ * (`category_id` NULL, exactly today's view); no backfill needed.
+ */
+function migrateV10ToV11(db: Database.Database): void {
+  db.exec(CATEGORIES_V11_DDL);
+  db.pragma('user_version = 11');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -435,9 +488,10 @@ export function initSchema(db: Database.Database): void {
       migrateV7ToV8(db);
       migrateV8ToV9(db);
       migrateV9ToV10(db);
+      migrateV10ToV11(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V10);
+    db.exec(CREATE_SCHEMA_V11);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -452,6 +506,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -464,6 +519,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -475,6 +531,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -485,6 +542,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -494,6 +552,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -502,6 +561,7 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
@@ -509,24 +569,32 @@ export function initSchema(db: Database.Database): void {
     migrateV7ToV8(db);
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
   if (version === 8) {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
     return;
   }
 
   if (version === 9) {
     migrateV9ToV10(db);
+    migrateV10ToV11(db);
+    return;
+  }
+
+  if (version === 10) {
+    migrateV10ToV11(db);
     return;
   }
 
   throw new Error(`Unsupported database schema version: ${version}`);
 }
 
-export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>): Session {
+export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt' | 'categoryId'>): Session {
   const now = Date.now();
   const db = getDb();
   // Top of the list: below the current minimum (0 for the first session).
@@ -547,7 +615,9 @@ export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt'>)
     now,
     sortOrder
   );
-  return { ...session, createdAt: now, updatedAt: now };
+  // New sessions always start at the top level — assignment is menu-only
+  // (`setSessionCategory`), so the column is not part of the input.
+  return { ...session, categoryId: null, createdAt: now, updatedAt: now };
 }
 
 export function deleteSession(id: string): void {
@@ -613,6 +683,135 @@ export function reorderSessions(orderedIds: string[]): void {
     throw error;
   }
   db.exec('COMMIT');
+}
+
+/**
+ * Creates a category at the END of the user-defined order: `sort_order` is
+ * the current maximum + 1, with an explicit NULL guard — `MAX()` of an empty
+ * table is NULL and `NULL + 1 = NULL` would violate the NOT NULL column
+ * (and a stored NULL would sort first under `ORDER BY sort_order ASC`).
+ */
+export function createCategory(name: string): Category {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) throw new Error('createCategory: name must not be empty');
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const db = getDb();
+  const maxRow = db.prepare('SELECT MAX(sort_order) AS max_so FROM categories').get() as { max_so: number | null };
+  const sortOrder = maxRow.max_so === null ? 0 : maxRow.max_so + 1;
+  db.prepare('INSERT INTO categories (id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, trimmed, sortOrder, now, now);
+  return { id, name: trimmed, createdAt: now, updatedAt: now };
+}
+
+export function getAllCategories(): Category[] {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, id ASC');
+  return (stmt.all() as CategoryRow[]).map(rowToCategory);
+}
+
+export function getCategory(id: string): Category | null {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM categories WHERE id = ?');
+  const row = stmt.get(id) as CategoryRow | undefined;
+  return row ? rowToCategory(row) : null;
+}
+
+/**
+ * Renames a category and returns the refreshed row, or `null` for unknown
+ * ids (so the IPC handler can surface a clean "not found" error). Sessions
+ * are untouched — the FK references the id, not the name.
+ */
+export function renameCategory(id: string, name: string): Category | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) throw new Error('renameCategory: name must not be empty');
+  const db = getDb();
+  db.prepare('UPDATE categories SET name = ?, updated_at = ? WHERE id = ?').run(trimmed, Date.now(), id);
+  return getCategory(id);
+}
+
+/**
+ * Deletes a category. The unknown-id check is a PRE-CHECK so a bad id
+ * throws before anything is written.
+ *
+ * - `'with-sessions'`: one explicit transaction — per-session `messages_fts`
+ *   rows (the FTS shadow table has no FK to sessions), then the sessions
+ *   themselves (cascades messages/attachments), then the category.
+ * - `'only'`: NO transaction — a single DELETE unassigns the category's
+ *   sessions via the FK `ON DELETE SET NULL`. FK enforcement rides on
+ *   `getDb()`'s connection-level `PRAGMA foreign_keys = ON`; the pragma is
+ *   a no-op inside a transaction, so wrapping this in BEGIN/COMMIT with
+ *   scoped pragma handling would silently leave SET NULL off.
+ */
+export function deleteCategory(id: string, mode: 'with-sessions' | 'only'): void {
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(id);
+  if (!existing) throw new Error(`deleteCategory: unknown category id '${id}'`);
+  if (mode === 'with-sessions') {
+    // Explicit BEGIN/COMMIT rather than db.transaction(): the node:sqlite
+    // test shim has no .transaction() method (same reason as deleteSession).
+    db.exec('BEGIN');
+    try {
+      const sessions = db.prepare('SELECT id FROM sessions WHERE category_id = ?').all(id) as Array<{ id: string }>;
+      const ftsStmt = db.prepare('DELETE FROM messages_fts WHERE session_id = ?');
+      const sessionStmt = db.prepare('DELETE FROM sessions WHERE id = ?');
+      for (const { id: sessionId } of sessions) {
+        ftsStmt.run(sessionId);
+        sessionStmt.run(sessionId);
+      }
+      db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    db.exec('COMMIT');
+  } else {
+    db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+  }
+}
+
+/**
+ * Exact mirror of `reorderSessions` for the category order: rewrites
+ * `sort_order = 0..n-1` (top-first) over the given ids, all in one
+ * transaction. Unknown ids throw in the pre-check, before `BEGIN`.
+ */
+export function reorderCategories(orderedIds: string[]): void {
+  const db = getDb();
+  const stored = (db.prepare('SELECT id FROM categories').all() as Array<{ id: string }>).map((r) => r.id);
+  const storedSet = new Set(stored);
+  for (const id of orderedIds) {
+    if (!storedSet.has(id)) throw new Error(`reorderCategories: unknown category id '${id}'`);
+  }
+  db.exec('BEGIN');
+  try {
+    const stmt = db.prepare('UPDATE categories SET sort_order = ? WHERE id = ?');
+    orderedIds.forEach((id, index) => stmt.run(index, id));
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
+}
+
+/**
+ * Assigns a session to a category (`null` = top level) and returns the
+ * refreshed session. Exactly one category per session — the single-column
+ * UPDATE clears the previous assignment by construction. Deliberately no
+ * `updated_at` bump: assignment is not activity, and the in-category
+ * `updatedAt DESC` recency ordering must stay deterministic.
+ */
+export function setSessionCategory(sessionId: string, categoryId: string | null): Session {
+  const db = getDb();
+  const sessionRow = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
+  if (!sessionRow) throw new Error(`setSessionCategory: unknown session id '${sessionId}'`);
+  if (categoryId !== null) {
+    const catRow = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
+    if (!catRow) throw new Error(`setSessionCategory: unknown category id '${categoryId}'`);
+  }
+  db.prepare('UPDATE sessions SET category_id = ? WHERE id = ?').run(categoryId, sessionId);
+  const refreshed = getSession(sessionId);
+  if (!refreshed) throw new Error(`setSessionCategory: session '${sessionId}' vanished before refresh`);
+  return refreshed;
 }
 
 export function addMessage(message: Omit<Message, 'createdAt'>): Message {

@@ -1,8 +1,19 @@
+/** A session's chat state plus its owning category. */
 export interface Session {
   id: string;
   name: string;
   model: string;
   systemPrompt: string;
+  /** Owning category; `null` = top level ("No category"). Exactly one category per session; names need not be unique. */
+  categoryId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
+export interface Category {
+  id: string;
+  name: string;
   createdAt: number;
   updatedAt: number;
 }

@@ -1,6 +1,6 @@
 # LRD Chat
 
-**LRD Chat** — a local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- or Anthropic-compatible backend, with streaming responses, multiple concurrent sessions, background generation, file attachments and MCP tool support.
+**LRD Chat** — a local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- or Anthropic-compatible backend, with streaming responses, multiple concurrent sessions, background generation, file attachments, session categories and MCP tool support.
 
 ## Quick Start
 

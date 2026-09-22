@@ -1,4 +1,4 @@
-import type { Session, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -58,6 +58,36 @@ export async function getMessages(sessionId: string): Promise<Message[]> {
 export async function searchSessions(query: string): Promise<SessionSearchHit[]> {
   const electron = checkElectron();
   return electron.searchSessions(query);
+}
+
+export async function getCategories(): Promise<Category[]> {
+  const electron = checkElectron();
+  return electron.getCategories();
+}
+
+export async function createCategory(name: string): Promise<Category> {
+  const electron = checkElectron();
+  return electron.createCategory(name);
+}
+
+export async function renameCategory(id: string, name: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.renameCategory(id, name);
+}
+
+export async function deleteCategory(id: string, mode: 'with-sessions' | 'only'): Promise<void> {
+  const electron = checkElectron();
+  return electron.deleteCategory(id, mode);
+}
+
+export async function reorderCategories(orderedIds: string[]): Promise<void> {
+  const electron = checkElectron();
+  return electron.reorderCategories(orderedIds);
+}
+
+export async function setSessionCategory(sessionId: string, categoryId: string | null): Promise<Session> {
+  const electron = checkElectron();
+  return electron.setSessionCategory(sessionId, categoryId);
 }
 
 export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {

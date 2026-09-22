@@ -1,0 +1,100 @@
+import { create } from 'zustand';
+import type { Category } from '../types';
+import * as db from '../db/client';
+import { useSessionStore } from './sessionStore';
+import { useChatStore } from './chatStore';
+
+/**
+ * Named session-category state. Deliberately NOT persisted — SQLite (the
+ * `categories` table) is the source of truth, loaded on mount (mirrors
+ * `mcpStore`'s philosophy). Cross-store reads go through `getState()` at
+ * call time — no import cycle (`sessionStore` never imports this store).
+ */
+interface CategoryState {
+  categories: Category[];
+  isLoading: boolean;
+  loadCategories: () => Promise<void>;
+  createCategory: (name: string) => Promise<Category>;
+  renameCategory: (id: string, name: string) => Promise<void>;
+  deleteCategory: (id: string, mode: 'with-sessions' | 'only') => Promise<void>;
+  reorderCategories: (orderedIds: string[]) => Promise<void>;
+}
+
+export const useCategoryStore = create<CategoryState>()((set) => ({
+  categories: [],
+  isLoading: false,
+
+  loadCategories: async () => {
+    set({ isLoading: true });
+    try {
+      const categories = await db.getCategories();
+      set({ categories, isLoading: false });
+    } catch (e) {
+      // Loading is non-fatal — the sidebar falls back to "no categories"
+      // (every session renders at the top level). Mirrors loadSessions.
+      console.error('Failed to load categories:', e);
+      set({ isLoading: false });
+    }
+  },
+
+  createCategory: async (name: string) => {
+    const category = await db.createCategory(name); // throws on failure — the caller toasts
+    set((state) => ({ categories: [...state.categories, category] })); // the DB appends at the end
+    return category;
+  },
+
+  renameCategory: async (id: string, name: string) => {
+    await db.renameCategory(id, name); // throws on failure (incl. unknown id) — the caller toasts
+    set((state) => ({
+      categories: state.categories.map((c) =>
+        c.id === id ? { ...c, name, updatedAt: Date.now() } : c
+      ),
+    }));
+  },
+
+  deleteCategory: async (id: string, mode: 'with-sessions' | 'only') => {
+    // Snapshot the category's session ids BEFORE the DB delete.
+    const ids = useSessionStore
+      .getState()
+      .sessions.filter((s) => s.categoryId === id)
+      .map((s) => s.id);
+
+    // Abort in-flight generations BEFORE the DB delete — the same
+    // abort-before-DB-delete contract as sessionStore.deleteSession
+    // (only when the sessions are actually deleted).
+    if (mode === 'with-sessions') {
+      for (const sessionId of ids) {
+        useChatStore.getState().abortSession(sessionId);
+      }
+    }
+
+    await db.deleteCategory(id, mode); // throws on failure — the caller toasts
+
+    if (mode === 'with-sessions') {
+      // An empty category → ids === [] → the purge's empty guard no-ops.
+      useSessionStore.getState().purgeSessionsFromState(ids);
+    } else {
+      // Store hygiene — the DB already unassigned via FK ON DELETE SET NULL.
+      const idSet = new Set(ids);
+      useSessionStore.setState((state) => ({
+        sessions: state.sessions.map((s) => (idSet.has(s.id) ? { ...s, categoryId: null } : s)),
+      }));
+    }
+
+    set((state) => ({ categories: state.categories.filter((c) => c.id !== id) }));
+  },
+
+  reorderCategories: async (orderedIds: string[]) => {
+    await db.reorderCategories(orderedIds); // throws on failure — the caller toasts
+    const position = new Map(orderedIds.map((id, index) => [id, index]));
+    set((state) => {
+      const reordered = state.categories
+        .filter((c) => position.has(c.id))
+        .sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+      // Categories NOT in the list keep their relative position (mirrors
+      // sessionStore.reorderSessions' kept/reordered split).
+      const kept = state.categories.filter((c) => !position.has(c.id));
+      return { categories: [...kept, ...reordered] };
+    });
+  },
+}));

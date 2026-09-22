@@ -18,7 +18,7 @@ const mockChatStore = {
   }),
 };
 
-const createMockSessions = (sessions: { id: string; name: string; model: string; systemPrompt: string; createdAt: number; updatedAt: number }[], activeSessionId: string | null = 's1') => ({
+const createMockSessions = (sessions: { id: string; name: string; model: string; systemPrompt: string; createdAt: number; updatedAt: number; categoryId: string | null }[], activeSessionId: string | null = 's1') => ({
   sessions,
   activeSessionId,
   createSession: vi.fn((name: string, model: string) => Promise.resolve({
@@ -37,8 +37,8 @@ const createMockSessions = (sessions: { id: string; name: string; model: string;
 });
 
 const mockStore = createMockSessions([
-  { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
-  { id: 's2', name: 'Chat Two', model: 'claude', systemPrompt: '', createdAt: 2, updatedAt: 2 },
+  { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1, categoryId: null },
+  { id: 's2', name: 'Chat Two', model: 'claude', systemPrompt: '', createdAt: 2, updatedAt: 2, categoryId: null },
 ], 's1');
 
 vi.mock('../../hooks/useSessions', () => ({
@@ -76,6 +76,39 @@ const uiStoreMock = (over: { sidebarOpen?: boolean } = {}) => ({
   },
 });
 
+/**
+ * Category hook mock — `mockCategories.list` is mutable so individual tests
+ * can swap the category list (the factory reads it on every hook call).
+ * `createCategory` appends a new category so the render flow can assert the
+ * resulting header.
+ */
+const mockCategories: {
+  list: Array<{ id: string; name: string; createdAt: number; updatedAt: number }>;
+} = { list: [] };
+const mockCategoryActions = {
+  createCategory: vi.fn((name: string) => {
+    mockCategories.list = [
+      ...mockCategories.list,
+      { id: 'c-new', name, createdAt: 1, updatedAt: 1 },
+    ];
+    return Promise.resolve();
+  }),
+  renameCategory: vi.fn(() => Promise.resolve()),
+  deleteCategory: vi.fn(() => Promise.resolve()),
+  reorderCategories: vi.fn(() => Promise.resolve()),
+};
+vi.mock('../../hooks/useCategories', () => ({
+  useCategories: () => ({
+    categories: mockCategories.list,
+    isLoading: false,
+    loadCategories: vi.fn(() => Promise.resolve()),
+    ...mockCategoryActions,
+  }),
+}));
+
+/** Session → category assignment (the Sidebar calls it via getState). */
+const mockSetSessionCategory = vi.fn(() => Promise.resolve());
+
 vi.mock('../../stores/sessionStore', () => ({
   useSessionStore: {
     getState: () => ({
@@ -90,6 +123,7 @@ vi.mock('../../stores/sessionStore', () => ({
       switchSession: vi.fn(),
       setPendingSessionId: vi.fn(),
       promotePendingToActive: vi.fn(),
+      setSessionCategory: mockSetSessionCategory,
     }),
   },
 }));
@@ -347,13 +381,11 @@ describe('Sidebar — Multi-select', () => {
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     fireEvent.click(rows[0]!);
     expect(mockStore.switchSession).not.toHaveBeenCalled();
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     expect(container.querySelector('input[data-testid="session-checkbox-s1"]')).toBeChecked();
 
     // Clicking the same row again deselects it.
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     fireEvent.click(rows[0]!);
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
     expect(container.querySelector('input[data-testid="session-checkbox-s1"]')).not.toBeChecked();
   });
 
@@ -1016,33 +1048,34 @@ describe('Sidebar — drag & drop reorder', () => {
   /**
    * Installs a useSessions mock whose `sessions` array is LIVE and whose
    * `reorderSessions` re-applies the given id order to it (mirroring the real
-   * store action — a static seed would never re-render). Returns the module,
-   * the reorder mock and the mutable array.
+   * store action — a static seed would never re-render). The holder swaps in a
+   * NEW array on every reorder — the real zustand store always emits a new
+   * reference, and the Sidebar's `buildSessionGroups` useMemo is keyed on
+   * that identity. Returns the module, the reorder mock and the holder.
    */
   const importReorderSidebar = async (
     seed: DnDSession[],
     reorderMock?: ReturnType<typeof vi.fn>,
   ) => {
     vi.resetModules();
-    const mutable: DnDSession[] = seed.map((s) => ({ ...s }));
+    const holder: { sessions: DnDSession[] } = { sessions: seed.map((s) => ({ ...s })) };
     const mockReorder =
       reorderMock ??
       vi.fn((ids: string[]) => {
-        const byId = new Map(mutable.map((s) => [s.id, s]));
+        const byId = new Map(holder.sessions.map((s) => [s.id, s]));
         // Mirror the store: ids absent from the list stay on top.
-        const kept = mutable.filter((s) => !ids.includes(s.id));
+        const kept = holder.sessions.filter((s) => !ids.includes(s.id));
         const reordered: DnDSession[] = [];
         for (const id of ids) {
           const found = byId.get(id);
           if (found) reordered.push(found);
         }
-        mutable.length = 0;
-        mutable.push(...kept, ...reordered);
+        holder.sessions = [...kept, ...reordered];
         return Promise.resolve();
       });
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
-        sessions: mutable,
+        sessions: holder.sessions,
         activeSessionId: 's1',
         createSession: vi.fn(),
         deleteSession: vi.fn(),
@@ -1087,7 +1120,7 @@ describe('Sidebar — drag & drop reorder', () => {
       },
     }));
     const { default: SidebarModule } = await import('./Sidebar');
-    return { SidebarModule, mockReorder, mutable };
+    return { SidebarModule, mockReorder, holder };
   };
 
   const rowIds = (container: HTMLElement): string[] =>
@@ -1273,5 +1306,347 @@ describe('Sidebar — drag & drop reorder', () => {
       });
     });
     expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
+  });
+});
+
+
+describe('Sidebar — categories', () => {
+  const makeCategory = (id: string, name: string) => ({ id, name, createdAt: 1, updatedAt: 1 });
+  /** The move submenu is the last open menu — the category header shares its option texts. */
+  const lastMenu = () => {
+    const menus = Array.from(document.querySelectorAll('[role="menu"]'));
+    return within(menus[menus.length - 1] as HTMLElement);
+  };
+  const makeCatSession = (id: string, name: string, categoryId: string | null) => ({
+    id,
+    name,
+    model: 'gpt-4',
+    systemPrompt: '',
+    createdAt: 1,
+    updatedAt: 1,
+    categoryId,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCategories.list = [];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
+    };
+  });
+
+  it('"Add category" opens the New Category dialog; submit creates the category, toasts, and renders the header', async () => {
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
+    expect(screen.getByText('New Category')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockCategoryActions.createCategory).toHaveBeenCalledWith('Work');
+    // submitCategoryDialog awaits the store action before toasting
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Category created' });
+    });
+    await waitFor(() => expect(screen.getByText('Work')).toBeInTheDocument());
+  });
+
+  it('a failed create toasts the error and keeps the dialog open', async () => {
+    mockCategoryActions.createCategory.mockImplementationOnce(() => Promise.reject(new Error('boom')));
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to create category' });
+    });
+    expect(screen.getByText('New Category')).toBeInTheDocument();
+  });
+
+  it('renders categories in order with their sessions indented; null-category sessions stay top-level', () => {
+    mockCategories.list = [makeCategory('c1', 'Work'), makeCategory('c2', 'Home')];
+    mockStore.sessions = [
+      makeCatSession('s1', 'Top chat', null),
+      makeCatSession('s2', 'Work chat', 'c1'),
+      makeCatSession('s3', 'Home chat', 'c2'),
+    ];
+    const { container } = render(<Sidebar />);
+    const list = container.querySelector('.MuiList-root') as HTMLElement;
+    const text = list.textContent ?? '';
+    expect(text.indexOf('Top chat')).toBeLessThan(text.indexOf('Work'));
+    expect(text.indexOf('Work')).toBeLessThan(text.indexOf('Work chat'));
+    expect(text.indexOf('Work chat')).toBeLessThan(text.indexOf('Home'));
+    expect(text.indexOf('Home')).toBeLessThan(text.indexOf('Home chat'));
+    const indentedRow = container.querySelector('[data-testid="session-row-s2"]') as HTMLElement;
+    expect(window.getComputedStyle(indentedRow).paddingLeft).toBe('14px');
+    const topRow = container.querySelector('[data-testid="session-row-s1"]') as HTMLElement;
+    expect(window.getComputedStyle(topRow).paddingLeft).not.toBe('14px');
+  });
+
+  it('an empty category renders its header only and suppresses "No chats yet"', () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [];
+    render(<Sidebar />);
+    expect(screen.getByText('Work')).toBeInTheDocument();
+    expect(screen.queryByText('No chats yet')).not.toBeInTheDocument();
+  });
+
+  it('"No chats yet" renders when there are no sessions and no categories', () => {
+    mockStore.sessions = [];
+    render(<Sidebar />);
+    expect(screen.getByText('No chats yet')).toBeInTheDocument();
+  });
+
+  it('a zero-match search with categories keeps headers visible and suppresses "No chats found"', () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Top chat', null)];
+    render(<Sidebar />);
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'zzz-no-match' } });
+    expect(screen.getByText('Work')).toBeInTheDocument();
+    expect(screen.queryByText('Top chat')).not.toBeInTheDocument();
+    expect(screen.queryByText('No chats found')).not.toBeInTheDocument();
+  });
+
+  it('moving a chat to a category toasts success; "No category" uses the top-level message', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for Chat One'));
+    fireEvent.click(screen.getByText('Move to category'));
+    fireEvent.click(lastMenu().getByText('Work'));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c1'));
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to category' });
+
+    await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0));
+    fireEvent.click(screen.getByLabelText('Menu for Chat One'));
+    fireEvent.click(screen.getByText('Move to category'));
+    fireEvent.click(lastMenu().getByText('No category'));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null));
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
+  });
+
+  it('a failed move toasts "Failed to move chat"', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockSetSessionCategory.mockImplementationOnce(() => Promise.reject(new Error('boom')));
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for Chat One'));
+    fireEvent.click(screen.getByText('Move to category'));
+    fireEvent.click(lastMenu().getByText('Work'));
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to move chat' });
+    });
+  });
+
+  it('deleting an empty category confirms with the single "only" button', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Delete'));
+    expect(screen.getByText('Are you sure you want to delete category "Work"?')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete category only' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockCategoryActions.deleteCategory).toHaveBeenCalledWith('c1', 'only'));
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Category deleted' });
+  });
+
+  it('deleting a category with sessions offers both modes; "only" keeps the chats', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1'), makeCatSession('s2', 'Chat Two', 'c1')];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Delete'));
+    expect(screen.getByText('Category "Work" has 2 chats.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete category only' }));
+    await waitFor(() => expect(mockCategoryActions.deleteCategory).toHaveBeenCalledWith('c1', 'only'));
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Category deleted' });
+  });
+
+  it('"Delete category and chats" confirms the with-sessions mode', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Delete'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete category and chats' }));
+    await waitFor(() => expect(mockCategoryActions.deleteCategory).toHaveBeenCalledWith('c1', 'with-sessions'));
+    expect(mockShowToast).toHaveBeenCalledWith({
+      severity: 'success',
+      message: 'Category and its chats deleted',
+    });
+  });
+});
+
+describe('Sidebar — category drag & drop', () => {
+  const mockCatDndShowToast = vi.fn();
+
+  /**
+   * Same dynamic-import pattern as the session DnD suite: a LIVE category
+   * holder whose `reorderCategories` re-applies the id order (mirroring the
+   * real store) — a static seed would never re-render the headers.
+   */
+  const importCategoryDndSidebar = async (seed: { id: string; name: string }[]) => {
+    vi.resetModules();
+    const holder: {
+      categories: Array<{ id: string; name: string; createdAt: number; updatedAt: number }>;
+    } = { categories: seed.map((c) => ({ ...c, createdAt: 1, updatedAt: 1 })) };
+    const mockReorderCategories = vi.fn((ids: string[]) => {
+      const byId = new Map(holder.categories.map((c) => [c.id, c]));
+      holder.categories = ids
+        .map((id) => byId.get(id))
+        .filter((c): c is { id: string; name: string; createdAt: number; updatedAt: number } => Boolean(c));
+      return Promise.resolve();
+    });
+    vi.doMock('../../hooks/useSessions', () => ({
+      useSessions: () => ({
+        sessions: [],
+        activeSessionId: 's1',
+        createSession: vi.fn(),
+        deleteSession: vi.fn(),
+        deleteSessions: vi.fn(),
+        renameSession: vi.fn(),
+        reorderSessions: vi.fn(() => Promise.resolve()),
+        switchSession: vi.fn(),
+        isSessionGenerating: vi.fn((_id: string) => false),
+        isBackgroundGenerating: vi.fn((_id: string) => false),
+        pendingSessionId: null,
+        hasPendingResponse: vi.fn((_id: string) => false),
+      }),
+    }));
+    vi.doMock('../../hooks/useCategories', () => ({
+      useCategories: () => ({
+        categories: holder.categories,
+        isLoading: false,
+        loadCategories: vi.fn(() => Promise.resolve()),
+        createCategory: vi.fn(() => Promise.resolve()),
+        renameCategory: vi.fn(() => Promise.resolve()),
+        deleteCategory: vi.fn(() => Promise.resolve()),
+        reorderCategories: mockReorderCategories,
+      }),
+    }));
+    vi.doMock('../../stores/uiStore', () => ({
+      useUiStore: (selector?: (s: { showToast: unknown; sidebarOpen: boolean; toggleSidebar: () => void }) => unknown) => {
+        const state = { showToast: mockCatDndShowToast, sidebarOpen: true, toggleSidebar: vi.fn() };
+        return selector ? selector(state) : state;
+      },
+    }));
+    vi.doMock('../../stores/sessionStore', () => ({
+      useSessionStore: {
+        getState: () => ({
+          activeSessionId: 's1',
+          sessions: [],
+          pendingSessionId: null,
+          loadSessions: vi.fn(),
+          createSession: vi.fn(),
+          deleteSession: vi.fn(),
+          deleteSessions: vi.fn(),
+          renameSession: vi.fn(),
+          switchSession: vi.fn(),
+          setPendingSessionId: vi.fn(),
+          promotePendingToActive: vi.fn(),
+          setSessionCategory: vi.fn(() => Promise.resolve()),
+        }),
+      },
+    }));
+    vi.doMock('../../stores/chatStore', () => ({
+      useChatStore: {
+        getState: () => ({
+          clearChat: vi.fn(),
+        }),
+      },
+    }));
+    const { default: SidebarModule } = await import('./Sidebar');
+    return { SidebarModule, mockReorderCategories };
+  };
+
+  const catRows = (container: HTMLElement): HTMLElement[] =>
+    Array.from(container.querySelectorAll('.category-row')) as HTMLElement[];
+
+  /** jsdom rows have zero size — pin a 40 px rect on the target for edge math. */
+  const pinRect = (row: HTMLElement) => {
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+      ...row.getBoundingClientRect(),
+      top: 0,
+      bottom: 40,
+      height: 40,
+    });
+  };
+
+  /** Dispatch a native dragover carrying clientY (fireEvent drops it for non-mouse events). */
+  const fireDragOver = (row: HTMLElement, clientY: number) => {
+    const evt = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, 'clientY', { value: clientY });
+    act(() => {
+      row.dispatchEvent(evt);
+    });
+  };
+
+  const seed = (): { id: string; name: string }[] => [
+    { id: 'c1', name: 'Work' },
+    { id: 'c2', name: 'Home' },
+    { id: 'c3', name: 'Gym' },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCategories.list = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (window as any).electron = {
+      createSession: vi.fn(),
+      deleteSession: vi.fn(),
+      renameSession: vi.fn(),
+      streamMessage: vi.fn(),
+      onStreamEvent: vi.fn(() => () => {}),
+      abortStream: vi.fn(),
+      searchSessions: vi.fn(() => Promise.resolve([])),
+    };
+  });
+
+  it('category headers are draggable when no search and no select mode', async () => {
+    const { SidebarModule } = await importCategoryDndSidebar(seed());
+    const { container } = render(<SidebarModule />);
+    const rows = catRows(container);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toHaveAttribute('draggable', 'true');
+    }
+  });
+
+  it('top-edge category drag reorders via reorderCategories and re-renders the headers', async () => {
+    const { SidebarModule, mockReorderCategories } = await importCategoryDndSidebar(seed());
+    const { container } = render(<SidebarModule />);
+    const rows = catRows(container);
+    const source = rows[0]; // Work
+    const target = rows[2]; // Gym — top edge inserts before it
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, -5);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() } });
+
+    await waitFor(() => expect(mockReorderCategories).toHaveBeenCalledWith(['c2', 'c1', 'c3']));
+    await waitFor(() => {
+      expect(catRows(container).map((r) => (r.textContent ?? '').trim())).toEqual(['Home', 'Work', 'Gym']);
+    });
+  });
+
+  it('a no-op category drop (bottom edge of the header directly above) makes no IPC call', async () => {
+    const { SidebarModule, mockReorderCategories } = await importCategoryDndSidebar(seed());
+    const { container } = render(<SidebarModule />);
+    const rows = catRows(container);
+    const source = rows[1]; // Home
+    const target = rows[0]; // Work — bottom edge lands at the same index
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 30);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() } });
+
+    expect(mockReorderCategories).not.toHaveBeenCalled();
   });
 });

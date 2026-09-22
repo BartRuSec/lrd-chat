@@ -21,35 +21,51 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import SelectAllIcon from '@mui/icons-material/SelectAll';
+import CategoryIcon from '@mui/icons-material/Category';
 import { useSessions } from '../../hooks/useSessions';
+import { useCategories } from '../../hooks/useCategories';
 import { searchSessions as dbSearchSessions } from '../../db/client';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
-import type { SessionSearchHit } from '../../types';
+import { buildSessionGroups } from '../../utils/sessionGroups';
+import type { Session, SessionSearchHit, Category } from '../../types';
 import SessionRow from '../molecules/SessionRow';
 import CollapsedSessionList from '../molecules/CollapsedSessionList';
+import CategoryHeader from '../molecules/CategoryHeader';
+import CategoryDialog from './CategoryDialog';
+import DeleteCategoryDialog from './DeleteCategoryDialog';
 
 /** Debounce for the (async) content search — the synchronous name filter never waits. */
 const SEARCH_DEBOUNCE_MS = 300;
 
 /**
  * Session-list column. Expanded: New-chat button, search field, a "Chats"
- * list (one `SessionRow` per session, user-reorderable via drag & drop) and
- * the batch-delete confirmation
- * dialog (the ONE dialog left — single delete is direct, no confirm).
+ * list — a top-level (no-category) block followed by one block per category
+ * (bold `CategoryHeader` with Edit/Delete menu, drag-reorderable, an
+ * "Add category" button) — and the batch-delete confirmation
+ * dialog (single delete is direct, no confirm).
  * Collapsed (`uiStore.sidebarOpen === false`, desktop): a 48 px icon strip —
  * expand, new-chat and `CollapsedSessionList` (one icon per session).
  *
- * Multi-select mode + selection are transient view state (local `useState`,
- * deliberately NOT a store — no new store, no cycle with the
- * settingsStore → sessionStore dynamic import).
+ * Multi-select mode + selection, the category dialogs and the drag state are
+ * transient view state (local `useState`, deliberately NOT a store — no new
+ * store, no cycle with the settingsStore → sessionStore dynamic import).
  *
  * Search: the name filter is synchronous; the message-CONTENT search is a
  * debounced (300 ms) main-process FTS call, unioned with the name filter,
  * with errors raised through the shared toast queue (`uiStore.showToast`).
+ * Search filters WITHIN the grouped view — every category header stays
+ * visible while searching.
+ *
+ * Drag & drop (native HTML5, no library): the local `drag` state carries a
+ * `kind: 'session' | 'category'` discriminator — top-level sessions keep the
+ * existing `sort_order` reorder, category headers get the same interaction
+ * over `categor:reorder`; cross-kind drops are no-ops (no drag-to-assign —
+ * assignment is menu-only). In-category session order is `updatedAt DESC`
+ * (recency), not user-reorderable.
  *
  * Per-row hover, marquee title, badges and select-mode checkboxes live in
  * `molecules/SessionRow` (+ atoms); the collapsed strip in
@@ -69,6 +85,13 @@ const Sidebar: React.FC = () => {
     isBackgroundGenerating,
     hasPendingResponse,
   } = useSessions();
+  const {
+    categories,
+    createCategory,
+    renameCategory,
+    deleteCategory,
+    reorderCategories,
+  } = useCategories();
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
@@ -80,8 +103,21 @@ const Sidebar: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // Transient drag view state (same rule as selectMode — NOT a store).
-  const [drag, setDrag] = useState<{ sourceId: string; overId: string | null; edge: 'top' | 'bottom' } | null>(null);
+  // Category create/edit — one shared dialog, `category === null` = create.
+  const [categoryDialog, setCategoryDialog] = useState<{ open: boolean; category: Category | null }>({
+    open: false,
+    category: null,
+  });
+  // Category delete target + its (unfiltered) session count for the dialog text.
+  const [deleteTarget, setDeleteTarget] = useState<{ category: Category; sessionCount: number } | null>(null);
+  // Transient drag view state (same rule as selectMode — NOT a store). The
+  // `kind` discriminator keeps session and category drags independent.
+  const [drag, setDrag] = useState<{
+    kind: 'session' | 'category';
+    sourceId: string;
+    overId: string | null;
+    edge: 'top' | 'bottom';
+  } | null>(null);
 
   // Content search (async, debounced): hits from the main-process FTS search,
   // unioned with the synchronous name filter below. `latestContentQuery` is
@@ -110,7 +146,8 @@ const Sidebar: React.FC = () => {
 
   const trimmedQuery = searchQuery.trim();
   // Never drag a filtered subset — a search result has no unambiguous target
-  // list, and select mode redefines the row click.
+  // list, and select mode redefines the row click. Applies to BOTH kinds of
+  // drag (sessions and category headers).
   const dragEnabled = !trimmedQuery && !selectMode;
   useEffect(() => {
     if (!trimmedQuery) return;
@@ -225,25 +262,82 @@ const Sidebar: React.FC = () => {
     exitSelectMode();
   };
 
+  // ── Categories (create / edit / delete / move) ───────────────────────────
+  const submitCategoryDialog = async (name: string) => {
+    const { category } = categoryDialog;
+    try {
+      if (category) {
+        await renameCategory(category.id, name);
+        showToast({ severity: 'success', message: 'Category renamed' });
+      } else {
+        await createCategory(name);
+        showToast({ severity: 'success', message: 'Category created' });
+      }
+      setCategoryDialog({ open: false, category: null });
+    } catch {
+      showToast({ severity: 'error', message: category ? 'Failed to rename category' : 'Failed to create category' });
+    }
+  };
+
+  const handleCategoryEdit = (category: Category) => {
+    setCategoryDialog({ open: true, category });
+  };
+
+  const handleCategoryDelete = (category: Category) => {
+    // Count from the UNFILTERED displayed sessions — the dialog text stays
+    // right even while a search is active.
+    setDeleteTarget({ category, sessionCount: sessions.filter((s) => s.categoryId === category.id).length });
+  };
+
+  const handleDeleteCategoryConfirm = async (mode: 'with-sessions' | 'only') => {
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    if (!target) return;
+    try {
+      await deleteCategory(target.category.id, mode);
+      // When the deleted category held the active session,
+      // purgeSessionsFromState (inside the store) nulls activeSessionId and
+      // the App effect clears the chat window — no extra clearChat here.
+      showToast({
+        severity: 'success',
+        message: mode === 'with-sessions' ? 'Category and its chats deleted' : 'Category deleted',
+      });
+    } catch {
+      showToast({ severity: 'error', message: 'Failed to delete category' });
+    }
+  };
+
+  const handleMoveToCategory = async (sessionId: string, categoryId: string | null) => {
+    try {
+      await useSessionStore.getState().setSessionCategory(sessionId, categoryId);
+      showToast({
+        severity: 'success',
+        message: categoryId ? 'Chat moved to category' : 'Chat moved to top level',
+      });
+    } catch {
+      showToast({ severity: 'error', message: 'Failed to move chat' });
+    }
+  };
+
   // ── Drag & drop reorder (native HTML5 events; full id list over IPC) ───
   const handleRowDragStart = (id: string) => {
     if (!dragEnabled) return;
-    setDrag({ sourceId: id, overId: id, edge: 'bottom' });
+    setDrag({ kind: 'session', sourceId: id, overId: id, edge: 'bottom' });
   };
 
   const handleRowDragOver = (id: string, e: React.DragEvent) => {
-    if (!drag) return;
+    if (!drag || drag.kind !== 'session') return; // cross-kind drags are no-ops
     e.preventDefault(); // required to allow the drop
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
-    setDrag((prev) => (prev && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
+    setDrag((prev) => (prev && prev.kind === 'session' && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
   };
 
   const handleRowDrop = (id: string, e: React.DragEvent) => {
     e.preventDefault();
     const final = drag;
     setDrag(null);
-    if (!final || final.sourceId === id) return; // self-drop
+    if (!final || final.kind !== 'session' || final.sourceId === id) return; // self-drop / cross-kind
     const from = sessions.findIndex((s) => s.id === final.sourceId);
     const targetIndex = sessions.findIndex((s) => s.id === id);
     if (from === -1 || targetIndex === -1) return;
@@ -262,6 +356,43 @@ const Sidebar: React.FC = () => {
     setDrag(null);
   };
 
+  // Category-header drag — same interaction as rows, over `categories`.
+  const handleCategoryDragStart = (id: string) => {
+    if (!dragEnabled) return;
+    setDrag({ kind: 'category', sourceId: id, overId: id, edge: 'bottom' });
+  };
+
+  const handleCategoryDragOver = (id: string, e: React.DragEvent) => {
+    if (!drag || drag.kind !== 'category') return; // cross-kind drags are no-ops
+    e.preventDefault(); // required to allow the drop
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+    setDrag((prev) => (prev && prev.kind === 'category' && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
+  };
+
+  const handleCategoryDrop = (id: string, e: React.DragEvent) => {
+    e.preventDefault();
+    const final = drag;
+    setDrag(null);
+    if (!final || final.kind !== 'category' || final.sourceId === id) return; // self-drop / cross-kind
+    const from = categories.findIndex((c) => c.id === final.sourceId);
+    const targetIndex = categories.findIndex((c) => c.id === id);
+    if (from === -1 || targetIndex === -1) return;
+    const insertAt = final.edge === 'top' ? targetIndex : targetIndex + 1;
+    const to = insertAt > from ? insertAt - 1 : insertAt;
+    const next = reorderList(categories, from, to);
+    if (next.map((c) => c.id).join('|') === categories.map((c) => c.id).join('|')) {
+      return; // no-op drop — no IPC
+    }
+    reorderCategories(next.map((c) => c.id)).catch(() => {
+      showToast({ severity: 'error', message: 'Failed to reorder categories' });
+    });
+  };
+
+  const handleCategoryDragEnd = () => {
+    setDrag(null);
+  };
+
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const contentHitById = useMemo(
     () => new Map<string, SessionSearchHit>(contentHits.map((h) => [h.sessionId, h])),
@@ -274,6 +405,50 @@ const Sidebar: React.FC = () => {
           contentHitById.has(session.id),
       )
     : sessions;
+
+  // Sidebar grouping — pure util over the (search-filtered) list. Search
+  // filters within groups; every category header stays visible.
+  const { topLevelSessions, groups } = useMemo(
+    () => buildSessionGroups(filteredSessions, categories),
+    [filteredSessions, categories],
+  );
+
+  // "Move to category" submenu options — `null` = "No category" (top level).
+  const moveToCategoryOptions = useMemo<Array<{ id: string | null; name: string }>>(
+    () => [{ id: null, name: 'No category' }, ...categories.map((c) => ({ id: c.id, name: c.name }))],
+    [categories],
+  );
+
+  const renderSessionRow = (session: Session, indented: boolean) => (
+    <SessionRow
+      key={session.id}
+      session={session}
+      isActive={session.id === activeSessionId}
+      isGenerating={isSessionGenerating(session.id) && session.id === activeSessionId}
+      isBackgroundGenerating={isBackgroundGenerating(session.id)}
+      hasPendingResponse={hasPendingResponse(session.id)}
+      onSelect={handleSessionClick}
+      onRename={handleRename}
+      onDelete={handleDelete}
+      selectMode={selectMode}
+      selected={selectedIds.includes(session.id)}
+      onToggleSelect={handleToggleSelect}
+      searchSnippet={contentHitById.get(session.id)?.snippet ?? null}
+      isDragSource={drag?.kind === 'session' && drag.sourceId === session.id}
+      dragIndicator={drag && drag.kind === 'session' && drag.overId === session.id ? drag.edge : null}
+      moveToCategoryOptions={moveToCategoryOptions}
+      onMoveToCategory={handleMoveToCategory}
+      indented={indented}
+      {...(dragEnabled
+        ? {
+            onDragStartRow: handleRowDragStart,
+            onDragOverRow: handleRowDragOver,
+            onDropRow: handleRowDrop,
+            onDragEndRow: handleRowDragEnd,
+          }
+        : {})}
+    />
+  );
 
   // ── Collapsed: 48 px icon strip (desktop-only by construction — App hides
   // the whole column when sidebarOpen === false on mobile) ─────────────────
@@ -341,7 +516,7 @@ const Sidebar: React.FC = () => {
 
       <Divider />
 
-      {/* Header action row: "Chats" label + select / delete-selected / collapse */}
+      {/* Header action row: "Chats" label + add-category / select / delete-selected / collapse */}
       <Box sx={{ px: 1.5, pt: 1.25, display: 'flex', alignItems: 'center', gap: 0.5 }}>
         <Typography
           variant="overline"
@@ -368,14 +543,27 @@ const Sidebar: React.FC = () => {
         >
           <SelectAllIcon fontSize="small" />
         </IconButton>
-        
+
+        <IconButton
+          size="small"
+          onClick={() => setCategoryDialog({ open: true, category: null })}
+          aria-label="Add category"
+          data-testid="add-category-button"
+        >
+          <CategoryIcon fontSize="small" />
+        </IconButton>
+
         <IconButton size="small" onClick={toggleSidebar} aria-label="Collapse chats">
           <ChevronLeftIcon fontSize="small" />
         </IconButton>
       </Box>
 
       <List sx={{ flexGrow: 1, overflow: 'auto', px: 0.5, pt: 0.5 }}>
-        {filteredSessions.length === 0 && (
+        {/* Empty state — the combined condition: no top-level sessions AND no
+            category blocks. While categories exist, their headers stay
+            visible even for a zero-match search, so "No chats found" must
+            not render alongside live headers. */}
+        {topLevelSessions.length === 0 && groups.length === 0 && (
           <ListItem>
             <ListItemText
               primaryTypographyProps={{ color: 'text.secondary', variant: 'body2' }}
@@ -386,32 +574,27 @@ const Sidebar: React.FC = () => {
           </ListItem>
         )}
 
-        {filteredSessions.map((session) => (
-          <SessionRow
-            key={session.id}
-            session={session}
-            isActive={session.id === activeSessionId}
-            isGenerating={isSessionGenerating(session.id) && session.id === activeSessionId}
-            isBackgroundGenerating={isBackgroundGenerating(session.id)}
-            hasPendingResponse={hasPendingResponse(session.id)}
-            onSelect={handleSessionClick}
-            onRename={handleRename}
-            onDelete={handleDelete}
-            selectMode={selectMode}
-            selected={selectedIds.includes(session.id)}
-            onToggleSelect={handleToggleSelect}
-            searchSnippet={contentHitById.get(session.id)?.snippet ?? null}
-            isDragSource={drag?.sourceId === session.id}
-            dragIndicator={drag && drag.overId === session.id ? drag.edge : null}
-            {...(dragEnabled
-              ? {
-                  onDragStartRow: handleRowDragStart,
-                  onDragOverRow: handleRowDragOver,
-                  onDropRow: handleRowDrop,
-                  onDragEndRow: handleRowDragEnd,
-                }
-              : {})}
-          />
+        {topLevelSessions.map((session) => renderSessionRow(session, false))}
+
+        {groups.map(({ category, sessions: groupSessions }) => (
+          <React.Fragment key={category.id}>
+            <CategoryHeader
+              category={category}
+              isDragSource={drag?.kind === 'category' && drag.sourceId === category.id}
+              dragIndicator={drag && drag.kind === 'category' && drag.overId === category.id ? drag.edge : null}
+              onEdit={handleCategoryEdit}
+              onDelete={handleCategoryDelete}
+              {...(dragEnabled
+                ? {
+                    onDragStartCategory: handleCategoryDragStart,
+                    onDragOverCategory: handleCategoryDragOver,
+                    onDropCategory: handleCategoryDrop,
+                    onDragEndCategory: handleCategoryDragEnd,
+                  }
+                : {})}
+            />
+            {groupSessions.map((session) => renderSessionRow(session, true))}
+          </React.Fragment>
         ))}
       </List>
 
@@ -445,6 +628,21 @@ const Sidebar: React.FC = () => {
           <Button onClick={handleBatchDeleteConfirm} variant="contained" color="error">Delete</Button>
         </DialogActions>
       </Dialog>
+
+      <CategoryDialog
+        open={categoryDialog.open}
+        onClose={() => setCategoryDialog({ open: false, category: null })}
+        category={categoryDialog.category}
+        onSubmit={submitCategoryDialog}
+      />
+
+      <DeleteCategoryDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        category={deleteTarget?.category ?? null}
+        sessionCount={deleteTarget?.sessionCount ?? 0}
+        onConfirm={handleDeleteCategoryConfirm}
+      />
     </Box>
   );
 };

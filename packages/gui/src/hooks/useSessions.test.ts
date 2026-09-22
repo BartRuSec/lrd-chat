@@ -21,6 +21,7 @@ const makeSession = (id: string, name: string): Session => ({
   name,
   model: 'model1',
   systemPrompt: '',
+  categoryId: null,
   createdAt: 0,
   updatedAt: 0,
 });

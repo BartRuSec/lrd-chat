@@ -35,6 +35,10 @@ vi.mock('../db/client', () => ({
   getMessages: vi.fn(() => Promise.resolve([] as any[])),
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   addMessage: vi.fn((message: any) => Promise.resolve(message)),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  setSessionCategory: vi.fn((sessionId: any, categoryId: any) =>
+    Promise.resolve({ id: sessionId, name: 'x', model: 'm1', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1 }),
+  ),
 }));
 
 describe('Session Store', () => {
@@ -145,7 +149,7 @@ describe('Pending Session Detection', () => {
       id: 'orphan-1',
       name: 'New Chat',
       model: '',
-      systemPrompt: '',
+      systemPrompt: '', categoryId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -164,7 +168,7 @@ describe('Pending Session Detection', () => {
       id: 'active-1',
       name: 'New Chat',
       model: '',
-      systemPrompt: '',
+      systemPrompt: '', categoryId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -300,7 +304,7 @@ describe('Pending Session Detection', () => {
       id: 'refresh-test-1',
       name: 'Refresh Test',
       model: 'model1',
-      systemPrompt: '',
+      systemPrompt: '', categoryId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -374,7 +378,7 @@ describe('Session Recovery Edge Cases', () => {
       id: 'renamed-1',
       name: 'How to bake a cake',
       model: '',
-      systemPrompt: '',
+      systemPrompt: '', categoryId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -397,7 +401,7 @@ describe('Session Recovery Edge Cases', () => {
       id: 'active-1',
       name: 'Active Session',
       model: '',
-      systemPrompt: '',
+      systemPrompt: '', categoryId: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -419,8 +423,8 @@ describe('Session Recovery Edge Cases', () => {
   it('should detect orphan "New Chat" while keeping normal sessions', async () => {
     const { getAllSessions } = await import('../db/client');
     const sessions: Session[] = [
-      { id: 'orphan-1', name: 'New Chat', model: '', systemPrompt: '', createdAt: Date.now(), updatedAt: Date.now() },
-      { id: 'normal-1', name: 'My Chat', model: '', systemPrompt: '', createdAt: Date.now(), updatedAt: Date.now() },
+      { id: 'orphan-1', name: 'New Chat', model: '', systemPrompt: '', categoryId: null, createdAt: Date.now(), updatedAt: Date.now() },
+      { id: 'normal-1', name: 'My Chat', model: '', systemPrompt: '', categoryId: null, createdAt: Date.now(), updatedAt: Date.now() },
     ];
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue(sessions);
 
@@ -461,7 +465,7 @@ describe('reorderSessions', () => {
     id,
     name,
     model: 'm1',
-    systemPrompt: '',
+    systemPrompt: '', categoryId: null,
     createdAt: 1,
     updatedAt: 1,
   });
@@ -566,7 +570,7 @@ describe('recoverInterruptedGenerations', () => {
 
   it('marks a session whose last persisted message is a user message', async () => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const session: Session = { id: 's-int', name: 'Int', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's-int', name: 'Int', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -586,7 +590,7 @@ describe('recoverInterruptedGenerations', () => {
 
   it('does NOT mark a session whose last message is an assistant message', async () => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const session: Session = { id: 's-ok', name: 'Ok', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's-ok', name: 'Ok', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -605,7 +609,7 @@ describe('recoverInterruptedGenerations', () => {
 
   it('does NOT mark an empty session', async () => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const session: Session = { id: 's-empty', name: 'Empty', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's-empty', name: 'Empty', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -621,7 +625,7 @@ describe('recoverInterruptedGenerations', () => {
 
   it('is idempotent: does NOT re-mark a session already ending in a system marker', async () => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const session: Session = { id: 's-idem', name: 'Idem', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's-idem', name: 'Idem', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -640,8 +644,8 @@ describe('recoverInterruptedGenerations', () => {
 
   it('is per-session isolated: one corrupt session does not block the others', async () => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const bad: Session = { id: 's-bad', name: 'Bad', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
-    const good: Session = { id: 's-good', name: 'Good', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const bad: Session = { id: 's-bad', name: 'Bad', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
+    const good: Session = { id: 's-good', name: 'Good', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([bad, good]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -664,7 +668,7 @@ describe('recoverInterruptedGenerations', () => {
 
   it('refreshes the open chat window when the active session is marked', async () => {
     const { getAllSessions, getMessages } = await import('../db/client');
-    const session: Session = { id: 's-active', name: 'Active', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's-active', name: 'Active', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -699,7 +703,7 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
   // that counts the STOP markers persisted so far.
   const installCopySemanticsDb = async (sessionId: string): Promise<() => number> => {
     const { getAllSessions, getMessages, addMessage } = await import('../db/client');
-    const session: Session = { id: sessionId, name: 'Race', model: '', systemPrompt: '', createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: sessionId, name: 'Race', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     const interrupted: Message[] = [
       { id: 'm1', sessionId, role: 'user', content: 'hi', createdAt: 1 },
     ];
@@ -775,5 +779,104 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
     expect(countMarkers()).toBe(1);
     const { addMessage } = await import('../db/client');
     expect(addMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('setSessionCategory + purgeSessionsFromState', () => {
+  const makeSession = (id: string, name: string, categoryId: string | null = null): Session => ({
+    id,
+    name,
+    model: 'm1',
+    systemPrompt: '',
+    categoryId,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A'), makeSession('b', 'B')],
+        activeSessionId: null,
+        pendingSessionId: null,
+        isLoading: false,
+      });
+    });
+  });
+
+  it('replaces the matching session with the returned copy; others untouched', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    const updated = makeSession('a', 'A', 'cat-1');
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(updated);
+
+    await act(async () => {
+      await useSessionStore.getState().setSessionCategory('a', 'cat-1');
+    });
+
+    expect(setSessionCategory).toHaveBeenCalledWith('a', 'cat-1');
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')).toEqual(updated);
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'b')).toEqual(makeSession('b', 'B'));
+  });
+
+  it('unassigns to the top level when categoryId is null', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A', 'cat-1'), makeSession('b', 'B')],
+      });
+    });
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A'));
+
+    await act(async () => {
+      await useSessionStore.getState().setSessionCategory('a', null);
+    });
+
+    expect(setSessionCategory).toHaveBeenCalledWith('a', null);
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBeNull();
+  });
+
+  it('db rejection re-throws and leaves state unchanged', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('boom'));
+
+    await expect(
+      act(async () => {
+        await useSessionStore.getState().setSessionCategory('a', 'cat-1');
+      })
+    ).rejects.toThrow('boom');
+
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')).toEqual(makeSession('a', 'A'));
+  });
+
+  it('purgeSessionsFromState([]) is a no-op (state unchanged — empty category with-sessions path)', () => {
+    const before = useSessionStore.getState();
+    const sessionsBefore = [...before.sessions];
+
+    act(() => {
+      useSessionStore.getState().purgeSessionsFromState([]);
+    });
+
+    const after = useSessionStore.getState();
+    expect(after.sessions).toEqual(sessionsBefore);
+    expect(after.activeSessionId).toBe(before.activeSessionId);
+    expect(after.pendingSessionId).toBe(before.pendingSessionId);
+  });
+
+  it('purgeSessionsFromState removes the listed sessions and nulls a matching active id', () => {
+    act(() => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A', 'cat-1'), makeSession('b', 'B')],
+        activeSessionId: 'a',
+      });
+    });
+
+    act(() => {
+      useSessionStore.getState().purgeSessionsFromState(['a']);
+    });
+
+    const after = useSessionStore.getState();
+    expect(after.sessions.map((s) => s.id)).toEqual(['b']);
+    expect(after.activeSessionId).toBeNull();
   });
 });

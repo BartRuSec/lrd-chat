@@ -6,6 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 import { registerSessionHandlers } from './ipc/sessions.js';
+import { registerCategoryHandlers } from './ipc/categories.js';
 import { registerMessageHandlers } from './ipc/messages.js';
 import { registerAIHandlers } from './ipc/ai.js';
 import { registerFileHandlers } from './ipc/files.js';
@@ -119,6 +120,7 @@ app.whenReady().then(() => {
   }
 
   registerSessionHandlers();
+  registerCategoryHandlers();
   registerMessageHandlers();
   registerAIHandlers();
   registerFileHandlers();

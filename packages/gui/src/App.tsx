@@ -10,6 +10,7 @@ import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useSettingsStore } from './stores/settingsStore';
+import { useCategoryStore } from './stores/categoryStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
 
@@ -53,6 +54,11 @@ const App: React.FC = () => {
     // recoverInterruptedGenerations() inspects their last messages (D-7).
     loadSessions().then(() => useSessionStore.getState().recoverInterruptedGenerations());
   }, [loadSessions]);
+  useEffect(() => {
+    // Categories are independent of session recovery — load in parallel,
+    // NOT chained (a category load failure must not delay recovery).
+    void useCategoryStore.getState().loadCategories();
+  }, []);
   useEffect(() => {
     // Per-session turns live in `chatStore.turns`, so switching sessions no
     // longer needs a transient-state reset here — the new session simply has

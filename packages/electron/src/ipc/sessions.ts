@@ -64,4 +64,12 @@ export function registerSessionHandlers(): void {
       throw new Error(`Failed to search sessions: ${error}`);
     }
   });
+
+  ipcMain.handle('session:setCategory', (_event, sessionId: string, categoryId: string | null): Session => {
+    try {
+      return db.setSessionCategory(sessionId, categoryId);
+    } catch (error) {
+      throw new Error(`Failed to set session category: ${error}`);
+    }
+  });
 }

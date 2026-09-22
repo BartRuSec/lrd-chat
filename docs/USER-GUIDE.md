@@ -92,6 +92,17 @@ the answer, so it is not kept.
 - Dragging is disabled while **searching** or in **select** mode — the list is not draggable in those states.
 - If a reorder fails, the toast **"Failed to reorder chats"** appears and the order is left unchanged.
 
+### Categorising Sessions
+
+Sessions can be organised into named **categories**, shown in the sidebar as a bold header with the sessions under it.
+
+- **Grouping:** the top-level block (sessions with no category) always comes first, then each category in the order you arrange them. Inside a category, sessions are ordered by recency (newest first).
+- **Add a category:** click the **Category** icon next to the "Chats" header (the "Add category" button). An empty category stays visible.
+- **Rename / edit:** use the `...` menu on a category header → **Edit**.
+- **Reorder categories:** drag a category header to a new position (disabled while searching or in select mode). Session order within a category is by recency and is not drag-reordered.
+- **Assign a session:** the `...` menu on a session row → **Move to category** → pick one (or **No category** to return it to the top level). A session belongs to exactly one category; choosing a new one replaces the previous.
+- **Delete a category:** the `...` menu on a header → **Delete**. An empty category asks for confirmation. A category that holds sessions offers three options: delete **only the category** (its sessions return to the top level) or delete the **category and its chats**, or **Cancel**.
+
 ### Deleting Sessions
 
 - **Single:** open the **⋮** menu on a session row and click **Delete** — the session is deleted immediately, with no confirmation dialog

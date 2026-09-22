@@ -6,11 +6,22 @@
 export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrdchat/stream';
 import type { StreamEnvelope } from '@lrdchat/stream';
 
+/** A session's chat state plus its owning category. */
 export interface Session {
   id: string;
   name: string;
   model: string;
   systemPrompt: string;
+  /** Owning category; `null` = top level ("No category"). Exactly one category per session; names need not be unique. */
+  categoryId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
+export interface Category {
+  id: string;
+  name: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -287,6 +298,13 @@ export interface LRDChatAPI {
   reorderSessions: (orderedIds: string[]) => Promise<void>;
   /** Sessions whose user/assistant message content matches the query (case-insensitive substring). */
   searchSessions: (query: string) => Promise<SessionSearchHit[]>;
+  getCategories: () => Promise<Category[]>;
+  createCategory: (name: string) => Promise<Category>;
+  renameCategory: (id: string, name: string) => Promise<void>;
+  deleteCategory: (id: string, mode: 'with-sessions' | 'only') => Promise<void>;
+  reorderCategories: (orderedIds: string[]) => Promise<void>;
+  /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
+  setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   streamMessage: (

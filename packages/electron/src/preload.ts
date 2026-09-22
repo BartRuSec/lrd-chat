@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
+import type { Session, Category, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -20,6 +20,18 @@ const lrdChatApi = {
     ipcRenderer.invoke('session:reorder', orderedIds),
   searchSessions: (query: string): Promise<SessionSearchHit[]> =>
     ipcRenderer.invoke('session:search', query),
+  getCategories: (): Promise<Category[]> =>
+    ipcRenderer.invoke('categor:list'),
+  createCategory: (name: string): Promise<Category> =>
+    ipcRenderer.invoke('categor:create', name),
+  renameCategory: (id: string, name: string): Promise<void> =>
+    ipcRenderer.invoke('categor:rename', id, name),
+  deleteCategory: (id: string, mode: 'with-sessions' | 'only'): Promise<void> =>
+    ipcRenderer.invoke('categor:delete', id, mode),
+  reorderCategories: (orderedIds: string[]): Promise<void> =>
+    ipcRenderer.invoke('categor:reorder', orderedIds),
+  setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
+    ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>

@@ -14,6 +14,11 @@ const mockDb = {
   getSession: vi.fn(),
   getAllSessions: vi.fn(() => mockSessions),
   reorderSessions: vi.fn(),
+  setSessionCategory: vi.fn((sessionId: string, categoryId: string | null) => {
+    const session = mockSessions.find((s) => s.id === sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    return { ...session, categoryId };
+  }),
   searchSessionsByContent: vi.fn(() => [] as Array<{ sessionId: string; matchCount: number; snippet: string | null }>),
 };
 
@@ -30,6 +35,7 @@ vi.mock('../db/db', () => ({
   getSession: mockDb.getSession,
   getAllSessions: mockDb.getAllSessions,
   reorderSessions: mockDb.reorderSessions,
+  setSessionCategory: mockDb.setSessionCategory,
   searchSessionsByContent: mockDb.searchSessionsByContent,
 }));
 
@@ -125,6 +131,53 @@ describe('Session IPC Handlers', () => {
     });
 
     expect(() => handler({}, ['a'])).toThrow('Failed to reorder sessions:');
+  });
+
+  it('session:setCategory handler delegates (sessionId, categoryId) incl. null and returns the session', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:setCategory'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    mockSessions.length = 0;
+    mockSessions.push({
+      id: 'session-123',
+      name: 'Test',
+      model: 'gpt-4',
+      systemPrompt: '',
+      categoryId: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const assigned = handler({}, 'session-123', 'cat-1');
+    expect(mockDb.setSessionCategory).toHaveBeenCalledWith('session-123', 'cat-1');
+    expect(assigned).toEqual(
+      expect.objectContaining({ id: 'session-123', categoryId: 'cat-1' }),
+    );
+
+    const unassigned = handler({}, 'session-123', null);
+    expect(mockDb.setSessionCategory).toHaveBeenCalledWith('session-123', null);
+    expect(unassigned).toEqual(
+      expect.objectContaining({ id: 'session-123', categoryId: null }),
+    );
+  });
+
+  it('session:setCategory handler wraps db errors', () => {
+    const handler = ipcHandleMock.mock.calls.find(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (call: any[]) => call[0] === 'session:setCategory'
+    )?.[1];
+
+    expect(handler).toBeDefined();
+
+    mockDb.setSessionCategory.mockImplementation(() => {
+      throw new Error('boom');
+    });
+
+    expect(() => handler({}, 'session-123', 'cat-1')).toThrow('Failed to set session category:');
   });
 
   it('searchSessionsByContent handler', () => {

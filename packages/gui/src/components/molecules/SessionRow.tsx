@@ -32,6 +32,11 @@ interface SessionRowProps {
   onDragOverRow?: (id: string, e: React.DragEvent) => void;
   onDropRow?: (id: string, e: React.DragEvent) => void;
   onDragEndRow?: () => void;
+  /** Sessions inside a category sit indented under their header. */
+  indented?: boolean;
+  /** When provided, the menu offers "Move to category" (nested submenu). */
+  moveToCategoryOptions?: Array<{ id: string | null; name: string }>;
+  onMoveToCategory?: (sessionId: string, categoryId: string | null) => void;
 }
 
 /**
@@ -62,10 +67,17 @@ const SessionRow: React.FC<SessionRowProps> = ({
   onDragOverRow,
   onDropRow,
   onDragEndRow,
+  indented = false,
+  moveToCategoryOptions,
+  onMoveToCategory,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Nested "Move to category" submenu (standard MUI nested-menu pattern —
+  // the anchor is the "Move to category" item, not a List-in-MenuItem).
+  const [moveAnchorEl, setMoveAnchorEl] = useState<HTMLElement | null>(null);
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
 
   const openMenu = (e: React.MouseEvent<HTMLElement>) => {
     e.stopPropagation();
@@ -75,6 +87,20 @@ const SessionRow: React.FC<SessionRowProps> = ({
   const closeMenu = () => {
     setMenuAnchorEl(null);
     setMenuOpen(false);
+  };
+  const openMoveMenu = (e: React.MouseEvent<HTMLElement>) => {
+    e.stopPropagation();
+    setMoveAnchorEl(e.currentTarget);
+    setMoveMenuOpen(true);
+  };
+  const closeMoveMenu = () => {
+    setMoveAnchorEl(null);
+    setMoveMenuOpen(false);
+  };
+  const pickCategory = (categoryId: string | null) => {
+    closeMenu();
+    closeMoveMenu();
+    onMoveToCategory?.(session.id, categoryId);
   };
 
   return (
@@ -103,6 +129,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
           sx={{
             py: 0.5,
             pr: 0.5,
+            ...(indented && { pl: 1.75 }),
             opacity: isDragSource ? 0.4 : 1,
             ...(dragIndicator === 'top' && {
               borderTop: '2px solid',
@@ -205,6 +232,9 @@ const SessionRow: React.FC<SessionRowProps> = ({
           >
             Rename
           </MenuItem>
+          {moveToCategoryOptions && (
+            <MenuItem onClick={openMoveMenu}>Move to category</MenuItem>
+          )}
           <MenuItem
             onClick={() => {
               closeMenu();
@@ -213,6 +243,18 @@ const SessionRow: React.FC<SessionRowProps> = ({
           >
             Delete
           </MenuItem>
+        </Menu>
+      )}
+      {moveToCategoryOptions && (
+        <Menu anchorEl={moveAnchorEl} open={moveMenuOpen} onClose={closeMoveMenu}>
+          <MenuItem onClick={() => pickCategory(null)}>No category</MenuItem>
+          {moveToCategoryOptions
+            .filter((option) => option.id !== null)
+            .map((option) => (
+              <MenuItem key={option.id} onClick={() => pickCategory(option.id)}>
+                {option.name}
+              </MenuItem>
+            ))}
         </Menu>
       )}
     </React.Fragment>

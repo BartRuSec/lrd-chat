@@ -34,6 +34,7 @@ function __saveMockState() {
     localStorage.setItem(__MOCK_STATE_KEY, JSON.stringify({
       sessions: window.electron._sessions,
       messages: window.electron._messages,
+      categories: window.electron._categories,
     }));
   } catch (e) { /* ignore */ }
 }
@@ -44,6 +45,7 @@ function __restoreMockState() {
       const state = JSON.parse(raw);
       window.electron._sessions = state.sessions || [];
       window.electron._messages = state.messages || {};
+      window.electron._categories = state.categories || [];
     }
   } catch (e) { /* ignore */ }
 }
@@ -51,6 +53,7 @@ window.__clearMockState = function () {
   localStorage.removeItem(__MOCK_STATE_KEY);
   window.electron._sessions = [];
   window.electron._messages = {};
+  window.electron._categories = [];
 };
 
 // Mirrors the DB writer's max_tool_calls normalization (integer >= 0, else
@@ -73,6 +76,7 @@ window.electron = {
   // ── state ──
   _sessions: [],
   _messages: {},
+  _categories: [],
   _streamIntervals: {},
   _abortedSessionIds: new Set(),
   _inFlightSessions: new Set(),
@@ -124,6 +128,8 @@ window.electron = {
   __mcpAddCalls: [],
   // Every session:reorder id list (top-first) — drag & drop spec asserts it.
   __reorderCalls: [],
+  // Every categor:reorder id list (top-first) — the category DnD spec asserts it.
+  __categoryReorderCalls: [],
   __setEnabledCalls: [],
   __mcpConnectTimers: {},
   // Tool-loop scene: how many rounds to emit (default 1 — the plain scene).
@@ -135,6 +141,8 @@ window.electron = {
       id: 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       name, model, systemPrompt: systemPrompt || '',
       createdAt: Date.now(), updatedAt: Date.now(),
+      // Top level (mirrors the v11 DB NULL column); assignment is menu-only.
+      categoryId: null,
     };
     // Top of the list — mirrors the v10 DB (sort_order = MIN - 1).
     this._sessions.unshift(session);
@@ -183,6 +191,77 @@ window.electron = {
     this._sessions = kept.concat(orderedIds.map((id) => this._sessions.find((s) => s.id === id)));
     __saveMockState();
     return Promise.resolve();
+  },
+
+  // ── categories (mirrors the v11 SQLite layer) ──
+  getCategories() {
+    return Promise.resolve(this._categories.map((c) => ({ ...c })));
+  },
+
+  createCategory(name) {
+    const category = {
+      id: 'cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      name,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    // End of the list — mirrors the v11 DB (sort_order = MAX + 1).
+    this._categories.push(category);
+    __saveMockState();
+    return Promise.resolve({ ...category });
+  },
+
+  renameCategory(id, name) {
+    const category = this._categories.find((c) => c.id === id);
+    if (!category) return Promise.reject(new Error('Category not found: ' + id));
+    category.name = name;
+    category.updatedAt = Date.now();
+    __saveMockState();
+    return Promise.resolve();
+  },
+
+  deleteCategory(id, mode) {
+    const category = this._categories.find((c) => c.id === id);
+    if (!category) return Promise.reject(new Error('Category not found: ' + id));
+    if (mode === 'with-sessions') {
+      // Category AND its chats (mirrors the main-process FK delete, incl.
+      // messages + in-flight stream cleanup per session).
+      for (const s of this._sessions.filter((x) => x.categoryId === id)) {
+        this.deleteSession(s.id);
+      }
+    } else {
+      // 'only' — the FK ON DELETE SET NULL keeps the chats at the top level.
+      for (const s of this._sessions) {
+        if (s.categoryId === id) s.categoryId = null;
+      }
+    }
+    this._categories = this._categories.filter((c) => c.id !== id);
+    __saveMockState();
+    return Promise.resolve();
+  },
+
+  reorderCategories(orderedIds) {
+    (this.__categoryReorderCalls = this.__categoryReorderCalls || []).push(orderedIds.slice());
+    for (const id of orderedIds) {
+      if (!this._categories.some((c) => c.id === id)) throw new Error('unknown category id: ' + id);
+    }
+    const kept = this._categories.filter((c) => !orderedIds.includes(c.id));
+    this._categories = kept.concat(orderedIds.map((id) => this._categories.find((c) => c.id === id)));
+    __saveMockState();
+    return Promise.resolve();
+  },
+
+  setSessionCategory(sessionId, categoryId) {
+    const session = this._sessions.find((s) => s.id === sessionId);
+    if (!session) return Promise.reject(new Error('Session not found: ' + sessionId));
+    if (categoryId !== null && !this._categories.some((c) => c.id === categoryId)) {
+      return Promise.reject(new Error('Category not found: ' + categoryId));
+    }
+    // Assignment does NOT bump updatedAt (the in-category recency order is
+    // driven by the session's own update timestamp — plan lock).
+    session.categoryId = categoryId;
+    __saveMockState();
+    return Promise.resolve({ ...session });
   },
 
   // Chat content search — mirrors the real contract (case-insensitive
