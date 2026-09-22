@@ -14,6 +14,7 @@ export const useCategories = () => {
   const renameCategory = useCategoryStore((s) => s.renameCategory);
   const deleteCategory = useCategoryStore((s) => s.deleteCategory);
   const reorderCategories = useCategoryStore((s) => s.reorderCategories);
+  const setCategoryCollapsed = useCategoryStore((s) => s.setCategoryCollapsed);
 
   return {
     categories,
@@ -23,5 +24,6 @@ export const useCategories = () => {
     renameCategory,
     deleteCategory,
     reorderCategories,
+    setCategoryCollapsed,
   };
 };

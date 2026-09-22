@@ -61,11 +61,18 @@ const SEARCH_DEBOUNCE_MS = 300;
  * visible while searching.
  *
  * Drag & drop (native HTML5, no library): the local `drag` state carries a
- * `kind: 'session' | 'category'` discriminator — top-level sessions keep the
- * existing `sort_order` reorder, category headers get the same interaction
- * over `categor:reorder`; cross-kind drops are no-ops (no drag-to-assign —
- * assignment is menu-only). In-category session order is `updatedAt DESC`
- * (recency), not user-reorderable.
+ * `kind: 'session' | 'category'` discriminator. Sessions drag over rows
+ * (edge insertion, within or across lists) and over category HEADERS (drop
+ * = move to the end of that category — the only drag-to-assign path; the
+ * menu "Move to category" still works too). In-category order is the
+ * user-defined `sort_order` sequence (input order — no recency). In select
+ * mode, dragging a selected row moves the WHOLE selection (display order);
+ * an unselected row moves alone. Category headers drag over each other
+ * (`categor:reorder`); session→header and category→row drops are handled,
+ * not no-ops. Search disables all dragging (a filtered list has no
+ * unambiguous target list); select mode does not. Collapse state is
+ * persisted per category (schema v12 `categories.collapsed`) and a
+ * collapsed category renders its header only.
  *
  * Per-row hover, marquee title, badges and select-mode checkboxes live in
  * `molecules/SessionRow` (+ atoms); the collapsed strip in
@@ -91,6 +98,7 @@ const Sidebar: React.FC = () => {
     renameCategory,
     deleteCategory,
     reorderCategories,
+    setCategoryCollapsed,
   } = useCategories();
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -114,7 +122,8 @@ const Sidebar: React.FC = () => {
   // `kind` discriminator keeps session and category drags independent.
   const [drag, setDrag] = useState<{
     kind: 'session' | 'category';
-    sourceId: string;
+    /** The dragged session, or ALL selected ids in display order (multi-select DnD, Q4). */
+    sourceIds: string[];
     overId: string | null;
     edge: 'top' | 'bottom';
   } | null>(null);
@@ -146,9 +155,10 @@ const Sidebar: React.FC = () => {
 
   const trimmedQuery = searchQuery.trim();
   // Never drag a filtered subset — a search result has no unambiguous target
-  // list, and select mode redefines the row click. Applies to BOTH kinds of
-  // drag (sessions and category headers).
-  const dragEnabled = !trimmedQuery && !selectMode;
+  // list. Select mode no longer disables drag (Q4): dragging a selected row
+  // moves the whole selection. Applies to BOTH kinds of drag (sessions and
+  // category headers).
+  const dragEnabled = !trimmedQuery;
   useEffect(() => {
     if (!trimmedQuery) return;
     latestContentQuery.current = trimmedQuery;
@@ -319,10 +329,27 @@ const Sidebar: React.FC = () => {
     }
   };
 
+  /** Header click — toggles the persisted collapse state (schema v12). */
+  const handleToggleCollapse = (category: Category) => {
+    setCategoryCollapsed(category.id, !category.collapsed).catch(() => {
+      showToast({ severity: 'error', message: 'Failed to update category' });
+    });
+  };
+
   // ── Drag & drop reorder (native HTML5 events; full id list over IPC) ───
   const handleRowDragStart = (id: string) => {
     if (!dragEnabled) return;
-    setDrag({ kind: 'session', sourceId: id, overId: id, edge: 'bottom' });
+    // Multi-select DnD (Q4): dragging a SELECTED row in select mode moves
+    // the whole selection, ordered by DISPLAY position (top block first,
+    // then each category — the order the user sees; click order of
+    // selectedIds is irrelevant). Unselected row → just that row.
+    let sourceIds = [id];
+    if (selectMode && selectedIds.includes(id)) {
+      const { topLevelSessions: top, groups: catGroups } = buildSessionGroups(sessions, categories);
+      const byPos = new Map([...top, ...catGroups.flatMap((g) => g.sessions)].map((s, pos) => [s.id, pos]));
+      sourceIds = [...selectedIds].sort((a, b) => (byPos.get(a) ?? 0) - (byPos.get(b) ?? 0));
+    }
+    setDrag({ kind: 'session', sourceIds, overId: id, edge: 'bottom' });
   };
 
   const handleRowDragOver = (id: string, e: React.DragEvent) => {
@@ -333,23 +360,71 @@ const Sidebar: React.FC = () => {
     setDrag((prev) => (prev && prev.kind === 'session' && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
   };
 
-  const handleRowDrop = (id: string, e: React.DragEvent) => {
+  /**
+   * Shared by row-drop and header-drop: applies a session move.
+   * `targetCategoryId` is the destination list (a row's `categoryId`,
+   * `null` = top level); `next` is the complete flat order after the move.
+   * Category changes happen first (sequential — the store repositions per
+   * move), then the final full-order write (the DB renumbers 0..n-1;
+   * grouping filters by categoryId so global order is safe).
+   */
+  const applySessionMove = async (sources: string[], next: Session[], targetCategoryId: string | null) => {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    // Normalize nullish — a session without a category is `null` (the type
+    // contract) but the comparison must not treat `undefined` as a change.
+    const moving = sources.filter((sid) => (byId.get(sid)?.categoryId ?? null) !== (targetCategoryId ?? null));
+    // No-op drop — same flat order AND no category change: no IPC. (A
+    // cross-category move can keep the flat order intact and still change
+    // the grouping.)
+    if (moving.length === 0 && next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) return;
+    try {
+      for (const sid of moving) {
+        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId);
+      }
+      await reorderSessions(next.map((s) => s.id));
+      if (moving.length === 1) {
+        showToast({ severity: 'success', message: targetCategoryId ? 'Chat moved to category' : 'Chat moved to top level' });
+      } else if (moving.length > 1) {
+        showToast({ severity: 'success', message: `${moving.length} chats moved` });
+      }
+      // Multi-select DnD hygiene (Q4): the moved selection is gone — drop
+      // the moved ids; an empty selection exits select mode.
+      if (selectMode) {
+        const remaining = selectedIds.filter((sid) => !moving.includes(sid));
+        if (remaining.length === 0) exitSelectMode();
+        else setSelectedIds(remaining);
+      }
+    } catch {
+      showToast({ severity: 'error', message: moving.length === 0 ? 'Failed to reorder chats' : 'Failed to move chats' });
+    }
+  };
+
+  const handleRowDrop = async (id: string, e: React.DragEvent) => {
     e.preventDefault();
     const final = drag;
     setDrag(null);
-    if (!final || final.kind !== 'session' || final.sourceId === id) return; // self-drop / cross-kind
-    const from = sessions.findIndex((s) => s.id === final.sourceId);
+    if (!final || final.kind !== 'session') return; // cross-kind
+    const sources = final.sourceIds;
+    if (sources.includes(id)) return; // self-drop (incl. a selection dropped on one of its own rows)
     const targetIndex = sessions.findIndex((s) => s.id === id);
-    if (from === -1 || targetIndex === -1) return;
-    const insertAt = final.edge === 'top' ? targetIndex : targetIndex + 1;
-    const to = insertAt > from ? insertAt - 1 : insertAt;
-    const next = reorderList(sessions, from, to);
-    if (next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) {
-      return; // no-op drop — no IPC
-    }
-    reorderSessions(next.map((s) => s.id)).catch(() => {
-      showToast({ severity: 'error', message: 'Failed to reorder chats' });
-    });
+    if (targetIndex === -1) return;
+    const target = sessions[targetIndex];
+    // Insert position relative to the target AFTER the sources are
+    // removed (shrink by the sources that preceded it in the flat list).
+    const sourcesBeforeTarget = sources.filter(
+      (sid) => sessions.findIndex((s) => s.id === sid) < targetIndex,
+    ).length;
+    const adjusted = targetIndex - sourcesBeforeTarget;
+    const insertAt = final.edge === 'top' ? adjusted : adjusted + 1;
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const sourceSessions = sources.map((sid) => byId.get(sid)).filter((s): s is Session => Boolean(s));
+    const others = sessions.filter((s) => !sources.includes(s.id));
+    const next: Session[] = [
+      ...others.slice(0, insertAt),
+      ...sourceSessions,
+      ...others.slice(insertAt),
+    ];
+    await applySessionMove(sources, next, target.categoryId ?? null);
   };
 
   const handleRowDragEnd = () => {
@@ -359,34 +434,61 @@ const Sidebar: React.FC = () => {
   // Category-header drag — same interaction as rows, over `categories`.
   const handleCategoryDragStart = (id: string) => {
     if (!dragEnabled) return;
-    setDrag({ kind: 'category', sourceId: id, overId: id, edge: 'bottom' });
+    setDrag({ kind: 'category', sourceIds: [id], overId: id, edge: 'bottom' });
   };
 
   const handleCategoryDragOver = (id: string, e: React.DragEvent) => {
-    if (!drag || drag.kind !== 'category') return; // cross-kind drags are no-ops
+    if (!drag) return;
     e.preventDefault(); // required to allow the drop
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
-    setDrag((prev) => (prev && prev.kind === 'category' && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
+    if (drag.kind === 'category') {
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+      setDrag((prev) => (prev && prev.kind === 'category' && (prev.overId !== id || prev.edge !== edge) ? { ...prev, overId: id, edge } : prev));
+    } else {
+      // Session drag over a header — a single "move to end" target, no edge.
+      setDrag((prev) => (prev && prev.kind === 'session' && prev.overId !== id ? { ...prev, overId: id, edge: 'bottom' } : prev));
+    }
   };
 
-  const handleCategoryDrop = (id: string, e: React.DragEvent) => {
+  const handleCategoryDrop = async (id: string, e: React.DragEvent) => {
     e.preventDefault();
     const final = drag;
     setDrag(null);
-    if (!final || final.kind !== 'category' || final.sourceId === id) return; // self-drop / cross-kind
-    const from = categories.findIndex((c) => c.id === final.sourceId);
-    const targetIndex = categories.findIndex((c) => c.id === id);
-    if (from === -1 || targetIndex === -1) return;
-    const insertAt = final.edge === 'top' ? targetIndex : targetIndex + 1;
-    const to = insertAt > from ? insertAt - 1 : insertAt;
-    const next = reorderList(categories, from, to);
-    if (next.map((c) => c.id).join('|') === categories.map((c) => c.id).join('|')) {
-      return; // no-op drop — no IPC
+    if (!final) return;
+    if (final.kind === 'category') {
+      // Category reorder — the existing logic, reading the single source
+      // id from sourceIds[0].
+      if (final.sourceIds[0] === id) return; // self-drop
+      const from = categories.findIndex((c) => c.id === final.sourceIds[0]);
+      const targetIndex = categories.findIndex((c) => c.id === id);
+      if (from === -1 || targetIndex === -1) return;
+      const insertAt = final.edge === 'top' ? targetIndex : targetIndex + 1;
+      const to = insertAt > from ? insertAt - 1 : insertAt;
+      const next = reorderList(categories, from, to);
+      if (next.map((c) => c.id).join('|') === categories.map((c) => c.id).join('|')) {
+        return; // no-op drop — no IPC
+      }
+      reorderCategories(next.map((c) => c.id)).catch(() => {
+        showToast({ severity: 'error', message: 'Failed to reorder categories' });
+      });
+    } else {
+      // Session drag dropped on a header → end of this category (no edge —
+      // a header has no top/bottom insertion point). All sources move.
+      const sources = final.sourceIds;
+      const byId = new Map(sessions.map((s) => [s.id, s]));
+      const sourceSessions = sources.map((sid) => byId.get(sid)).filter((s): s is Session => Boolean(s));
+      const others = sessions.filter((s) => !sources.includes(s.id));
+      let insertAt = others.length; // empty list → tail (grouping places it under the header by categoryId)
+      for (let i = others.length - 1; i >= 0; i--) {
+        if (others[i].categoryId === id) { insertAt = i + 1; break; }
+      }
+      const next: Session[] = [
+        ...others.slice(0, insertAt),
+        ...sourceSessions,
+        ...others.slice(insertAt),
+      ];
+      await applySessionMove(sources, next, id);
     }
-    reorderCategories(next.map((c) => c.id)).catch(() => {
-      showToast({ severity: 'error', message: 'Failed to reorder categories' });
-    });
   };
 
   const handleCategoryDragEnd = () => {
@@ -434,7 +536,7 @@ const Sidebar: React.FC = () => {
       selected={selectedIds.includes(session.id)}
       onToggleSelect={handleToggleSelect}
       searchSnippet={contentHitById.get(session.id)?.snippet ?? null}
-      isDragSource={drag?.kind === 'session' && drag.sourceId === session.id}
+      isDragSource={drag?.kind === 'session' && drag.sourceIds.includes(session.id)}
       dragIndicator={drag && drag.kind === 'session' && drag.overId === session.id ? drag.edge : null}
       moveToCategoryOptions={moveToCategoryOptions}
       onMoveToCategory={handleMoveToCategory}
@@ -580,7 +682,10 @@ const Sidebar: React.FC = () => {
           <React.Fragment key={category.id}>
             <CategoryHeader
               category={category}
-              isDragSource={drag?.kind === 'category' && drag.sourceId === category.id}
+              collapsed={category.collapsed}
+              onToggleCollapse={handleToggleCollapse}
+              isSessionDropTarget={drag?.kind === 'session' && drag.overId === category.id}
+              isDragSource={drag?.kind === 'category' && drag.sourceIds[0] === category.id}
               dragIndicator={drag && drag.kind === 'category' && drag.overId === category.id ? drag.edge : null}
               onEdit={handleCategoryEdit}
               onDelete={handleCategoryDelete}
@@ -593,7 +698,7 @@ const Sidebar: React.FC = () => {
                   }
                 : {})}
             />
-            {groupSessions.map((session) => renderSessionRow(session, true))}
+            {!category.collapsed && groupSessions.map((session) => renderSessionRow(session, true))}
           </React.Fragment>
         ))}
       </List>

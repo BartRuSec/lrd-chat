@@ -83,19 +83,20 @@ const uiStoreMock = (over: { sidebarOpen?: boolean } = {}) => ({
  * resulting header.
  */
 const mockCategories: {
-  list: Array<{ id: string; name: string; createdAt: number; updatedAt: number }>;
+  list: Array<{ id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number }>;
 } = { list: [] };
 const mockCategoryActions = {
   createCategory: vi.fn((name: string) => {
     mockCategories.list = [
       ...mockCategories.list,
-      { id: 'c-new', name, createdAt: 1, updatedAt: 1 },
+      { id: 'c-new', name, collapsed: false, createdAt: 1, updatedAt: 1 },
     ];
     return Promise.resolve();
   }),
   renameCategory: vi.fn(() => Promise.resolve()),
   deleteCategory: vi.fn(() => Promise.resolve()),
   reorderCategories: vi.fn(() => Promise.resolve()),
+  setCategoryCollapsed: vi.fn(() => Promise.resolve()),
 };
 vi.mock('../../hooks/useCategories', () => ({
   useCategories: () => ({
@@ -1275,14 +1276,14 @@ describe('Sidebar — drag & drop reorder', () => {
     expect(screen.queryByText('Chat Two')).not.toBeInTheDocument();
   });
 
-  it('rows are not draggable in select mode', async () => {
+  it('rows stay draggable in select mode (multi-select DnD)', async () => {
     const { SidebarModule } = await importReorderSidebar(seed());
     const { container } = render(<SidebarModule />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
 
     for (const id of ['s1', 's2', 's3']) {
-      expect(rowEl(container, id)).not.toHaveAttribute('draggable');
+      expect(rowEl(container, id)).toHaveAttribute('draggable', 'true');
     }
   });
 
@@ -1311,7 +1312,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
 
 describe('Sidebar — categories', () => {
-  const makeCategory = (id: string, name: string) => ({ id, name, createdAt: 1, updatedAt: 1 });
+  const makeCategory = (id: string, name: string, collapsed = false) => ({ id, name, collapsed, createdAt: 1, updatedAt: 1 });
   /** The move submenu is the last open menu — the category header shares its option texts. */
   const lastMenu = () => {
     const menus = Array.from(document.querySelectorAll('[role="menu"]'));
@@ -1384,9 +1385,10 @@ describe('Sidebar — categories', () => {
     expect(text.indexOf('Work chat')).toBeLessThan(text.indexOf('Home'));
     expect(text.indexOf('Home')).toBeLessThan(text.indexOf('Home chat'));
     const indentedRow = container.querySelector('[data-testid="session-row-s2"]') as HTMLElement;
-    expect(window.getComputedStyle(indentedRow).paddingLeft).toBe('14px');
+    // pl: 8 @ the 8px jsdom theme unit = 64px (32px under the 4px app theme).
+    expect(window.getComputedStyle(indentedRow).paddingLeft).toBe('64px');
     const topRow = container.querySelector('[data-testid="session-row-s1"]') as HTMLElement;
-    expect(window.getComputedStyle(topRow).paddingLeft).not.toBe('14px');
+    expect(window.getComputedStyle(topRow).paddingLeft).not.toBe('64px');
   });
 
   it('an empty category renders its header only and suppresses "No chats yet"', () => {
@@ -1480,6 +1482,43 @@ describe('Sidebar — categories', () => {
       message: 'Category and its chats deleted',
     });
   });
+
+  it('a collapsed category renders its header but NOT its sessions', () => {
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
+    render(<Sidebar />);
+    expect(screen.getByText('Work')).toBeInTheDocument();
+    expect(screen.queryByText('Chat One')).not.toBeInTheDocument();
+  });
+
+  it('clicking an expanded header calls setCategoryCollapsed(id, true); collapsed → (id, false)', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
+    const first = render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse category Work' }));
+    await waitFor(() =>
+      expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', true),
+    );
+    first.unmount();
+
+    // The hook mock reads the list at render time — swap + re-render.
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand category Work' }));
+    await waitFor(() =>
+      expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', false),
+    );
+  });
+
+  it('a rejected collapse toggle toasts "Failed to update category"', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockCategoryActions.setCategoryCollapsed.mockRejectedValueOnce(new Error('boom'));
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse category Work' }));
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to update category' }),
+    );
+  });
 });
 
 describe('Sidebar — category drag & drop', () => {
@@ -1493,13 +1532,16 @@ describe('Sidebar — category drag & drop', () => {
   const importCategoryDndSidebar = async (seed: { id: string; name: string }[]) => {
     vi.resetModules();
     const holder: {
-      categories: Array<{ id: string; name: string; createdAt: number; updatedAt: number }>;
-    } = { categories: seed.map((c) => ({ ...c, createdAt: 1, updatedAt: 1 })) };
+      categories: Array<{ id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number }>;
+    } = { categories: seed.map((c) => ({ ...c, collapsed: false, createdAt: 1, updatedAt: 1 })) };
     const mockReorderCategories = vi.fn((ids: string[]) => {
       const byId = new Map(holder.categories.map((c) => [c.id, c]));
       holder.categories = ids
         .map((id) => byId.get(id))
-        .filter((c): c is { id: string; name: string; createdAt: number; updatedAt: number } => Boolean(c));
+        .filter(
+          (c): c is { id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number } =>
+            Boolean(c),
+        );
       return Promise.resolve();
     });
     vi.doMock('../../hooks/useSessions', () => ({
@@ -1527,6 +1569,7 @@ describe('Sidebar — category drag & drop', () => {
         renameCategory: vi.fn(() => Promise.resolve()),
         deleteCategory: vi.fn(() => Promise.resolve()),
         reorderCategories: mockReorderCategories,
+        setCategoryCollapsed: vi.fn(() => Promise.resolve()),
       }),
     }));
     vi.doMock('../../stores/uiStore', () => ({

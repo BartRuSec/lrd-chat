@@ -8,12 +8,14 @@ const mockDb = {
   createCategory: vi.fn((name: string) => ({
     id: `cat-${mockCategories.length + 1}`,
     name,
+    collapsed: false,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   })),
   renameCategory: vi.fn(() => null as Category | null),
   deleteCategory: vi.fn(),
   reorderCategories: vi.fn(),
+  setCategoryCollapsed: vi.fn(),
 };
 
 vi.mock('electron', () => ({
@@ -28,6 +30,7 @@ vi.mock('../db/db', () => ({
   renameCategory: mockDb.renameCategory,
   deleteCategory: mockDb.deleteCategory,
   reorderCategories: mockDb.reorderCategories,
+  setCategoryCollapsed: mockDb.setCategoryCollapsed,
 }));
 
 const { registerCategoryHandlers } = await import('./categories.js');
@@ -54,7 +57,7 @@ describe('Category IPC Handlers', () => {
   };
 
   it('categor:list returns db categories', () => {
-    mockCategories.push({ id: 'cat-1', name: 'Work', createdAt: 1, updatedAt: 1 });
+    mockCategories.push({ id: 'cat-1', name: 'Work', collapsed: false, createdAt: 1, updatedAt: 1 });
     const handler = findHandler('categor:list');
 
     const result = handler({}) as Category[];
@@ -91,7 +94,7 @@ describe('Category IPC Handlers', () => {
   });
 
   it('categor:rename delegates (id, name)', () => {
-    mockDb.renameCategory.mockReturnValue({ id: 'cat-1', name: 'Work 2', createdAt: 1, updatedAt: 2 });
+    mockDb.renameCategory.mockReturnValue({ id: 'cat-1', name: 'Work 2', collapsed: false, createdAt: 1, updatedAt: 2 });
     const handler = findHandler('categor:rename');
 
     expect(() => handler({}, 'cat-1', 'Work 2')).not.toThrow();
@@ -148,5 +151,24 @@ describe('Category IPC Handlers', () => {
     const handler = findHandler('categor:reorder');
 
     expect(() => handler({}, ['a'])).toThrow('Failed to reorder categories:');
+  });
+
+  it('categor:setCollapsed delegates (id, collapsed)', () => {
+    const handler = findHandler('categor:setCollapsed');
+
+    handler({}, 'cat-1', true);
+    expect(mockDb.setCategoryCollapsed).toHaveBeenCalledWith('cat-1', true);
+
+    handler({}, 'cat-1', false);
+    expect(mockDb.setCategoryCollapsed).toHaveBeenCalledWith('cat-1', false);
+  });
+
+  it('categor:setCollapsed wraps db errors', () => {
+    mockDb.setCategoryCollapsed.mockImplementation(() => {
+      throw new Error('boom');
+    });
+    const handler = findHandler('categor:setCollapsed');
+
+    expect(() => handler({}, 'cat-1', true)).toThrow('Failed to update category:');
   });
 });

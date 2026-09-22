@@ -160,14 +160,14 @@ test.describe('Session Reorder (drag & drop)', () => {
     await expect(rows.first()).not.toHaveAttribute('draggable', 'true');
   });
 
-  test('select mode disables drag; toggling back re-enables it', async ({ page }) => {
+  test('select mode keeps rows draggable (multi-select DnD)', async ({ page }) => {
     await seedAndReload(page);
 
     const rows = page.locator('[data-testid^="session-row-"]');
     await expect(rows.first()).toHaveAttribute('draggable', 'true');
 
     await page.getByRole('button', { name: 'Select chats' }).click();
-    await expect(rows.first()).not.toHaveAttribute('draggable', 'true');
+    await expect(rows.first()).toHaveAttribute('draggable', 'true');
 
     await page.getByRole('button', { name: 'Select chats' }).click();
     await expect(rows.first()).toHaveAttribute('draggable', 'true');

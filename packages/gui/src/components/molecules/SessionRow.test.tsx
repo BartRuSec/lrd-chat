@@ -234,16 +234,16 @@ describe('SessionRow — category integration', () => {
     expect(onMoveToCategory).toHaveBeenCalledWith('s1', 'c2');
   });
 
-  it('indented shifts the row left padding', () => {
+  it('indented shifts the row left padding to the 32px tree indent (64px @ the 8px jsdom theme unit)', () => {
     const { utils } = renderRow({}, { indented: true });
     const row = utils.container.querySelector('.session-row') as HTMLElement;
-    expect(window.getComputedStyle(row).paddingLeft).toBe('14px');
+    expect(window.getComputedStyle(row).paddingLeft).toBe('64px');
   });
 
-  it('without indented the row keeps the default left padding (not the 14px indent)', () => {
+  it('without indented the row keeps the default left padding (not the 32px indent)', () => {
     const { utils } = renderRow();
     const row = utils.container.querySelector('.session-row') as HTMLElement;
-    expect(window.getComputedStyle(row).paddingLeft).not.toBe('14px');
+    expect(window.getComputedStyle(row).paddingLeft).not.toBe('64px');
   });
 });
 

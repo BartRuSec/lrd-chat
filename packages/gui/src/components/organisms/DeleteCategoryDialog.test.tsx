@@ -6,6 +6,7 @@ import type { Category } from '../../types';
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
+  collapsed: false,
   createdAt: 1,
   updatedAt: 1,
   ...over,

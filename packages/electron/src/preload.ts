@@ -30,6 +30,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('categor:delete', id, mode),
   reorderCategories: (orderedIds: string[]): Promise<void> =>
     ipcRenderer.invoke('categor:reorder', orderedIds),
+  setCategoryCollapsed: (id: string, collapsed: boolean): Promise<void> =>
+    ipcRenderer.invoke('categor:setCollapsed', id, collapsed),
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>

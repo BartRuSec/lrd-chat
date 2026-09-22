@@ -62,11 +62,11 @@ A **single `mock` project**. Every spec injects a deterministic in-page `window.
 | Web server | `npx vite --port 5173 --strictPort` (Vite only) |
 | Timeout / retries | `120000` ms / `0` |
 
-Specs live in `packages/gui/e2e/*.spec.ts` and cover app load and messaging, attachments, stream control, session reliability, MCP (UI and IPC round-trip), the chat-history window, settings, and the model selector.
+Specs live in `packages/gui/e2e/*.spec.ts` and cover app load and messaging, attachments, stream control, session reliability, MCP (UI and IPC round-trip), the chat-history window, session categories (the tree UX — collapse/expand, in-category drag & reorder, multi-select drag; `session-tree-ux.spec.ts`), settings, and the model selector.
 
 ### The shared mock
 
-`packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, and model-list / test-connection flags.
+`packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, model-list / test-connection flags, and the category surface — `createCategory` / `setCategoryCollapsed` / `setSessionCategory` (which repositions to the end of the destination list's subsequence, mirroring the v12 DB append) plus the `collapsed` field on categories.
 
 Session ordering is **user-defined**: `getAllSessions` returns sessions in array order (array order *is* the sort order — no `updatedAt` sort), a new session is `unshift`ed to the top, and `reorderSessions(orderedIds)` records each call in `__reorderCalls`, throws on an unknown id, and keeps omitted (pending) ids on top. The `session-reorder.spec.ts` exercises drag & drop against this mock: because Playwright has no native HTML5 drag, it dispatches real `DragEvent` / `DataTransfer` objects in-page, with small flush ticks between events so React re-reads the drag state before the next event.
 

@@ -43,4 +43,12 @@ export function registerCategoryHandlers(): void {
       throw new Error(`Failed to reorder categories: ${error}`);
     }
   });
+
+  ipcMain.handle('categor:setCollapsed', (_event, id: string, collapsed: boolean): void => {
+    try {
+      db.setCategoryCollapsed(id, collapsed);
+    } catch (error) {
+      throw new Error(`Failed to update category: ${error}`);
+    }
+  });
 }

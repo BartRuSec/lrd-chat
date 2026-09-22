@@ -14,6 +14,8 @@ export interface Session {
 export interface Category {
   id: string;
   name: string;
+  /** Persisted collapse state (schema v12) — true = rows hidden. */
+  collapsed: boolean;
   createdAt: number;
   updatedAt: number;
 }

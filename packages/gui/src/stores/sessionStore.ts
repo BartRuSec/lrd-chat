@@ -14,7 +14,11 @@ interface SessionState {
   deleteSessions: (ids: string[]) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
   reorderSessions: (orderedIds: string[]) => Promise<void>;
-  /** Reassigns a session to a category (`null` = top level); errors propagate to the caller. */
+  /**
+   * Reassigns a session to a category (`null` = top level) and repositions
+   * it at the END of the destination list's subsequence (mirrors the DB's
+   * end-append `sort_order` write). Errors propagate to the caller.
+   */
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<void>;
   /**
    * Removes the given session ids from every piece of session/chat state
@@ -149,9 +153,20 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   setSessionCategory: async (sessionId: string, categoryId: string | null) => {
     const updated = await db.setSessionCategory(sessionId, categoryId); // throws on failure — the caller toasts
-    set((state) => ({
-      sessions: state.sessions.map((s) => (s.id === sessionId ? updated : s)),
-    }));
+    set((state) => {
+      const originalIndex = state.sessions.findIndex((s) => s.id === sessionId);
+      const others = state.sessions.filter((s) => s.id !== sessionId);
+      // Insert after the LAST session sharing the destination categoryId
+      // (end of that list's subsequence). Empty destination list → keep the
+      // original index: the session is the sole member, and flat position is
+      // irrelevant (grouping filters by categoryId).
+      let insertAt = originalIndex;
+      for (let i = others.length - 1; i >= 0; i--) {
+        if (others[i].categoryId === categoryId) { insertAt = i + 1; break; }
+      }
+      if (insertAt > others.length) insertAt = others.length;
+      return { sessions: [...others.slice(0, insertAt), updated, ...others.slice(insertAt)] };
+    });
   },
 
   purgeSessionsFromState: (ids: string[]) => {

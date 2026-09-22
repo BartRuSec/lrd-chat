@@ -16,9 +16,11 @@ export interface SessionGrouping {
  * first in INPUT order (store order = `sort_order`), then one block per
  * category in the `categories` array order.
  *
- * Inside a category sessions sort `updatedAt DESC` (tie-break `id ASC`) —
- * recency, since in-category sessions are not drag-reordered and
- * `setSessionCategory` deliberately does not bump `updated_at`.
+ * Inside a category sessions keep INPUT order (store order = DB
+ * `sort_order ASC, id ASC` = user-defined / insertion order) — in-list
+ * order is drag-reorderable, so recency is deliberately NOT applied (and
+ * `setSessionCategory` appends at the end of the destination list rather
+ * than bumping `updated_at`).
  *
  * Defensive fallback: a session whose `categoryId` matches no loaded
  * category lands at the top level (e.g. a category deleted in `'only'` mode
@@ -34,9 +36,8 @@ export const buildSessionGroups = (sessions: Session[], categories: Category[]):
   );
   const groups = categories.map((category) => ({
     category,
-    sessions: sessions
-      .filter((s) => s.categoryId === category.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)),
+    // Input order = in-list order (user-defined; see the doc comment).
+    sessions: sessions.filter((s) => s.categoryId === category.id),
   }));
   return { topLevelSessions, groups };
 };

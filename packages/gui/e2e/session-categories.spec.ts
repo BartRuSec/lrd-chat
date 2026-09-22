@@ -135,26 +135,27 @@ test.describe('Session Categories', () => {
 
     await expect.poll(() => listOrder(page)).toEqual([`category-row-${categoryId}`, `session-row-${sessionId}`]);
     expect(await sessionCategory(page, sessionId)).toBe(categoryId);
-    // In-category rows sit indented under the header (pl: 1.75 at the app
-    // theme's 4px spacing unit = 7px; top-level rows keep the 16px gutter).
-    await expect(page.locator(`[data-testid="session-row-${sessionId}"]`)).toHaveCSS('padding-left', '7px');
+    // In-category rows sit indented under the header (pl: 8 at the 4px unit
+    // = 32px; header and top-level rows share the 16px gutter).
+    await expect(page.locator(`[data-testid="session-row-${sessionId}"]`)).toHaveCSS('padding-left', '32px');
   });
 
-  test('S1/S5 — a newly created session assigned later still sorts by recency inside the category', async ({ page }) => {
+  test('S1/S5 — sessions append at the end of the category in assignment order (insertion order)', async ({ page }) => {
     const olderId = await seedSession(page, 'older chat');
     const newerId = await seedSession(page, 'newer chat');
     const categoryId = await seedCategory(page, 'Work');
-    // Assign the OLDER session first — assignment order must not matter.
+    // Assign the OLDER session first — in-list order is the INSERTION order
+    // (v12 end-append), not recency.
     await assignSession(page, olderId, categoryId);
     await assignSession(page, newerId, categoryId);
     await page.reload();
     await page.waitForLoadState('networkidle');
 
-    // In-category order = updatedAt DESC: the fresh session first.
+    // The first-assigned session stays first.
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${categoryId}`,
-      `session-row-${newerId}`,
       `session-row-${olderId}`,
+      `session-row-${newerId}`,
     ]);
   });
 
@@ -342,7 +343,7 @@ test.describe('Session Categories', () => {
     expect(await sessionCategory(page, sessionId)).toBe(firstId);
   });
 
-  test('S4 — category headers are not draggable while searching or in select mode', async ({ page }) => {
+  test('S4 — category headers are not draggable while searching; select mode keeps them draggable', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
     await page.reload();
     await page.waitForLoadState('networkidle');
@@ -355,8 +356,10 @@ test.describe('Session Categories', () => {
     await page.locator('input[aria-label="Search chats"]').fill('');
     await expect(header).toHaveAttribute('draggable', 'true');
 
+    // Select mode no longer disables drag (multi-select DnD) — the header
+    // stays draggable while in select mode and after exiting.
     await page.getByRole('button', { name: 'Select chats' }).click();
-    await expect(header).not.toHaveAttribute('draggable', 'true');
+    await expect(header).toHaveAttribute('draggable', 'true');
     await page.getByRole('button', { name: 'Select chats' }).click();
     await expect(header).toHaveAttribute('draggable', 'true');
   });

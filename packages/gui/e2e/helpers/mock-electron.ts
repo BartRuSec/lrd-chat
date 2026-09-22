@@ -45,7 +45,9 @@ function __restoreMockState() {
       const state = JSON.parse(raw);
       window.electron._sessions = state.sessions || [];
       window.electron._messages = state.messages || {};
-      window.electron._categories = state.categories || [];
+      // State saved by a pre-feature mock lacks "collapsed" — fall back to
+      // expanded (the v12 DB default).
+      window.electron._categories = (state.categories || []).map((c) => ({ ...c, collapsed: c.collapsed ?? false }));
     }
   } catch (e) { /* ignore */ }
 }
@@ -202,6 +204,7 @@ window.electron = {
     const category = {
       id: 'cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       name,
+      collapsed: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -251,15 +254,32 @@ window.electron = {
     return Promise.resolve();
   },
 
+  setCategoryCollapsed(id, collapsed) {
+    const category = this._categories.find((c) => c.id === id);
+    if (!category) return Promise.reject(new Error('Category not found: ' + id));
+    category.collapsed = collapsed;
+    __saveMockState();
+    return Promise.resolve();
+  },
+
   setSessionCategory(sessionId, categoryId) {
     const session = this._sessions.find((s) => s.id === sessionId);
     if (!session) return Promise.reject(new Error('Session not found: ' + sessionId));
     if (categoryId !== null && !this._categories.some((c) => c.id === categoryId)) {
       return Promise.reject(new Error('Category not found: ' + categoryId));
     }
-    // Assignment does NOT bump updatedAt (the in-category recency order is
-    // driven by the session's own update timestamp — plan lock).
+    // Assignment does NOT bump updatedAt. The session appends at the END of
+    // the destination list (mirrors the v12 DB sort_order end-append) —
+    // insertion order is the in-list order.
+    const originalIndex = this._sessions.findIndex((s) => s.id === sessionId);
+    const others = this._sessions.filter((s) => s.id !== sessionId);
     session.categoryId = categoryId;
+    let insertAt = originalIndex;
+    for (let i = others.length - 1; i >= 0; i--) {
+      if (others[i].categoryId === categoryId) { insertAt = i + 1; break; }
+    }
+    if (insertAt > others.length) insertAt = others.length;
+    this._sessions = [...others.slice(0, insertAt), session, ...others.slice(insertAt)];
     __saveMockState();
     return Promise.resolve({ ...session });
   },

@@ -18,6 +18,8 @@ interface CategoryState {
   renameCategory: (id: string, name: string) => Promise<void>;
   deleteCategory: (id: string, mode: 'with-sessions' | 'only') => Promise<void>;
   reorderCategories: (orderedIds: string[]) => Promise<void>;
+  /** Toggles a category's persisted collapse state (`categories.collapsed`, schema v12). */
+  setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
 }
 
 export const useCategoryStore = create<CategoryState>()((set) => ({
@@ -96,5 +98,12 @@ export const useCategoryStore = create<CategoryState>()((set) => ({
       const kept = state.categories.filter((c) => !position.has(c.id));
       return { categories: [...kept, ...reordered] };
     });
+  },
+
+  setCategoryCollapsed: async (id: string, collapsed: boolean) => {
+    await db.setCategoryCollapsed(id, collapsed); // throws on failure (incl. unknown id) — the caller toasts
+    set((state) => ({
+      categories: state.categories.map((c) => (c.id === id ? { ...c, collapsed } : c)),
+    }));
   },
 }));

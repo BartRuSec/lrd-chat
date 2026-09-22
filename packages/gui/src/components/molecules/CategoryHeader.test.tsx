@@ -6,6 +6,7 @@ import type { Category } from '../../types';
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
+  collapsed: false,
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -15,7 +16,16 @@ describe('CategoryHeader', () => {
   it('renders the category name in a bold Typography', () => {
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<CategoryHeader category={makeCategory()} onEdit={onEdit} onDelete={onDelete} />);
+    render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+    );
     const name = screen.getByText('Work');
     // Typography defaults to <p>; jsdom does not resolve the emotion
     // stylesheet cascade, so the bold contract is asserted on the emitted
@@ -27,10 +37,120 @@ describe('CategoryHeader', () => {
     expect(sheet).toMatch(/font-weight:700/);
   });
 
+  it('row click calls onToggleCollapse with the category', () => {
+    const category = makeCategory();
+    const onToggleCollapse = vi.fn();
+    const view = render(
+      <CategoryHeader
+        category={category}
+        collapsed={false}
+        onToggleCollapse={onToggleCollapse}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    fireEvent.click(view.container.querySelector('.category-row') as HTMLElement);
+    expect(onToggleCollapse).toHaveBeenCalledWith(category);
+  });
+
+  it('aria-label is "Collapse category X" expanded / "Expand category X" collapsed', () => {
+    const view = render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(view.getByRole('button', { name: 'Collapse category Work' })).toBeTruthy();
+
+    const collapsed = render(
+      <CategoryHeader
+        category={makeCategory({ collapsed: true })}
+        collapsed
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(collapsed.getByRole('button', { name: 'Expand category Work' })).toBeTruthy();
+  });
+
+  it('collapsed renders ChevronRightIcon; expanded renders ExpandMoreIcon', () => {
+    const expanded = render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(expanded.getByTestId('ExpandMoreIcon')).toBeTruthy();
+    expect(expanded.queryByTestId('ChevronRightIcon')).toBeNull();
+    // Queries are bound to document.body — unmount the expanded tree before
+    // asserting the collapsed one, or its ExpandMoreIcon leaks into the query.
+    expanded.unmount();
+
+    const collapsed = render(
+      <CategoryHeader
+        category={makeCategory({ collapsed: true })}
+        collapsed
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(collapsed.getByTestId('ChevronRightIcon')).toBeTruthy();
+    expect(collapsed.queryByTestId('ExpandMoreIcon')).toBeNull();
+  });
+
+  it('isSessionDropTarget outlines the header (no crash)', () => {
+    const view = render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    // jsdom does not resolve the emotion cascade — assert on the emitted
+    // rules for the button's own classes (both edges get the drop outline).
+    const button = view.container.querySelector('.category-row') as HTMLElement;
+    const classes = (button.getAttribute('class') ?? '').split(' ');
+    const sheet = Array.from(document.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n');
+    const hasEdge = (prop: string) =>
+      classes.some((c) => {
+        const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\.${escaped}[^}]*${prop}:2px solid`).test(sheet);
+      });
+    expect(hasEdge('border-top')).toBe(true);
+    expect(hasEdge('border-bottom')).toBe(true);
+  });
+
   it('opens the ... menu showing Edit and Delete', () => {
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<CategoryHeader category={makeCategory()} onEdit={onEdit} onDelete={onDelete} />);
+    render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+    );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     expect(screen.getByText('Edit')).toBeTruthy();
     expect(screen.getByText('Delete')).toBeTruthy();
@@ -40,7 +160,16 @@ describe('CategoryHeader', () => {
     const category = makeCategory();
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<CategoryHeader category={category} onEdit={onEdit} onDelete={onDelete} />);
+    render(
+      <CategoryHeader
+        category={category}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+    );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Edit'));
     expect(onEdit).toHaveBeenCalledWith(category);
@@ -53,7 +182,16 @@ describe('CategoryHeader', () => {
     const category = makeCategory();
     const onEdit = vi.fn();
     const onDelete = vi.fn();
-    render(<CategoryHeader category={category} onEdit={onEdit} onDelete={onDelete} />);
+    render(
+      <CategoryHeader
+        category={category}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+    );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Delete'));
     expect(onDelete).toHaveBeenCalledWith(category);
@@ -67,6 +205,9 @@ describe('CategoryHeader', () => {
     const withDnd = render(
       <CategoryHeader
         category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
         onDragStartCategory={vi.fn()}
@@ -76,7 +217,16 @@ describe('CategoryHeader', () => {
     expect(row).toHaveAttribute('data-testid', 'category-row-c1');
     expect(row).toHaveAttribute('draggable', 'true');
 
-    const plain = render(<CategoryHeader category={makeCategory()} onEdit={onEdit} onDelete={onDelete} />);
+    const plain = render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />,
+    );
     expect(plain.container.querySelector('.category-row')).not.toHaveAttribute('draggable');
   });
 
@@ -88,6 +238,9 @@ describe('CategoryHeader', () => {
     const view = render(
       <CategoryHeader
         category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onDragStartCategory={onDragStartCategory}
@@ -109,7 +262,15 @@ describe('CategoryHeader', () => {
 
   it('isDragSource dims the row', () => {
     const view = render(
-      <CategoryHeader category={makeCategory()} onEdit={vi.fn()} onDelete={vi.fn()} isDragSource />,
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        isDragSource
+      />,
     );
     const item = view.container.querySelector('.category-row')?.closest('li') as HTMLElement;
     // jsdom does not resolve the emotion cascade — assert on the emitted rule
@@ -141,13 +302,29 @@ describe('CategoryHeader', () => {
     };
 
     const top = render(
-      <CategoryHeader category={makeCategory()} onEdit={vi.fn()} onDelete={vi.fn()} dragIndicator="top" />,
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        dragIndicator="top"
+      />,
     );
     expect(borderRuleFor(top, 'border-top')).toBe(true);
     expect(borderRuleFor(top, 'border-bottom')).toBe(false);
 
     const bottom = render(
-      <CategoryHeader category={makeCategory()} onEdit={vi.fn()} onDelete={vi.fn()} dragIndicator="bottom" />,
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        dragIndicator="bottom"
+      />,
     );
     expect(borderRuleFor(bottom, 'border-bottom')).toBe(true);
   });

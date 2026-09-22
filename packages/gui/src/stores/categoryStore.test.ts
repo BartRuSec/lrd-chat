@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   renameCategory: vi.fn(),
   deleteCategory: vi.fn(),
   reorderCategories: vi.fn(),
+  setCategoryCollapsed: vi.fn(),
   abortSession: vi.fn(),
   sessionState: {
     sessions: [] as Array<{ id: string; categoryId: string | null }>,
@@ -28,6 +29,7 @@ vi.mock('../db/client', () => ({
   renameCategory: mocks.renameCategory,
   deleteCategory: mocks.deleteCategory,
   reorderCategories: mocks.reorderCategories,
+  setCategoryCollapsed: mocks.setCategoryCollapsed,
 }));
 
 vi.mock('./sessionStore', () => ({
@@ -61,6 +63,7 @@ describe('categoryStore', () => {
   const makeCategory = (id: string, name: string): Category => ({
     id,
     name,
+    collapsed: false,
     createdAt: 1,
     updatedAt: 1,
   });
@@ -232,5 +235,33 @@ describe('categoryStore', () => {
 
     expect(mocks.reorderCategories).toHaveBeenCalledWith(['c', 'a', 'b']);
     expect(useCategoryStore.getState().categories.map((x) => x.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('setCategoryCollapsed maps the flag onto the row; db rejection propagates, state untouched', async () => {
+    const work = makeCategory('c1', 'Work');
+    const home = makeCategory('c2', 'Home');
+    act(() => {
+      useCategoryStore.setState({ categories: [work, home] });
+    });
+    mocks.setCategoryCollapsed.mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      await useCategoryStore.getState().setCategoryCollapsed('c1', true);
+    });
+
+    expect(mocks.setCategoryCollapsed).toHaveBeenCalledWith('c1', true);
+    const [renamed, other] = useCategoryStore.getState().categories;
+    expect(renamed).toMatchObject({ id: 'c1', collapsed: true });
+    expect(renamed).not.toBe(work); // new object
+    expect(other).toBe(home); // other rows untouched (same reference)
+
+    // Error propagation: the db rejection rejects the action, state unchanged.
+    mocks.setCategoryCollapsed.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      act(async () => {
+        await useCategoryStore.getState().setCategoryCollapsed('c2', true);
+      })
+    ).rejects.toThrow('db down');
+    expect(useCategoryStore.getState().categories[1]).toMatchObject({ id: 'c2', collapsed: false });
   });
 });

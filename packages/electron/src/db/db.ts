@@ -10,7 +10,7 @@ export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 
 export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
 
 /** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 let db: Database.Database | null = null;
 let activeDbPath: string = DB_PATH;
@@ -99,6 +99,8 @@ interface CategoryRow {
   id: string;
   name: string;
   sort_order: number;
+  /** Persisted collapse state (schema v12): 0 = expanded, 1 = collapsed. */
+  collapsed: number;
   created_at: number;
   updated_at: number;
 }
@@ -107,6 +109,7 @@ function rowToCategory(row: CategoryRow): Category {
   return {
     id: row.id,
     name: row.name,
+    collapsed: row.collapsed === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -340,6 +343,29 @@ const CATEGORIES_V11_DDL = `
 const CREATE_SCHEMA_V11 = CREATE_SCHEMA_V10 + CATEGORIES_V11_DDL;
 
 /**
+ * v11 → v12: per-category collapse state — a `collapsed` flag on
+ * `categories` (0 = expanded, the pre-v12 behaviour).
+ *
+ * INCREMENTAL-ONLY on purpose: this is the v11→v12 delta and contains
+ * ONLY the new ALTER. It must NOT concatenate CATEGORIES_V11_DDL — that
+ * DDL includes the non-idempotent
+ * `ALTER TABLE sessions ADD COLUMN category_id`, which was already
+ * applied at v11. Re-applying it throws "duplicate column name:
+ * category_id" on the fresh-install path and re-adds the column on the
+ * migrateV11ToV12 path (where the `collapsed` ALTER would then be the
+ * duplicate).
+ *
+ * Non-destructive ALTER; every existing category reads back expanded.
+ * No backfill.
+ */
+const CATEGORIES_V12_DDL = `
+  ALTER TABLE categories ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
+`;
+
+/** Full schema for fresh installs at v12 (v11 full schema + v12 delta). */
+const CREATE_SCHEMA_V12 = CREATE_SCHEMA_V11 + CATEGORIES_V12_DDL;
+
+/**
  * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
  * (deleting a session used to throw an FK violation when attachments existed).
  */
@@ -467,6 +493,15 @@ function migrateV10ToV11(db: Database.Database): void {
   db.pragma('user_version = 11');
 }
 
+/**
+ * v11 → v12: add `categories.collapsed` (see CATEGORIES_V12_DDL).
+ * Non-destructive — every existing category starts expanded.
+ */
+function migrateV11ToV12(db: Database.Database): void {
+  db.exec(CATEGORIES_V12_DDL);
+  db.pragma('user_version = 12');
+}
+
 export function initSchema(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number;
 
@@ -489,9 +524,10 @@ export function initSchema(db: Database.Database): void {
       migrateV8ToV9(db);
       migrateV9ToV10(db);
       migrateV10ToV11(db);
+      migrateV11ToV12(db);
       return;
     }
-    db.exec(CREATE_SCHEMA_V11);
+    db.exec(CREATE_SCHEMA_V12);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
     return;
   }
@@ -507,6 +543,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -520,6 +557,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -532,6 +570,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -543,6 +582,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -553,6 +593,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -562,6 +603,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -570,6 +612,7 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
@@ -577,17 +620,25 @@ export function initSchema(db: Database.Database): void {
     migrateV8ToV9(db);
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
   if (version === 9) {
     migrateV9ToV10(db);
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
     return;
   }
 
   if (version === 10) {
     migrateV10ToV11(db);
+    migrateV11ToV12(db);
+    return;
+  }
+
+  if (version === 11) {
+    migrateV11ToV12(db);
     return;
   }
 
@@ -701,7 +752,7 @@ export function createCategory(name: string): Category {
   const sortOrder = maxRow.max_so === null ? 0 : maxRow.max_so + 1;
   db.prepare('INSERT INTO categories (id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(id, trimmed, sortOrder, now, now);
-  return { id, name: trimmed, createdAt: now, updatedAt: now };
+  return { id, name: trimmed, collapsed: false, createdAt: now, updatedAt: now };
 }
 
 export function getAllCategories(): Category[] {
@@ -794,11 +845,25 @@ export function reorderCategories(orderedIds: string[]): void {
 }
 
 /**
+ * Toggles a category's persisted collapse state. The unknown-id check is
+ * a PRE-CHECK so a bad id throws before anything is written (same
+ * contract as deleteCategory). Deliberately no `updated_at` bump —
+ * collapse is a view setting, not category content.
+ */
+export function setCategoryCollapsed(id: string, collapsed: boolean): void {
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(id);
+  if (!existing) throw new Error(`setCategoryCollapsed: unknown category id '${id}'`);
+  db.prepare('UPDATE categories SET collapsed = ? WHERE id = ?').run(collapsed ? 1 : 0, id);
+}
+
+/**
  * Assigns a session to a category (`null` = top level) and returns the
  * refreshed session. Exactly one category per session — the single-column
  * UPDATE clears the previous assignment by construction. Deliberately no
- * `updated_at` bump: assignment is not activity, and the in-category
- * `updatedAt DESC` recency ordering must stay deterministic.
+ * `updated_at` bump: assignment is not activity. The session is appended
+ * at the END of the destination list (`sort_order` = that list's MAX + 1)
+ * — a deterministic insertion order the GUI no longer re-sorts.
  */
 export function setSessionCategory(sessionId: string, categoryId: string | null): Session {
   const db = getDb();
@@ -808,7 +873,15 @@ export function setSessionCategory(sessionId: string, categoryId: string | null)
     const catRow = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
     if (!catRow) throw new Error(`setSessionCategory: unknown category id '${categoryId}'`);
   }
-  db.prepare('UPDATE sessions SET category_id = ? WHERE id = ?').run(categoryId, sessionId);
+  // Append at the END of the destination list: sort_order = that list's
+  // current MAX + 1 (COALESCE guards the empty-list NULL → 0). The
+  // top-level list is the NULL category_id subsequence. Every session
+  // always has a non-NULL sort_order (v10 backfill + createSession).
+  const maxRow = (categoryId === null
+    ? db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions WHERE category_id IS NULL').get()
+    : db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions WHERE category_id = ?').get(categoryId)
+  ) as { so: number };
+  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, maxRow.so, sessionId);
   const refreshed = getSession(sessionId);
   if (!refreshed) throw new Error(`setSessionCategory: session '${sessionId}' vanished before refresh`);
   return refreshed;

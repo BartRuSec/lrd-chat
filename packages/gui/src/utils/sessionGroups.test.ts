@@ -16,6 +16,7 @@ const makeSession = (id: string, over: Partial<Session> = {}): Session => ({
 const makeCategory = (id: string, name: string): Category => ({
   id,
   name,
+  collapsed: false,
   createdAt: 1,
   updatedAt: 1,
 });
@@ -49,16 +50,18 @@ describe('buildSessionGroups', () => {
     expect(groups[1].sessions.map((s) => s.id)).toEqual(['s2']);
   });
 
-  it('within a group: updatedAt DESC, id ASC tie-break (fresh session on top)', () => {
+  it('within a group: INPUT order is kept (user-defined — no recency sort)', () => {
     const work = makeCategory('work', 'Work');
+    // Deliberately a non-recency order: the OLDEST first, ids unsorted.
     const older = makeSession('b-old', { categoryId: 'work', updatedAt: 100 });
     const newer = makeSession('a-new', { categoryId: 'work', updatedAt: 300 });
-    const tieA = makeSession('a-tie', { categoryId: 'work', updatedAt: 200 });
-    const tieB = makeSession('b-tie', { categoryId: 'work', updatedAt: 200 });
+    const mid = makeSession('m-mid', { categoryId: 'work', updatedAt: 200 });
 
-    const { groups } = buildSessionGroups([older, newer, tieA, tieB], [work]);
+    const { groups } = buildSessionGroups([older, newer, mid], [work]);
 
-    expect(groups[0].sessions.map((s) => s.id)).toEqual(['a-new', 'a-tie', 'b-tie', 'b-old']);
+    // The given array order comes out unchanged (a `updatedAt DESC` sort
+    // would have produced ['a-new', 'm-mid', 'b-old']).
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(['b-old', 'a-new', 'm-mid']);
   });
 
   it('a session whose categoryId matches no loaded category lands in topLevelSessions (defensive fallback)', () => {

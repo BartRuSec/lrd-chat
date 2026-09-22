@@ -836,6 +836,60 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBeNull();
   });
 
+  it('repositions at the END of the destination category subsequence (mirrors the DB end-append)', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [
+          makeSession('a', 'A'),
+          makeSession('c1', 'C1', 'cat-1'),
+          makeSession('c2', 'C2', 'cat-1'),
+          makeSession('b', 'B'),
+        ],
+      });
+    });
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A', 'cat-1'));
+
+    await act(async () => {
+      await useSessionStore.getState().setSessionCategory('a', 'cat-1');
+    });
+
+    // 'a' lands AFTER both existing cat-1 members; the others' relative
+    // order is preserved.
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['c1', 'c2', 'a', 'b']);
+  });
+
+  it('repositions at the end of the top-level subsequence when unassigning', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    await act(async () => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A', 'cat-1'), makeSession('b', 'B'), makeSession('c', 'C')],
+      });
+    });
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A'));
+
+    await act(async () => {
+      await useSessionStore.getState().setSessionCategory('a', null);
+    });
+
+    // 'a' appends after 'c' (the last top-level member).
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['b', 'c', 'a']);
+  });
+
+  it('keeps the original index when moving into an EMPTY category (sole member)', async () => {
+    const { setSessionCategory } = await import('../db/client');
+    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A', 'cat-empty'));
+
+    await act(async () => {
+      await useSessionStore.getState().setSessionCategory('a', 'cat-empty');
+    });
+
+    // No other member of cat-empty exists — position is unchanged, only the
+    // categoryId moved.
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBe('cat-empty');
+  });
+
   it('db rejection re-throws and leaves state unchanged', async () => {
     const { setSessionCategory } = await import('../db/client');
     (setSessionCategory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('boom'));

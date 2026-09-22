@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
-import { Box, IconButton, ListItem, Menu, MenuItem, Typography } from '@mui/material';
-import CategoryIcon from '@mui/icons-material/Category';
+import { IconButton, ListItem, ListItemButton, Menu, MenuItem, Typography } from '@mui/material';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import type { Category } from '../../types';
 
 export interface CategoryHeaderProps {
   category: Category;
+  /** Persisted collapse state (schema v12) — chevron direction; the Sidebar hides the rows. */
+  collapsed: boolean;
+  /** Toggles the persisted collapse state (header click). */
+  onToggleCollapse: (category: Category) => void;
+  /** True while a SESSION drag hovers this header (drop = move to end of the category). */
+  isSessionDropTarget: boolean;
   /** True while this header is the active drag source (row dims). */
   isDragSource?: boolean;
   /** Insertion indicator edge on this header while another header is dragged over it. */
@@ -20,13 +27,24 @@ export interface CategoryHeaderProps {
 }
 
 /**
- * One category header row (bold name) + the per-header Menu (Edit/Delete).
- * Owns its hover + menu state, mirroring `SessionRow`. The draggable Box
- * holds the DnD pass-throughs — the row is only draggable when the drag
- * handlers are passed (search/select mode disables them in the Sidebar).
+ * One category header row (chevron + bold name) + the per-header Menu
+ * (Edit/Delete). Owns its menu state, mirroring `SessionRow`.
+ *
+ * The header IS a row button: a click toggles the persisted collapse state
+ * (`onToggleCollapse`) — the chevron shows it (right = collapsed, down =
+ * expanded). It shares the 16px `ListItemButton` gutter with top-level
+ * `SessionRow`s (in-category rows indent to 32px). While a session drag
+ * hovers it, `isSessionDropTarget` outlines the header — a drop there moves
+ * the session to the END of the category. The DnD pass-throughs make it a
+ * drag target and (when passed) a category-drag source — the row is only
+ * draggable when the drag handlers are passed (search disables them in the
+ * Sidebar).
  */
 const CategoryHeader: React.FC<CategoryHeaderProps> = ({
   category,
+  collapsed,
+  onToggleCollapse,
+  isSessionDropTarget,
   isDragSource = false,
   dragIndicator = null,
   onDragStartCategory,
@@ -66,10 +84,11 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
           '&:hover .category-menu': { opacity: 1 },
         }}
       >
-        <Box
+        <ListItemButton
           className="category-row"
           data-testid={`category-row-${category.id}`}
-          sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1.5, py: 0.5, pr: 0.5 }}
+          onClick={() => onToggleCollapse(category)}
+          aria-label={collapsed ? `Expand category ${category.name}` : `Collapse category ${category.name}`}
           draggable={onDragStartCategory ? true : undefined}
           onDragStart={
             onDragStartCategory
@@ -83,8 +102,20 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
           onDragOver={onDragOverCategory ? (e) => onDragOverCategory(category.id, e) : undefined}
           onDrop={onDropCategory ? (e) => onDropCategory(category.id, e) : undefined}
           onDragEnd={onDragEndCategory ? () => onDragEndCategory() : undefined}
+          sx={{
+            gap: 0.75,
+            py: 0.5,
+            pr: 0.5,
+            ...(isSessionDropTarget && {
+              borderTop: '2px solid',
+              borderBottom: '2px solid',
+              borderColor: 'primary.main',
+            }),
+          }}
         >
-          <CategoryIcon sx={{ color: 'text.secondary', flexShrink: 0, fontSize: 17 }} />
+          {collapsed
+            ? <ChevronRightIcon fontSize="small" sx={{ color: 'text.secondary', flexShrink: 0 }} />
+            : <ExpandMoreIcon fontSize="small" sx={{ color: 'text.secondary', flexShrink: 0 }} />}
           <Typography variant="body2" noWrap sx={{ fontWeight: 'bold', flex: 1, minWidth: 0 }}>
             {category.name}
           </Typography>
@@ -99,7 +130,7 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
           >
             <MoreVertIcon fontSize="small" />
           </IconButton>
-        </Box>
+        </ListItemButton>
       </ListItem>
       <Menu anchorEl={menuAnchorEl} open={menuOpen} onClose={closeMenu}>
         <MenuItem

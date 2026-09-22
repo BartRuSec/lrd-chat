@@ -89,17 +89,21 @@ the answer, so it is not kept.
 
 - Saved sessions in the sidebar are reordered by **dragging a row** to a new position — the list is now user-defined, not based on recency, so the header reads **"Chats"** (not "Recent").
 - A **new** session always appears on top; you can later drag it down.
-- Dragging is disabled while **searching** or in **select** mode — the list is not draggable in those states.
+- Dragging is disabled while **searching**. In **select** mode rows stay draggable — dragging one selected row moves **all** selected chats together (in list order).
 - If a reorder fails, the toast **"Failed to reorder chats"** appears and the order is left unchanged.
 
 ### Categorising Sessions
 
 Sessions can be organised into named **categories**, shown in the sidebar as a bold header with the sessions under it.
 
-- **Grouping:** the top-level block (sessions with no category) always comes first, then each category in the order you arrange them. Inside a category, sessions are ordered by recency (newest first).
+- **Grouping:** the top-level block (sessions with no category) always comes first, then each category in the order you arrange them. Inside a category, sessions keep the order you drag them into.
+- **Collapse / expand:** click the **chevron** left of a category name (or click the header row) to hide its chats; click again to bring them back. The choice is remembered for every category across restarts.
 - **Add a category:** click the **Category** icon next to the "Chats" header (the "Add category" button). An empty category stays visible.
 - **Rename / edit:** use the `...` menu on a category header → **Edit**.
-- **Reorder categories:** drag a category header to a new position (disabled while searching or in select mode). Session order within a category is by recency and is not drag-reordered.
+- **Reorder categories:** drag a category header to a new position (disabled while searching).
+- **Move a session between categories:** drag a session row into another category's block (or onto its header) — it lands at the end of that category. Drag rows within a category to reorder them.
+- **Move several at once:** in **select** mode, tick the chats you want, then drag one of them — all the selected ones move together (to a category, or out to the top level).
+- **Layout:** category headers line up with the top-level chats; the chats inside a category are indented under their header.
 - **Assign a session:** the `...` menu on a session row → **Move to category** → pick one (or **No category** to return it to the top level). A session belongs to exactly one category; choosing a new one replaces the previous.
 - **Delete a category:** the `...` menu on a header → **Delete**. An empty category asks for confirmation. A category that holds sessions offers three options: delete **only the category** (its sessions return to the top level) or delete the **category and its chats**, or **Cancel**.
 

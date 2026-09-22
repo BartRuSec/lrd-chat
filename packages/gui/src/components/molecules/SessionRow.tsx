@@ -129,7 +129,9 @@ const SessionRow: React.FC<SessionRowProps> = ({
           sx={{
             py: 0.5,
             pr: 0.5,
-            ...(indented && { pl: 1.75 }),
+            // Tree indent: 32px left gutter (8 units @ 4px theme base;
+            // 64px under the default 8px jsdom theme).
+            ...(indented && { pl: 8 }),
             opacity: isDragSource ? 0.4 : 1,
             ...(dragIndicator === 'top' && {
               borderTop: '2px solid',

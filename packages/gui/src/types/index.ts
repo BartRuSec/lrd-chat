@@ -22,6 +22,8 @@ export interface Session {
 export interface Category {
   id: string;
   name: string;
+  /** Persisted collapse state (schema v12) — true = rows hidden. */
+  collapsed: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -303,6 +305,8 @@ export interface LRDChatAPI {
   renameCategory: (id: string, name: string) => Promise<void>;
   deleteCategory: (id: string, mode: 'with-sessions' | 'only') => Promise<void>;
   reorderCategories: (orderedIds: string[]) => Promise<void>;
+  /** Toggles a category's persisted collapse state (schema v12 `categories.collapsed`). */
+  setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
   /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;

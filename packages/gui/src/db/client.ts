@@ -85,6 +85,11 @@ export async function reorderCategories(orderedIds: string[]): Promise<void> {
   return electron.reorderCategories(orderedIds);
 }
 
+export async function setCategoryCollapsed(id: string, collapsed: boolean): Promise<void> {
+  const electron = checkElectron();
+  return electron.setCategoryCollapsed(id, collapsed);
+}
+
 export async function setSessionCategory(sessionId: string, categoryId: string | null): Promise<Session> {
   const electron = checkElectron();
   return electron.setSessionCategory(sessionId, categoryId);
