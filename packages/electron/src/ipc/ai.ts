@@ -40,7 +40,7 @@ const activeTurns: Map<string, ActiveTurn> = new Map();
 /** Emits one `StreamEvent` for a session/turn/round onto the single channel. */
 export type StreamEmit = (event: StreamEvent) => void;
 
-const TITLE_INSTRUCTION = 'Summarize this chat session as a title. Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
+const TITLE_INSTRUCTION = 'Summarize this chat session as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
 
 function getChatUrl(apiEndpoint: string, apiType: ApiType): string {
   if (apiType === 'anthropic') return getAnthropicChatUrl(apiEndpoint);
