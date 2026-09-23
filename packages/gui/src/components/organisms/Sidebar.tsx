@@ -186,7 +186,6 @@ const Sidebar: React.FC = () => {
       const nextNumber = nextNewChatNumber(useSessionStore.getState().sessions);
       const session = await createSession('New Chat', '', '', nextNumber); // persisted as `New Chat #${nextNumber}`
       switchSession(session.id);
-      showToast({ severity: 'success', message: 'New chat created' });
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to create chat';
       showToast({ severity: 'error', message });
