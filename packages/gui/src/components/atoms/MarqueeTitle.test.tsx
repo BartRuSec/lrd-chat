@@ -60,4 +60,35 @@ describe('MarqueeTitle', () => {
     });
     expect(rulesFor(text).some((r) => r.includes('animation:lrd-chat-marquee'))).toBe(true);
   });
+
+  it('reports overflow via onOverflowChange as the measured overflow changes', () => {
+    let callback: ((entries: ResizeObserverEntry[]) => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: (entries: ResizeObserverEntry[]) => void) {
+          callback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const onOverflowChange = vi.fn();
+    render(<MarqueeTitle name="Very long session name" isHovered onOverflowChange={onOverflowChange} />);
+    const text = screen.getByText('Very long session name') as HTMLElement;
+    const container = text.parentElement as HTMLElement;
+
+    Object.defineProperty(container, 'clientWidth', { value: 100, configurable: true });
+    Object.defineProperty(text, 'scrollWidth', { value: 150, configurable: true });
+    act(() => {
+      callback?.([{ target: container } as unknown as ResizeObserverEntry]);
+    });
+    expect(onOverflowChange).toHaveBeenLastCalledWith(true);
+
+    Object.defineProperty(text, 'scrollWidth', { value: 100, configurable: true });
+    act(() => {
+      callback?.([{ target: container } as unknown as ResizeObserverEntry]);
+    });
+    expect(onOverflowChange).toHaveBeenLastCalledWith(false);
+  });
 });

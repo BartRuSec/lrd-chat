@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem, Typography } from '@mui/material';
+import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem, Tooltip, Typography } from '@mui/material';
 import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import MarqueeTitle from '../atoms/MarqueeTitle';
 import SessionBadges from '../atoms/SessionBadges';
 import type { Session } from '../../types';
+import { LEADING_ICON_SIZE } from '../../utils/uiConstants';
 
 interface SessionRowProps {
   session: Session;
@@ -72,6 +73,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
   onMoveToCategory,
 }) => {
   const [hovered, setHovered] = useState(false);
+  const [titleOverflowing, setTitleOverflowing] = useState(false);
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // Nested "Move to category" submenu (standard MUI nested-menu pattern —
@@ -93,12 +95,17 @@ const SessionRow: React.FC<SessionRowProps> = ({
     setMoveAnchorEl(e.currentTarget);
     setMoveMenuOpen(true);
   };
+  // Closing the submenu also closes the parent menu: with two stacked
+  // Popovers, an outside click only ever reaches the topmost one's
+  // click-away listener (its backdrop covers the parent's), so without this
+  // the parent would otherwise linger open behind a submenu the user just
+  // dismissed.
   const closeMoveMenu = () => {
     setMoveAnchorEl(null);
     setMoveMenuOpen(false);
+    closeMenu();
   };
   const pickCategory = (categoryId: string | null) => {
-    closeMenu();
     closeMoveMenu();
     onMoveToCategory?.(session.id, categoryId);
   };
@@ -152,51 +159,69 @@ const SessionRow: React.FC<SessionRowProps> = ({
             },
           }}
         >
-          {selectMode ? (
-            <Checkbox
-              size="small"
-              checked={selected}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelect?.(session.id);
-              }}
-              inputProps={
-                {
-                  'data-testid': `session-checkbox-${session.id}`,
-                  'aria-label': `session-checkbox-${session.id}`,
-                } as React.InputHTMLAttributes<HTMLInputElement>
-              }
-              sx={{
-                padding: 0,
-                mr: 0.75,
-                width: 17,
-                height: 17,
-                flexShrink: 0,
-                '& .MuiSvgIcon-root': { fontSize: 17 },
-              }}
-            />
-          ) : (
-            <ChatIcon sx={{ mr: 0.75, color: 'text.secondary', flexShrink: 0, fontSize: 17 }} />
-          )}
-
           <Box
-            className="session-title-container"
             sx={{
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
+              width: LEADING_ICON_SIZE,
+              height: LEADING_ICON_SIZE,
+              mr: 0.75,
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            <MarqueeTitle
-              name={session.name}
-              isHovered={hovered}
-            />
-            {searchSnippet && (
-              <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
-                {searchSnippet}
-              </Typography>
+            {selectMode ? (
+              <Checkbox
+                size="small"
+                checked={selected}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelect?.(session.id);
+                }}
+                inputProps={
+                  {
+                    'data-testid': `session-checkbox-${session.id}`,
+                    'aria-label': `session-checkbox-${session.id}`,
+                  } as React.InputHTMLAttributes<HTMLInputElement>
+                }
+                sx={{
+                  padding: 0,
+                  width: LEADING_ICON_SIZE,
+                  height: LEADING_ICON_SIZE,
+                  '& .MuiSvgIcon-root': { fontSize: LEADING_ICON_SIZE },
+                }}
+              />
+            ) : (
+              <ChatIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE }} />
             )}
           </Box>
+
+          <Tooltip
+            title={titleOverflowing ? session.name : undefined}
+            placement="top-start"
+            enterDelay={700}
+            enterNextDelay={700}
+          >
+            <Box
+              className="session-title-container"
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <MarqueeTitle
+                name={session.name}
+                isHovered={hovered}
+                onOverflowChange={setTitleOverflowing}
+              />
+              {searchSnippet && (
+                <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
+                  {searchSnippet}
+                </Typography>
+              )}
+            </Box>
+          </Tooltip>
 
           <SessionBadges
             isActiveGenerating={isGenerating}
@@ -225,6 +250,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
           anchorEl={menuAnchorEl}
           open={menuOpen}
           onClose={closeMenu}
+          slotProps={{ paper: { elevation: 3 } }}
         >
           <MenuItem
             onClick={() => {
@@ -248,7 +274,19 @@ const SessionRow: React.FC<SessionRowProps> = ({
         </Menu>
       )}
       {moveToCategoryOptions && (
-        <Menu anchorEl={moveAnchorEl} open={moveMenuOpen} onClose={closeMoveMenu}>
+        <Menu
+          anchorEl={moveAnchorEl}
+          open={moveMenuOpen}
+          onClose={closeMoveMenu}
+          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          slotProps={{
+            paper: {
+              elevation: 8,
+              sx: { border: '1px solid', borderColor: 'divider', ml: 0.5 },
+            },
+          }}
+        >
           <MenuItem onClick={() => pickCategory(null)}>No category</MenuItem>
           {moveToCategoryOptions
             .filter((option) => option.id !== null)

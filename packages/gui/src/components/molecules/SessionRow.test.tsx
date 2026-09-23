@@ -213,6 +213,35 @@ describe('SessionRow — category integration', () => {
     await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0));
   });
 
+  it('clicking outside the submenu closes both the submenu and the parent menu', async () => {
+    renderRow({}, { moveToCategoryOptions: options });
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    fireEvent.click(screen.getByText('Move to category'));
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
+    // The topmost (submenu) backdrop is the one an outside click actually
+    // reaches — it stacks above the parent menu's own backdrop.
+    const backdrops = document.querySelectorAll('.MuiBackdrop-root');
+    fireEvent.click(backdrops[backdrops.length - 1]);
+    await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0));
+  });
+
+  it('the submenu paper has a border to visually separate it from the parent menu', () => {
+    renderRow({}, { moveToCategoryOptions: options });
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    fireEvent.click(screen.getByText('Move to category'));
+    const menus = Array.from(document.querySelectorAll('[role="menu"]'));
+    const submenuPaper = menus[menus.length - 1].parentElement as HTMLElement;
+    const classes = (submenuPaper.getAttribute('class') ?? '').split(' ');
+    const sheet = Array.from(document.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n');
+    const hasBorder = classes.some((c) => {
+      const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\.${escaped}[^}]*border:1px solid`).test(sheet);
+    });
+    expect(hasBorder).toBe(true);
+  });
+
   it('duplicate category names are both selectable (items keyed by id)', async () => {
     const onMoveToCategory = vi.fn();
     const dupOptions = [

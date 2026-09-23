@@ -4,6 +4,9 @@ import { Box, Typography } from '@mui/material';
 interface MarqueeTitleProps {
   name: string;
   isHovered: boolean;
+  /** Fires whenever the measured overflow state changes — lets the parent
+   *  row offer a full-name tooltip as an alternative to the marquee scroll. */
+  onOverflowChange?: (overflowing: boolean) => void;
 }
 
 /**
@@ -13,15 +16,25 @@ interface MarqueeTitleProps {
  * static title without animation. Owns the `lrd-chat-marquee` keyframes —
  * a name-based global animation, safe to define per component.
  */
-const MarqueeTitle: React.FC<MarqueeTitleProps> = ({ name, isHovered }) => {
+const MarqueeTitle: React.FC<MarqueeTitleProps> = ({ name, isHovered, onOverflowChange }) => {
   const containerRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const [scrollPx, setScrollPx] = useState(0);
+  // Held in a ref (not an effect dependency) so a fresh inline callback each
+  // render doesn't tear down and recreate the ResizeObserver every render.
+  const onOverflowChangeRef = useRef(onOverflowChange);
+  useEffect(() => {
+    onOverflowChangeRef.current = onOverflowChange;
+  });
   useEffect(() => {
     const container = containerRef.current;
     const text = textRef.current;
     if (!container || !text || typeof ResizeObserver === 'undefined') return;
-    const measure = () => setScrollPx(Math.max(0, text.scrollWidth - container.clientWidth));
+    const measure = () => {
+      const next = Math.max(0, text.scrollWidth - container.clientWidth);
+      setScrollPx(next);
+      onOverflowChangeRef.current?.(next > 0);
+    };
     const ro = new ResizeObserver(measure);
     ro.observe(container);
     return () => ro.disconnect();

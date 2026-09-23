@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { IconButton, ListItem, ListItemButton, Menu, MenuItem, Typography } from '@mui/material';
+import { Box, IconButton, ListItem, ListItemButton, Menu, MenuItem, Typography } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import type { Category } from '../../types';
+import { LEADING_ICON_SIZE } from '../../utils/uiConstants';
 
 export interface CategoryHeaderProps {
   category: Category;
@@ -113,9 +114,25 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
             }),
           }}
         >
-          {collapsed
-            ? <ChevronRightIcon fontSize="small" sx={{ color: 'text.secondary', flexShrink: 0 }} />
-            : <ExpandMoreIcon fontSize="small" sx={{ color: 'text.secondary', flexShrink: 0 }} />}
+          <Box
+            sx={{
+              width: LEADING_ICON_SIZE,
+              height: LEADING_ICON_SIZE,
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {/* Material's chevron glyphs carry a lot of blank space on their
+                left inside the SVG viewBox (unlike ChatIcon's artwork, which
+                fills its box edge-to-edge) — nudge each one left so its
+                visible ink, not just its bounding box, lines up with the
+                session icon above/below it. */}
+            {collapsed
+              ? <ChevronRightIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE, ml: '-5px' }} />
+              : <ExpandMoreIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE, ml: '-3px' }} />}
+          </Box>
           <Typography variant="body2" noWrap sx={{ fontWeight: 'bold', flex: 1, minWidth: 0 }}>
             {category.name}
           </Typography>

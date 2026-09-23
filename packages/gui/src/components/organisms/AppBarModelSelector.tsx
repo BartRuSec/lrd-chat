@@ -247,6 +247,13 @@ const AppBarModelSelector: React.FC = () => {
                 ? { display: 'none' }
                 : { maxHeight: '250px', overflowY: 'auto' },
             },
+            popper: {
+              // Overrides MUI's inline anchor-width style (a `sx` alone loses
+              // that specificity fight) so long "provider + model name"
+              // options aren't clipped to the closed input's 168/240px width.
+              style: { width: 'fit-content' },
+              sx: { minWidth: 320, maxWidth: 480 },
+            },
           }}
           sx={{ width: '100%' }}
         />
