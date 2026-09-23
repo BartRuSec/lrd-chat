@@ -33,7 +33,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 - Dev mode: loads `http://localhost:5173` (Vite)
 - Production: loads `file://` from `out/renderer/`
 - Registers all IPC handlers on `app.whenReady()`
-- Database path: `~/Library/Application Support/lrd-chat/lrd-chat.db`
+- Database path: `app.getPath('userData')` + `lrd-chat.db` (native per platform — e.g. macOS `~/Library/Application Support/LRD Chat/lrd-chat.db`)
 - `disableHardwareAcceleration()` on macOS
 
 ### Window Lifecycle and Title
@@ -277,7 +277,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `categor:rename` | renderer→main | handle | Rename a category (throws `Category not found: <id>` on unknown) |
 | `categor:delete` | renderer→main | handle | Delete a category — `mode: 'with-sessions' | 'only'` (`'only'` = single un-transactioned DELETE via the FK; `'with-sessions'` = one transaction) |
 | `categor:reorder` | renderer→main | handle | Reorder categories — payload is the **full category-id list, top-first** |
-| `categor:setCollapsed` | renderer→main | handle | Persist a category's fold state (`id: string, collapsed: boolean`) — the `categories.collapsed` column (schema v12); throws `Failed to update category: <error>` on failure |
+| `categor:setCollapsed` | renderer→main | handle | Persist a category's fold state (`id: string, collapsed: boolean`) — the `categories.collapsed` column; throws `Failed to update category: <error>` on failure |
 | `session:setCategory` | renderer→main | handle | Assign/unassign a session to a category (`categoryId: string | null`) — session domain |
 
 
@@ -292,34 +292,38 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 ### SQLite (better-sqlite3)
 
 - Singleton pattern via `getDb()`
-- Path: `~/Library/Application Support/lrd-chat/lrd-chat.db`
+- Path: `app.getPath('userData')` + `lrd-chat.db` (native per platform — e.g. macOS `~/Library/Application Support/LRD Chat/lrd-chat.db`)
 - WAL mode (`PRAGMA journal_mode = WAL`)
 - Foreign keys enabled
 
-### Schema
+### Schema & migrations
+
+The schema starts from a frozen base — `db/schema/baseSchema.ts` (schema version 1) — which every fresh install runs once. Any future schema change is added as its own file under `db/migrations/` (a `{ version, description, up(db) }` object); a generic runner (`db/migrate.ts`) filters migrations newer than the database's current `user_version` and applies them in order, bumping the version after each. A fresh install and an upgrade share this exact same code path (base schema, then any pending migrations), so there is no separate "schema for new installs" to keep hand-in-sync with the migration chain. The product has no real installs yet, so there is no historical migration chain to preserve — earlier iterations of this schema were squashed directly into the base.
 
 ```sql
-sessions (id, name, model, system_prompt, created_at, updated_at, **sort_order**)
-messages (id, session_id → sessions.id, role, content, **model** (nullable — per-request model), created_at)
-attachments (id, message_id → messages.id, filename, mime_type, data, size, **extracted_text, extracted_by**)
-mcp_servers (id, name, type, command, args, url, headers, **env, api_key**, enabled, **allow_attachments, max_tool_calls**, created_at, updated_at)
+sessions (id, name, model, system_prompt, category_id → categories.id, sort_order, created_at, updated_at)
+messages (id, session_id → sessions.id, role, content, model (nullable — per-request model), created_at)
+attachments (id, message_id → messages.id, filename, mime_type, data, size, extracted_text, extracted_by)
+mcp_servers (id, name, type, command, args, url, headers, env, api_key, enabled, allow_attachments, max_tool_calls, created_at, updated_at)
+categories (id, name, sort_order, collapsed, created_at, updated_at)
+messages_fts (FTS5 shadow table over messages — trigram tokenizer)
 ```
 
-*Schema v7* — `mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. Edited in the Add/Edit MCP server dialog like any other server field, and carried through `mcp:add` / `mcp:update`. Migrated by `migrateV6ToV7()`.
+`mcp_servers.allow_attachments` (INTEGER, default 1) decides whether a server's tools take part in the pre-send file pass. Since handler detection is automatic, this is the **only** opt-out: a web-search server whose tools take a URL can be kept out of the file pass without being disconnected. Edited in the Add/Edit MCP server dialog like any other server field, and carried through `mcp:add` / `mcp:update`.
 
-*Schema v8* — `mcp_servers.max_tool_calls` (INTEGER NOT NULL, default 8) is the per-server per-turn tool-call limit: the maximum number of tool calls that one server may execute in a single chat turn (one user message / agentic loop). `0` = unlimited, any positive integer is allowed, there is no upper bound. Existing servers migrate to 8 — the behavior the app had while the cap was hardcoded. Migrated non-destructively by `migrateV7ToV8()` (`ALTER TABLE … ADD COLUMN … DEFAULT 8`); fresh installs create it via `CREATE_SCHEMA_V8`. The dialog's **Tool call limit** field edits it; it rides `mcp:add` / `mcp:update` and the agentic loop reads it back through `mcpManager.getToolCallLimits()`.
+`mcp_servers.max_tool_calls` (INTEGER NOT NULL, default 8) is the per-server per-turn tool-call limit: the maximum number of tool calls that one server may execute in a single chat turn (one user message / agentic loop). `0` = unlimited, any positive integer is allowed, there is no upper bound. The dialog's **Tool call limit** field edits it; it rides `mcp:add` / `mcp:update` and the agentic loop reads it back through `mcpManager.getToolCallLimits()`.
 
-*Schema v9* — `messages_fts`: an FTS5 **shadow table** (trigram tokenizer) that gives the sidebar's message-CONTENT search an inverted index instead of a scan. Only `user` / `assistant` rows are indexed — `system` markers never enter the table. It is maintained exactly where message rows change: `addMessage` inserts into the shadow when `role !== 'system'`, and `deleteSession` removes the session's shadow rows inside the same explicit transaction. `searchChatContent` (`db/ftsSearch.ts`) serves the `session:search` IPC: a query of 3+ characters becomes an FTS5 `MATCH` (trigram ⇒ substring, case-insensitive), shorter queries fall back to `LIKE`; any FTS runtime error trips a sticky `ftsBroken` flag that serves `LIKE` for the rest of the process's life (one-shot degradation, no per-query retry). `migrateV8ToV9()` creates the table and backfills existing user/assistant rows; fresh installs create it via `CREATE_SCHEMA_V9`.
+`messages_fts` is an FTS5 **shadow table** (trigram tokenizer) that gives the sidebar's message-CONTENT search an inverted index instead of a scan. Only `user` / `assistant` rows are indexed — `system` markers never enter the table. It is maintained exactly where message rows change: `addMessage` inserts into the shadow when `role !== 'system'`, and `deleteSession` removes the session's shadow rows inside the same explicit transaction. `searchChatContent` (`db/ftsSearch.ts`) serves the `session:search` IPC: a query of 3+ characters becomes an FTS5 `MATCH` (trigram ⇒ substring, case-insensitive), shorter queries fall back to `LIKE`; any FTS runtime error trips a sticky `ftsBroken` flag that serves `LIKE` for the rest of the process's life (one-shot degradation, no per-query retry).
 
-*Schema v10* — `sessions.sort_order` (INTEGER) is the user-defined sidebar row order, written by drag & drop: **lower value = higher in the list**. New sessions land on top (`createSession` assigns `MIN(sort_order) - 1`, `0` for the first); a drag rewrites `0..n-1` over the ids the GUI sends (top-first) through `reorderSessions()`. `getAllSessions` orders by `sort_order ASC, id ASC`. The v9 → v10 migration backfills the column by **freezing the current visible order** (`updated_at DESC`, tie-break `id ASC`) so existing installs see exactly the list they had before the upgrade (no-op on fresh installs — no rows). `sort_order` is DB-owned and **not** part of the `Session` type; order travels through the query. Deleting a session does not renumber the rest (order is by value, gaps are meaningless), and renaming no longer moves a session to the top (order no longer reads `updated_at`) — an intended side effect.
+`sessions.sort_order` (INTEGER) is the user-defined sidebar row order, written by drag & drop: **lower value = higher in the list**. New sessions land on top (`createSession` assigns `MIN(sort_order) - 1`, `0` for the first); a drag rewrites `0..n-1` over the ids the GUI sends (top-first) through `reorderSessions()`. `getAllSessions` orders by `sort_order ASC, id ASC`. `sort_order` is DB-owned and **not** part of the `Session` type; order travels through the query. Deleting a session does not renumber the rest (order is by value, gaps are meaningless), and renaming does not move a session to the top (order does not read `updated_at`) — an intended side effect.
 
-*Schema v11* — named session categories: a `categories` table (`id` PK, `name NOT NULL`, `sort_order`, `created_at`, `updated_at`) plus a nullable `sessions.category_id` FK (`ON DELETE SET NULL`). New categories append at the end — `sort_order = MAX(sort_order) + 1` with an explicit `?? 0` guard for the first (the `MAX` of an empty table is `NULL`, and the column is `NOT NULL`). `getAllCategories` orders by `sort_order ASC, id ASC`. `category_id` is DB-owned and **not** part of the `Session`/`Category` type; category order rides the query. Delete rides one channel, `categor:delete(id, mode)`: `'only'` is a single un-transactioned DELETE relying on the FK (enforcement rides on `getDb()`'s connection-level `PRAGMA foreign_keys = ON`, which is a no-op inside a transaction), `'with-sessions'` wraps the FTS shadow + sessions + category in one `BEGIN/COMMIT`. Migrated non-destructively (`migrateV10ToV11`); existing sessions read back as top level.
+Named session categories: a `categories` table (`id` PK, `name NOT NULL`, `sort_order`, `created_at`, `updated_at`) plus a nullable `sessions.category_id` FK (`ON DELETE SET NULL`). New categories append at the end — `sort_order = MAX(sort_order) + 1` with an explicit `?? 0` guard for the first (the `MAX` of an empty table is `NULL`, and the column is `NOT NULL`). `getAllCategories` orders by `sort_order ASC, id ASC`. `category_id` is DB-owned and **not** part of the `Session`/`Category` type; category order rides the query. Delete rides one channel, `categor:delete(id, mode)`: `'only'` is a single un-transactioned DELETE relying on the FK (enforcement rides on `getDb()`'s connection-level `PRAGMA foreign_keys = ON`, which is a no-op inside a transaction), `'with-sessions'` wraps the FTS shadow + sessions + category in one `BEGIN/COMMIT`.
 
-*Schema v12* — `categories.collapsed` (INTEGER NOT NULL, default 0): the per-category sidebar fold state. The fold choice is persisted per category and restored on relaunch. The column is DB-owned and part of the `Category` type; it rides `categor:setCollapsed` (`setCategoryCollapsed()`). Migrated non-destructively (`migrateV11ToV12` — one `ALTER TABLE … ADD COLUMN … DEFAULT 0`; every existing category reads back expanded); fresh installs create it via `CREATE_SCHEMA_V12`.
+`categories.collapsed` (INTEGER NOT NULL, default 0): the per-category sidebar fold state. The fold choice is persisted per category and restored on relaunch. The column is DB-owned and part of the `Category` type; it rides `categor:setCollapsed` (`setCategoryCollapsed()`).
 
-*Schema v6* — the additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a resent history turn does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. Fresh installs create it via `CREATE_SCHEMA_V6`; v5 databases migrate via `migrateV5ToV6()`. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
+The additive `extracted_text` / `extracted_by` columns on `attachments` cache text an MCP tool extracted from a file, so a resent history turn does not re-run a 60 s tool call on every request. The **full** text is cached; the per-request character cap is applied at composition time, so raising the cap later does not invalidate the cache. `extracted_by` (never the text) rides on `AttachmentMeta`, because that row set crosses IPC for the whole session on every load.
 
-*Schema v5* — the additive `mcp_servers` table stores MCP server configurations, including **per-server credentials**: `env` (JSON, same pattern as `headers`) for stdio servers' environment variables and `api_key` (plain TEXT) for http servers' API key. Fresh installs create it directly via `CREATE_SCHEMA_V5` (the v4 DDL plus two `ALTER TABLE … ADD COLUMN`); existing v4 databases migrate via `migrateV4ToV5()` (two non-destructive `ALTER TABLE … ADD COLUMN`, nullable → `undefined`). Existing sessions/messages/attachments are untouched.
+The `mcp_servers` table stores MCP server configurations, including **per-server credentials**: `env` (JSON, same pattern as `headers`) for stdio servers' environment variables and `api_key` (plain TEXT) for http servers' API key.
 
 ### GUI DB Client
 
@@ -563,7 +567,7 @@ The `ai:stream` and `ai:stream-event` channels are identical for both API types 
 
 The `done` event carries a `model` field: `{ type: 'done', content, model }`. The main process captures the **first non-empty chunk-level `parsed.model`** from the SSE stream (the backend echoes the model it actually served — proxies may omit it) and ships `model: echoed ?? requested ?? DEFAULT_MODEL`, which is always non-empty. The `error` event carries no model.
 
-The GUI persists it on the assistant message (new `messages.model` column, schema v3) and `MessageBubble` renders:
+The GUI persists it on the assistant message (`messages.model` column) and `MessageBubble` renders:
 
 ```
 'Assistant'
@@ -661,7 +665,7 @@ Switching a model calls `settingsStore.switchModel(id)` — a **persist-only** s
 
 ## MCP Subsystem
 
-Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers`, schema v4, extended in v5, v7 and v8); live server state lives only in the main process.
+Model Context Protocol (MCP) lets the app register external servers that expose tools, then transparently invoke those tools during chat generation (an agentic loop). Server configuration persists in SQLite (`mcp_servers` — see Database below); live server state lives only in the main process.
 
 ### Components
 
@@ -678,7 +682,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/mcp/timeout.ts` | `withTimeout()` — `Promise.race` wrapper used for connect + tool-call timeouts. |
 | `packages/electron/src/ipc/mcp.ts` | `registerMcpHandlers()` — the `mcp:*` IPC handlers (see below). |
 | `packages/electron/src/ipc/ai.ts` | The agentic tool-calling loop (see below). |
-| `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) + v3→v4 migration.
+| `packages/electron/src/db/db.ts` | `mcp_servers` CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`).
 | `packages/gui/src/stores/mcpStore.ts` | GUI state for the server list (not persisted — SQLite is the source of truth). |
 | `packages/gui/src/components/organisms/McpServersSection.tsx` / `organisms/AddMcpDialog.tsx` (form body `organisms/McpServerForm.tsx`) / `molecules/ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). `AddMcpDialog` handles both add and edit modes.
 

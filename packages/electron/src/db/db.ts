@@ -1,19 +1,32 @@
 import Database from 'better-sqlite3';
+import { app } from 'electron';
 import * as path from 'path';
-import * as os from 'os';
 import * as fs from 'fs';
 import type { Session, Category, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
+import { initSchema } from './migrate.js';
 
-export const DB_DIR = path.join(os.homedir(), 'Library', 'Application Support', 'lrd-chat');
-export const DB_PATH = path.join(DB_DIR, 'lrd-chat.db');
+export { initSchema };
 
-/** Highest schema version created/migrated to. */
-const SCHEMA_VERSION = 12;
+/**
+ * `app.getPath('userData')` resolves natively per platform (Windows
+ * `%APPDATA%\<app name>`, macOS `~/Library/Application Support/<app name>`,
+ * Linux `~/.config/<app name>`) and already includes the app-name segment —
+ * no manual path.join with a hardcoded name needed. `packages/electron/package.json`
+ * carries `productName` so this resolves to the same folder in dev and in a
+ * packaged (DMG/installer) build.
+ */
+export function getDbDir(): string {
+  return app.getPath('userData');
+}
+
+export function getDbPath(): string {
+  return path.join(getDbDir(), 'lrd-chat.db');
+}
 
 let db: Database.Database | null = null;
-let activeDbPath: string = DB_PATH;
+let activeDbPath: string | null = null;
 
 /**
  * Test seam — redirect the singleton to an alternate file BEFORE the first
@@ -26,11 +39,12 @@ export function setDbPathForTests(p: string): void {
 
 export function getDb(): Database.Database {
   if (!db) {
-    const dir = path.dirname(activeDbPath);
+    const dbPath = activeDbPath ?? getDbPath();
+    const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    db = new Database(activeDbPath);
+    db = new Database(dbPath);
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     initSchema(db);
@@ -176,473 +190,6 @@ function rowToMcpServer(row: McpServerRow): McpServer {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
-}
-
-const CREATE_SCHEMA_V3 = `
-  CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    model TEXT NOT NULL,
-    system_prompt TEXT,
-    created_at INTEGER,
-    updated_at INTEGER
-  );
-
-  CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL,
-    model TEXT,
-    created_at INTEGER
-  );
-
-  CREATE TABLE IF NOT EXISTS attachments (
-    id TEXT PRIMARY KEY,
-    message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
-    filename TEXT,
-    mime_type TEXT,
-    data BLOB,
-    size INTEGER
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
-  CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
-`;
-
-/** MCP server configurations (schema v4). */
-const MCP_SERVERS_DDL = `
-  CREATE TABLE IF NOT EXISTS mcp_servers (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('stdio', 'http')),
-    command TEXT,
-    args TEXT,
-    url TEXT,
-    headers TEXT,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at INTEGER,
-    updated_at INTEGER
-  );
-`;
-
-/** Full schema for fresh installs — v3 DDL plus `mcp_servers`. */
-const CREATE_SCHEMA_V4 = CREATE_SCHEMA_V3 + MCP_SERVERS_DDL;
-
-/**
- * v4 → v5 migration: add the two nullable per-server credential columns to
- * `mcp_servers` — `env` (JSON, same pattern as `headers`) and `api_key`.
- */
-const MCP_SERVERS_V5_MIGRATION = `
-  ALTER TABLE mcp_servers ADD COLUMN env TEXT;
-  ALTER TABLE mcp_servers ADD COLUMN api_key TEXT;
-`;
-
-/** Full schema for fresh installs at v5. */
-const CREATE_SCHEMA_V5 = CREATE_SCHEMA_V4 + MCP_SERVERS_V5_MIGRATION;
-
-/**
- * v5 → v6 migration: cache text an MCP tool extracted from an attachment, so
- * a re-sent history turn does not re-run the extraction tool on every
- * request (a 60 s tool call per attachment per round, otherwise).
- */
-const ATTACHMENTS_V6_MIGRATION = `
-  ALTER TABLE attachments ADD COLUMN extracted_text TEXT;
-  ALTER TABLE attachments ADD COLUMN extracted_by TEXT;
-`;
-
-/** Full schema for fresh installs at v6. */
-const CREATE_SCHEMA_V6 = CREATE_SCHEMA_V5 + ATTACHMENTS_V6_MIGRATION;
-
-/**
- * v6 → v7 migration: whether a server's tools may be used on attachments.
- * Defaults to 1 — a connected server is assumed usable until the user says
- * otherwise, which keeps existing installs behaving as before.
- */
-const MCP_SERVERS_V7_MIGRATION = `
-  ALTER TABLE mcp_servers ADD COLUMN allow_attachments INTEGER NOT NULL DEFAULT 1;
-`;
-
-/** Full schema for fresh installs at v7. */
-const CREATE_SCHEMA_V7 = CREATE_SCHEMA_V6 + MCP_SERVERS_V7_MIGRATION;
-
-/** v7 → v8 migration: per-server per-turn tool-call limit. Default 8 —
- *  existing servers keep the behavior the app had when the cap was hardcoded. */
-const MCP_SERVERS_V8_MIGRATION = `
-  ALTER TABLE mcp_servers ADD COLUMN max_tool_calls INTEGER NOT NULL DEFAULT 8;
-`;
-
-/** Full schema for fresh installs at v8. */
-const CREATE_SCHEMA_V8 = CREATE_SCHEMA_V7 + MCP_SERVERS_V8_MIGRATION;
-
-/**
- * v8 → v9 migration: FTS5 shadow table over user/assistant message content
- * (chat content search). The `trigram` tokenizer gives case-insensitive
- * substring `MATCH`; `message_id`/`session_id`/`role` ride along UNINDEXED
- * (the table is populated with user/assistant rows only — `session_id` is
- * the delete-by-session key). The backfill is a no-op on fresh installs
- * (no message rows exist yet) and a one-shot bulk index build on existing
- * installs — paid once, on the next launch.
- */
-const MESSAGES_FTS_V9_DDL = `
-  CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    message_id UNINDEXED,
-    session_id UNINDEXED,
-    role UNINDEXED,
-    content,
-    tokenize = 'trigram'
-  );
-  INSERT INTO messages_fts (message_id, session_id, role, content)
-    SELECT id, session_id, role, content
-    FROM messages WHERE role IN ('user', 'assistant');
-`;
-
-/** Full schema for fresh installs at v9. */
-const CREATE_SCHEMA_V9 = CREATE_SCHEMA_V8 + MESSAGES_FTS_V9_DDL;
-
-/**
- * v9 → v10 migration: `sessions.sort_order` — the user-defined sidebar row
- * order (drag & drop). Lower value = higher in the list. The backfill
- * freezes the CURRENT visible order (`updated_at DESC`, tie-break `id ASC`)
- * into `sort_order`, so existing installs see exactly the list they had
- * before the upgrade; a no-op on fresh installs (no rows).
- */
-const SESSIONS_V10_DDL = `
-  ALTER TABLE sessions ADD COLUMN sort_order INTEGER;
-  UPDATE sessions SET sort_order = (
-    SELECT COUNT(*) FROM sessions s2
-    WHERE s2.updated_at > sessions.updated_at
-       OR (s2.updated_at = sessions.updated_at AND s2.id < sessions.id)
-  );
-`;
-
-/** Full schema for fresh installs at v10. */
-const CREATE_SCHEMA_V10 = CREATE_SCHEMA_V9 + SESSIONS_V10_DDL;
-
-/**
- * v10 → v11 migration: named session categories — a `categories` table plus
- * the nullable `sessions.category_id` FK. `ON DELETE SET NULL` unassigns a
- * category's sessions when the category is deleted (the `'only'` delete mode
- * is a single un-transactioned DELETE — FK enforcement rides on `getDb()`'s
- * connection-level `PRAGMA foreign_keys = ON`). Non-destructive: existing
- * sessions keep their data and read back as top level (`category_id` NULL).
- */
-const CATEGORIES_V11_DDL = `
-  CREATE TABLE IF NOT EXISTS categories (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    sort_order INTEGER NOT NULL,
-    created_at INTEGER,
-    updated_at INTEGER
-  );
-  ALTER TABLE sessions ADD COLUMN category_id TEXT REFERENCES categories(id) ON DELETE SET NULL;
-  CREATE INDEX IF NOT EXISTS idx_sessions_category ON sessions(category_id);
-`;
-
-/** Full schema for fresh installs at v11. */
-const CREATE_SCHEMA_V11 = CREATE_SCHEMA_V10 + CATEGORIES_V11_DDL;
-
-/**
- * v11 → v12: per-category collapse state — a `collapsed` flag on
- * `categories` (0 = expanded, the pre-v12 behaviour).
- *
- * INCREMENTAL-ONLY on purpose: this is the v11→v12 delta and contains
- * ONLY the new ALTER. It must NOT concatenate CATEGORIES_V11_DDL — that
- * DDL includes the non-idempotent
- * `ALTER TABLE sessions ADD COLUMN category_id`, which was already
- * applied at v11. Re-applying it throws "duplicate column name:
- * category_id" on the fresh-install path and re-adds the column on the
- * migrateV11ToV12 path (where the `collapsed` ALTER would then be the
- * duplicate).
- *
- * Non-destructive ALTER; every existing category reads back expanded.
- * No backfill.
- */
-const CATEGORIES_V12_DDL = `
-  ALTER TABLE categories ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0;
-`;
-
-/** Full schema for fresh installs at v12 (v11 full schema + v12 delta). */
-const CREATE_SCHEMA_V12 = CREATE_SCHEMA_V11 + CATEGORIES_V12_DDL;
-
-/**
- * v1 → v2: rebuild messages/attachments so foreign keys cascade on delete
- * (deleting a session used to throw an FK violation when attachments existed).
- */
-function migrateV1ToV2(db: Database.Database): void {
-  db.exec(`
-    PRAGMA foreign_keys = OFF;
-    CREATE TABLE messages_new (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-      role TEXT NOT NULL,
-      content TEXT NOT NULL,
-      created_at INTEGER
-    );
-    INSERT INTO messages_new (id, session_id, role, content, created_at)
-      SELECT id, session_id, role, content, created_at FROM messages;
-    DROP TABLE messages;
-    ALTER TABLE messages_new RENAME TO messages;
-    CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
-
-    CREATE TABLE attachments_new (
-      id TEXT PRIMARY KEY,
-      message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
-      filename TEXT,
-      mime_type TEXT,
-      data BLOB,
-      size INTEGER
-    );
-    INSERT INTO attachments_new (id, message_id, filename, mime_type, data, size)
-      SELECT id, message_id, filename, mime_type, data, size FROM attachments;
-    DROP TABLE attachments;
-    ALTER TABLE attachments_new RENAME TO attachments;
-    CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
-    PRAGMA foreign_keys = ON;
-  `);
-  db.pragma('user_version = 2');
-}
-
-/**
- * v2 → v3: add the nullable `model` column to messages (the per-request
- * model that generated each assistant message). A single non-destructive
- * ALTER TABLE — no table rebuild needed (unlike v2); legacy rows → NULL.
- */
-function migrateV2ToV3(db: Database.Database): void {
-  db.exec('ALTER TABLE messages ADD COLUMN model TEXT;');
-  db.pragma('user_version = 3');
-}
-
-/**
- * v3 → v4: add the `mcp_servers` table (MCP server configurations). A
- * single non-destructive CREATE TABLE IF NOT EXISTS — existing data is
- * untouched.
- */
-function migrateV3ToV4(db: Database.Database): void {
-  db.exec(MCP_SERVERS_DDL);
-  db.pragma('user_version = 4');
-}
-
-/**
- * v4 → v5: add the nullable `env` (JSON) and `api_key` columns to
- * `mcp_servers` (per-server credentials). Non-destructive ALTER TABLE —
- * existing rows → NULL → `undefined`.
- */
-function migrateV4ToV5(db: Database.Database): void {
-  db.exec(MCP_SERVERS_V5_MIGRATION);
-  db.pragma('user_version = 5');
-}
-
-/**
- * v5 → v6: add the nullable `extracted_text` and `extracted_by` columns to
- * `attachments` (MCP extraction cache). Non-destructive ALTER TABLE —
- * existing rows → NULL → `undefined`.
- */
-function migrateV5ToV6(db: Database.Database): void {
-  db.exec(ATTACHMENTS_V6_MIGRATION);
-  db.pragma('user_version = 6');
-}
-
-/**
- * v6 → v7: add `mcp_servers.allow_attachments` (whether this server's tools
- * may read attached files). Non-destructive ALTER TABLE, default 1.
- */
-function migrateV6ToV7(db: Database.Database): void {
-  db.exec(MCP_SERVERS_V7_MIGRATION);
-  db.pragma('user_version = 7');
-}
-
-/**
- * v7 → v8: add `mcp_servers.max_tool_calls` (per-server per-turn tool-call
- * limit, 0 = unlimited). Non-destructive ALTER TABLE, default 8.
- */
-function migrateV7ToV8(db: Database.Database): void {
-  db.exec(MCP_SERVERS_V8_MIGRATION);
-  db.pragma('user_version = 8');
-}
-
-/**
- * v8 → v9: add the `messages_fts` FTS5 shadow table (chat content search)
- * and backfill it from the existing user/assistant rows (system rows are
- * never indexed). Non-destructive — sessions/messages/attachments are
- * untouched.
- */
-function migrateV8ToV9(db: Database.Database): void {
-  db.exec(MESSAGES_FTS_V9_DDL);
-  db.pragma('user_version = 9');
-}
-
-/**
- * v9 → v10: add `sessions.sort_order` (user-defined sidebar order, lower =
- * higher) and freeze the current `updated_at DESC` (id ASC tie-break) order
- * into it. Non-destructive ALTER TABLE + one-shot backfill.
- */
-function migrateV9ToV10(db: Database.Database): void {
-  db.exec(SESSIONS_V10_DDL);
-  db.pragma('user_version = 10');
-}
-
-/**
- * v10 → v11: add the `categories` table and the nullable
- * `sessions.category_id` FK (see CATEGORIES_V11_DDL). Non-destructive
- * CREATE + ALTER — every existing session lands at the top level
- * (`category_id` NULL, exactly today's view); no backfill needed.
- */
-function migrateV10ToV11(db: Database.Database): void {
-  db.exec(CATEGORIES_V11_DDL);
-  db.pragma('user_version = 11');
-}
-
-/**
- * v11 → v12: add `categories.collapsed` (see CATEGORIES_V12_DDL).
- * Non-destructive — every existing category starts expanded.
- */
-function migrateV11ToV12(db: Database.Database): void {
-  db.exec(CATEGORIES_V12_DDL);
-  db.pragma('user_version = 12');
-}
-
-export function initSchema(db: Database.Database): void {
-  const version = db.pragma('user_version', { simple: true }) as number;
-
-  if (version === SCHEMA_VERSION) return;
-
-  if (version === 0) {
-    // Fresh install, or a legacy v1 database (never versioned). Legacy DBs
-    // already have the tables, so migrate; fresh ones get the v3 schema.
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'messages', 'attachments')")
-      .all() as Array<{ name: string }>;
-    if (tables.length > 0) {
-      migrateV1ToV2(db);
-      migrateV2ToV3(db);
-      migrateV3ToV4(db);
-      migrateV4ToV5(db);
-      migrateV5ToV6(db);
-      migrateV6ToV7(db);
-      migrateV7ToV8(db);
-      migrateV8ToV9(db);
-      migrateV9ToV10(db);
-      migrateV10ToV11(db);
-      migrateV11ToV12(db);
-      return;
-    }
-    db.exec(CREATE_SCHEMA_V12);
-    db.pragma(`user_version = ${SCHEMA_VERSION}`);
-    return;
-  }
-
-  if (version === 1) {
-    migrateV1ToV2(db);
-    migrateV2ToV3(db);
-    migrateV3ToV4(db);
-    migrateV4ToV5(db);
-    migrateV5ToV6(db);
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 2) {
-    migrateV2ToV3(db);
-    migrateV3ToV4(db);
-    migrateV4ToV5(db);
-    migrateV5ToV6(db);
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 3) {
-    migrateV3ToV4(db);
-    migrateV4ToV5(db);
-    migrateV5ToV6(db);
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 4) {
-    migrateV4ToV5(db);
-    migrateV5ToV6(db);
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 5) {
-    migrateV5ToV6(db);
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 6) {
-    migrateV6ToV7(db);
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 7) {
-    migrateV7ToV8(db);
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 8) {
-    migrateV8ToV9(db);
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 9) {
-    migrateV9ToV10(db);
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 10) {
-    migrateV10ToV11(db);
-    migrateV11ToV12(db);
-    return;
-  }
-
-  if (version === 11) {
-    migrateV11ToV12(db);
-    return;
-  }
-
-  throw new Error(`Unsupported database schema version: ${version}`);
 }
 
 export function createSession(session: Omit<Session, 'createdAt' | 'updatedAt' | 'categoryId'>): Session {

@@ -22,8 +22,12 @@ const vite = spawn('npx', ['vite', '--port', '5173'], {
 // Wait for Vite to be ready, then launch Electron
 await new Promise(resolve => setTimeout(resolve, 3000));
 
-// Launch Electron with built main process
-const electron = spawn('npx', ['electron', 'dist/main/main.js', '--remote-debugging-port=9222'], {
+// Launch Electron via the project root (reads package.json's "main" field,
+// same as a packaged app) rather than pointing at dist/main/main.js directly
+// — passing a bare script path skips package.json resolution entirely, so
+// app.getName()/app.getPath('userData') would fall back to the Electron
+// default ("Electron") instead of this app's productName.
+const electron = spawn('npx', ['electron', '.', '--remote-debugging-port=9222'], {
   cwd: rootDir,
   stdio: 'inherit',
   env: { ...process.env }

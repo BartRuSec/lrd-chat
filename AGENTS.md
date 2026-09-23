@@ -75,5 +75,5 @@ Patterns and the mock profile: `docs/TESTING.md`.
 - Ports: Vite `5173`, Electron CDP `9222`, AI backend `8000`.
 - `sessionStore` is deliberately dynamic-imported inside `settingsStore` to break a store cycle — **do not "fix" the resulting Rollup warning.**
 - `better-sqlite3` is a native module (allowed build in `pnpm-workspace.yaml`); it needs a rebuild after an Electron/Node upgrade.
-- DB file (macOS): `~/Library/Application Support/lrd-chat/lrd-chat.db` (WAL, migrated in `db/db.ts`).
+- DB file: `app.getPath('userData')` + `lrd-chat.db` (WAL; on macOS today, `~/Library/Application Support/LRD Chat/lrd-chat.db`) — base schema in `db/schema/baseSchema.ts`, migrations applied by `db/migrate.ts`.
 - `ctx/**` is gitignored — never rely on it existing in a fresh clone.

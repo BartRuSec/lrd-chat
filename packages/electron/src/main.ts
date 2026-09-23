@@ -12,7 +12,7 @@ import { registerAIHandlers } from './ipc/ai.js';
 import { registerFileHandlers } from './ipc/files.js';
 import { registerSettingsHandlers } from './ipc/settings.js';
 import { setMainWindow } from './ipc/app.js';
-import { closeDb, DB_PATH, getAllMcpServers } from './db/db.js';
+import { closeDb, getAllMcpServers } from './db/db.js';
 import { registerMcpHandlers } from './ipc/mcp.js';
 import { mcpManager } from './mcp/manager.js';
 import { sweepWorkspace, sweepStaleWorkspaces } from './mcp/workspace.js';
@@ -168,4 +168,4 @@ function setupIPCBridge(): void {
   });
 }
 
-export { mainWindow, DB_PATH };
+export { mainWindow };

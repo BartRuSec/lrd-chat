@@ -1,9 +1,13 @@
 import { ipcMain, safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { DB_DIR } from '../db/db.js';
+import { getDbDir } from '../db/db.js';
 
-const API_KEY_FILE = path.join(DB_DIR, 'apikey.enc');
+// Lazy — `getDbDir()` calls `app.getPath('userData')`, and this module is
+// imported at the top of main.ts, before `app.whenReady()`.
+function getApiKeyFile(): string {
+  return path.join(getDbDir(), 'apikey.enc');
+}
 
 function encryptionAvailable(): boolean {
   try {
@@ -15,9 +19,10 @@ function encryptionAvailable(): boolean {
 
 export function loadApiKey(): string | null {
   try {
-    if (!fs.existsSync(API_KEY_FILE)) return null;
+    const apiKeyFile = getApiKeyFile();
+    if (!fs.existsSync(apiKeyFile)) return null;
     if (!encryptionAvailable()) return null;
-    return safeStorage.decryptString(fs.readFileSync(API_KEY_FILE));
+    return safeStorage.decryptString(fs.readFileSync(apiKeyFile));
   } catch (error) {
     console.error('Failed to load API key:', error);
     return null;
@@ -25,15 +30,17 @@ export function loadApiKey(): string | null {
 }
 
 export function saveApiKey(apiKey: string): void {
+  const apiKeyFile = getApiKeyFile();
   if (!apiKey) {
-    if (fs.existsSync(API_KEY_FILE)) fs.unlinkSync(API_KEY_FILE);
+    if (fs.existsSync(apiKeyFile)) fs.unlinkSync(apiKeyFile);
     return;
   }
   if (!encryptionAvailable()) {
     throw new Error('System encryption is not available — the API key will stay in memory only');
   }
-  if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
-  fs.writeFileSync(API_KEY_FILE, safeStorage.encryptString(apiKey) as unknown as Uint8Array, { mode: 0o600 });
+  const dbDir = getDbDir();
+  if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+  fs.writeFileSync(apiKeyFile, safeStorage.encryptString(apiKey) as unknown as Uint8Array, { mode: 0o600 });
 }
 
 export function registerSettingsHandlers(): void {

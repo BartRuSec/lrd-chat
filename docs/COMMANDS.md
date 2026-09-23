@@ -54,9 +54,9 @@ pnpm --filter lrd-chat-electron typecheck
 
 | Output | Path | Description |
 |--------|------|-------------|
-| Main | `out/main/main.js` | Bundled main process (CJS) |
-| Preload | `out/preload/preload.js` | Bundled preload (CJS) |
-| Renderer | `dist/` | Bundled React app (JS + HTML) |
+| Main | `dist/main/main.js` | Bundled main process (CJS) |
+| Preload | `dist/preload/preload.js` | Bundled preload (CJS) |
+| Renderer | `dist/renderer/` | Bundled React app (JS + HTML) |
 
 ## Debugging
 
@@ -68,8 +68,12 @@ pnpm dev  # DevTools open automatically in dev mode
 # Port 9222 by default
 node check-electron.cjs  # Check window.electron via CDP
 
-# Launch Electron with CDP manually
-npx electron out/main/main.js --remote-debugging-port=9222
+# Launch Electron with CDP manually — from the repo root, as `.` (reads
+# package.json's "main" field). Passing a bare script path instead (e.g.
+# `electron dist/main/main.js`) skips package.json entirely, so
+# app.getName()/app.getPath('userData') fall back to the Electron default
+# ("Electron") instead of this app's productName.
+npx electron . --remote-debugging-port=9222
 ```
 
 ## Environment
