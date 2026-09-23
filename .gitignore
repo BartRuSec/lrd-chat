@@ -4,7 +4,6 @@ dist
 *.db
 *.db-journal
 *.log
-out/
 build/
 release/
 !packages/electron/build/

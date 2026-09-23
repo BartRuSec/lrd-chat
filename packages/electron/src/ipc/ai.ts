@@ -40,8 +40,7 @@ const activeTurns: Map<string, ActiveTurn> = new Map();
 /** Emits one `StreamEvent` for a session/turn/round onto the single channel. */
 export type StreamEmit = (event: StreamEvent) => void;
 
-const TITLE_INSTRUCTION =
-  'Generate a concise title (max 6 words) for this chat session based on the users first message. Return only the title, nothing else.';
+const TITLE_INSTRUCTION = 'Summarize this chat session as a title. Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
 
 function getChatUrl(apiEndpoint: string, apiType: ApiType): string {
   if (apiType === 'anthropic') return getAnthropicChatUrl(apiEndpoint);
@@ -99,7 +98,10 @@ export interface StreamRoundResult {
 /**
  * Build the OpenAI `/chat/completions` request body. The `tools` key is
  * included only when non-empty, so a no-MCP request stays byte-identical to
- * the pre-MCP shape (backward compatibility).
+ * the pre-MCP shape (backward compatibility). Shared by the chat stream and
+ * title generation — `options` covers the only two ways title generation
+ * differs (non-streaming, reasoning off), everything else (model, messages,
+ * temperature, maxTokens) is the same config either caller passes in.
  */
 export const buildOpenAIRequestBody = (
   messages: AgenticMessage[],
@@ -107,15 +109,21 @@ export const buildOpenAIRequestBody = (
   model?: string,
   temperature?: number,
   maxTokens?: number,
+  options?: { stream?: boolean; disableThinking?: boolean },
 ): Record<string, unknown> => {
   const body: Record<string, unknown> = {
     model: model || DEFAULT_MODEL,
     messages,
     temperature: temperature ?? 0.7,
     max_tokens: maxTokens ?? 4096,
-    stream: true,
+    stream: options?.stream ?? true,
   };
   if (tools && tools.length > 0) body.tools = tools;
+  // A hybrid-thinking model can otherwise spend its whole response on
+  // reasoning and never reach the actual answer — irrelevant for a normal
+  // chat turn (the UI shows the thinking phase), but title generation needs
+  // the short answer itself.
+  if (options?.disableThinking) body.enable_thinking = false;
   return body;
 };
 
@@ -568,8 +576,30 @@ export function registerAIHandlers(): void {
   });
 
   // Generate session title via non-streaming LLM call — PASSED apiEndpoint + auth.
+// Derive a session title from raw AI content. Reasoning models often return a
+// full answer instead of a concise title, so we take the first sentence, strip
+// markdown/fences/bullets, and cap at 125 chars. Returns 'New Chat' if empty.
+const extractTitle = (raw: string): string => {
+  if (!raw) return 'New Chat';
+  const text = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\n/g, ' ')
+    .replace(/\*\*[^*]*\*\*/g, '')
+    .replace(/`[^`]*`/g, '')
+    .replace(/^\s*#{1,6}\s*/g, '')
+    .replace(/^\s*[-*+>\s]+/g, '');
+  const firstSentence = text.split(/[.!?]/)[0] ?? text;
+  const cleaned = firstSentence.replace(/^["']/, '').replace(/["']$/, '').trim();
+  if (cleaned.length > 125) {
+    const cut = cleaned.slice(0, 125).lastIndexOf(' ');
+    return (cut > 0 ? cleaned.slice(0, cut) : cleaned).trim() || 'New Chat';
+  }
+  return cleaned || 'New Chat';
+};
+
   ipcMain.handle('ai:generateTitle', async (_event, params: {
     userMessage: string;
+    aiResponse: string;
     apiEndpoint: string;
     model: string;
     systemPrompt?: string;
@@ -579,7 +609,7 @@ export function registerAIHandlers(): void {
     apiType?: ApiType;
   }): Promise<string> => {
     try {
-      const { userMessage, apiEndpoint, model, systemPrompt, temperature, maxTokens, apiKey } = params;
+      const { userMessage, aiResponse, apiEndpoint, model, systemPrompt, temperature, maxTokens, apiKey } = params;
       const type: ApiType = params.apiType || DEFAULT_API_TYPE;
 
       const titleMessages: ChatMessage[] = [];
@@ -587,8 +617,18 @@ export function registerAIHandlers(): void {
         titleMessages.push({ role: 'system', content: systemPrompt });
       }
       titleMessages.push({ role: 'system', content: TITLE_INSTRUCTION });
-      titleMessages.push({ role: 'user', content: userMessage });
+      if (userMessage) {
+        titleMessages.push({ role: 'user', content: userMessage });
+      }
+      if (aiResponse) {
+        titleMessages.push({ role: 'assistant', content: aiResponse });
+      }
 
+      // Same request-building config as a normal chat turn (model, temperature,
+      // maxTokens all flow through unchanged from the caller's settings) — the
+      // only difference from a regular turn is disabling reasoning, since a
+      // title has no UI to show a thinking phase in and needs the short answer
+      // itself, not the model's chain of thought.
       if (type === 'anthropic') {
         // Anthropic: POST {base}/messages, system hoisted to the top level by
         // buildAnthropicRequestBody; the title is content[0].text.
@@ -600,8 +640,9 @@ export function registerAIHandlers(): void {
               model,
               messages: titleMessages,
               temperature: temperature ?? 0.3,
-              maxTokens: maxTokens ?? 30,
+              maxTokens,
               stream: false,
+              thinking: { type: 'disabled' },
             }),
           ),
         }, FETCH_TIMEOUT);
@@ -609,21 +650,18 @@ export function registerAIHandlers(): void {
           throw new Error(`AI endpoint returned ${response.status} ${response.statusText}`);
         }
         const data = await response.json();
-        const title = parseAnthropicTitleText(data).trim() || 'New Chat';
-        const cleaned = title.replace(/^["']/, '').replace(/["']$/, '').replace(/[.!?]+$/, '');
-        return cleaned || 'New Chat';
+        return extractTitle(parseAnthropicTitleText(data));
       }
 
       const response = await fetchWithTimeout(getChatUrl(apiEndpoint, 'openai'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaderMap(apiKey) },
-        body: JSON.stringify({
-          model,
-          messages: titleMessages,
-          temperature: temperature ?? 0.3,
-          max_tokens: maxTokens ?? 30,
-          stream: false,
-        }),
+        body: JSON.stringify(
+          buildOpenAIRequestBody(titleMessages, undefined, model, temperature ?? 0.3, maxTokens, {
+            stream: false,
+            disableThinking: true,
+          }),
+        ),
       }, FETCH_TIMEOUT);
 
       if (!response.ok) {
@@ -631,12 +669,7 @@ export function registerAIHandlers(): void {
       }
 
       const data = await response.json();
-      const title = data.choices?.[0]?.message?.content?.trim() || 'New Chat';
-
-      // Clean up title: remove leading/trailing quotes, trailing punctuation
-      const cleaned = title.replace(/^["']/, '').replace(/["']$/, '').replace(/[.!?]+$/, '');
-
-      return cleaned || 'New Chat';
+      return extractTitle(data.choices?.[0]?.message?.content ?? '');
     } catch (error) {
       console.error('Title generation failed:', error);
       throw error;

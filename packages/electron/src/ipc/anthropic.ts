@@ -96,6 +96,10 @@ export interface AnthropicRequestBodyParams {
   maxTokens?: number;
   stream: boolean;
   tools?: AnthropicTool[];
+  /** Extended-thinking control (standard Anthropic Messages API field). Omit
+   * to leave the server's own default untouched — only pass this when a
+   * caller needs to force it either way. */
+  thinking?: { type: 'enabled' | 'disabled'; budget_tokens?: number };
 }
 
 export interface AnthropicRequestBody {
@@ -106,6 +110,7 @@ export interface AnthropicRequestBody {
   temperature: number;
   stream: boolean;
   tools?: AnthropicTool[];
+  thinking?: { type: 'enabled' | 'disabled'; budget_tokens?: number };
 }
 
 /** Lenient JSON parse of a tool-call `arguments` string → object (or `{}`). */
@@ -190,6 +195,7 @@ export const buildAnthropicRequestBody = (params: AnthropicRequestBodyParams): A
     temperature: temperature ?? 0.7,
     stream,
     ...(tools && tools.length > 0 ? { tools } : {}),
+    ...(params.thinking ? { thinking: params.thinking } : {}),
   };
 };
 

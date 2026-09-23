@@ -21,11 +21,10 @@ linux:
     - AppImage
     - deb
 files:
-  - out/**/*
   - dist/**/*
   - package.json
 extraResources:
-  - from: "dist"
+  - from: "dist/renderer"
     to: "gui/dist"
   - from: "packages/electron/build/icons"
     to: "icons"

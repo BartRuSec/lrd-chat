@@ -114,7 +114,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     });
   }
 
-  if (status === 'done') await promoteAndTitle(sessionId, turn);
+  if (status === 'done') await promoteAndTitle(sessionId);
 };
 
 /**
@@ -122,7 +122,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
  * only after a turn actually succeeded, so a failed first message never
  * renames anything.
  */
-const promoteAndTitle = async (sessionId: string, turn: TurnState): Promise<void> => {
+const promoteAndTitle = async (sessionId: string): Promise<void> => {
   const ss = useSessionStore.getState();
   if (ss.pendingSessionId === sessionId) ss.promotePendingToActive();
 
@@ -130,18 +130,25 @@ const promoteAndTitle = async (sessionId: string, turn: TurnState): Promise<void
   if (!session || !isNewChatName(session.name)) return;
 
   const messages = await db.getMessages(sessionId).catch(() => []);
+  // Title first comes from AI generation (what the session is about). When AI
+  // is unavailable or unhelpful, fall back to a language-agnostic heuristic on
+  // the user's own message — so a session with no assistant reply still gets a
+  // sensible name.
+  const aiMsg = [...messages].reverse().find((m) => m.role === 'assistant')?.content ?? '';
   const userMsg = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   if (!userMsg) return;
 
   const settings = useSettingsStore.getState();
+
   try {
     const title = await generateTitleWithAI(
       userMsg,
+      aiMsg,
       settings.apiEndpoint,
       settings.selectedModel,
       settings.systemPrompt,
       settings.temperature,
-      settings.maxTokens,
+      settings.maxTokens, // same request config as a normal chat turn — only reasoning is turned off, in ai.ts
       settings.apiKey,
       settings.apiType,
     );
@@ -149,7 +156,7 @@ const promoteAndTitle = async (sessionId: string, turn: TurnState): Promise<void
       await ss.renameSession(sessionId, title);
       return;
     }
-    const fallback = await generateSessionTitle(userMsg, answerText(turn), settings.apiEndpoint, settings.selectedModel);
+    const fallback = await generateSessionTitle(userMsg);
     if (fallback && fallback !== 'New Chat') await ss.renameSession(sessionId, fallback);
   } catch (e) {
     console.error('Failed to generate AI title, falling back to heuristic:', e);

@@ -79,6 +79,7 @@ const lrdChatApi = {
     ipcRenderer.invoke('ai:getModels', apiEndpoint, apiKey, apiType),
   generateTitle: (params: {
     userMessage: string;
+    aiResponse: string;
     apiEndpoint: string;
     model: string;
     systemPrompt?: string;

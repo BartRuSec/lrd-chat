@@ -5,11 +5,12 @@
   "description": "LRD Chat — local AI chat app with system tray",
   "author": "LRD Chat",
   "type": "module",
-  "main": "dist/main.js",
   "scripts": {
     "test": "vitest run",
     "lint": "eslint src/",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "clean": "rimraf dist",
+    "clean:deep": "pnpm run clean && rimraf node_modules"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",

@@ -173,9 +173,11 @@ test.describe('LRD Chat GUI E2E', () => {
     await textarea.fill('Timing test');
     await textarea.press('Enter');
 
-    // The deferred "New Chat" session is hidden until promotion, but the
-    // message appears almost instantly.
+    // The deferred "New Chat" session shows up immediately (not hidden until
+    // it's renamed), and the message appears almost instantly too.
     await expect(page.getByText('Timing test').first()).toBeVisible({ timeout: 5000 });
+    const row = page.locator('li.MuiListItem-root').filter({ hasText: 'New Chat' }).first();
+    await expect(row).toBeVisible({ timeout: 5000 });
   });
 
   // ── Previously skipped tests (10-15) — unskipped + rewritten ─────────────
@@ -240,8 +242,9 @@ test.describe('LRD Chat GUI E2E', () => {
     // Wait for the UI to settle
     await page.waitForTimeout(2000);
     const content = await page.evaluate(() => document.body.innerText);
-    // Exactly one numbered session should be visible (the "+" one);
-    // the deferred "New Chat" is hidden until promotion.
+    // Exactly one NUMBERED session should exist (the "+" one) — the race
+    // must not create two. A separate bare "New Chat" may also be visible
+    // (the deferred session from the concurrent Enter), which is fine.
     const numberedMatches = content.match(/New Chat #\d+/g) || [];
     expect(numberedMatches.length).toBe(1);
   });

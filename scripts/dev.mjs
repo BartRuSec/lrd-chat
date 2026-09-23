@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-import { spawn } from 'child_process';
+import { spawn, execSync } from 'child_process';
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const rootDir = resolve(__dirname, '..');
+
+// Rebuild main/preload (and renderer, unused here) so Electron never launches
+// against a stale dist/ left over from a previous build.
+execSync('npx electron-vite build', { cwd: rootDir, stdio: 'inherit' });
 
 // Start Vite dev server for GUI
 const vite = spawn('npx', ['vite', '--port', '5173'], {
-  cwd: resolve(__dirname, 'packages/gui'),
+  cwd: resolve(rootDir, 'packages/gui'),
   stdio: 'inherit',
   env: { ...process.env, BROWSER: 'none' }
 });
@@ -18,8 +23,8 @@ const vite = spawn('npx', ['vite', '--port', '5173'], {
 await new Promise(resolve => setTimeout(resolve, 3000));
 
 // Launch Electron with built main process
-const electron = spawn('npx', ['electron', 'out/main/main.js', '--remote-debugging-port=9222'], {
-  cwd: __dirname,
+const electron = spawn('npx', ['electron', 'dist/main/main.js', '--remote-debugging-port=9222'], {
+  cwd: rootDir,
   stdio: 'inherit',
   env: { ...process.env }
 });

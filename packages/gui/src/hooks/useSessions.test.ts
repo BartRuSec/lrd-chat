@@ -82,7 +82,7 @@ describe('useSessions Hook', () => {
     expect(result.current.pendingSessionId).toBeNull();
   });
 
-  it('should filter out pending "New Chat" sessions from displayed sessions', () => {
+  it('shows the pending "New Chat" session immediately, not just after it is renamed', () => {
     mockSessionStore({
       sessions: [makeSession('pending-1', 'New Chat'), makeSession('regular-1', 'My Chat')],
       activeSessionId: null,
@@ -91,8 +91,8 @@ describe('useSessions Hook', () => {
     mockChatStore({});
 
     const { result } = renderHook(() => useSessions());
-    expect(result.current.sessions).toHaveLength(1);
-    expect(result.current.sessions[0].id).toBe('regular-1');
+    expect(result.current.sessions).toHaveLength(2);
+    expect(result.current.sessions.map((s) => s.id)).toEqual(['pending-1', 'regular-1']);
     expect(result.current.pendingSessionId).toBe('pending-1');
   });
 
@@ -124,7 +124,7 @@ describe('useSessions Hook', () => {
     expect(result.current.sessions[1].id).toBe('regular-1');
   });
 
-  it('filter with multiple sessions: pending "New Chat" excluded, renamed + active included', () => {
+  it('shows all sessions together: pending "New Chat", renamed, and active', () => {
     mockSessionStore({
       sessions: [
         makeSession('pending-1', 'New Chat'),
@@ -137,9 +137,8 @@ describe('useSessions Hook', () => {
     mockChatStore({});
 
     const { result } = renderHook(() => useSessions());
-    expect(result.current.sessions).toHaveLength(2);
-    expect(result.current.sessions[0].id).toBe('renamed-1');
-    expect(result.current.sessions[1].id).toBe('active-1');
+    expect(result.current.sessions).toHaveLength(3);
+    expect(result.current.sessions.map((s) => s.id)).toEqual(['pending-1', 'renamed-1', 'active-1']);
   });
 
   it('isSessionGenerating returns true for a generating session', () => {

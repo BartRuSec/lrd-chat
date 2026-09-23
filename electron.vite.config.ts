@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   main: {
     build: {
-      outDir: 'out/main',
+      outDir: 'dist/main',
       lib: {
         entry: resolve(__dirname, 'packages/electron/src/main.ts'),
         formats: ['cjs'],
@@ -22,7 +22,7 @@ export default defineConfig({
   },
   preload: {
     build: {
-      outDir: 'out/preload',
+      outDir: 'dist/preload',
       lib: {
         entry: resolve(__dirname, 'packages/electron/src/preload.ts'),
         formats: ['cjs'],
@@ -44,7 +44,7 @@ export default defineConfig({
     base: './',
     publicDir: resolve(__dirname, 'packages/electron/build/icons'),
     build: {
-      outDir: 'dist',
+      outDir: 'dist/renderer',
       emptyOutDir: true,
       rollupOptions: {
         input: resolve(__dirname, 'packages/gui/index.html'),

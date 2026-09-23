@@ -337,6 +337,7 @@ export interface LRDChatAPI {
   getAvailableModels: (apiEndpoint: string, apiKey?: string, apiType?: ApiType) => Promise<Model[]>;
   generateTitle: (params: {
     userMessage: string;
+    aiResponse: string;
     apiEndpoint: string;
     model: string;
     systemPrompt?: string;

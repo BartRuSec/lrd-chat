@@ -21,10 +21,6 @@ export const useSessions = () => {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
-  const displayedSessions = pendingSessionId
-    ? sessions.filter((s) => !(s.id === pendingSessionId && s.name === 'New Chat'))
-    : sessions;
-
   // Memoized helper: the session has an in-flight generation (any session).
   const isSessionGenerating = React.useMemo(
     () => (sessionId: string) => turns.has(sessionId),
@@ -43,7 +39,7 @@ export const useSessions = () => {
   );
 
   return {
-    sessions: displayedSessions,
+    sessions,
     activeSession,
     activeSessionId,
     pendingSessionId,

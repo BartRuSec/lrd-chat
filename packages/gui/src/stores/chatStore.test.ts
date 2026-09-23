@@ -1062,14 +1062,14 @@ describe('Chat Store — setters', () => {
 describe('Chat Store — messages', () => {
   it('loadMessages sets messages from the DB', async () => {
     const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(db.getMessages).mockResolvedValue(msgs);
+    vi.mocked(db.getMessages).mockResolvedValueOnce(msgs);
     await useChatStore.getState().loadMessages('test-session');
     expect(useChatStore.getState().messages).toEqual(msgs);
   });
 
   it('loadMessages discards a stale result when the active session changed in flight', async () => {
     const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(db.getMessages).mockResolvedValue(msgs);
+    vi.mocked(db.getMessages).mockResolvedValueOnce(msgs);
     mockedSessionState().activeSessionId = 'other-session';
     await useChatStore.getState().loadMessages('test-session');
     expect(useChatStore.getState().messages).toEqual([]);
@@ -1095,7 +1095,7 @@ describe('Chat Store — title generation on completion', () => {
     h.electron.generateTitle.mockResolvedValue('My Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
 
-    await useChatStore.getState().sendMessage('Hello');
+    await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
     h.fireDone('test-session', 'Hi there');
     await flush();
 
@@ -1109,7 +1109,7 @@ describe('Chat Store — title generation on completion', () => {
     h.electron.generateTitle.mockResolvedValue('Numbered Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat #1')];
 
-    await useChatStore.getState().sendMessage('Hello');
+    await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
     h.fireDone('test-session', 'Hi there');
     await flush();
 
@@ -1192,15 +1192,16 @@ describe('generateTitleWithAI', () => {
       generateTitle: mockGenerateTitle,
     } as unknown as LRDChatAPI;
 
-    const title = await generateTitleWithAI('Hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
 
     expect(mockGenerateTitle).toHaveBeenCalledWith({
       userMessage: 'Hello world',
+      aiResponse: 'An answer about hello world',
       apiEndpoint: 'http://localhost:1234/v1',
       model: 'test-model',
       systemPrompt: undefined,
       temperature: 0.3,
-      maxTokens: 30,
+      maxTokens: undefined,
     });
     expect(title).toBe('Test Title');
   });
@@ -1209,7 +1210,7 @@ describe('generateTitleWithAI', () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = {
       generateTitle: vi.fn().mockRejectedValue(new Error('API error')),
     } as unknown as LRDChatAPI;
-    const title = await generateTitleWithAI('Hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
     expect(title).toBeNull();
   });
 
@@ -1217,32 +1218,32 @@ describe('generateTitleWithAI', () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = {
       generateTitle: vi.fn().mockResolvedValue('X'),
     } as unknown as LRDChatAPI;
-    const title = await generateTitleWithAI('Hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
     expect(title).toBeNull();
   });
 
   it('returns null when electron is not available', async () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = undefined;
-    const title = await generateTitleWithAI('Hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
     expect(title).toBeNull();
   });
 });
 
-describe('Hybrid Title Generation', () => {
-  it('should extract key terms from question messages (5 words max)', async () => {
-    const title = await generateSessionTitle('What is the capital of France?', 'The capital of France is Paris.', 'http://localhost:1234/v1', '');
-    expect(title).toContain('What is the capital of');
+describe('generateSessionTitle (heuristic on the user message)', () => {
+  it('keeps the first words of a question', async () => {
+    const title = await generateSessionTitle('What is the capital of France?');
+    expect(title).toBe('What is the capital of');
     expect(title).not.toBe('New Chat');
   });
 
-  it('should extract action from imperative messages (6 words max)', async () => {
-    const title = await generateSessionTitle('Write a Python function to sort a list', 'Here is a Python function...', 'http://localhost:1234/v1', '');
-    expect(title).toContain('Write a Python function');
+  it('keeps the first words of an imperative command', async () => {
+    const title = await generateSessionTitle('Write a Python function to sort a list');
+    expect(title).toBe('Write a Python function to sort');
     expect(title).not.toBe('New Chat');
   });
 
-  it('should enrich generic titles with AI response words', async () => {
-    const title = await generateSessionTitle('Tell me about it', 'React is a JavaScript library for building user interfaces.', 'http://localhost:1234/v1', '');
+  it('keeps the first meaningful phrase of a general message', async () => {
+    const title = await generateSessionTitle('Tell me about it');
     expect(title).toBe('Tell me about it');
   });
 

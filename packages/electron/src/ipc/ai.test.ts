@@ -413,6 +413,13 @@ describe('AI IPC Handlers', () => {
       'http://custom-endpoint:9000/v1/chat/completions',
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer secret-key' }) }),
     );
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    const body = JSON.parse(init.body);
+    // Same request config as a normal chat turn (buildOpenAIRequestBody),
+    // just with reasoning turned off — no maxTokens passed here, so it's
+    // buildOpenAIRequestBody's own 4096 default, same as a chat turn would get.
+    expect(body.enable_thinking).toBe(false);
+    expect(body.max_tokens).toBe(4096);
   });
 
   const getTestConnectionHandler = () =>
@@ -838,9 +845,12 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     const body = JSON.parse(init.body);
     expect(body.stream).toBe(false);
-    expect(body.max_tokens).toBe(30);
+    // No maxTokens passed in this call and the title handler no longer caps
+    // it, so buildAnthropicRequestBody applies its own 4096 default.
+    expect(body.max_tokens).toBe(4096);
+    expect(body.thinking).toEqual({ type: 'disabled' });
     expect(body.system).toContain('You are terse');
-    expect(body.system).toContain('Generate a concise title');
+    expect(body.system).toContain('Summarize this chat session');
     expect(body.messages).toEqual([{ role: 'user', content: 'Hello there' }]);
   });
 
