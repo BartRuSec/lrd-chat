@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Box } from '@mui/material';
 import { createHighlighter, type BundledLanguage } from 'shiki';
 import CopyCodeButton from './CopyCodeButton';
+import { FONT_FAMILY_MONO } from '../../theme';
 
 type HighlighterInstance = Awaited<ReturnType<typeof createHighlighter>>;
 
@@ -19,8 +20,6 @@ function getHighlighter(): Promise<HighlighterInstance> {
   return highlighterPromise;
 }
 
-const MONO = "'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace";
-
 // NOTE: string units on purpose — this object is also applied through MUI
 // `sx` (below), where BARE NUMBERS are multiplied by the 8px spacing scale
 // (padding: 12 would compile to 96px).
@@ -30,7 +29,7 @@ const preStyle: React.CSSProperties = {
   fontSize: '13px',
   lineHeight: 1.5,
   overflowX: 'auto',
-  fontFamily: MONO,
+  fontFamily: FONT_FAMILY_MONO,
 };
 
 interface ShikiCodeBlockProps {

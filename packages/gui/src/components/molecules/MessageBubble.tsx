@@ -50,7 +50,7 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
       {isUser ? (
         <Typography
           variant="body1"
-          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '0.875rem', lineHeight: 1.5 }}
+          sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
         >
           {message.content}
         </Typography>

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Box, Typography } from '@mui/material';
 import ShikiCodeBlock from '../atoms/ShikiCodeBlock';
 import CopyCodeButton from '../atoms/CopyCodeButton';
+import { FONT_FAMILY_MONO } from '../../theme';
 
 interface MarkdownRendererProps {
   content: string;
@@ -17,7 +18,6 @@ const REMARK_PLUGINS = [remarkGfm];
 
 const ACCENT = '#64b5f6';
 const INLINE_CODE_COLOR = '#f5b47f';
-const MONO = "'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace";
 
 const HEADINGS: Record<number, string> = {
   1: '1.5rem',
@@ -49,7 +49,7 @@ const PlainCodeBlock: React.FC<{ code: string }> = ({ code }) => (
         fontSize: 13,
         lineHeight: 1.5,
         overflowX: 'auto',
-        fontFamily: MONO,
+        fontFamily: FONT_FAMILY_MONO,
       }}
     >
       <code>{code}</code>
@@ -67,7 +67,6 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, streaming 
             sx={{
               margin: '0 0 0.75rem',
               '&:last-child': { marginBottom: 0 },
-              lineHeight: 1.6,
             }}
           >
             {props.children}
@@ -105,7 +104,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, streaming 
           </ol>
         ),
         li: (props) => (
-          <li style={{ margin: '0.15rem 0', lineHeight: 1.6 }}>{props.children}</li>
+          <li style={{ margin: '0.15rem 0' }}>{props.children}</li>
         ),
         blockquote: (props) => (
           <blockquote
@@ -179,7 +178,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, streaming 
                 color: INLINE_CODE_COLOR,
                 padding: '2px 6px',
                 borderRadius: '4px',
-                fontFamily: MONO,
+                fontFamily: FONT_FAMILY_MONO,
                 fontSize: '0.875em',
               }}
             >

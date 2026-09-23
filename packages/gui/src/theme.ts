@@ -1,6 +1,8 @@
 import { createTheme, type PaletteMode, type Theme as MuiTheme } from '@mui/material/styles';
 import type { ThemeSkin } from './types';
 
+export const FONT_FAMILY_MONO = "'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace";
+
 type SkinColors = {
   primary: string;
   secondary: string;
@@ -68,7 +70,7 @@ export const createAppTheme = (skin: ThemeSkin, mode: PaletteMode): MuiTheme => 
     typography: {
       fontFamily: '"Inter", "Roboto", "Helvetica", sans-serif',
       fontSize: 13,
-      body1: { fontSize: '0.875rem', lineHeight: 1.5 },
+      body1: { fontSize: '0.875rem', lineHeight: 1.6 },
       body2: { fontSize: '0.8125rem', lineHeight: 1.45 },
       h6: { fontSize: '1rem', fontWeight: 600 },
       subtitle1: { fontWeight: 400 },
