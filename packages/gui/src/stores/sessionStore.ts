@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Session } from '../types';
 import * as db from '../db/client';
 import { useChatStore } from './chatStore';
+import { isNewChatName } from '../utils/naming';
 
 interface SessionState {
   sessions: Session[];
@@ -22,7 +23,7 @@ interface SessionState {
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<void>;
   /**
    * Removes the given session ids from every piece of session/chat state
-   * (list, active/pending, pendingResponses, backgroundGenerationToast) —
+   * (list, active/pending, pendingResponses) —
    * the post-delete cleanup, extracted so category deletion can reuse the
    * exact same contract. Pure state update, new arrays/maps. An empty id
    * list is a safe no-op (empty category deleted with its sessions).
@@ -56,11 +57,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const sessions = await db.getAllSessions();
       let pendingSessionId = get().pendingSessionId;
 
-      // Detect any "New Chat" session that is not the active session
-      // This recovers pending sessions lost across navigation/reload
+      // Detect any never-renamed "New Chat" / "New Chat #N" session that is
+      // not the active session — recovers a pending session lost across
+      // navigation/reload, regardless of which path created it (deferred
+      // first-message or the "+" button both use the same naming now).
       if (!pendingSessionId) {
         const orphanNewChat = sessions.find(
-          (s) => s.name === 'New Chat' && s.id !== get().activeSessionId
+          (s) => isNewChatName(s.name) && s.id !== get().activeSessionId
         );
         if (orphanNewChat) {
           pendingSessionId = orphanNewChat.id;
@@ -75,8 +78,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   createSession: async (name: string, model: string, systemPrompt?: string, number?: number) => {
-    // D-5: numbered "+" sessions get "New Chat #N" — the bare 'New Chat' name
-    // is reserved for deferred (first-message) creation.
+    // D-5: a "New Chat" name is numbered ("New Chat #N") whenever the caller
+    // passes a number — both the "+" button and deferred (first-message)
+    // creation now always do, via `nextNewChatNumber`, so the name is
+    // consistent regardless of which path created the session.
     const finalName = typeof number === 'number' ? `${name} #${number}` : name;
     try {
       const session = await db.createSession({
@@ -187,10 +192,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       useChatStore.setState({ pendingResponses: newPending });
     }
-    const toast = useChatStore.getState().backgroundGenerationToast;
-    if (toast && idSet.has(toast.sessionId)) {
-      useChatStore.setState({ backgroundGenerationToast: null }); // toast must not reference a dead session
-    }
   },
 
   switchSession: (id: string) => {
@@ -199,6 +200,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // Preserve pendingSessionId — user might return to it
       pendingSessionId: state.pendingSessionId,
     }));
+
+    // Viewing a session clears its "background response ready" flag (the
+    // sidebar's green dot) — this is now the ONLY pre-TTL way to dismiss it,
+    // since there is no separate toast to click.
+    const chatState = useChatStore.getState();
+    if (chatState.pendingResponses.has(id)) {
+      const newPending = new Map(chatState.pendingResponses);
+      newPending.delete(id);
+      useChatStore.setState({ pendingResponses: newPending });
+    }
   },
 
   setPendingSessionId: (id: string | null) => {

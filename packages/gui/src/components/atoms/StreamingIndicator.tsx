@@ -1,7 +1,5 @@
 import React from 'react';
-import { Box, Typography, LinearProgress } from '@mui/material';
-import PendingActionsIcon from '@mui/icons-material/PendingActions';
-import AutorenewIcon from '@mui/icons-material/Autorenew';
+import { Box, Typography, LinearProgress, CircularProgress } from '@mui/material';
 
 interface StreamingIndicatorProps {
   thinking?: boolean;
@@ -16,13 +14,6 @@ const StreamingIndicator: React.FC<StreamingIndicatorProps> = ({
 }) => {
   // Priority order: thinking > generating > backgroundGenerating > idle
   const state = thinking ? 'thinking' : generating ? 'generating' : backgroundGenerating ? 'backgroundGenerating' : 'idle';
-
-  const iconMap = {
-    thinking: <PendingActionsIcon sx={{ color: 'text.secondary', animation: 'spin 2s linear infinite', fontSize: '1rem' }} />,
-    generating: <AutorenewIcon sx={{ color: 'text.secondary', animation: 'spin 2s linear infinite', fontSize: '1rem' }} />,
-    backgroundGenerating: <AutorenewIcon sx={{ color: 'text.secondary', animation: 'spin 2s linear infinite', fontSize: '1rem' }} />,
-    idle: null,
-  };
 
   const labelMap = {
     thinking: 'Thinking...',
@@ -44,7 +35,7 @@ const StreamingIndicator: React.FC<StreamingIndicatorProps> = ({
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        {iconMap[state]}
+        <CircularProgress size={14} thickness={5} sx={{ color: 'text.secondary', flexShrink: 0 }} />
         <Typography variant="body2" sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>
           {labelMap[state]}
         </Typography>
@@ -61,12 +52,6 @@ const StreamingIndicator: React.FC<StreamingIndicatorProps> = ({
           />
         </Box>
       </Box>
-      <style>{`
-        @keyframes spin {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-      `}</style>
     </Box>
   );
 };

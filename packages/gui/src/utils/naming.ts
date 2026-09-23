@@ -1,9 +1,10 @@
 import type { Session } from '../types';
 
 /**
- * Next number for a session created via the "+" button.
- * Counts only names matching /^New Chat #\d+$/ — never the plain 'New Chat'
- * name (hidden pending sessions) and never renamed titles.
+ * Next number for a newly created "New Chat" session — used by both the "+"
+ * button and deferred (first-message) creation, so every new session is
+ * named "New Chat #N" regardless of which path created it.
+ * Counts only names matching /^New Chat #\d+$/ — never renamed titles.
  */
 export const nextNewChatNumber = (sessions: Session[]): number =>
   sessions.filter((s) => /^New Chat #\d+$/.test(s.name)).length + 1;

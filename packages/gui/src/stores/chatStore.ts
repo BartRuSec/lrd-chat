@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import type {
   Message,
-  BackgroundGenerationToast,
   PendingResponseEntry,
   FileData,
   AttachmentMeta,
@@ -21,6 +20,7 @@ import {
 } from '../utils/turnReducer';
 import { finalizeTurn } from './chat/finalizeTurn';
 import { buildTurnContext, persistAttachments } from './chat/turnContext';
+import { nextNewChatNumber } from '../utils/naming';
 
 export { generateSessionTitle, generateTitleWithAI, isTooShortOrGeneric } from './chat/title';
 
@@ -29,7 +29,6 @@ const INDICATOR_TTL_MS = 5 * 60 * 1000;
 
 interface IndicatorStateSlice {
   pendingResponses: Map<string, PendingResponseEntry>;
-  backgroundGenerationToast: BackgroundGenerationToast | null;
 }
 
 /**
@@ -57,11 +56,6 @@ export const autoResolveIndicators = (
     }
   }
 
-  const toast = state.backgroundGenerationToast;
-  if (toast && now - toast.createdAt >= INDICATOR_TTL_MS) {
-    updates.backgroundGenerationToast = null;
-  }
-
   return updates;
 };
 
@@ -81,7 +75,6 @@ interface ChatState {
 
   // ── Background responses (per session) ──
   pendingResponses: Map<string, PendingResponseEntry>;
-  backgroundGenerationToast: BackgroundGenerationToast | null;
 
   /**
    * Files staged in the composer but not yet sent. Held here rather than in
@@ -102,7 +95,6 @@ interface ChatState {
   clearChat: () => void;
   stopGeneration: (sessionId?: string) => void;
   abortSession: (sessionId: string) => void;
-  setBackgroundGenerationToast: (toast: BackgroundGenerationToast | null) => void;
 }
 
 export const useChatStore = create<ChatState>((set, get) => {
@@ -122,14 +114,12 @@ export const useChatStore = create<ChatState>((set, get) => {
     loadMessages: (sessionId: string) => get().loadMessages(sessionId),
     setPendingResponse: (sessionId: string, entry: PendingResponseEntry) =>
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
-    setBackgroundToast: (toast: BackgroundGenerationToast) => set({ backgroundGenerationToast: toast }),
   };
 
   return {
     messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
-    backgroundGenerationToast: null,
     pendingFiles: [],
 
     loadMessages: async (sessionId: string) => {
@@ -163,14 +153,17 @@ export const useChatStore = create<ChatState>((set, get) => {
       const sessionStore = useSessionStore.getState();
       let activeSessionId = sessionStore.activeSessionId;
 
-      // (1) Deferred session creation — keeps the exact name 'New Chat'
-      // (orphan detection in loadSessions depends on it).
+      // (1) Deferred session creation — numbered the same way as the "+"
+      // button (`nextNewChatNumber`), so the name is "New Chat #N" regardless
+      // of which path created the session. Orphan detection in loadSessions
+      // matches on `isNewChatName`, not an exact string, so this is safe.
       if (!activeSessionId) {
         const pendingSessionId = sessionStore.pendingSessionId;
         if (pendingSessionId) {
           activeSessionId = pendingSessionId;
         } else {
-          const session = await sessionStore.createSession('New Chat', '', '');
+          const nextNumber = nextNewChatNumber(sessionStore.sessions);
+          const session = await sessionStore.createSession('New Chat', '', '', nextNumber);
           sessionStore.setPendingSessionId(session.id);
           sessionStore.switchSession(session.id);
           activeSessionId = session.id;
@@ -302,10 +295,6 @@ export const useChatStore = create<ChatState>((set, get) => {
     // in-flight generations are untouched by construction.
     clearChat: () => {
       set({ messages: [] });
-    },
-
-    setBackgroundGenerationToast: (toast: BackgroundGenerationToast | null) => {
-      set({ backgroundGenerationToast: toast });
     },
 
     addPendingFiles: (files: File[]) => set((state) => ({ pendingFiles: [...state.pendingFiles, ...files] })),

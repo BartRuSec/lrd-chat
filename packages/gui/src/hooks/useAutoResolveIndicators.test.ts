@@ -16,7 +16,7 @@ vi.mock('../stores/chatStore', () => ({
   autoResolveIndicators: (state: unknown, now?: number) => mockAutoResolve(state, now),
 }));
 
-const emptySlice = () => ({ pendingResponses: new Map(), backgroundGenerationToast: null });
+const emptySlice = () => ({ pendingResponses: new Map() });
 
 describe('useAutoResolveIndicators', () => {
   beforeEach(() => {

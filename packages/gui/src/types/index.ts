@@ -208,15 +208,6 @@ export interface PreparedAttachment {
 }
 
 
-export interface BackgroundGenerationToast {
-  open: boolean;
-  sessionId: string;
-  sessionName: string;
-  isError?: boolean;
-  content?: string;
-  createdAt: number;
-}
-
 /**
  * In-flight generations are tracked as `TurnState` records
  * (`utils/turnReducer.ts`), keyed by session in `chatStore.turns`.

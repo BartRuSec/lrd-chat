@@ -76,7 +76,7 @@ the answer, so it is not kept.
 ### Creating Sessions
 
 - Click the **+** button in the sidebar to create a new chat
-- Sessions appear immediately in the sidebar as "New Chat"
+- Sessions appear immediately in the sidebar as "New Chat #N" (numbered) — sending the first message in a brand-new chat (with no session selected yet) names it the same way, so the name is consistent no matter how the chat started
 
 ### Renaming Sessions
 

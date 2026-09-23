@@ -164,9 +164,13 @@ test.describe('Session Reliability', () => {
     expect(contentAfter).not.toContain('Background delete test');
   });
 
-  // ── UNSKIP + REWRITE: toast-based assertion (design §6.2) ────────────────
+  // ── Background completion is surfaced via the sidebar's green dot ────────
+  // (a separate "Response ready" toast used to duplicate this signal; it was
+  // removed — a single background-slot toast could silently lose a
+  // notification when two sessions finished close together, and the dot is
+  // already the correct, per-session source of truth.)
 
-  test('response appears in correct session after switching during generation (toast)', async ({ page }) => {
+  test('response appears in correct session after switching during generation (sidebar dot)', async ({ page }) => {
     // Create session A
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
@@ -191,22 +195,22 @@ test.describe('Session Reliability', () => {
     // Wait for A to complete in background (mock: ~60 chars × 20ms + 300ms delay ≈ 1.5s)
     await page.waitForTimeout(3000);
 
-    // Design §6.2: assert the background toast, NOT inline text
-    const content = await page.evaluate(() => document.body.innerText);
-    expect(content).toContain('Response for');
-    expect(content).toContain('is ready');
+    // A's sidebar row shows the green "response ready" dot.
+    const rowA = page.locator(`[data-testid="session-row-${idA}"]`);
+    await expect(rowA.locator('[data-testid="pending-response-dot"]')).toBeVisible({ timeout: 5000 });
 
-    // Click the toast → switches to A
-    const toast = page.getByText(/Response for .* is ready/).first();
-    if (await toast.isVisible().catch(() => false)) {
-      await toast.click();
-      await page.waitForTimeout(500);
-    }
+    // Clicking A's row switches to it (real user click — no separate toast to click).
+    await rowA.click();
+    await page.waitForTimeout(500);
 
-    // Verify A's content is visible after toast click
+    // Verify A's content is visible after switching.
     const contentA = await page.evaluate(() => document.body.innerText);
     expect(contentA).toContain('Session A message');
     expect(contentA).toContain('simulated AI response');
+
+    // Viewing the session dismissed the dot (switchSession clears its
+    // pendingResponses entry).
+    await expect(rowA.locator('[data-testid="pending-response-dot"]')).toHaveCount(0);
   });
 
   // ── NEW: reload mid-generation → recovery marker (design §6.2) ──────────

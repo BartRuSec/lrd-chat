@@ -14,7 +14,6 @@ export const useChat = () => {
   const sendMessage = useChatStore((s) => s.sendMessage);
   const stopGeneration = useChatStore((s) => s.stopGeneration);
   const clearChat = useChatStore((s) => s.clearChat);
-  const backgroundGenerationToast = useChatStore((s) => s.backgroundGenerationToast);
   const abortSession = useChatStore((s) => s.abortSession);
 
   const turns = useChatStore((s) => s.turns);
@@ -34,7 +33,6 @@ export const useChat = () => {
     sendMessage,
     stopGeneration,
     clearChat,
-    backgroundGenerationToast,
     abortSession,
   };
 };

@@ -11,7 +11,7 @@ import { useSessionStore } from './sessionStore';
 import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
 import * as db from '../db/client';
-import type { Session, Message, LRDChatAPI, BackgroundGenerationToast, PendingResponseEntry, FileData, PrepareAttachmentsRequest } from '../types';
+import type { Session, Message, LRDChatAPI, PendingResponseEntry, FileData, PrepareAttachmentsRequest } from '../types';
 import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
 import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
@@ -222,7 +222,6 @@ beforeEach(() => {
     messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
-    backgroundGenerationToast: null,
   });
   useUiStore.setState({ toasts: [] });
 });
@@ -236,10 +235,6 @@ describe('Chat Store — state defaults', () => {
   it('pendingResponses defaults to an empty Map', () => {
     expect(useChatStore.getState().pendingResponses).toBeInstanceOf(Map);
     expect(useChatStore.getState().pendingResponses.size).toBe(0);
-  });
-
-  it('backgroundGenerationToast defaults to null', () => {
-    expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
   });
 
 });
@@ -373,20 +368,22 @@ describe('Chat Store — sendMessage', () => {
     await flush();
   });
 
-  it('creates a "New Chat" session when no active or pending session exists', async () => {
+  it('creates a numbered "New Chat #N" session when no active or pending session exists', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
     ss.sessions = [makeSession('other', 'Other')];
     ss.activeSessionId = null;
     ss.pendingSessionId = null;
     ss.createSession.mockImplementation(async () => {
-      const s = makeSession('created-1', 'New Chat');
+      const s = makeSession('created-1', 'New Chat #1');
       ss.sessions = [s, ...ss.sessions]; // createSession appends to the session list (real-store behavior)
       return s;
     });
 
     await useChatStore.getState().sendMessage('Hello');
-    expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '');
+    // Numbered the same way as the "+" button — no session-naming difference
+    // between deferred (first-message) creation and the "+" button.
+    expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '', 1);
     expect(ss.setPendingSessionId).toHaveBeenCalledWith('created-1');
     expect(ss.switchSession).toHaveBeenCalledWith('created-1');
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
@@ -403,6 +400,20 @@ describe('Chat Store — sendMessage', () => {
       '','openai',
     );
     h.fireDone('created-1', 'Hi');
+    await flush();
+  });
+
+  it('numbers a deferred "New Chat" session past existing "New Chat #N" sessions (unified with the "+" button)', async () => {
+    const h = createStreamMock();
+    const ss = mockedSessionState();
+    ss.sessions = [makeSession('n1', 'New Chat #1'), makeSession('n2', 'New Chat #2')];
+    ss.activeSessionId = null;
+    ss.pendingSessionId = null;
+    ss.createSession.mockImplementation(async () => makeSession('created-2', 'New Chat #3'));
+
+    await useChatStore.getState().sendMessage('Hello');
+    expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '', 3);
+    h.fireDone('created-2', 'Hi');
     await flush();
   });
 
@@ -828,12 +839,6 @@ describe('Chat Store — concurrency (2 sessions)', () => {
     const pendingEntry = useChatStore.getState().pendingResponses.get('A');
     expect(pendingEntry).toBeDefined();
     expect(typeof pendingEntry?.createdAt).toBe('number');
-    expect(useChatStore.getState().backgroundGenerationToast).toMatchObject({
-      open: true,
-      sessionId: 'A',
-      sessionName: 'Chat A',
-      isError: false,
-    });
 
     // B completes while active
     h.fireDone('B', 'b1');
@@ -883,7 +888,6 @@ describe('Chat Store — applyStreamEvent (routing and turn isolation)', () => {
     });
     await flush();
     expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
-    expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
     expect(useChatStore.getState().pendingResponses.size).toBe(0);
   });
 
@@ -1016,18 +1020,11 @@ describe('Chat Store — clearChat (F-04: display state only)', () => {
     const pending = new Map<string, PendingResponseEntry>([
       ['other', { messageId: 'm1', createdAt: Date.now() }],
     ]);
-    const toast: BackgroundGenerationToast = {
-      open: true,
-      sessionId: 'other',
-      sessionName: 'Other',
-      createdAt: Date.now(),
-    };
     const otherTurn = createTurn('other', 'turn-other', 'streaming', 1);
     useChatStore.setState({
       messages: [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'x', createdAt: 1 }],
       turns: new Map([['other', otherTurn]]),
       pendingResponses: pending,
-      backgroundGenerationToast: toast,
     });
 
     useChatStore.getState().clearChat();
@@ -1036,26 +1033,6 @@ describe('Chat Store — clearChat (F-04: display state only)', () => {
     // Generation state untouched — another session is still generating.
     expect(useChatStore.getState().turns.get('other')).toBe(otherTurn);
     expect(useChatStore.getState().pendingResponses).toBe(pending);
-    expect(useChatStore.getState().backgroundGenerationToast).toBe(toast);
-  });
-});
-
-describe('Chat Store — setters', () => {
-  // setStreamingText / setIsLoading / setIsThinking are gone: those were
-  // three parallel fields the caller had to keep in sync. Streaming state is
-  // now derived from the session's TurnState (see turnReducer.test.ts).
-
-  it('setBackgroundGenerationToast updates state', () => {
-    const toast: BackgroundGenerationToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'S1',
-      createdAt: Date.now(),
-    };
-    useChatStore.getState().setBackgroundGenerationToast(toast);
-    expect(useChatStore.getState().backgroundGenerationToast).toBe(toast);
-    useChatStore.getState().setBackgroundGenerationToast(null);
-    expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
   });
 });
 
@@ -1142,6 +1119,48 @@ describe('Chat Store — title generation on completion', () => {
 
     expect(mockedSessionState().renameSession).not.toHaveBeenCalled();
   });
+
+  it('promotes the pending session to active when the user is still on it when it finishes', async () => {
+    const h = createStreamMock();
+    const ss = mockedSessionState();
+    ss.sessions = [makeSession('P', 'New Chat')];
+    ss.activeSessionId = 'P';
+    ss.pendingSessionId = 'P';
+
+    await useChatStore.getState().sendMessage('Hello');
+    h.fireDone('P', 'Hi there');
+    await flush();
+
+    expect(ss.promotePendingToActive).toHaveBeenCalledTimes(1);
+    expect(ss.setPendingSessionId).not.toHaveBeenCalled();
+  });
+
+  // Regression test for the bug where finishing a background session's FIRST
+  // response ("New Chat" → pending) silently yanked activeSessionId back to
+  // it, even though the user had already navigated to another session — from
+  // the user's seat, indistinguishable from that OTHER session's generation
+  // being interrupted.
+  it('does NOT steal focus when the pending session finishes after the user switched away', async () => {
+    const h = createStreamMock();
+    const ss = mockedSessionState();
+    ss.sessions = [makeSession('P', 'New Chat'), makeSession('S', 'Other Chat')];
+    ss.activeSessionId = 'P';
+    ss.pendingSessionId = 'P';
+
+    await useChatStore.getState().sendMessage('Hello');
+
+    // The user navigates away from the still-streaming pending session.
+    ss.activeSessionId = 'S';
+
+    h.fireDone('P', 'Hi there');
+    await flush();
+
+    // No navigation hijack: promotePendingToActive (which sets
+    // activeSessionId) must not run — only the "no longer hidden in the
+    // sidebar" flag is cleared.
+    expect(ss.promotePendingToActive).not.toHaveBeenCalled();
+    expect(ss.setPendingSessionId).toHaveBeenCalledWith(null);
+  });
 });
 
 describe('autoResolveIndicators (pure TTL check)', () => {
@@ -1153,34 +1172,17 @@ describe('autoResolveIndicators (pure TTL check)', () => {
       ['stale', { messageId: 'm1', createdAt: now - TOL }],
       ['fresh', { messageId: 'm2', createdAt: now - 10 * 1000 }],
     ]);
-    const update = autoResolveIndicators({ pendingResponses: pending, backgroundGenerationToast: null }, now);
+    const update = autoResolveIndicators({ pendingResponses: pending }, now);
     expect(update.pendingResponses?.size).toBe(1);
     expect(update.pendingResponses?.has('fresh')).toBe(true);
     expect(update.pendingResponses?.has('stale')).toBe(false);
   });
 
-  it('clears a stale background toast', () => {
-    const toast: BackgroundGenerationToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'S1',
-      createdAt: now - TOL,
-    };
-    const update = autoResolveIndicators({ pendingResponses: new Map(), backgroundGenerationToast: toast }, now);
-    expect(update.backgroundGenerationToast).toBeNull();
-  });
-
   it('returns no update when everything is fresh', () => {
-    const toast: BackgroundGenerationToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'S1',
-      createdAt: now - 1000,
-    };
     const pending = new Map<string, PendingResponseEntry>([
       ['s1', { messageId: 'm1', createdAt: now - 1000 }],
     ]);
-    const update = autoResolveIndicators({ pendingResponses: pending, backgroundGenerationToast: toast }, now);
+    const update = autoResolveIndicators({ pendingResponses: pending }, now);
     expect(Object.keys(update)).toHaveLength(0);
   });
 });

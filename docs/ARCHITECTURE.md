@@ -124,7 +124,7 @@ Pattern: `create<State>()` with selectors for granular re-renders.
 The full `SessionState` interface is in `packages/gui/src/stores/sessionStore.ts`. The parts that are not obvious from reading it:
 
 - **`pendingSessionId`** holds a session created by the first message but not yet promoted — `createSession()` deliberately does **not** set `activeSessionId`, it only returns the session. `promotePendingToActive()` runs after the response and title generation.
-- **`loadSessions()`** auto-detects orphan "New Chat" sessions (name matches, id ≠ `activeSessionId`) and marks them pending, so a reload or SPA navigation recovers rather than stranding them. `useSessions` filters pending sessions out of the sidebar.
+- **`loadSessions()`** auto-detects orphan never-renamed "New Chat" / "New Chat #N" sessions (`isNewChatName`, id ≠ `activeSessionId`) and marks them pending, so a reload or SPA navigation recovers rather than stranding them. `useSessions` filters pending sessions out of the sidebar.
 - **`deleteSession()`** filters the session out with a synchronous `set()` and does **not** refresh from the DB afterwards — a refresh resurrects ghost rows. It calls `abortSession(id)` **before** `db.deleteSession(id)`, so the post-abort persist path finds the session already gone.
 - **`recoverInterruptedGenerations()`** persists `⏹ Generation stopped` markers for orphaned sessions on startup, coalescing concurrent calls through a module-level `recoveryInFlight` promise (React StrictMode double-mounts it) and try/catching per session.
 
@@ -138,10 +138,11 @@ State fields are in `packages/gui/src/stores/chatStore.ts`. The design constrain
 - **The state machine is a pure function.** `utils/turnReducer.ts` (`applyStreamEvent`, `answerText`, `toolBlocks`) has no store, no IPC and no React, so it is table-testable — `turnReducer.test.ts` is where the streaming rules belong.
 - **A turn is an ordered list of blocks** (`text` | `tool`), not a string plus a detached chip array. That is why `AssistantTurn` can render tool chips inside the answer bubble.
 - **One subscription, mounted once.** `hooks/useStreamEvents.ts` forwards every envelope to `applyStreamEvent`; the store drops events whose `sessionId` has no open turn or whose `turnId` is stale. Eight per-send listeners with duplicated session filtering are gone.
-- **`sendMessage` is fire-and-forget.** It persists the user message, builds the context window, opens the turn and returns. The terminal event (`done` / `error` / `aborted`) runs `stores/chat/finalizeTurn.ts`, which owns persistence, the toast, pending-session promotion and title generation. There is no `Promise.race`, and no polling loop — do not add one.
+- **`sendMessage` is fire-and-forget.** It persists the user message, builds the context window, opens the turn and returns. The terminal event (`done` / `error` / `aborted`) runs `stores/chat/finalizeTurn.ts`, which owns persistence, the failure toast, pending-session promotion and title generation. There is no `Promise.race`, and no polling loop — do not add one.
 - **Background sessions are written straight to the DB.** `finalizeTurn` calls `db.addMessage()` directly rather than `get().addMessage()`, which would push another session's reply into the active session's `messages` array. User messages still go through `store.addMessage`.
 - **Map mutations must create new instances** or zustand will not re-render.
-- **`pendingResponses` entries survive until the toast is dismissed or the TTL expires** — the green sidebar dot reads `hasPendingResponse()` off that Map. Cleanup happens in `ChatWindow.handleToastClick` or in `autoResolveIndicators` (a pure function using a 5-minute TTL).
+- **Pending-session promotion never steals focus.** `promoteAndTitle` (`finalizeTurn.ts`) only calls `sessionStore.promotePendingToActive()` — which also sets `activeSessionId` — when the finishing session is *still* the active one. If the user has since switched to another session (`pendingSessionId` preserved by `switchSession`, see below), the pending session is instead unhidden via `setPendingSessionId(null)` alone, with no navigation change. Conflating the two (unconditionally promoting) used to yank the user's view back to a background session the instant its first response landed — indistinguishable, from the user's seat, from that OTHER session's generation being interrupted.
+- **`pendingResponses` entries survive until the session is viewed or the TTL expires** — the green sidebar dot reads `hasPendingResponse()` off that Map. There is no separate toast: `sessionStore.switchSession()` clears the target session's entry as its one pre-TTL dismissal path; `autoResolveIndicators` (a pure function, 5-minute TTL) is the backstop for a session never revisited.
 - **`clearChat()` clears display state only** (`messages`). Generation state lives per session in `turns`, so another session's in-flight turn is untouched by construction.
 
 ##### Turn settlement policy
@@ -189,11 +190,11 @@ interface StreamEnvelope { sessionId: string; turnId: string; round: number; eve
 
 | Hook | Description |
 |------|-------------|
-| `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration**, **backgroundGenerationToast** |
+| `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration** |
 | `useStreamEvents` | The app's single `onStreamEvent` subscription, mounted once in `App.tsx`; forwards every envelope to `chatStore.applyStreamEvent` |
 | `useSessions` | Selectors from sessionStore + loadSessions, createSession, **filtered displayedSessions**, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (all derived from `chatStore.turns` and `pendingResponses`) |
 | `useSettings` | Selectors from settingsStore (incl. `apiKey`, `connectionStatus`) + updateSetting, resetSettings, switchModel, testConnection, resetForEndpointSwitch, **checkBackendConnection** |
-| `useAutoResolveIndicators` | Interval-based cleanup (30s) for `pendingResponses` and `backgroundGenerationToast` entries older than 5 minutes; returns cleanup function for unmount |
+| `useAutoResolveIndicators` | Interval-based cleanup (30s) for `pendingResponses` entries older than 5 minutes (TTL backstop — the normal path is viewing the session, see above); returns cleanup function for unmount |
 | `useCategories` | Selectors from `categoryStore` + `loadCategories`, `createCategory`, `renameCategory`, `deleteCategory`, `reorderCategories`, `setCategoryCollapsed` |
 
 The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead of raw `sessions`. Pending "New Chat" sessions are hidden from the sidebar automatically. It also exposes `hasPendingResponse()` (checks `pendingResponses.has(sessionId)`) and `isSessionGenerating()` / `isBackgroundGenerating()` (check `turns.has(sessionId)`), all memoized.
@@ -459,17 +460,23 @@ This feature enables **lazy session creation** for messages: when no session exi
 
 ```
 1. User clicks "+"
-   → Sidebar.handleNewChat() always calls createSession('New Chat') + switchSession
+   → Sidebar.handleNewChat() calls createSession('New Chat', ..., nextNewChatNumber(sessions))
+     + switchSession → persisted as "New Chat #N"
    → Session appears in sidebar immediately
    → Chat window is ready
 
 2. User sends first message (no existing session)
    → chatStore.sendMessage(content)
-   → activeSessionId is null → creates pending session via sessionStore.createSession("New Chat")
+   → activeSessionId is null → creates pending session via
+     sessionStore.createSession("New Chat", ..., nextNewChatNumber(sessions))
+     — same numbering as the "+" button, so the name is "New Chat #N" either way
    → setPendingSessionId(session.id) — activeSessionId stays null
    → Session in DB + sessionStore.sessions — HIDDEN from sidebar (useSessions filter)
    → AI response streams
-   → Response complete → promotePendingToActive()
+   → Response complete → promotePendingToActive() IF the user is still on this
+     session (activeSessionId === session.id) — otherwise only
+     setPendingSessionId(null): unhide it without stealing focus back from
+     wherever the user navigated to meanwhile (see Turn model above)
      → activeSessionId = session.id, pendingSessionId = null
    → generateSessionTitle(userMsg, aiResponse) — heuristic fast path + AI response enrichment
    → renameSession(id, title) → loadSessions() → sidebar updates
@@ -481,8 +488,8 @@ This feature enables **lazy session creation** for messages: when no session exi
 ```
 App reload / SPA navigation
   → loadSessions() runs on mount
-  → Detects orphan "New Chat" session:
-    → sessions.find(s => s.name === 'New Chat' && s.id !== activeSessionId)
+  → Detects an orphan never-renamed "New Chat" / "New Chat #N" session:
+    → sessions.find(s => isNewChatName(s.name) && s.id !== activeSessionId)
   → Sets pendingSessionId = orphan.id
   → useSessions hook filters it out (displayedSessions)
   → Sidebar correctly hides orphan
@@ -494,7 +501,7 @@ App reload / SPA navigation
 | Edge Case | Handling |
 |-----------|----------|
 | **AI response fails** | Session remains pending; user can retry or switch sessions |
-| **Title generation throws** | Session keeps "New Chat" name; user can manually rename |
+| **Title generation throws** | Session keeps its numbered "New Chat #N" name; user can manually rename |
 | **User clicks "+" then navigates away** | Session already created; clean state |
 | **User sends message, then clicks "+" again** | New session created via "+" (no hint) |
 | **User switches to another session while pending** | Pending session preserved; auto-detected on navigation back |

@@ -587,7 +587,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     const { default: SidebarModule } = await import('./Sidebar');
     render(<SidebarModule />);
 
-    // Nothing is generating in this mock, so no SyncAltIcon badges render.
+    // Nothing is generating in this mock, so no session-generating-spinner badges render.
     const textContent = screen.getByText('Chat One').closest('li')?.textContent;
     expect(textContent).toContain('Chat One');
   });
@@ -695,15 +695,15 @@ describe('Sidebar — Background Streaming Badges', () => {
 
     // Exactly one badge, attached to the ACTIVE session (s1 = "Chat One").
     // Since isBackgroundGenerating is false, this badge can only be the gray
-    // (active-generating) SyncAltIcon — the blue path never renders here.
-    const icons = container.querySelectorAll('[data-testid="SyncAltIcon"]');
+    // (active-generating) spinner — the blue path never renders here.
+    const icons = container.querySelectorAll('[data-testid="session-generating-spinner"]');
     expect(icons).toHaveLength(1);
     const activeLi = screen.getByText('Chat One').closest('li');
     expect(activeLi).toContainElement(icons[0] as HTMLElement);
     // The non-active session (s2) has no badge
     const bgLi = screen.getByText('Chat Two').closest('li');
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(bgLi!.querySelectorAll('[data-testid="SyncAltIcon"]')).toHaveLength(0);
+    expect(bgLi!.querySelectorAll('[data-testid="session-generating-spinner"]')).toHaveLength(0);
   });
 
   it('shows the blue generating badge on a background-generating NON-ACTIVE session', async () => {
@@ -756,8 +756,8 @@ describe('Sidebar — Background Streaming Badges', () => {
 
     // Exactly one badge, attached to the NON-ACTIVE session (s2 = "Chat Two").
     // Since the gray badge requires session.id === activeSessionId, a badge on
-    // the non-active s2 can only be the blue (background-generating) SyncAltIcon.
-    const icons = container.querySelectorAll('[data-testid="SyncAltIcon"]');
+    // the non-active s2 can only be the blue (background-generating) spinner.
+    const icons = container.querySelectorAll('[data-testid="session-generating-spinner"]');
     expect(icons).toHaveLength(1);
     const bgLi = screen.getByText('Chat Two').closest('li');
     expect(bgLi).toContainElement(icons[0] as HTMLElement);
@@ -814,16 +814,16 @@ describe('Sidebar — Background Streaming Badges', () => {
     const { container } = render(<SidebarModule />);
 
     // Only the blue (background) badge renders for s2 — no duplicate gray badge
-    const icons = container.querySelectorAll('[data-testid="SyncAltIcon"]');
+    const icons = container.querySelectorAll('[data-testid="session-generating-spinner"]');
     expect(icons).toHaveLength(1);
     const bgLi = screen.getByText('Chat Two').closest('li');
     expect(bgLi).toContainElement(icons[0] as HTMLElement);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(bgLi!.querySelectorAll('[data-testid="SyncAltIcon"]')).toHaveLength(1);
+    expect(bgLi!.querySelectorAll('[data-testid="session-generating-spinner"]')).toHaveLength(1);
     // The active session has no badge (its isSessionGenerating flag points at s2)
     const activeLi = screen.getByText('Chat One').closest('li');
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    expect(activeLi!.querySelectorAll('[data-testid="SyncAltIcon"]')).toHaveLength(0);
+    expect(activeLi!.querySelectorAll('[data-testid="session-generating-spinner"]')).toHaveLength(0);
   });
 });
 

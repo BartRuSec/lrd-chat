@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import ChatWindow from './ChatWindow';
 import { useChatStore } from '../../stores/chatStore';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
-import type { BackgroundGenerationToast, PendingResponseEntry } from '../../types';
+import type { PendingResponseEntry } from '../../types';
 
 const mockMessages = [
   { id: 'm1', sessionId: 's1', role: 'user' as const, content: 'Hello', createdAt: Date.now() },
@@ -16,7 +16,6 @@ const mockChatStore = {
   pendingResponses: new Map<string, PendingResponseEntry>(),
   addMessage: vi.fn(),
   loadMessages: vi.fn(),
-  backgroundGenerationToast: null as BackgroundGenerationToast | null,
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
 };
@@ -35,7 +34,6 @@ const mockUseChatState = {
   stopGeneration: vi.fn(),
   loadMessages: vi.fn(),
   addMessage: vi.fn(),
-  backgroundGenerationToast: null as BackgroundGenerationToast | null,
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
 };
@@ -57,10 +55,7 @@ vi.mock('../../stores/chatStore', () => ({
       return mockChatStore;
     }),
     {
-      getState: () => ({
-        ...mockChatStore,
-        setBackgroundGenerationToast: vi.fn(),
-      }),
+      getState: () => ({ ...mockChatStore }),
       setState: (state: Partial<typeof mockChatStore>) => {
         Object.assign(mockChatStore, state);
       },
@@ -109,11 +104,9 @@ describe('ChatWindow', () => {
       writable: true,
     });
     // Reset mock state
-    mockChatStore.backgroundGenerationToast = null;
     mockChatStore.turns = new Map();
     mockChatStore.pendingResponses = new Map();
     mockUseChatState.messages = mockMessages;
-    mockUseChatState.backgroundGenerationToast = null;
     mockUseChatState.turn = undefined;
     mockUseChatState.isStreaming = false;
     mockUseChatState.isThinking = false;
@@ -217,136 +210,6 @@ describe('ChatWindow', () => {
 
     // Text includes streaming cursor character
     expect(screen.getByText((content) => content.startsWith('Hello world'))).toBeInTheDocument();
-  });
-
-  it('shows "Background response ready" indicator when backgroundGenerationToast exists and is not an error', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
-      abortStream: vi.fn(),
-      streamMessage: vi.fn(),
-      onStreamEvent: vi.fn(() => () => {}),
-      getAllSessions: vi.fn(() => Promise.resolve([])),
-      getMessages: vi.fn(() => Promise.resolve([])),
-      addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
-    };
-
-    mockUseChatState.backgroundGenerationToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'Background Chat',
-      isError: false,
-      content: 'Response content',
-      createdAt: Date.now(),
-    };
-
-    render(<ChatWindow />);
-
-    expect(screen.getByText('Background response ready — click to view')).toBeInTheDocument();
-  });
-
-  it('does NOT show "Background response ready" when backgroundGenerationToast is an error', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
-      abortStream: vi.fn(),
-      streamMessage: vi.fn(),
-      onStreamEvent: vi.fn(() => () => {}),
-      getAllSessions: vi.fn(() => Promise.resolve([])),
-      getMessages: vi.fn(() => Promise.resolve([])),
-      addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
-    };
-
-    mockUseChatState.backgroundGenerationToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'Background Chat',
-      isError: true,
-      content: 'Error message',
-      createdAt: Date.now(),
-    };
-
-    render(<ChatWindow />);
-
-    expect(screen.queryByText('Background response ready — click to view')).not.toBeInTheDocument();
-  });
-
-  it('handleToastClick switches session, cleans up pendingResponses, and clears toast', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
-      abortStream: vi.fn(),
-      streamMessage: vi.fn(),
-      onStreamEvent: vi.fn(() => () => {}),
-      getAllSessions: vi.fn(() => Promise.resolve([])),
-      getMessages: vi.fn(() => Promise.resolve([])),
-      addMessage: vi.fn((msg) => Promise.resolve({ ...msg, createdAt: Date.now() })),
-    };
-
-    const mockToast = {
-      open: true,
-      sessionId: 's1',
-      sessionName: 'Background Chat',
-      isError: false,
-      content: 'Response content',
-      createdAt: Date.now(),
-    };
-
-    // Both the useChat() render source and the fresh getState() source (the
-    // stale-closure fix) must reference the same toast.
-    mockUseChatState.backgroundGenerationToast = mockToast;
-    mockChatStore.backgroundGenerationToast = mockToast;
-
-    // Set up pendingResponses
-    const mockPending = new Map<string, PendingResponseEntry>([['s1', { messageId: 'm1', createdAt: Date.now() }]]);
-    act(() => {
-      useChatStore.setState({ pendingResponses: mockPending });
-    });
-
-    expect(useChatStore.getState().pendingResponses.has('s1')).toBe(true);
-
-    render(<ChatWindow />);
-
-    // Click the background response indicator
-    const indicator = screen.getByText('Background response ready — click to view');
-    fireEvent.click(indicator);
-
-    await waitFor(() => {
-      // pendingResponses entry should be cleaned up
-      expect(useChatStore.getState().pendingResponses.has('s1')).toBe(false);
-      // Toast should be cleared
-      expect(useChatStore.getState().backgroundGenerationToast).toBeNull();
-    });
-  });
-
-  it('handleToastClick bails out when the fresh store toast is null (stale render source)', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = makeElectronMock();
-
-    const mockToast = {
-      open: true,
-      sessionId: 's2',
-      sessionName: 'Background Chat',
-      isError: false,
-      content: 'Response content',
-      createdAt: Date.now(),
-    };
-
-    // The render source (useChat) still shows the toast bar...
-    mockUseChatState.backgroundGenerationToast = mockToast;
-    mockChatStore.backgroundGenerationToast = mockToast;
-
-    render(<ChatWindow />);
-
-    // ...but the toast is cleared externally (e.g. deleteSession) AFTER render.
-    // The click handler must read FRESH state and bail — no session switch.
-    act(() => {
-      useChatStore.setState({ backgroundGenerationToast: null });
-    });
-
-    const indicator = screen.getByText('Background response ready — click to view');
-    fireEvent.click(indicator);
-
-    await Promise.resolve();
-    expect(mockSessionStore.switchSession).not.toHaveBeenCalled();
-    expect(useChatStore.getState().pendingResponses.size).toBe(0);
   });
 
   it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', () => {

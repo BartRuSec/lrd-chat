@@ -242,11 +242,15 @@ test.describe('LRD Chat GUI E2E', () => {
     // Wait for the UI to settle
     await page.waitForTimeout(2000);
     const content = await page.evaluate(() => document.body.innerText);
-    // Exactly one NUMBERED session should exist (the "+" one) — the race
-    // must not create two. A separate bare "New Chat" may also be visible
-    // (the deferred session from the concurrent Enter), which is fine.
+    // Both the "+" click and a concurrent deferred (Enter) creation are
+    // numbered "New Chat #N" now (unified naming) — so the race is allowed
+    // to produce either 1 session (Enter saw the "+" session as already
+    // active and reused it) or 2 (Enter's read of activeSessionId raced
+    // ahead of the "+" click's switchSession). What must NOT happen is the
+    // "+" click itself firing twice / creating an extra session beyond that.
     const numberedMatches = content.match(/New Chat #\d+/g) || [];
-    expect(numberedMatches.length).toBe(1);
+    expect(numberedMatches.length).toBeGreaterThanOrEqual(1);
+    expect(numberedMatches.length).toBeLessThanOrEqual(2);
   });
 
   test('session count remains stable after multiple messages in same session', async ({ page }) => {

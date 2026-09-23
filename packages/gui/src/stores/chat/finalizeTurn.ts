@@ -6,7 +6,7 @@ import { useUiStore } from '../uiStore';
 import { isNewChatName } from '../../utils/naming';
 import { formatGenerationError } from '../../utils/generationErrors';
 import { answerText, type TurnState } from '../../utils/turnReducer';
-import type { BackgroundGenerationToast, PendingResponseEntry } from '../../types';
+import type { PendingResponseEntry } from '../../types';
 import { generateSessionTitle, generateTitleWithAI } from './title';
 
 /** History marker for a generation the user stopped. */
@@ -24,7 +24,6 @@ export interface TurnFinalizeContext {
   clearTurn: (sessionId: string) => void;
   loadMessages: (sessionId: string) => Promise<void>;
   setPendingResponse: (sessionId: string, entry: PendingResponseEntry) => void;
-  setBackgroundToast: (toast: BackgroundGenerationToast) => void;
 }
 
 /**
@@ -100,18 +99,9 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   if (isActive) {
     await ctx.loadMessages(sessionId);
   } else if (status === 'done' && sessionExists()) {
-    // Background success: the answer is already in the DB, so the user only
-    // needs a way back to it.
-    const session = sessionStore.sessions.find((s) => s.id === sessionId);
+    // Background success: the answer is already in the DB — the sidebar's
+    // green dot (pendingResponses) is the way back to it.
     ctx.setPendingResponse(sessionId, { messageId: crypto.randomUUID(), createdAt: Date.now() });
-    ctx.setBackgroundToast({
-      open: true,
-      sessionId,
-      sessionName: session?.name || 'Unknown',
-      isError: false,
-      content: text,
-      createdAt: Date.now(),
-    });
   }
 
   if (status === 'done') await promoteAndTitle(sessionId);
@@ -124,7 +114,14 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
  */
 const promoteAndTitle = async (sessionId: string): Promise<void> => {
   const ss = useSessionStore.getState();
-  if (ss.pendingSessionId === sessionId) ss.promotePendingToActive();
+  if (ss.pendingSessionId === sessionId) {
+    // Only steal focus if the user is still looking at this session — a
+    // background pending session (the user navigated elsewhere while its
+    // first response streamed) must not yank activeSessionId back to it.
+    // It still needs to stop being "pending" so it shows up in the sidebar.
+    if (ss.activeSessionId === sessionId) ss.promotePendingToActive();
+    else ss.setPendingSessionId(null);
+  }
 
   const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
   if (!session || !isNewChatName(session.name)) return;

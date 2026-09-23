@@ -6,23 +6,34 @@ import type { Session, Message } from '../types';
 // ChatStore is a dependency of deleteSession (abort-before-DB) and
 // recoverInterruptedGenerations (refresh active window). Mocked so we can
 // assert those contracts deterministically.
-const { mockAbortSession, mockLoadMessages } = vi.hoisted(() => ({
+const { mockAbortSession, mockLoadMessages, mockChatGetState, mockChatSetState } = vi.hoisted(() => ({
   mockAbortSession: vi.fn(),
   mockLoadMessages: vi.fn(),
+  // A `vi.fn()` (not a plain arrow function) so individual tests can override
+  // its return value — e.g. to seed `pendingResponses` for the
+  // switchSession-clears-it test below. Defaults to an empty Map so every
+  // other test's `.has(id)` checks stay independent (no shared mutable
+  // state across tests unless a test explicitly opts in).
+  mockChatGetState: vi.fn(),
+  mockChatSetState: vi.fn(),
 }));
 
 vi.mock('../stores/chatStore', () => ({
   useChatStore: {
-    // Fresh Map each call so per-test `.has(id)` checks stay independent.
-    getState: () => ({
-      abortSession: mockAbortSession,
-      pendingResponses: new Map(),
-      backgroundGenerationToast: null,
-      loadMessages: mockLoadMessages,
-    }),
-    setState: vi.fn(),
+    getState: mockChatGetState,
+    setState: mockChatSetState,
   },
 }));
+
+// Persistent default (survives `vi.clearAllMocks()`, which clears calls/
+// results but not the implementation) — a fresh empty Map per test file run.
+// Individual tests override it with `mockChatGetState.mockReturnValueOnce(...)`
+// when they need to seed `pendingResponses`.
+mockChatGetState.mockReturnValue({
+  abortSession: mockAbortSession,
+  pendingResponses: new Map(),
+  loadMessages: mockLoadMessages,
+});
 
 vi.mock('../db/client', () => ({
   getAllSessions: vi.fn(() => Promise.resolve([])),
@@ -162,6 +173,28 @@ describe('Pending Session Detection', () => {
     expect(useSessionStore.getState().pendingSessionId).toBe('orphan-1');
   });
 
+  // Both creation paths ("+" button and deferred first-message) now name a
+  // session "New Chat #N" — orphan detection must recognize the numbered
+  // form too, not just the bare "New Chat" string.
+  it('should detect an orphan numbered "New Chat #N" session on loadSessions', async () => {
+    const { getAllSessions } = await import('../db/client');
+    const mockSession: Session = {
+      id: 'orphan-2',
+      name: 'New Chat #3',
+      model: '',
+      systemPrompt: '', categoryId: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+
+    await act(async () => {
+      await useSessionStore.getState().loadSessions();
+    });
+
+    expect(useSessionStore.getState().pendingSessionId).toBe('orphan-2');
+  });
+
   it('should NOT detect "New Chat" if it is the active session', async () => {
     const { getAllSessions } = await import('../db/client');
     const activeSession: Session = {
@@ -296,6 +329,32 @@ describe('Pending Session Detection', () => {
 
     expect(useSessionStore.getState().pendingSessionId).toBe('pending-1');
     expect(useSessionStore.getState().activeSessionId).toBe('some-session');
+  });
+
+  it('switchSession clears the target session\'s pendingResponses entry (viewing dismisses the green dot)', async () => {
+    mockChatSetState.mockClear(); // isolate from switchSession calls in earlier tests of this describe
+    mockChatGetState.mockReturnValueOnce({
+      abortSession: mockAbortSession,
+      pendingResponses: new Map([['some-session', { messageId: 'm1', createdAt: Date.now() }]]),
+      loadMessages: mockLoadMessages,
+    });
+
+    await act(async () => {
+      useSessionStore.getState().switchSession('some-session');
+    });
+
+    expect(mockChatSetState).toHaveBeenCalledTimes(1);
+    const [update] = mockChatSetState.mock.calls[0];
+    expect(update.pendingResponses.has('some-session')).toBe(false);
+  });
+
+  it('switchSession is a no-op on pendingResponses when the target has no pending entry', async () => {
+    mockChatSetState.mockClear(); // isolate from switchSession calls in earlier tests of this describe
+    await act(async () => {
+      useSessionStore.getState().switchSession('some-other-session');
+    });
+
+    expect(mockChatSetState).not.toHaveBeenCalled();
   });
 
   it('deleteSession removes session synchronously without DB refresh', async () => {
@@ -442,7 +501,7 @@ describe('createSession numbering', () => {
     vi.clearAllMocks();
   });
 
-  it('persists a "New Chat #N" name for numbered "+" sessions', async () => {
+  it('persists a "New Chat #N" name when a number is given', async () => {
     const { createSession } = await import('../db/client');
     await act(async () => {
       await useSessionStore.getState().createSession('New Chat', '', '', 3);
@@ -450,7 +509,11 @@ describe('createSession numbering', () => {
     expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ name: 'New Chat #3' }));
   });
 
-  it('keeps the bare name when no number is given (deferred creation)', async () => {
+  // Every real call site (the "+" button and deferred first-message creation,
+  // see chatStore.sendMessage) always passes a number via `nextNewChatNumber`
+  // now, so both produce "New Chat #N" — this only covers the primitive's own
+  // fallback for a caller that omits the number.
+  it('keeps the bare name when no number is given', async () => {
     const { createSession } = await import('../db/client');
     await act(async () => {
       await useSessionStore.getState().createSession('New Chat', '');
