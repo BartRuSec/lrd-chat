@@ -12,3 +12,10 @@ ignoredBuiltDependencies:
   - better-sqlite3
   - electron
   - esbuild
+
+minimumReleaseAgeExclude:
+  - '@ai-sdk/anthropic@4.0.62'
+  - '@ai-sdk/gateway@4.0.91'
+  - '@ai-sdk/openai-compatible@3.0.55'
+  - '@ai-sdk/provider-utils@5.0.47'
+  - ai@7.0.113

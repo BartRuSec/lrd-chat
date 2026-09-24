@@ -1,10 +1,15 @@
+import { APICallError } from 'ai';
 import type { GenerationErrorKind } from '@lrdchat/stream';
 
 /**
- * A non-OK HTTP response from the AI endpoint. Carrying the status on the
- * error object is what lets `toStreamError` classify without parsing a
- * message — the GUI used to regex `/returned (\d{3})/` out of a formatted
- * string, which silently broke whenever the wording changed.
+ * A non-OK HTTP response from the AI endpoint. Still used by the plain HTTP
+ * paths (`ai:getModels` / `ai:testConnection` / `ai:generateTitle`) — the
+ * streaming path's HTTP layer is now owned by `@ai-sdk/openai-compatible` /
+ * `@ai-sdk/anthropic`, which throw `APICallError` instead (handled below).
+ * Carrying the status on the error object is what lets `toStreamError`
+ * classify without parsing a message — the GUI used to regex
+ * `/returned (\d{3})/` out of a formatted string, which silently broke
+ * whenever the wording changed.
  */
 export class StreamHttpError extends Error {
   readonly status: number;
@@ -58,6 +63,12 @@ export const toStreamError = (error: unknown): { kind: GenerationErrorKind; stat
   if (isAbort(error)) return { kind: 'aborted', raw };
   if (error instanceof StreamHttpError) {
     return { kind: STATUS_KINDS[error.status] ?? 'other', status: error.status, raw };
+  }
+  // The streaming path's HTTP errors now surface through `ai` SDK providers
+  // as `APICallError` rather than a raw non-OK `Response`.
+  if (APICallError.isInstance(error)) {
+    const kind = error.statusCode !== undefined ? (STATUS_KINDS[error.statusCode] ?? 'other') : 'other';
+    return { kind, status: error.statusCode, raw };
   }
   if (error instanceof NoResponseBodyError) return { kind: 'no-response', raw };
   if (error instanceof EmptyMessagesError) return { kind: 'empty-messages', raw };
