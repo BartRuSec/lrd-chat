@@ -37,7 +37,7 @@ const ToolCallChip: React.FC<ToolCallChipProps> = ({
     <Box>
       <Chip
         icon={icon}
-        label={`${toolCall.serverName}/${toolCall.toolName}`}
+        label={toolCall.toolName}
         color={color}
         variant="outlined"
         size="small"

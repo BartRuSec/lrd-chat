@@ -1,11 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ToolCallList from './ToolCallList';
-import type { ToolBlock } from '../../utils/turnReducer';
+import type { ToolCallDisplay } from '../../utils/turnReducer';
 
-/** Fixtures are `TurnBlock`s now — the same records the reducer builds. */
-const blocks = (list: Array<Omit<ToolBlock, 'kind' | 'round'>>): ToolBlock[] =>
-  list.map((b) => ({ kind: 'tool', round: 0, ...b }));
+const calls = (list: Array<Omit<ToolCallDisplay, 'kind' | 'round'>>): ToolCallDisplay[] => list;
 
 describe('ToolCallList', () => {
   beforeEach(() => {
@@ -17,68 +15,137 @@ describe('ToolCallList', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders one chip per tool call with server/tool label', () => {
+  // ── Always a server chip first, even for a single call ────────────────────
+
+  it('a server chip is shown even for a single call — no direct collapse to the call chip', () => {
     render(
       <ToolCallList
-        toolCalls={blocks([
-          { callId: 'c1', toolName: 'srv__echo', serverName: 'Echo', status: 'calling' },
-          { callId: 'c2', toolName: 'srv__read', serverName: 'Echo', status: 'done', result: 'ok' },
+        toolCalls={calls([{ callId: 'c1', toolName: 'srv__echo', serverName: 'Echo', status: 'done', result: 'ok' }])}
+      />,
+    );
+    const serverChip = screen.getByTestId('server-tool-chip-Echo');
+    expect(serverChip).toHaveTextContent('Echo · 1');
+    expect(screen.queryByTestId('tool-call-c1')).not.toBeInTheDocument();
+
+    fireEvent.click(serverChip);
+    const callChip = screen.getByTestId('tool-call-c1');
+    expect(callChip).toHaveTextContent('srv__echo');
+
+    expect(screen.queryByText('ok')).not.toBeInTheDocument();
+    fireEvent.click(callChip);
+    expect(screen.getByText('ok')).toBeInTheDocument();
+  });
+
+  // ── Different servers side by side ────────────────────────────────────────
+
+  it('different servers each get their own chip, in the same row, independent of each other', () => {
+    render(
+      <ToolCallList
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'echo', serverName: 'Alpha', status: 'done', result: 'a' },
+          { callId: 'c2', toolName: 'search', serverName: 'Beta', status: 'done', result: 'b' },
         ])}
       />,
     );
-    expect(screen.getByTestId('tool-call-c1')).toHaveTextContent('Echo/srv__echo');
-    expect(screen.getByTestId('tool-call-c2')).toHaveTextContent('Echo/srv__read');
+    expect(screen.getByTestId('server-tool-chip-Alpha')).toHaveTextContent('Alpha · 1');
+    expect(screen.getByTestId('server-tool-chip-Beta')).toHaveTextContent('Beta · 1');
+
+    fireEvent.click(screen.getByTestId('server-tool-chip-Alpha'));
+    expect(screen.getByTestId('tool-call-c1')).toBeInTheDocument();
+    // Beta stays collapsed — expanding Alpha doesn't touch it.
+    expect(screen.queryByTestId('tool-call-c2')).not.toBeInTheDocument();
   });
 
-  it('calling chip has primary color, done has success, error has error', () => {
+  // ── Expanding a server reveals a flat, chronological call list ───────────
+
+  it('expanding a server reveals its calls as a flat list, in call order — NOT grouped/reordered by tool name', () => {
     render(
       <ToolCallList
-        toolCalls={blocks([
-          { callId: 'c1', toolName: 't', serverName: 's', status: 'calling' },
-          { callId: 'c2', toolName: 't', serverName: 's', status: 'done', result: 'x' },
-          { callId: 'c3', toolName: 't', serverName: 's', status: 'error', error: 'boom' },
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'search', serverName: 'Echo', status: 'done', result: 'a' },
+          { callId: 'c2', toolName: 'fetch', serverName: 'Echo', status: 'done', result: 'b' },
+          { callId: 'c3', toolName: 'search', serverName: 'Echo', status: 'done', result: 'c' },
         ])}
       />,
     );
-    expect(screen.getByTestId('tool-call-c1')).toHaveClass('MuiChip-colorPrimary');
-    expect(screen.getByTestId('tool-call-c2')).toHaveClass('MuiChip-colorSuccess');
-    expect(screen.getByTestId('tool-call-c3')).toHaveClass('MuiChip-colorError');
+    fireEvent.click(screen.getByTestId('server-tool-chip-Echo'));
+
+    // No intermediate "tool name" aggregate chips at all.
+    expect(screen.queryByTestId(/tool-name-chip-/)).not.toBeInTheDocument();
+
+    const chips = screen.getAllByTestId(/^tool-call-c\d$/);
+    expect(chips.map((c) => c.getAttribute('data-testid'))).toEqual(['tool-call-c1', 'tool-call-c2', 'tool-call-c3']);
+    expect(chips[0]).toHaveTextContent('search');
+    expect(chips[1]).toHaveTextContent('fetch');
+    expect(chips[2]).toHaveTextContent('search');
   });
 
-  it('expanding a done chip reveals the result preview', () => {
+  it('an in-flight call in the group makes the server chip primary-colored, even if another call in it already errored', () => {
     render(
-      <ToolCallList toolCalls={blocks([{ callId: 'c1', toolName: 't', serverName: 's', status: 'done', result: 'the result' }])} />,
+      <ToolCallList
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'echo', serverName: 'Echo', status: 'error', error: 'boom' },
+          { callId: 'c2', toolName: 'greet', serverName: 'Echo', status: 'calling' },
+        ])}
+      />,
     );
-    expect(screen.queryByText('the result')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('tool-call-c1'));
-    expect(screen.getByText('the result')).toBeInTheDocument();
+    expect(screen.getByTestId('server-tool-chip-Echo')).toHaveClass('MuiChip-colorPrimary');
   });
 
-  it('expanding an error chip reveals the error message', () => {
+  it('with nothing in flight, the server chip is green as long as at least one call succeeded, with the failure count called out', () => {
     render(
-      <ToolCallList toolCalls={blocks([{ callId: 'c1', toolName: 't', serverName: 's', status: 'error', error: 'boom' }])} />,
+      <ToolCallList
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'echo', serverName: 'Echo', status: 'done', result: 'a' },
+          { callId: 'c2', toolName: 'greet', serverName: 'Echo', status: 'error', error: 'boom' },
+        ])}
+      />,
     );
-    fireEvent.click(screen.getByTestId('tool-call-c1'));
-    expect(screen.getByText('boom')).toBeInTheDocument();
+    const chip = screen.getByTestId('server-tool-chip-Echo');
+    expect(chip).toHaveClass('MuiChip-colorSuccess');
+    expect(chip).toHaveTextContent('(1 failed)');
   });
 
-  it('a calling chip without detail does not expand', () => {
-    render(<ToolCallList toolCalls={blocks([{ callId: 'c1', toolName: 't', serverName: 's', status: 'calling' }])} />);
-    fireEvent.click(screen.getByTestId('tool-call-c1'));
-    expect(screen.queryByTestId('tool-call-more-c1')).not.toBeInTheDocument();
+  it('is red only when every call to that server failed', () => {
+    render(
+      <ToolCallList
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'echo', serverName: 'Echo', status: 'error', error: 'boom' },
+          { callId: 'c2', toolName: 'greet', serverName: 'Echo', status: 'error', error: 'bang' },
+        ])}
+      />,
+    );
+    expect(screen.getByTestId('server-tool-chip-Echo')).toHaveClass('MuiChip-colorError');
   });
 
-  it('truncates previews over 500 chars and restores them via "show more"', () => {
+  it('shows a server-name header only when more than one server is expanded at once', () => {
+    render(
+      <ToolCallList
+        toolCalls={calls([
+          { callId: 'c1', toolName: 'echo', serverName: 'Alpha', status: 'done', result: 'a' },
+          { callId: 'c2', toolName: 'search', serverName: 'Beta', status: 'done', result: 'b' },
+        ])}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('server-tool-chip-Alpha'));
+    expect(screen.queryByTestId('server-group-header-Alpha')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('server-tool-chip-Beta'));
+    expect(screen.getByTestId('server-group-header-Alpha')).toHaveTextContent('Alpha');
+    expect(screen.getByTestId('server-group-header-Beta')).toHaveTextContent('Beta');
+  });
+
+  it('truncates long previews with "show more", same as before', () => {
     const longResult = 'x'.repeat(1200);
     render(
-      <ToolCallList toolCalls={blocks([{ callId: 'c1', toolName: 't', serverName: 's', status: 'done', result: longResult }])} />,
+      <ToolCallList
+        toolCalls={calls([{ callId: 'c1', toolName: 't', serverName: 's', status: 'done', result: longResult }])}
+      />,
     );
+    fireEvent.click(screen.getByTestId('server-tool-chip-s'));
     fireEvent.click(screen.getByTestId('tool-call-c1'));
-
-    const truncated = screen.getByText('x'.repeat(500));
-    expect(truncated).toBeInTheDocument();
-    expect(screen.queryByText(longResult)).not.toBeInTheDocument();
-
+    expect(screen.getByText('x'.repeat(500))).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('tool-call-more-c1'));
     expect(screen.getByText(longResult)).toBeInTheDocument();
   });

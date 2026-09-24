@@ -1355,7 +1355,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       expect(callEvent).toEqual({
         type: 'tool-call',
         callId: 'call_1',
-        toolName: 'echo_server__echo',
+        toolName: 'echo', // the unqualified name (route.originalName) — NOT the qualified 'echo_server__echo'
         serverName: 'Echo Server', // display name — NOT the server UUID
       });
       const resultEvent = eventsOfType(event.sender.send, 'tool-result')[0];
@@ -1529,7 +1529,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
       expect(eventsOfType(event.sender.send, 'thinking-start').length).toBeGreaterThanOrEqual(1);
       const toolCallEvents = eventsOfType(event.sender.send, 'tool-call');
       expect(toolCallEvents).toHaveLength(1);
-      expect(toolCallEvents[0]).toEqual(expect.objectContaining({ toolName: 'echo_server__echo' }));
+      expect(toolCallEvents[0]).toEqual(expect.objectContaining({ toolName: 'echo' }));
       const done = eventsOfType(event.sender.send, 'done')[0];
       expect(done).toEqual(expect.objectContaining({ content: 'final answer' }));
     });

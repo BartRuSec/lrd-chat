@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import AssistantTurn from './AssistantTurn';
 import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -32,7 +32,11 @@ describe('AssistantTurn', () => {
       { callId: 'c1', toolName: 'tika__extract', serverName: 'Tika', status: 'done', result: 'text' },
     ]);
     render(<AssistantTurn turn={turn} />);
-    expect(screen.getByTestId('tool-call-c1')).toHaveTextContent('Tika/tika__extract');
+    // The server chip renders first; its call only shows once clicked.
+    const serverChip = screen.getByTestId('server-tool-chip-Tika');
+    expect(serverChip).toHaveTextContent('Tika · 1');
+    fireEvent.click(serverChip);
+    expect(screen.getByTestId('tool-call-c1')).toHaveTextContent('tika__extract');
     expect(screen.getByText(/The answer\./)).toBeInTheDocument();
   });
 

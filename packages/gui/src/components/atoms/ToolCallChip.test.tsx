@@ -23,7 +23,7 @@ describe('ToolCallChip', () => {
     );
     const chip = screen.getByTestId('tool-call-call-1');
     expect(chip).toBeInTheDocument();
-    expect(chip).toHaveTextContent('fs/read_file');
+    expect(chip).toHaveTextContent('read_file');
     expect(chip.querySelector('svg')).not.toBeNull();
   });
 

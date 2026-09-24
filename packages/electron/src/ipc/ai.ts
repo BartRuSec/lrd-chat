@@ -583,25 +583,33 @@ export function registerAIHandlers(): void {
 
           for (const tc of result.toolCalls) {
             if (fetchAbortController.signal.aborted) break;
-            // One lookup serves both the display name and the server id —
-            // `ToolRoute` already carries them, no second map hit.
+            // One lookup serves the display name, the server id, and the
+            // unqualified tool name — `ToolRoute` already carries them, no
+            // second map hit.
             const route = toolToServer.get(tc.name);
             const serverName = route?.name ?? 'unknown';
             const serverId = route?.serverId ?? 'unknown';
+            // Display name only: `tc.name` (the qualified `server__tool`
+            // form) is what the LLM and `mcpManager.callTool` use to route
+            // the call — the UI shows `originalName` since the server is
+            // already identified by its own chip, and a rejected/unknown
+            // tool (no route) falls back to the qualified name rather than
+            // showing nothing.
+            const displayToolName = route?.originalName ?? tc.name;
             // The route's server is always in `callLimits` (same bundle set);
             // the fallback is defensive only.
             const limit = route
               ? callLimits.get(serverId) ?? MCP_DEFAULT_TOOL_CALLS_PER_TURN
               : undefined;
             const used = callsPerServer.get(serverId) ?? 0;
-            emit({ type: 'tool-call', callId: tc.id, toolName: tc.name, serverName });
+            emit({ type: 'tool-call', callId: tc.id, toolName: displayToolName, serverName });
             if (limit !== undefined && limit > 0 && used >= limit) {
               // Over the per-server per-turn limit: don't execute, but report
               // it — the model needs the feedback to wrap the turn up. The
               // rejected call does NOT increment the counter, and `continue`
               // skips only this call (later parallel calls in the round run).
               const errMsg = mcpToolCallLimitMessage(serverName, limit);
-              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'error', error: errMsg });
+              emit({ type: 'tool-result', callId: tc.id, toolName: displayToolName, serverName, status: 'error', error: errMsg });
               workingMessages.push({ role: 'tool', content: `[Tool error] ${errMsg}`, tool_call_id: tc.id });
               continue;
             }
@@ -619,12 +627,12 @@ export function registerAIHandlers(): void {
               for (const artifact of detectProducedArtifacts(candidates, before)) {
                 emit({ type: 'artifact', ...artifact });
               }
-              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'done', result: toolResult });
+              emit({ type: 'tool-result', callId: tc.id, toolName: displayToolName, serverName, status: 'done', result: toolResult });
               workingMessages.push({ role: 'tool', content: toolResult, tool_call_id: tc.id });
             } catch (error) {
               if (fetchAbortController.signal.aborted) break;
               const errMsg = error instanceof Error ? error.message : String(error);
-              emit({ type: 'tool-result', callId: tc.id, toolName: tc.name, serverName, status: 'error', error: errMsg });
+              emit({ type: 'tool-result', callId: tc.id, toolName: displayToolName, serverName, status: 'error', error: errMsg });
               workingMessages.push({ role: 'tool', content: `[Tool error] ${errMsg}`, tool_call_id: tc.id });
             }
           }
