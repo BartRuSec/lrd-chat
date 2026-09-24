@@ -5,7 +5,7 @@ import { useSettingsStore } from '../settingsStore';
 import { useUiStore } from '../uiStore';
 import { isNewChatName } from '../../utils/naming';
 import { formatGenerationError } from '../../utils/generationErrors';
-import { answerText, type TurnState } from '../../utils/turnReducer';
+import { answerText, toolBlocks, type TurnState } from '../../utils/turnReducer';
 import type { PendingResponseEntry } from '../../types';
 import { generateSessionTitle, generateTitleWithAI } from './title';
 
@@ -29,15 +29,18 @@ export interface TurnFinalizeContext {
 /**
  * The single settlement path for a turn — success, failure and stop alike.
  *
- * Persistence policy (one row per outcome, never two for the same text):
+ * Persistence policy (one row per outcome, never two for the same text).
+ * "Some text" here also covers "no text but at least one tool chip" — a turn
+ * that only got as far as calling a tool before settling still gets an
+ * assistant row, carrying just the chip(s):
  *
- * | outcome            | assistant row | system row           | toast |
- * |--------------------|---------------|----------------------|-------|
- * | done               | full answer   | —                    | —     |
- * | aborted, some text | partial       | ⏹ Generation stopped | —     |
- * | aborted, no text   | —             | ⏹ Generation stopped | —     |
- * | error, some text   | partial       | ⚠ Generation failed  | yes   |
- * | error, no text     | —             | ⚠ Generation failed  | yes   |
+ * | outcome                    | assistant row      | system row           | toast |
+ * |-----------------------------|--------------------|----------------------|-------|
+ * | done                        | full answer         | —                    | —     |
+ * | aborted, some text/tools    | partial (+ chips)   | ⏹ Generation stopped | —     |
+ * | aborted, no text or tools   | —                   | ⏹ Generation stopped | —     |
+ * | error, some text/tools      | partial (+ chips)   | ⚠ Generation failed  | yes   |
+ * | error, no text or tools     | —                   | ⚠ Generation failed  | yes   |
  *
  * The short marker is deliberate on both failure rows: the actionable message
  * (with its error code) goes to the toast, while history keeps a one-line
@@ -56,9 +59,21 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   // hit a session that is already gone.
   const sessionExists = (): boolean => useSessionStore.getState().sessions.some((s) => s.id === sessionId);
   const text = answerText(turn);
+  // The turn is settled by construction here — a block still 'calling' never
+  // got its matching tool-result (Stop mid-call, or the connection dropped)
+  // and never will. Persisted as 'calling' it would render as a permanently
+  // in-progress chip in history; 'error' reflects that it did not complete.
+  const tools = toolBlocks(turn).map(({ callId, toolName, serverName, status: toolStatus, result, error }) => ({
+    callId,
+    toolName,
+    serverName,
+    status: toolStatus === 'calling' ? ('error' as const) : toolStatus,
+    result,
+    error: toolStatus === 'calling' ? (error ?? 'Interrupted before completion') : error,
+  }));
 
   if (sessionExists()) {
-    if (text) {
+    if (text || tools.length > 0) {
       // On a completed turn the backend told us what it actually served, and
       // a legacy backend that told us nothing must stay unlabelled rather
       // than be labelled with a guess. An interrupted turn never got that
@@ -68,7 +83,14 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
           ? turn.model
           : turn.model || useSettingsStore.getState().selectedModel || DEFAULT_MODEL;
       await db
-        .addMessage({ id: crypto.randomUUID(), sessionId, role: 'assistant', content: text, model })
+        .addMessage({
+          id: crypto.randomUUID(),
+          sessionId,
+          role: 'assistant',
+          content: text,
+          model,
+          ...(tools.length > 0 ? { toolCalls: tools } : {}),
+        })
         .catch((e) => console.error('Failed to persist response:', e));
     }
 

@@ -214,7 +214,7 @@ const Sidebar: React.FC = () => {
     try {
       await deleteSession(id);
       if (wasActive) {
-        useChatStore.getState().clearChat();
+        useChatStore.getState().clearChat(id);
       }
       showToast({ severity: 'success', message: 'Chat deleted' });
     } catch {
@@ -254,8 +254,8 @@ const Sidebar: React.FC = () => {
     const wasActive = activeSessionId !== null && ids.includes(activeSessionId);
     try {
       await deleteSessions(ids);
-      if (wasActive) {
-        useChatStore.getState().clearChat();
+      if (wasActive && activeSessionId) {
+        useChatStore.getState().clearChat(activeSessionId);
       }
       showToast({ severity: 'success', message: `${ids.length} ${ids.length === 1 ? 'chat' : 'chats'} deleted` });
     } catch {

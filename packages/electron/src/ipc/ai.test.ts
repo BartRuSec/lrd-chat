@@ -25,7 +25,15 @@ vi.mock('../mcp/manager.js', () => ({
 
 vi.stubGlobal('fetch', vi.fn());
 
-const { registerAIHandlers, streamOnce, buildOpenAIRequestBody, computeTurnRoundBudget } = await import('./ai.js');
+const {
+  registerAIHandlers,
+  streamOnce,
+  buildOpenAIRequestBody,
+  computeTurnRoundBudget,
+  consumeThinkTags,
+  createThinkFilterState,
+  flushPendingContent,
+} = await import('./ai.js');
 
 /**
  * Everything now travels on ONE channel, so tests read the emitted
@@ -70,6 +78,75 @@ const resetMcpMocks = () => {
   // agentic describe).
   mockMcpManager.getToolCallLimits.mockReturnValue(new Map());
 };
+
+describe('consumeThinkTags — inline <think> filtering (pure)', () => {
+  const run = (chunks: string[]): { content: string; thinkStarts: number; pendingAtEnd: string } => {
+    const state = createThinkFilterState();
+    let content = '';
+    let thinkStarts = 0;
+    for (const chunk of chunks) {
+      consumeThinkTags(
+        state,
+        chunk,
+        (t) => { content += t; },
+        () => { thinkStarts += 1; },
+      );
+    }
+    return { content, thinkStarts, pendingAtEnd: state.pendingBuffer };
+  };
+
+  it('passes plain content through untouched — no tag, no-op', () => {
+    const { content, thinkStarts } = run(['just a normal answer, nothing special.']);
+    expect(content).toBe('just a normal answer, nothing special.');
+    expect(thinkStarts).toBe(0);
+  });
+
+  it('strips a <think>...</think> block that arrives in one chunk', () => {
+    const { content, thinkStarts } = run(['before <think>reasoning here</think> after']);
+    expect(content).toBe('before  after');
+    expect(thinkStarts).toBe(1);
+  });
+
+  it('strips a think block whose open/close tags are split across chunks', () => {
+    const { content, thinkStarts } = run([
+      'before <th',
+      'ink>reasoning ',
+      'continues</th',
+      'ink> after',
+    ]);
+    expect(content).toBe('before  after');
+    expect(thinkStarts).toBe(1);
+  });
+
+  it('</think> and trailing real content arriving in the SAME chunk both take effect', () => {
+    const { content, thinkStarts } = run(['<think>hmm</think>the actual answer']);
+    expect(content).toBe('the actual answer');
+    expect(thinkStarts).toBe(1);
+  });
+
+  it('a literal "<thi" that never becomes a real tag is flushed at stream end via flushPendingContent', () => {
+    const state = createThinkFilterState();
+    let content = '';
+    consumeThinkTags(state, 'the code is <thi', (t) => { content += t; }, () => {});
+    // Held back — could still become "<think>" with more chunks.
+    expect(content).toBe('the code is ');
+    expect(state.pendingBuffer).toBe('<thi');
+
+    flushPendingContent(state, (t) => { content += t; });
+    expect(content).toBe('the code is <thi');
+    expect(state.pendingBuffer).toBe('');
+  });
+
+  it('flushPendingContent is a no-op while still inside an unterminated think block', () => {
+    const state = createThinkFilterState();
+    consumeThinkTags(state, '<think>never closed', () => {}, () => {});
+    expect(state.inThinkTag).toBe(true);
+
+    let flushed = false;
+    flushPendingContent(state, () => { flushed = true; });
+    expect(flushed).toBe(false);
+  });
+});
 
 describe('AI IPC Handlers', () => {
   beforeEach(() => {
@@ -1109,6 +1186,37 @@ describe('Agentic tool-calling loop (MCP)', () => {
       expect(send).toHaveBeenCalledWith({ type: 'thinking-end' });
     });
 
+    it('OpenAI: inline <think>...</think> in content (split across deltas) is filtered like reasoning_content', async () => {
+      const fetchMock = vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          body: openaiSse([
+            { choices: [{ delta: { content: '<think>let me rea' } }] },
+            { choices: [{ delta: { content: 'son about this</think>The final answer' } }] },
+          ]),
+        }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const send = vi.fn();
+      const result = await runStreamOnce(
+        's1',
+        [{ role: 'user', content: 'hi' }],
+        undefined,
+        'http://localhost:8000/v1',
+        'openai',
+        undefined,
+        'gpt-4',
+        0.7,
+        100,
+        send,
+        new AbortController(),
+      );
+      expect(result.text).toBe('The final answer');
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-start' });
+      expect(send).toHaveBeenCalledWith({ type: 'thinking-end' });
+      expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('reason') }));
+    });
+
     it('Anthropic: text + tool_use blocks → correct round result', async () => {
       const events = [
         { type: 'message_start', message: { id: 'msg_1', model: 'claude-3' } },
@@ -1371,6 +1479,59 @@ describe('Agentic tool-calling loop (MCP)', () => {
       // And the final answer streams live rather than arriving in one burst.
       const chunkCalls = eventsOfType(event.sender.send, 'text-delta');
       expect(chunkCalls.some((c) => c.text === 'final answer')).toBe(true);
+    });
+
+    it('OpenAI: reasoning_content and tool_calls in the SAME delta both take effect', async () => {
+      const route = { serverId: 'srv-1', originalName: 'echo', name: 'Echo Server' };
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route]]),
+      });
+      mockMcpManager.callTool.mockResolvedValue('42');
+
+      const fetchMock = vi.fn((url: string) => {
+        if (url === 'http://localhost:8000/v1/chat/completions') {
+          return fetchMock.mock.calls.length === 1
+            ? Promise.resolve({
+                ok: true,
+                // A backend that batches reasoning and the tool-call delta
+                // into one SSE chunk — the `continue` bug used to drop the
+                // tool_calls accumulation entirely for this delta.
+                body: openaiSse([
+                  {
+                    choices: [
+                      {
+                        delta: {
+                          reasoning_content: 'deciding to call the tool',
+                          tool_calls: [
+                            { index: 0, id: 'call_1', function: { name: 'echo_server__echo', arguments: '{}' } },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ]),
+              })
+            : Promise.resolve({
+                ok: true,
+                body: openaiSse([{ choices: [{ delta: { content: 'final answer' } }] }]),
+              });
+        }
+        return Promise.reject(new Error(`unexpected url ${url}`));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const handler = getStreamHandler();
+      const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+      handler(event, basePayload);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      expect(eventsOfType(event.sender.send, 'thinking-start').length).toBeGreaterThanOrEqual(1);
+      const toolCallEvents = eventsOfType(event.sender.send, 'tool-call');
+      expect(toolCallEvents).toHaveLength(1);
+      expect(toolCallEvents[0]).toEqual(expect.objectContaining({ toolName: 'echo_server__echo' }));
+      const done = eventsOfType(event.sender.send, 'done')[0];
+      expect(done).toEqual(expect.objectContaining({ content: 'final answer' }));
     });
 
     it('tool error → error event sent, loop continues', async () => {

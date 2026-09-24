@@ -61,6 +61,7 @@ Full set in `docs/CONVENTIONS.md`. The ones that change your first action:
 - **User-facing messages go to `uiStore.showToast`** — one queue, one `ToastHost`. Do not add a component-local `Snackbar` or drill an `onError` callback.
 - **Prefer reusing an existing IPC channel or store over adding one.**
 - Types are hand-duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` — change both. **The one exception is the AI streaming protocol**: `StreamEvent` / `StreamEnvelope` live once in `packages/shared/src/stream.ts` and are imported by both processes through the `@lrdchat/*` alias.
+- **DB schema changes touch both `baseSchema.ts` and a new migration file** — base schema is kept always current for fresh installs, not frozen; see `docs/CONVENTIONS.md` → Schema Migrations.
 
 ## Testing
 

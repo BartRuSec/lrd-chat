@@ -1066,6 +1066,109 @@ describe('Chat Store — messages', () => {
   });
 });
 
+describe('Chat Store — messages (sequence guard against loadMessages races)', () => {
+  it('two overlapping loadMessages resolved out of order: the later-issued one wins', async () => {
+    const older: Message[] = [{ id: 'm-old', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
+    const newer: Message[] = [{ id: 'm-new', sessionId: 'test-session', role: 'user', content: 'new', createdAt: 2 }];
+
+    let resolveFirst: (v: Message[]) => void = () => {};
+    const firstPromise = new Promise<Message[]>((resolve) => {
+      resolveFirst = resolve;
+    });
+    vi.mocked(db.getMessages).mockImplementationOnce(() => firstPromise).mockImplementationOnce(() => Promise.resolve(newer));
+
+    // Issued first, but its IPC round-trip resolves LAST.
+    const p1 = useChatStore.getState().loadMessages('test-session');
+    // Issued second, resolves first.
+    const p2 = useChatStore.getState().loadMessages('test-session');
+    await p2;
+    expect(useChatStore.getState().messages).toEqual(newer);
+
+    resolveFirst(older);
+    await p1;
+    // The stale, later-resolving load must not clobber the newer result.
+    expect(useChatStore.getState().messages).toEqual(newer);
+  });
+
+  it('addMessage during an in-flight loadMessages for the same session survives the load resolving', async () => {
+    // Establish that `messages` already belongs to 'test-session' — the
+    // realistic precondition (the user is already looking at this session)
+    // before the race below begins.
+    vi.mocked(db.getMessages).mockResolvedValueOnce([]);
+    await useChatStore.getState().loadMessages('test-session');
+
+    let resolveLoad: (v: Message[]) => void = () => {};
+    const loadPromise = new Promise<Message[]>((resolve) => {
+      resolveLoad = resolve;
+    });
+    vi.mocked(db.getMessages).mockImplementationOnce(() => loadPromise);
+
+    // Issued BEFORE the optimistic append below.
+    const loadDone = useChatStore.getState().loadMessages('test-session');
+    await useChatStore.getState().addMessage({ id: 'm-user', sessionId: 'test-session', role: 'user', content: 'hi' });
+    expect(useChatStore.getState().messages).toHaveLength(1);
+
+    // The stale load resolves afterwards, with a snapshot that predates the send.
+    resolveLoad([]);
+    await loadDone;
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(useChatStore.getState().messages[0].id).toBe('m-user');
+  });
+
+  it('addMessage for a just-switched-to session does NOT append onto the still-displayed previous session — and the incoming load is not blocked', async () => {
+    // The user is on session B; `messages` holds B's rows.
+    mockedSessionState().activeSessionId = 'session-b';
+    vi.mocked(db.getMessages).mockResolvedValueOnce([
+      { id: 'm-b', sessionId: 'session-b', role: 'user', content: 'from B', createdAt: 1 },
+    ]);
+    await useChatStore.getState().loadMessages('session-b');
+    expect(useChatStore.getState().messages).toHaveLength(1);
+
+    // The user switches to session A — activeSessionId flips immediately,
+    // but `messages` is not cleared first (App.tsx's real behavior) and the
+    // load for A has not resolved yet.
+    mockedSessionState().activeSessionId = 'session-a';
+    let resolveLoadA: (v: Message[]) => void = () => {};
+    const loadAPromise = new Promise<Message[]>((resolve) => {
+      resolveLoadA = resolve;
+    });
+    vi.mocked(db.getMessages).mockImplementationOnce(() => loadAPromise);
+    const loadADone = useChatStore.getState().loadMessages('session-a');
+
+    // The user sends in A before that load resolves.
+    await useChatStore.getState().addMessage({ id: 'm-a', sessionId: 'session-a', role: 'user', content: 'from A' });
+    // Must NOT have landed on B's still-displayed array.
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(useChatStore.getState().messages[0].id).toBe('m-b');
+
+    // The in-flight load for A must not have been invalidated by the send —
+    // it lands with A's real row (persisted by `addMessage`'s db write) once
+    // `db.getMessages` would actually return it; here the resolved value
+    // simulates that.
+    resolveLoadA([{ id: 'm-a', sessionId: 'session-a', role: 'user', content: 'from A', createdAt: 2 }]);
+    await loadADone;
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(useChatStore.getState().messages[0].id).toBe('m-a');
+  });
+
+  it('addMessage for a brand-new chat appends immediately even before its loadMessages resolves (messages is currently empty)', async () => {
+    // `messages` is empty and `messagesSessionId` (if set at all) is stale —
+    // this is the deferred-session-create path in `sendMessage`: switchSession
+    // has already flipped to the new session, but its `loadMessages` has not
+    // resolved yet. An empty array belongs to no session, so there is nothing
+    // to corrupt — the send must still echo immediately.
+    expect(useChatStore.getState().messages).toHaveLength(0);
+
+    const msg = await useChatStore
+      .getState()
+      .addMessage({ id: 'm-first', sessionId: 'brand-new-session', role: 'user', content: 'hello' });
+
+    expect(msg.id).toBe('m-first');
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(useChatStore.getState().messages[0].id).toBe('m-first');
+  });
+});
+
 describe('Chat Store — title generation on completion', () => {
   it('renames a "New Chat" session with the AI title on successful completion', async () => {
     const h = createStreamMock();
@@ -1368,6 +1471,24 @@ describe('Chat Store — MCP tool chips on the turn', () => {
     h.fireDone('test-session', 'The answer is 42.');
     await flush();
     expect(assistantCalls()[0].content).toBe('The answer is 42.');
+  });
+
+  it('Stop mid-tool-call persists the chip as error, not stuck "calling" forever', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Read the file');
+
+    h.fireToolCall('test-session', { callId: 'c1', toolName: 'srv__echo', serverName: 'Echo' }, 0);
+    // No matching fireToolResult — the call was still in flight when stopped.
+    expect(toolBlocks(requireTurn('test-session'))[0].status).toBe('calling');
+
+    useChatStore.getState().stopGeneration();
+    await flush();
+
+    const assistants = assistantCalls();
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0].toolCalls).toHaveLength(1);
+    expect(assistants[0].toolCalls?.[0]).toMatchObject({ callId: 'c1', status: 'error' });
+    expect(assistants[0].toolCalls?.[0].error).toBeTruthy();
   });
 
   it('records files a tool produced on the turn', async () => {

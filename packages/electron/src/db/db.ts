@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Session, Category, Message, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import type { Session, Category, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 import { initSchema } from './migrate.js';
@@ -69,6 +69,7 @@ interface MessageRow {
   content: string;
   model: string | null;
   created_at: number;
+  tool_calls: string | null;
 }
 
 interface AttachmentMetaRow {
@@ -130,6 +131,15 @@ function rowToCategory(row: CategoryRow): Category {
 }
 
 function rowToMessage(row: MessageRow): Message {
+  let toolCalls: MessageToolCall[] | undefined;
+  if (row.tool_calls) {
+    try {
+      const parsed: unknown = JSON.parse(row.tool_calls);
+      if (Array.isArray(parsed)) toolCalls = parsed as MessageToolCall[];
+    } catch {
+      toolCalls = undefined;
+    }
+  }
   return {
     id: row.id,
     sessionId: row.session_id,
@@ -137,6 +147,7 @@ function rowToMessage(row: MessageRow): Message {
     content: row.content,
     model: row.model ?? undefined,
     createdAt: row.created_at,
+    ...(toolCalls ? { toolCalls } : {}),
   };
 }
 
@@ -438,10 +449,18 @@ export function addMessage(message: Omit<Message, 'createdAt'>): Message {
   const now = Date.now();
   const db = getDb();
   const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, session_id, role, content, model, created_at, tool_calls)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
-  stmt.run(message.id, message.sessionId, message.role, message.content, message.model ?? null, now);
+  stmt.run(
+    message.id,
+    message.sessionId,
+    message.role,
+    message.content,
+    message.model ?? null,
+    now,
+    message.toolCalls && message.toolCalls.length > 0 ? JSON.stringify(message.toolCalls) : null,
+  );
   // FTS shadow table: index every row EXCEPT system markers (search scope is
   // user + assistant only — the single write path for all message roles).
   if (message.role !== 'system') {

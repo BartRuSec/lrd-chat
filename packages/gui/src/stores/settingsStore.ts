@@ -113,7 +113,7 @@ export const useSettingsStore = create<SettingsState>()(
         if (activeSessionId) {
           cs.abortSession(activeSessionId);
         }
-        cs.clearChat();                       // reset display/streaming state
+        cs.clearChat(activeSessionId ?? undefined); // reset display/streaming state
         set({ selectedModel: '', connectionStatus: 'disconnected' });
       },
 

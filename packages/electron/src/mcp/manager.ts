@@ -183,11 +183,30 @@ export class McpManager {
    * `sanitizedServerName__toolName` for uniqueness.
    */
   getLlmToolsBundle(): { tools: LlmTool[]; toolToServer: Map<string, ToolRoute> } {
+    const eligible = [...this.servers.values()].filter(
+      (entry) => entry.config.enabled && entry.status.status === 'connected',
+    );
+
+    // Two servers can sanitize to the same qualifier (e.g. "My Server" and
+    // "my_server") — count first so EVERY member of a colliding group gets a
+    // stable, id-derived suffix (not just the second one seen), keeping the
+    // qualifier independent of connection order. See `resolveQualifiedName`
+    // below for why order-dependence is exactly what to avoid here.
+    const qualifierCounts = new Map<string, number>();
+    for (const entry of eligible) {
+      const base = sanitizeServerName(entry.config.name);
+      qualifierCounts.set(base, (qualifierCounts.get(base) ?? 0) + 1);
+    }
+    const qualifierFor = (entry: McpServerEntry): string => {
+      const base = sanitizeServerName(entry.config.name);
+      if ((qualifierCounts.get(base) ?? 0) <= 1) return base;
+      return `${base}_${entry.config.id.replace(/-/g, '').slice(0, 6)}`;
+    };
+
     const tools: LlmTool[] = [];
     const toolToServer = new Map<string, ToolRoute>();
-    for (const entry of this.servers.values()) {
-      if (!entry.config.enabled || entry.status.status !== 'connected') continue;
-      const qualifier = sanitizeServerName(entry.config.name);
+    for (const entry of eligible) {
+      const qualifier = qualifierFor(entry);
       for (const tool of entry.status.tools ?? []) {
         const qualified = `${qualifier}__${tool.name}`;
         tools.push({

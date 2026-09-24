@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import AttachmentChip from '../atoms/AttachmentChip';
 import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
+import ToolCallList from './ToolCallList';
 import type { Message } from '../../types';
 import { useSettingsStore } from '../../stores/settingsStore';
 
@@ -55,7 +56,10 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
           {message.content}
         </Typography>
       ) : (
-        <MarkdownRenderer content={message.content} />
+        <>
+          {message.toolCalls && message.toolCalls.length > 0 && <ToolCallList toolCalls={message.toolCalls} />}
+          <MarkdownRenderer content={message.content} />
+        </>
       )}
       {message.attachments && message.attachments.length > 0 && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>

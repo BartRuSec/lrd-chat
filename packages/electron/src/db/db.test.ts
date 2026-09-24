@@ -296,11 +296,11 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the base (v1) schema including mcp_servers, the extraction cache, messages_fts and categories', () => {
+  it('creates the current base schema including mcp_servers, the extraction cache, messages_fts and categories', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
-    expect(userVersion(d)).toBe(1);
+    expect(userVersion(d)).toBe(BASE_VERSION);
     expect(tableNames(d)).toContain('mcp_servers');
     // The FTS5 shadow table is a virtual table, but it still appears in
     // sqlite_master with type = 'table' — the existing helper sees it.
@@ -319,7 +319,16 @@ describe('initSchema — fresh install', () => {
     const d = new Database(file);
     db.initSchema(d);
     db.initSchema(d); // second run must early-return without error
-    expect(userVersion(d)).toBe(1);
+    expect(userVersion(d)).toBe(BASE_VERSION);
+    d.close();
+  });
+
+  it('the base schema already includes messages.tool_calls — fresh installs never replay migration0002', () => {
+    const file = path.join(tmpDir, 'fresh-toolcalls.db');
+    const d = new Database(file);
+    db.initSchema(d);
+    const cols = (d.prepare('PRAGMA table_info(messages)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toContain('tool_calls');
     d.close();
   });
 });
@@ -384,12 +393,25 @@ describe('runMigrations — generic mechanism', () => {
 });
 
 describe('MIGRATIONS registry — invariants', () => {
-  it('is strictly ascending and contiguous, starting at BASE_VERSION + 1', () => {
-    let expected = BASE_VERSION + 1;
+  // 2, not BASE_VERSION + 1: BASE_VERSION is squashed forward to track the
+  // newest migration (see the next test), so it can no longer anchor this
+  // check. The product's real migration history started at v1 (the original,
+  // now-historical base) and the first migration is v2 — that anchor is
+  // fixed forever, independent of how far BASE_VERSION has since caught up.
+  const FIRST_MIGRATION_VERSION = 2;
+
+  it('is strictly ascending and contiguous, starting at 2', () => {
+    let expected = FIRST_MIGRATION_VERSION;
     for (const migration of MIGRATIONS) {
       expect(migration.version).toBe(expected);
       expected += 1;
     }
+  });
+
+  it('BASE_VERSION is squashed forward to match the newest migration — fresh installs must never replay migration history', () => {
+    const newest =
+      MIGRATIONS.length > 0 ? MIGRATIONS[MIGRATIONS.length - 1].version : FIRST_MIGRATION_VERSION - 1;
+    expect(BASE_VERSION).toBe(newest);
   });
 });
 
@@ -733,6 +755,41 @@ describe('categories', () => {
       "deleteCategory: unknown category id 'ghost'",
     );
     expect(db.getCategory(cat.id)).not.toBeNull();
+  });
+});
+
+describe('messages — tool_calls round-trip', () => {
+  it('addMessage persists toolCalls, getMessages parses them back', () => {
+    const session = db.createSession({ id: 's-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const toolCalls = [
+      { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'done' as const, result: '42' },
+      { callId: 'call_2', toolName: 'echo_server__fail', serverName: 'Echo Server', status: 'error' as const, error: 'boom' },
+    ];
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: 'here you go', toolCalls });
+
+    const messages = db.getMessages(session.id);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].toolCalls).toEqual(toolCalls);
+  });
+
+  it('a message with no toolCalls round-trips with the field absent', () => {
+    const session = db.createSession({ id: 's-no-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: 'plain answer' });
+
+    const messages = db.getMessages(session.id);
+    expect(messages[0].toolCalls).toBeUndefined();
+  });
+
+  it('an assistant row can carry tool_calls with empty content (DB layer round-trips whatever status it is given — callers, e.g. finalizeTurn, decide what a settled "calling" status means)', () => {
+    const session = db.createSession({ id: 's-tools-only', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const toolCalls = [
+      { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'calling' as const },
+    ];
+    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: '', toolCalls });
+
+    const messages = db.getMessages(session.id);
+    expect(messages[0].content).toBe('');
+    expect(messages[0].toolCalls).toEqual(toolCalls);
   });
 });
 

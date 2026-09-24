@@ -311,3 +311,14 @@ db.pragma('foreign_keys = ON');
 const stmt = db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?)');
 stmt.run(id, sessionId, role, content, createdAt);
 ```
+
+### Schema Migrations
+
+Every schema change touches **both** of these, in the same commit — never one without the other:
+
+1. A new file under `packages/electron/src/db/migrations/` (e.g. `000N-add-thing.ts`), registered in `migrations/index.ts`. This is what carries an **existing** installation forward (`ALTER TABLE`, backfills, etc).
+2. The identical end state applied directly to `BASE_SCHEMA_SQL` in `packages/electron/src/db/schema/baseSchema.ts`, with `BASE_VERSION` bumped to match the new migration's version.
+
+`baseSchema.ts` is **not** frozen — it is kept always current, squashed forward every time a migration lands. This is deliberate: without it, a fresh install years into the product's life would have to replay every historical migration in sequence just to reach today's schema. With it, a fresh install (`user_version = 0`) executes one up-to-date `CREATE TABLE ...` and needs zero migrations to catch up — `migrate.ts` already supports this without any code change (fresh install: exec base schema → `user_version = BASE_VERSION` → the migration loop for `version > current` comes up empty, since the base is already current).
+
+**Invariant:** `BASE_VERSION` must never be bumped higher than what `BASE_SCHEMA_SQL` actually contains — do that and fresh installs silently skip a real change. `packages/electron/src/db/db.test.ts` (`MIGRATIONS registry — invariants`) asserts `BASE_VERSION` always equals the newest migration's version, so a mismatch fails CI rather than shipping.

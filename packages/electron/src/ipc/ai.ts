@@ -127,6 +127,108 @@ export const buildOpenAIRequestBody = (
   return body;
 };
 
+const THINK_OPEN = '<think>';
+const THINK_CLOSE = '</think>';
+
+/** Per-round state for `consumeThinkTags` — reset at the start of each `streamOnce` call. */
+export interface ThinkFilterState {
+  inThinkTag: boolean;
+  /** A tail fragment that might still become `<think>`/`</think>` once more chunks arrive. */
+  pendingBuffer: string;
+}
+
+export const createThinkFilterState = (): ThinkFilterState => ({ inThinkTag: false, pendingBuffer: '' });
+
+/**
+ * Longest suffix of `s` that is also a prefix of `needle` — the largest
+ * amount of `s`'s tail that could still turn into `needle` once more text
+ * arrives. Used to hold back a chunk-boundary-split tag instead of either
+ * emitting a fragment of it as content or matching it too early.
+ */
+const longestPartialSuffixMatch = (s: string, needle: string): number => {
+  const lowerS = s.toLowerCase();
+  const max = Math.min(s.length, needle.length - 1);
+  for (let len = max; len > 0; len--) {
+    if (lowerS.slice(s.length - len) === needle.slice(0, len)) return len;
+  }
+  return 0;
+};
+
+/**
+ * Streaming-safe filter for inline `<think>...</think>` markup that some
+ * OpenAI-compatible reasoning backends/proxies emit inside `delta.content`
+ * instead of the dedicated `reasoning_content` field. Chunk boundaries can
+ * split a tag arbitrarily, so this buffers a possible partial match in
+ * `state.pendingBuffer` across calls rather than searching each chunk in
+ * isolation.
+ *
+ * `onContent` is called (possibly more than once) with each real-text segment
+ * in order — including, in one call, both the tail of a think block AND
+ * trailing real content that follows `</think>` in the same chunk.
+ * `onThinkStart` fires once per opening tag; nothing calls back on close —
+ * the reducer's existing `startContent`-driven "thinking → answer" transition
+ * already fires the moment the next real content segment is reported.
+ *
+ * If the stream ends with a non-tag fragment still held in `pendingBuffer`
+ * (checked via `flushPendingContent`), the caller must flush it as ordinary
+ * content — otherwise real text that merely resembled the start of a tag
+ * (e.g. a literal "<thi" the model wrote) would silently vanish.
+ */
+export const consumeThinkTags = (
+  state: ThinkFilterState,
+  rawChunk: string,
+  onContent: (text: string) => void,
+  onThinkStart: () => void,
+): void => {
+  let buf = state.pendingBuffer + rawChunk;
+  state.pendingBuffer = '';
+
+  while (buf.length > 0) {
+    if (!state.inThinkTag) {
+      const openIdx = buf.toLowerCase().indexOf(THINK_OPEN);
+      if (openIdx === -1) {
+        const holdBack = longestPartialSuffixMatch(buf, THINK_OPEN);
+        const safe = buf.slice(0, buf.length - holdBack);
+        if (safe) onContent(safe);
+        state.pendingBuffer = holdBack > 0 ? buf.slice(buf.length - holdBack) : '';
+        buf = '';
+      } else {
+        const before = buf.slice(0, openIdx);
+        if (before) onContent(before);
+        onThinkStart();
+        state.inThinkTag = true;
+        buf = buf.slice(openIdx + THINK_OPEN.length);
+      }
+    } else {
+      const closeIdx = buf.toLowerCase().indexOf(THINK_CLOSE);
+      if (closeIdx === -1) {
+        // Everything here is inside the tag and discarded either way — only
+        // hold back a possible partial `</think>` so it can be recognized if
+        // completed in a later chunk.
+        const holdBack = longestPartialSuffixMatch(buf, THINK_CLOSE);
+        state.pendingBuffer = holdBack > 0 ? buf.slice(buf.length - holdBack) : '';
+        buf = '';
+      } else {
+        state.inThinkTag = false;
+        buf = buf.slice(closeIdx + THINK_CLOSE.length);
+      }
+    }
+  }
+};
+
+/**
+ * Flushes a `pendingBuffer` fragment that never completed into a tag by the
+ * time the stream ended — it was real content all along. A no-op while still
+ * inside an (unterminated) think block, since that content was never meant
+ * to reach the answer.
+ */
+export const flushPendingContent = (state: ThinkFilterState, onContent: (text: string) => void): void => {
+  if (!state.inThinkTag && state.pendingBuffer) {
+    onContent(state.pendingBuffer);
+    state.pendingBuffer = '';
+  }
+};
+
 export interface StreamOnceOptions {
   sessionId: string;
   messages: AgenticMessage[];
@@ -219,6 +321,8 @@ export const streamOnce = async ({
   // per-index `partial_json` — finalized when the block stops).
   const openaiToolAcc: Map<number, { id: string; name: string; arguments: string }> = new Map();
   const anthropicToolAcc: Map<number, { id: string; name: string; arguments: string }> = new Map();
+  // A think block cannot span rounds — each round is its own POST/response.
+  const thinkFilter = createThinkFilterState();
 
   /** Thinking → answer transition, emitted once per round. */
   const startThinking = (): void => {
@@ -320,18 +424,27 @@ export const streamOnce = async ({
               }
             | undefined;
 
-          // reasoning_content — thinking phase
+          // reasoning_content — thinking phase. Never mixed with `content` in
+          // the same delta in practice, but some backends batch it together
+          // with `tool_calls` — an early `continue` here would silently drop
+          // that delta's tool-call accumulation below.
           if (delta?.reasoning_content) {
             startThinking();
-            // Don't include reasoning in text
-            continue;
-          }
-
-          // content — actual response
-          if (delta?.content) {
-            startContent();
-            text += delta.content;
-            emit({ type: 'text-delta', text: delta.content });
+          } else if (delta?.content) {
+            // Some OpenAI-compatible reasoning backends emit thinking as
+            // literal <think>...</think> markup inside `content` instead of
+            // `reasoning_content` — filter it out the same way either form
+            // arrives, so the UI reacts identically regardless of backend.
+            consumeThinkTags(
+              thinkFilter,
+              delta.content,
+              (t) => {
+                startContent();
+                text += t;
+                emit({ type: 'text-delta', text: t });
+              },
+              startThinking,
+            );
           }
 
           // tool_calls — accumulate per index (id once, name/arguments appended)
@@ -350,6 +463,15 @@ export const streamOnce = async ({
         }
       }
     }
+
+    // A fragment held back as a possible partial "<think>"/"</think>" match
+    // that never completed by the time the stream ended was real content all
+    // along — flush it rather than silently dropping it.
+    flushPendingContent(thinkFilter, (t) => {
+      startContent();
+      text += t;
+      emit({ type: 'text-delta', text: t });
+    });
   } finally {
     reader.releaseLock();
     const entry = activeTurns.get(sessionId);

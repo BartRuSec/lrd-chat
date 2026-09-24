@@ -1,14 +1,20 @@
 /**
- * The schema every fresh install starts from — schema version 1.
+ * The schema every fresh install starts from — kept always up to date with
+ * the latest schema version, NOT frozen at v1.
  *
- * This file is frozen once merged: it represents the starting point of the
- * migration history, not a running snapshot of "the current schema". Every
- * future schema change (once the product has real installs) is a new file
- * under `migrations/`, never an edit here — see `migrate.ts` for why fresh
- * installs and upgrades share one code path (base schema + migrations
- * applied in the same loop), which is what keeps this file safe to freeze.
+ * Every schema change touches this file AND adds a migration under
+ * `migrations/`, in lockstep: the migration carries EXISTING installs
+ * forward via `ALTER`/etc, while this file lets a fresh install (`user_version
+ * = 0`) reach the same end state in one `CREATE TABLE`, without replaying an
+ * ever-growing chain of historical migrations. `BASE_VERSION` must always
+ * equal the highest migration version — bump it whenever a change lands
+ * here. See `migrate.ts` for why fresh installs and upgrades share one loop
+ * (fresh install: exec this SQL → `user_version = BASE_VERSION` → the
+ * migration loop for `version > current` comes up empty because the base is
+ * already current), and `docs/CONVENTIONS.md` → Schema Migrations for the
+ * full rule.
  */
-export const BASE_VERSION = 1;
+export const BASE_VERSION = 2;
 
 export const BASE_SCHEMA_SQL = `
   CREATE TABLE categories (
@@ -37,7 +43,8 @@ export const BASE_SCHEMA_SQL = `
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     model TEXT,
-    created_at INTEGER
+    created_at INTEGER,
+    tool_calls TEXT
   );
 
   CREATE TABLE attachments (

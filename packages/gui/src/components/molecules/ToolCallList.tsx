@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Box } from '@mui/material';
 import ToolCallChip from '../atoms/ToolCallChip';
-import type { ToolBlock } from '../../utils/turnReducer';
+import type { ToolCallDisplay } from '../../utils/turnReducer';
 
 interface ToolCallListProps {
   /** The turn's tool blocks, in the order the model requested them. */
-  toolCalls: ToolBlock[];
+  toolCalls: ToolCallDisplay[];
 }
 
 /**

@@ -28,6 +28,15 @@ export type TurnBlock =
 /** A `TurnBlock` of kind 'tool' — what the chips render. */
 export type ToolBlock = Extract<TurnBlock, { kind: 'tool' }>;
 
+/**
+ * What the tool-call chip components actually need — `ToolBlock` minus its
+ * live-only `kind`/`round`. A persisted `MessageToolCall` (`types/index.ts`)
+ * has the same field names, so it satisfies this type structurally with no
+ * conversion, letting `MessageBubble` reuse `ToolCallChip`/`ToolCallList`
+ * built for the live turn.
+ */
+export type ToolCallDisplay = Pick<ToolBlock, 'callId' | 'toolName' | 'serverName' | 'status' | 'result' | 'error'>;
+
 export type TurnStatus =
   /** MCP attachment extraction (`files:prepare`) is running. */
   | 'preparing'

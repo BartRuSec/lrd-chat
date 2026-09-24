@@ -92,12 +92,41 @@ interface ChatState {
   sendMessage: (content: string, attachments?: FileData[]) => Promise<void>;
   /** Applies one main-process stream event. The ONLY stream entry point. */
   applyStreamEvent: (envelope: StreamEnvelope) => void;
-  clearChat: () => void;
+  /** `sessionId`, when known, invalidates any in-flight `loadMessages` for it. */
+  clearChat: (sessionId?: string) => void;
   stopGeneration: (sessionId?: string) => void;
   abortSession: (sessionId: string) => void;
 }
 
 export const useChatStore = create<ChatState>((set, get) => {
+  /**
+   * Per-session request sequence, guarding `messages` against out-of-order
+   * async writes. Three independent call sites can issue a `loadMessages` for
+   * the same session (App.tsx on session switch, `finalizeTurn` on settle,
+   * `sessionStore` after `recoverInterruptedGenerations`) — without this, the
+   * IPC round-trip that resolves LAST wins even when it was issued first,
+   * clobbering a fresher `messages` snapshot with a stale one. Keyed per
+   * session (not global) since background sessions keep issuing loads too.
+   */
+  const messagesSeq = new Map<string, number>();
+  const bumpSeq = (sessionId: string): number => {
+    const seq = (messagesSeq.get(sessionId) ?? 0) + 1;
+    messagesSeq.set(sessionId, seq);
+    return seq;
+  };
+
+  /**
+   * Which session's rows `messages` currently holds — set only once a
+   * `loadMessages` actually applies. `App.tsx` switches `activeSessionId`
+   * and kicks off `loadMessages` for the new session WITHOUT first clearing
+   * `messages`, so there's a window where `activeSessionId` already points
+   * at the new session while `messages` still shows the previous one's rows.
+   * `addMessage`'s optimistic append must not land in that stale array (it
+   * would silently create a hybrid of two sessions' rows) — this is what it
+   * checks before appending.
+   */
+  let messagesSessionId: string | null = null;
+
   /** Replaces one session's turn; `null` removes it. */
   const putTurn = (sessionId: string, turn: TurnState | null): void => {
     set((state) => {
@@ -123,12 +152,17 @@ export const useChatStore = create<ChatState>((set, get) => {
     pendingFiles: [],
 
     loadMessages: async (sessionId: string) => {
+      const seq = bumpSeq(sessionId);
       try {
         const messages = await db.getMessages(sessionId);
+        // Discard if a newer operation for this session (another load, or an
+        // optimistic `addMessage`) has already landed — this resolved late.
+        if (messagesSeq.get(sessionId) !== seq) return;
         // Guard: discard the result if the user switched sessions while this
         // IPC call was in flight — a stale load would overwrite the newly
         // switched session's messages.
         if (useSessionStore.getState().activeSessionId !== sessionId) return;
+        messagesSessionId = sessionId;
         set({ messages });
       } catch (e) {
         console.error('Failed to load messages:', e);
@@ -139,7 +173,22 @@ export const useChatStore = create<ChatState>((set, get) => {
     // generation lifecycle (see the policy table in finalizeTurn).
     addMessage: async (message) => {
       const msg = await db.addMessage(message);
-      set((state) => ({ messages: [...state.messages, msg] }));
+      // Append when `messages` already holds THIS session's rows, OR when it
+      // is currently empty — an empty array belongs to no session, so there
+      // is nothing to corrupt (this is what keeps a brand-new chat's first
+      // message echoing immediately: right after the deferred-session-create
+      // path in `sendMessage`, `messagesSessionId` has not caught up yet, but
+      // `messages` is `[]`). Anywhere in between — `messages` non-empty AND
+      // for a different session — appending would land on the still-displayed
+      // previous session's array, so it is skipped: the in-flight
+      // `loadMessages` for the new session will bring `msg` in once it lands.
+      if (messagesSessionId === message.sessionId || get().messages.length === 0) {
+        set((state) => ({ messages: [...state.messages, msg] }));
+        // Invalidate any `loadMessages` still in flight for this session that
+        // was issued BEFORE this optimistic append — it would otherwise
+        // resolve afterwards with a snapshot missing `msg` and clobber it.
+        bumpSeq(message.sessionId);
+      }
       return msg;
     },
 
@@ -293,7 +342,9 @@ export const useChatStore = create<ChatState>((set, get) => {
     // Display state ONLY — never generation state. Sole call site: the Sidebar
     // delete flow when the deleted session was active. Other sessions'
     // in-flight generations are untouched by construction.
-    clearChat: () => {
+    clearChat: (sessionId?: string) => {
+      if (sessionId) bumpSeq(sessionId);
+      messagesSessionId = null;
       set({ messages: [] });
     },
 

@@ -286,6 +286,42 @@ describe('McpManager', () => {
       expect(bundle.toolToServer.get('beta__echo')?.originalName).toBe('echo');
     });
 
+    it('disambiguates two server names that collide after sanitization (order-independent)', async () => {
+      mockState.listToolsImpl = () =>
+        Promise.resolve({ tools: [{ name: 'echo', inputSchema: { type: 'object' } }] });
+      // "My Server" and "my_server" both sanitize to "my_server".
+      await manager.connect(stdioServer({ id: 'a', name: 'My Server' }));
+      await manager.connect(stdioServer({ id: 'b', name: 'my_server' }));
+      const bundle = manager.getLlmToolsBundle();
+
+      const names = bundle.tools.map((t) => t.function.name);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(2); // distinct, not colliding
+
+      // Every member of the colliding group is suffixed (not just the
+      // second one), so the qualifier does not depend on connect order.
+      expect(names.every((n) => n !== 'my_server__echo')).toBe(true);
+
+      const nameForServer = (serverId: string): string | undefined =>
+        [...bundle.toolToServer.entries()].find(([, route]) => route.serverId === serverId)?.[0];
+      const qualifiedA = nameForServer('a');
+      const qualifiedB = nameForServer('b');
+      expect(qualifiedA).toBeDefined();
+      expect(qualifiedB).toBeDefined();
+      expect(qualifiedA).not.toBe(qualifiedB);
+
+      // Each qualified name resolves back to the correct server's tool.
+      expect(manager.resolveQualifiedName('a', 'echo')).toBe(qualifiedA);
+      expect(manager.resolveQualifiedName('b', 'echo')).toBe(qualifiedB);
+    });
+
+    it('a non-colliding server keeps the plain sanitized qualifier (no visible change)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ name: 'Solo Server' }));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools.map((t) => t.function.name)).toEqual(['solo_server__echo', 'solo_server__greet']);
+    });
+
     it('excludes disabled servers', async () => {
       mockState.listToolsImpl = twoToolList;
       await manager.connect(stdioServer({ id: 'a', name: 'Alpha', enabled: false }));

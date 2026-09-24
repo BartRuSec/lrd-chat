@@ -37,6 +37,16 @@ export interface SessionSearchHit {
   snippet: string | null;
 }
 
+/** One persisted tool call, for the chips rendered under an assistant message. Field names match `ToolBlock` (`utils/turnReducer.ts`) minus its live-only `kind`/`round`. */
+export interface MessageToolCall {
+  callId: string;
+  toolName: string;
+  serverName: string;
+  status: 'calling' | 'done' | 'error';
+  result?: string;
+  error?: string;
+}
+
 export interface Message {
   id: string;
   sessionId: string;
@@ -46,6 +56,8 @@ export interface Message {
   model?: string;
   createdAt: number;
   attachments?: AttachmentMeta[];
+  /** Tool calls made while producing this message (assistant rows only). */
+  toolCalls?: MessageToolCall[];
 }
 
 export interface Attachment {
