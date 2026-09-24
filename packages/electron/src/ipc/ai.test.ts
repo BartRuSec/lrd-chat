@@ -375,8 +375,9 @@ describe('AI IPC Handlers', () => {
     expect(call.temperature).toBe(0.3);
     expect(call.maxOutputTokens).toBe(4096);
     // The OpenAI-compatible reasoning-off convention, forwarded verbatim via
-    // providerOptions under the provider's own configured name ('lrd-chat').
-    expect(call.providerOptions).toEqual({ 'lrd-chat': { enable_thinking: false } });
+    // providerOptions under the provider's own configured name ('lrd-chat'),
+    // camelCased per @ai-sdk/openai-compatible's key resolution.
+    expect(call.providerOptions).toEqual({ lrdChat: { enable_thinking: false } });
   });
 
   it('ai:generateTitle cleans up raw model output (markdown/fences/length) via extractTitle', async () => {

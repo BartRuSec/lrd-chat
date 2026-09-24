@@ -357,7 +357,7 @@ export function registerAIHandlers(): void {
         providerOptions:
           type === 'anthropic'
             ? { anthropic: { thinking: { type: 'disabled' } } }
-            : { 'lrd-chat': { enable_thinking: false } },
+            : { lrdChat: { enable_thinking: false } },
       });
 
       return extractTitle(result.text);
