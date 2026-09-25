@@ -30,6 +30,11 @@ if (typeof window !== 'undefined') {
   w._lrdChatUiStore = useUiStore;
 }
 
+// Without this, dropping a file anywhere the app doesn't handle it itself
+// makes Chromium navigate the whole window to the file's file:// URL.
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
 const Root: React.FC = () => {
   const theme = useUiStore((state) => state.theme);
 

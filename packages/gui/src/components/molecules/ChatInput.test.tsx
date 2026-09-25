@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent, waitFor } from '@testing-library/react';
 import ChatInput from './ChatInput';
 import { useChatStore } from '../../stores/chatStore';
 
@@ -300,6 +300,143 @@ describe('ChatInput', () => {
     await waitFor(() => {
       expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined, true);
     });
+  });
+
+  it('pasting an image with no typed text stages it and sends it as FileData', async () => {
+    const { container } = render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    const file = new File([new TextEncoder().encode('png-bytes')], 'image.png', { type: 'image/png' });
+    const item = { kind: 'file', type: 'image/png', getAsFile: () => file };
+    fireEvent.paste(textarea, { clipboardData: { items: [item] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        '',
+        [expect.objectContaining({ name: 'image.png', mimeType: 'image/png' })],
+        undefined,
+      );
+    });
+  });
+
+  it('pasting plain text does not stage a file and does not block default paste', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    const item = { kind: 'string', type: 'text/plain', getAsFile: () => null };
+    const event = createEvent.paste(textarea, { clipboardData: { items: [item] } });
+    fireEvent(textarea, event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(useChatStore.getState().pendingFiles).toHaveLength(0);
+  });
+
+  it('a file item whose getAsFile() returns null stages nothing and does not crash', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    const item = { kind: 'file', type: 'image/png', getAsFile: () => null };
+    const event = createEvent.paste(textarea, { clipboardData: { items: [item] } });
+    fireEvent(textarea, event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(useChatStore.getState().pendingFiles).toHaveLength(0);
+  });
+
+  it('ignores pasted files while streaming', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const textarea = screen.getByPlaceholderText('Generating...');
+    const file = new File([new TextEncoder().encode('png-bytes')], 'image.png', { type: 'image/png' });
+    const item = { kind: 'file', type: 'image/png', getAsFile: () => file };
+    fireEvent.paste(textarea, { clipboardData: { items: [item] } });
+
+    expect(useChatStore.getState().pendingFiles).toHaveLength(0);
+  });
+
+  it('mixed file and text paste still stages the file and blocks default paste', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    const file = new File([new TextEncoder().encode('png-bytes')], 'image.png', { type: 'image/png' });
+    const fileItem = { kind: 'file', type: 'image/png', getAsFile: () => file };
+    const textItem = { kind: 'string', type: 'text/plain', getAsFile: () => null };
+    const event = createEvent.paste(textarea, { clipboardData: { items: [fileItem, textItem] } });
+    fireEvent(textarea, event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(useChatStore.getState().pendingFiles).toHaveLength(1);
+    expect(useChatStore.getState().pendingFiles[0].name).toBe('image.png');
+  });
+
+  it('dropping a file with no typed text stages it and sends it as FileData', async () => {
+    const { container } = render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    const file = new File([new TextEncoder().encode('png-bytes')], 'image.png', { type: 'image/png' });
+    fireEvent.drop(textarea, { dataTransfer: { types: ['Files'], files: [file] } });
+
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith(
+        '',
+        [expect.objectContaining({ name: 'image.png', mimeType: 'image/png' })],
+        undefined,
+      );
+    });
+  });
+
+  it('ignores a dropped file while streaming', () => {
+    render(<ChatInput isStreaming onStop={mockStopGeneration} />);
+
+    const textarea = screen.getByPlaceholderText('Generating...');
+    const file = new File([new TextEncoder().encode('png-bytes')], 'image.png', { type: 'image/png' });
+    fireEvent.drop(textarea, { dataTransfer: { types: ['Files'], files: [file] } });
+
+    expect(useChatStore.getState().pendingFiles).toHaveLength(0);
+  });
+
+  it('ignores a non-file drag (e.g. dragged text) and does not show the drop hint', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.dragEnter(textarea, { dataTransfer: { types: ['text/plain'], files: [] } });
+
+    expect(screen.queryByPlaceholderText('Drop to attach…')).not.toBeInTheDocument();
+
+    fireEvent.drop(textarea, { dataTransfer: { types: ['text/plain'], files: [] } });
+    expect(useChatStore.getState().pendingFiles).toHaveLength(0);
+  });
+
+  it('shows a drop hint on dragEnter and clears it on the matching dragLeave', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.dragEnter(textarea, { dataTransfer: { types: ['Files'], files: [] } });
+    expect(screen.getByPlaceholderText('Drop to attach…')).toBeInTheDocument();
+
+    fireEvent.dragLeave(textarea);
+    expect(screen.getByPlaceholderText('Type a message...')).toBeInTheDocument();
+  });
+
+  it('keeps the drop hint visible through a nested dragEnter/dragLeave pair', () => {
+    render(<ChatInput />);
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.dragEnter(textarea, { dataTransfer: { types: ['Files'], files: [] } });
+    fireEvent.dragEnter(textarea, { dataTransfer: { types: ['Files'], files: [] } });
+    fireEvent.dragLeave(textarea);
+    expect(screen.getByPlaceholderText('Drop to attach…')).toBeInTheDocument();
+
+    fireEvent.dragLeave(textarea);
+    expect(screen.getByPlaceholderText('Type a message...')).toBeInTheDocument();
   });
 
   it('clicking the reasoning toggle turns it off for the next send', async () => {

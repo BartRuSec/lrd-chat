@@ -25,6 +25,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const [inputValue, setInputValue] = useState('');
   const attachmentFiles = useChatStore((s) => s.pendingFiles);
   const [isSending, setIsSending] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const dragCounter = useRef(0);
   const { sendMessage, turn } = useChat();
   const { reasoningControlEnabled } = useSettings();
   // Default on — the point of the toggle is to sometimes turn reasoning OFF.
@@ -80,6 +82,50 @@ const ChatInput: React.FC<ChatInputProps> = ({
     } finally {
       setIsSending(false);
     }
+  };
+
+  // Deliberate: file presence always wins over accompanying text/HTML — avoids
+  // inserting raw paths/garbage; loses inline-image-with-caption text as a
+  // rare tradeoff.
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (isDisabled) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files = Array.from(items)
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (files.length === 0) return;
+    e.preventDefault();
+    addPendingFiles(files);
+  };
+
+  const isFileDrag = (e: React.DragEvent<HTMLDivElement>) => e.dataTransfer.types.includes('Files');
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (isDisabled || !isFileDrag(e)) return;
+    e.preventDefault();
+    dragCounter.current += 1;
+    setIsDraggingOver(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (isDisabled || !isFileDrag(e)) return;
+    e.preventDefault(); // required on every dragover to permit a drop
+  };
+
+  const handleDragLeave = () => {
+    dragCounter.current = Math.max(0, dragCounter.current - 1);
+    if (dragCounter.current === 0) setIsDraggingOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    dragCounter.current = 0;
+    setIsDraggingOver(false);
+    if (isDisabled) return;
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    addPendingFiles(files);
   };
 
   const handleStop = () => {
@@ -168,8 +214,19 @@ const ChatInput: React.FC<ChatInputProps> = ({
             handleSend();
           }
         }}
+        onPaste={handlePaste}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
         placeholder={
-          isPreparing ? 'Preparing attachments…' : isStreaming ? 'Generating...' : 'Type a message...'
+          isDraggingOver
+            ? 'Drop to attach…'
+            : isPreparing
+              ? 'Preparing attachments…'
+              : isStreaming
+                ? 'Generating...'
+                : 'Type a message...'
         }
         variant="outlined"
         sx={{
@@ -179,6 +236,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
              borderRadius: 2,
              minHeight: 32,
              alignItems: 'center',
+             outline: isDraggingOver ? '2px dashed #1976d2' : 'none',
+             outlineOffset: 2,
              '& fieldset': { border: 'none', borderColor: '#444' },
              '& .MuiOutlinedInput-input': {
                padding: '6px 8px 6px 4px',
