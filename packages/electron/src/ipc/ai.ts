@@ -76,9 +76,9 @@ const toModelUserContent = (content: string | ChatContentPart[]): UserContent =>
     }
     const match = DATA_URL_PATTERN.exec(part.image_url.url);
     if (match) {
-      parts.push({ type: 'image', image: match[2], mediaType: match[1] });
+      parts.push({ type: 'file', data: match[2], mediaType: match[1] });
     } else {
-      parts.push({ type: 'image', image: new URL(part.image_url.url) });
+      parts.push({ type: 'file', data: new URL(part.image_url.url), mediaType: 'image/*' });
     }
   }
   return parts;

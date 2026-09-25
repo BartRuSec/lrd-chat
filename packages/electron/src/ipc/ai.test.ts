@@ -174,7 +174,7 @@ describe('toModelMessages', () => {
       { role: 'user', content: [{ type: 'text', text: 'describe' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
     ]);
     expect(result).toEqual([
-      { role: 'user', content: [{ type: 'text', text: 'describe' }, { type: 'image', image: 'AAAA', mediaType: 'image/png' }] },
+      { role: 'user', content: [{ type: 'text', text: 'describe' }, { type: 'file', data: 'AAAA', mediaType: 'image/png' }] },
     ]);
   });
 
@@ -182,7 +182,7 @@ describe('toModelMessages', () => {
     const result = toModelMessages([
       { role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/x.png' } }] },
     ]);
-    expect(result).toEqual([{ role: 'user', content: [{ type: 'image', image: new URL('https://example.com/x.png') }] }]);
+    expect(result).toEqual([{ role: 'user', content: [{ type: 'file', data: new URL('https://example.com/x.png'), mediaType: 'image/*' }] }]);
   });
 
   it('joins a system/assistant parts-content into one string', () => {
