@@ -8,6 +8,7 @@ export const useSettings = () => {
   const maxTokens = useSettingsStore((s) => s.maxTokens);
   const contextTokens = useSettingsStore((s) => s.contextTokens);
   const exposeAttachmentPaths = useSettingsStore((s) => s.exposeAttachmentPaths);
+  const reasoningControlEnabled = useSettingsStore((s) => s.reasoningControlEnabled);
   const selectedModel = useSettingsStore((s) => s.selectedModel);
   const apiType = useSettingsStore((s) => s.apiType);
   const connectionStatus = useSettingsStore((s) => s.connectionStatus);
@@ -26,6 +27,7 @@ export const useSettings = () => {
     maxTokens,
     contextTokens,
     exposeAttachmentPaths,
+    reasoningControlEnabled,
     selectedModel,
     apiType,
     connectionStatus,

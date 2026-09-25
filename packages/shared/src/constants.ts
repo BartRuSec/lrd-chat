@@ -8,6 +8,18 @@ export const DEFAULT_API_TYPE = 'openai' as const;
 /** Anthropic API version header value (`anthropic-version`). */
 export const ANTHROPIC_VERSION = '2023-06-01';
 
+/** Ceiling for an explicitly-enabled reasoning turn's thinking budget. */
+export const DEFAULT_REASONING_BUDGET_TOKENS = 4096;
+/**
+ * Anthropic requires `thinking.budgetTokens < maxOutputTokens`. Leaves at
+ * least this many tokens of `maxOutputTokens` for the actual answer, so the
+ * budget never crowds out the response.
+ */
+const REASONING_BUDGET_RESERVED_OUTPUT_TOKENS = 1024;
+/** Thinking budget for an explicitly-enabled reasoning turn, capped by the turn's own `maxOutputTokens`. */
+export const computeReasoningBudget = (maxOutputTokens: number): number =>
+  Math.max(1, Math.min(DEFAULT_REASONING_BUDGET_TOKENS, maxOutputTokens - REASONING_BUDGET_RESERVED_OUTPUT_TOKENS));
+
 // ── MCP (Model Context Protocol) ─────────────────────────────────────────────
 /** Timeout for connecting to an MCP server (connect + listTools). */
 export const MCP_CONNECT_TIMEOUT = 15000;

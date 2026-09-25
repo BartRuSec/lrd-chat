@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ChatInput from './ChatInput';
+import { useChatStore } from '../../stores/chatStore';
 
 const mockSendMessage = vi.fn(() => Promise.resolve());
 const mockStopGeneration = vi.fn();
@@ -14,8 +15,14 @@ const mockSessionStore = {
   activeSessionId: 's1',
 };
 
+const mockSettings = { reasoningControlEnabled: false };
+
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockChat,
+}));
+
+vi.mock('../../hooks/useSettings', () => ({
+  useSettings: () => mockSettings,
 }));
 
 vi.mock('../../stores/sessionStore', () => ({
@@ -28,6 +35,11 @@ vi.mock('../../stores/sessionStore', () => ({
 describe('ChatInput', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSettings.reasoningControlEnabled = false;
+    // Real chatStore — a prior test's unsent pending files (the chip-removal
+    // tests never click Send, so `clearPendingFiles` never fires) must not
+    // leak into a later test's send assertion.
+    useChatStore.getState().clearPendingFiles();
   });
 
   it('submit on button click', async () => {
@@ -42,7 +54,7 @@ describe('ChatInput', () => {
     fireEvent.click(sendButton!);
 
     await waitFor(() => {
-      expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined);
+      expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined, undefined);
     });
   });
 
@@ -70,6 +82,7 @@ describe('ChatInput', () => {
             data: expect.any(Uint8Array),
           }),
         ],
+        undefined,
       );
     });
   });
@@ -91,6 +104,7 @@ describe('ChatInput', () => {
       expect(mockSendMessage).toHaveBeenCalledWith(
         '',
         [expect.objectContaining({ name: 'doc.pdf', mimeType: 'application/pdf' })],
+        undefined,
       );
     });
   });
@@ -111,6 +125,7 @@ describe('ChatInput', () => {
       expect(mockSendMessage).toHaveBeenCalledWith(
         '',
         [expect.objectContaining({ name: 'readme.md', mimeType: 'text/markdown' })],
+        undefined,
       );
     });
   });
@@ -139,6 +154,7 @@ describe('ChatInput', () => {
           expect.objectContaining({ name: 'one.png', mimeType: 'image/png', data: expect.any(Uint8Array) }),
           expect.objectContaining({ name: 'two.txt', mimeType: 'text/plain', data: expect.any(Uint8Array) }),
         ],
+        undefined,
       );
     });
   });
@@ -258,6 +274,51 @@ describe('ChatInput', () => {
 
     const textarea = screen.getByPlaceholderText('Generating...');
     expect(textarea).toBeInTheDocument();
+  });
+
+  it('hides the reasoning toggle when reasoningControlEnabled is false', () => {
+    mockSettings.reasoningControlEnabled = false;
+    const { container } = render(<ChatInput />);
+
+    expect(container.querySelector('[data-testid="LightbulbIcon"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-testid="LightbulbOutlinedIcon"]')).not.toBeInTheDocument();
+  });
+
+  it('shows the reasoning toggle, defaulting to on, when reasoningControlEnabled is true', async () => {
+    mockSettings.reasoningControlEnabled = true;
+    const { container } = render(<ChatInput />);
+
+    expect(screen.getByLabelText('Reasoning on (click to turn off)')).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="LightbulbIcon"]')).toBeInTheDocument();
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Hello' } });
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined, true);
+    });
+  });
+
+  it('clicking the reasoning toggle turns it off for the next send', async () => {
+    mockSettings.reasoningControlEnabled = true;
+    const { container } = render(<ChatInput />);
+
+    fireEvent.click(screen.getByLabelText('Reasoning on (click to turn off)'));
+    expect(screen.getByLabelText('Reasoning off (click to turn on)')).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="LightbulbOutlinedIcon"]')).toBeInTheDocument();
+
+    const textarea = screen.getByPlaceholderText('Type a message...');
+    fireEvent.change(textarea, { target: { value: 'Hello' } });
+    const sendButton = container.querySelector('[data-testid="SendIcon"]')?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined, false);
+    });
   });
 
 });

@@ -40,8 +40,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('messages:add', message),
   // apiType is optional — a required parameter may not follow `apiKey?`; the
   // main process guards a missing value with DEFAULT_API_TYPE.
-  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], apiEndpoint: string, temperature?: number, maxTokens?: number, model?: string, apiKey?: string, apiType?: ApiType): void =>
-    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }),
+  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], apiEndpoint: string, temperature?: number, maxTokens?: number, model?: string, apiKey?: string, apiType?: ApiType, reasoningEnabled?: boolean): void =>
+    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType, reasoningEnabled }),
   /**
    * The ONE streaming subscription. Every kind of progress report — text,
    * thinking, tool calls, artifacts, completion, failure — arrives here as a

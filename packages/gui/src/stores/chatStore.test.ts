@@ -267,6 +267,29 @@ describe('Chat Store — sendMessage', () => {
       4096,
       '',
       '','openai',
+      undefined,
+    );
+    h.fireDone('test-session', 'Hi!');
+    await flush();
+  });
+
+  it('forwards an explicit reasoningEnabled through to electron.streamMessage', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Hello there', undefined, false);
+
+    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+      'test-session',
+      expect.any(String),
+      [
+        { role: 'system', content: 'You are helpful' },
+        { role: 'user', content: 'Hello there' },
+      ],
+      'http://localhost:1234/v1',
+      0.7,
+      4096,
+      '',
+      '','openai',
+      false,
     );
     h.fireDone('test-session', 'Hi!');
     await flush();
@@ -363,6 +386,7 @@ describe('Chat Store — sendMessage', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
     h.fireDone('pending-1', 'Hi');
     await flush();
@@ -398,6 +422,7 @@ describe('Chat Store — sendMessage', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
     h.fireDone('created-1', 'Hi');
     await flush();
@@ -444,6 +469,7 @@ describe('Chat Store — sendMessage', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
     h.fireDone('test-session', 'a2');
     await flush();
@@ -529,6 +555,7 @@ describe('Chat Store — sendMessage', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
     h.fireDone('test-session', 'Hi');
     await flush();
@@ -561,6 +588,7 @@ describe('Chat Store — attachments to the model', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
 
     h.fireDone('test-session', 'A cat');
@@ -799,6 +827,7 @@ describe('Chat Store — attachments to the model', () => {
       4096,
       '',
       '','openai',
+      undefined,
     );
 
     h.fireDone('test-session', 'ok');

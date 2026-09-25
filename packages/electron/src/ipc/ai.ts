@@ -15,7 +15,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import type { ChatMessage, ChatContentPart, ApiType } from '../types.js';
 import type { StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, computeReasoningBudget } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/manager.js';
 import { buildAiSdkTools } from './mcpToolSet.js';
 import { EmptyMessagesError, toStreamError } from './streamError.js';
@@ -128,6 +128,43 @@ export const buildLanguageModel = (type: ApiType, apiEndpoint: string, apiKey: s
 };
 
 /**
+ * A minimal structural stand-in for the `ai` SDK's own (unexported)
+ * `ProviderOptions` type (`Record<string, JSONObject>`). An explicit return
+ * type is required here — without one, TS infers a "weak" union across this
+ * function's branches (each missing key typed as `?: undefined`), which
+ * fails the SDK's index-signature type at the `streamText` call site.
+ */
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type ReasoningProviderOptions = Record<string, Record<string, JsonValue>>;
+
+/**
+ * `providerOptions` for the live chat stream, driven by the composer's
+ * optional per-message reasoning toggle (`ChatInput`'s reasoning icon,
+ * gated behind `Settings.reasoningControlEnabled`). `undefined` means no
+ * explicit override — identical to the request this app sent before the
+ * toggle existed. There is no model-capability detection: this is sent
+ * regardless of whether the selected model actually reasons, and a model
+ * that doesn't just ignores it.
+ */
+export const buildReasoningProviderOptions = (
+  type: ApiType,
+  reasoningEnabled: boolean | undefined,
+  maxOutputTokens: number,
+): ReasoningProviderOptions | undefined => {
+  if (reasoningEnabled === undefined) return undefined;
+  if (type === 'anthropic') {
+    return {
+      anthropic: {
+        thinking: reasoningEnabled
+          ? { type: 'enabled', budgetTokens: computeReasoningBudget(maxOutputTokens) }
+          : { type: 'disabled' },
+      },
+    };
+  }
+  return { lrdChat: { enable_thinking: reasoningEnabled } };
+};
+
+/**
  * Rounds this turn may take — a backstop cap, not the primary limit
  * enforcement (see `prepareStep` in `registerAIHandlers`, which stops
  * offering an exhausted server's tools before the budget matters). Worst
@@ -145,7 +182,7 @@ export const computeTurnRoundBudget = (limits: Map<string, number>): number => {
 };
 
 export function registerAIHandlers(): void {
-  ipcMain.on('ai:stream', async (event, { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType }: {
+  ipcMain.on('ai:stream', async (event, { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType, reasoningEnabled }: {
     sessionId: string;
     turnId: string;
     messages: ChatMessage[];
@@ -155,6 +192,7 @@ export function registerAIHandlers(): void {
     model?: string;
     apiKey?: string;
     apiType?: ApiType;
+    reasoningEnabled?: boolean;
   }) => {
     // Type guard: a missing/legacy value defaults to openai (backward compat).
     const type: ApiType = apiType || DEFAULT_API_TYPE;
@@ -234,8 +272,11 @@ export function registerAIHandlers(): void {
             }
           : undefined,
         stopWhen: roundBudget === Number.POSITIVE_INFINITY ? isLoopFinished() : stepCountIs(roundBudget),
-        temperature: temperature ?? 0.7,
+        // Anthropic rejects a custom temperature (and top_p) whenever
+        // extended thinking is explicitly enabled — it requires exactly 1.
+        temperature: type === 'anthropic' && reasoningEnabled === true ? 1 : temperature ?? 0.7,
         maxOutputTokens: maxTokens ?? 4096,
+        providerOptions: buildReasoningProviderOptions(type, reasoningEnabled, maxTokens ?? 4096),
         abortSignal: fetchAbortController.signal,
         // `firstChunkMs` is the correct analogue of the old
         // `fetchWithTimeout(..., STREAM_FETCH_TIMEOUT)`: it only bounds how

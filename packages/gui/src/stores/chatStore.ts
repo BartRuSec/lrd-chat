@@ -89,7 +89,7 @@ interface ChatState {
   // ── Actions ──
   loadMessages: (sessionId: string) => Promise<void>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
-  sendMessage: (content: string, attachments?: FileData[]) => Promise<void>;
+  sendMessage: (content: string, attachments?: FileData[], reasoningEnabled?: boolean) => Promise<void>;
   /** Applies one main-process stream event. The ONLY stream entry point. */
   applyStreamEvent: (envelope: StreamEnvelope) => void;
   /** `sessionId`, when known, invalidates any in-flight `loadMessages` for it. */
@@ -198,7 +198,7 @@ export const useChatStore = create<ChatState>((set, get) => {
      * await a completion race, and the stream subscription lives once at the
      * app level instead of being wired and torn down per send.
      */
-    sendMessage: async (content, attachments) => {
+    sendMessage: async (content, attachments, reasoningEnabled) => {
       const sessionStore = useSessionStore.getState();
       let activeSessionId = sessionStore.activeSessionId;
 
@@ -291,6 +291,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         settings.selectedModel,
         settings.apiKey,
         settings.apiType,
+        reasoningEnabled,
       );
     },
 

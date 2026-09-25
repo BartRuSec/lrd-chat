@@ -48,6 +48,21 @@ describe('Settings Store', () => {
     expect(result.current.apiType).toBe('openai');
   });
 
+  it('should have reasoningControlEnabled default to false', () => {
+    const { result } = renderHook(() => useSettingsStore());
+    expect(result.current.reasoningControlEnabled).toBe(false);
+  });
+
+  it('should update reasoningControlEnabled', () => {
+    const { result } = renderHook(() => useSettingsStore());
+
+    act(() => {
+      result.current.updateSetting('reasoningControlEnabled', true);
+    });
+
+    expect(result.current.reasoningControlEnabled).toBe(true);
+  });
+
   it('switchModel sets selectedModel without any IPC load/unload', () => {
     const mockLoadModel = vi.fn();
     vi.stubGlobal('electron', { loadModel: mockLoadModel });
@@ -326,6 +341,7 @@ describe('Settings Store — partialize', () => {
     expect(persisted).toHaveProperty('maxTokens');
     expect(persisted).toHaveProperty('selectedModel');
     expect(persisted).toHaveProperty('apiType');
+    expect(persisted).toHaveProperty('reasoningControlEnabled');
 
     // apiKey is NOT persisted — it is encrypted in the OS keychain (safeStorage)
     expect(persisted).not.toHaveProperty('apiKey');

@@ -10,7 +10,7 @@ import type { FieldErrors } from '../../utils/settingsValidation';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
 import McpServersSection from './McpServersSection';
-import AttachmentsSection from './AttachmentsSection';
+import AdvancedSettingsSection from './AdvancedSettingsSection';
 import ConnectionSettingsSection from './ConnectionSettingsSection';
 import GenerationSettingsSection from './GenerationSettingsSection';
 import AppearanceSettingsSection from './AppearanceSettingsSection';
@@ -22,7 +22,7 @@ const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same 
  * all-or-nothing `handleSaveOnBlur`; the individual cards are controlled
  * organisms (`ConnectionSettingsSection`, `GenerationSettingsSection`,
  * `AppearanceSettingsSection`) plus the `McpServersSection` and
- * `AttachmentsSection` organisms.
+ * `AdvancedSettingsSection` organisms.
  */
 const SettingsPanel: React.FC = () => {
   const {
@@ -184,8 +184,6 @@ const SettingsPanel: React.FC = () => {
 
       <McpServersSection />
 
-      <AttachmentsSection />
-
       <ConnectionSettingsSection
         localEndpoint={localEndpoint}
         onEndpointChange={setLocalEndpoint}
@@ -214,6 +212,8 @@ const SettingsPanel: React.FC = () => {
       />
 
       <AppearanceSettingsSection themeSkin={themeSkin} onThemeSkinChange={setThemeSkin} />
+
+      <AdvancedSettingsSection />
 
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>

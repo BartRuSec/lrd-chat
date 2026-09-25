@@ -432,6 +432,77 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     expect(createAnthropicMock).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'sk-ant-key', fetch: undefined }));
   });
 
+  describe('per-message reasoning toggle (Settings > Advanced, ChatInput)', () => {
+    const fakeEvent = () => ({ sender: { send: vi.fn(), isDestroyed: () => false } });
+
+    it('reasoningEnabled omitted: no providerOptions at all (unchanged pre-toggle behavior)', async () => {
+      currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1' });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toBeUndefined();
+    });
+
+    it('reasoningEnabled: false, openai-compatible backend — disables via lrdChat.enable_thinking', async () => {
+      currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1', reasoningEnabled: false });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toEqual({ lrdChat: { enable_thinking: false } });
+    });
+
+    it('reasoningEnabled: true, openai-compatible backend — enables via lrdChat.enable_thinking', async () => {
+      currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1', reasoningEnabled: true });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toEqual({ lrdChat: { enable_thinking: true } });
+    });
+
+    it('reasoningEnabled: false, anthropic — disables via native thinking, temperature untouched', async () => {
+      currentAnthropicModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), {
+        sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
+        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', temperature: 0.4, reasoningEnabled: false,
+      });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toEqual({ anthropic: { thinking: { type: 'disabled' } } });
+      expect(options.temperature).toBe(0.4);
+    });
+
+    it('reasoningEnabled: true, anthropic — enables native thinking with a budget, forces temperature to 1', async () => {
+      // Anthropic's extended-thinking API rejects any temperature other than
+      // 1 (and any custom top_p) once thinking is explicitly enabled.
+      currentAnthropicModel = modelWithRounds([round([...reasoningDelta('hmm'), ...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), {
+        sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
+        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', temperature: 0.4, maxTokens: 2048, reasoningEnabled: true,
+      });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toEqual({ anthropic: { thinking: { type: 'enabled', budgetTokens: 1024 } } });
+      expect(options.temperature).toBe(1);
+    });
+
+    it('reasoningEnabled: true, anthropic, no maxTokens given — budget derives from the 4096 default', async () => {
+      currentAnthropicModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+      const handler = getStreamHandler();
+      await handler(fakeEvent(), {
+        sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
+        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', reasoningEnabled: true,
+      });
+
+      const options = streamTextSpy.mock.calls[0][0];
+      expect(options.providerOptions).toEqual({ anthropic: { thinking: { type: 'enabled', budgetTokens: 3072 } } });
+    });
+  });
+
   it('ai:generateTitle (anthropic): resolves via generateText, disables thinking via providerOptions', async () => {
     currentAnthropicModel = modelWithGeneratedText('My Title');
 

@@ -3,10 +3,13 @@ import { Box, TextField, IconButton, Paper } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import LightbulbIcon from '@mui/icons-material/Lightbulb';
+import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
 import { mimeFromFilename } from '@lrdchat/constants';
 import { useChat } from '../../hooks/useChat';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
+import { useSettings } from '../../hooks/useSettings';
 import type { FileData } from '../../types';
 import PendingAttachmentChips from './PendingAttachmentChips';
 
@@ -23,6 +26,10 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const attachmentFiles = useChatStore((s) => s.pendingFiles);
   const [isSending, setIsSending] = useState(false);
   const { sendMessage, turn } = useChat();
+  const { reasoningControlEnabled } = useSettings();
+  // Default on — the point of the toggle is to sometimes turn reasoning OFF.
+  // Resets to on each app/component lifetime; not persisted per message.
+  const [reasoningEnabled, setReasoningEnabled] = useState(true);
   // MCP attachment extraction can take seconds before the stream opens.
   const isPreparing = turn?.status === 'preparing';
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);
@@ -61,7 +68,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
     try {
       const fileData =
         pendingFiles.length > 0 ? await Promise.all(pendingFiles.map(readFileData)) : undefined;
-      await sendMessage(text, fileData && fileData.length > 0 ? fileData : undefined);
+      await sendMessage(
+        text,
+        fileData && fileData.length > 0 ? fileData : undefined,
+        reasoningControlEnabled ? reasoningEnabled : undefined,
+      );
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : 'Failed to send message';
       console.error('Failed to send message:', error);
@@ -115,16 +126,33 @@ const ChatInput: React.FC<ChatInputProps> = ({
 
       <PendingAttachmentChips files={attachmentFiles} onRemove={removePendingFile} />
 
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0 }}>
        <IconButton
          size="small"
         onClick={() => fileInputRef.current?.click()}
         color="inherit"
-        sx={{ color: '#e0e0e0', opacity: isDisabled ? 0.4 : 1 }}
+        sx={{ p: 0.5, color: '#e0e0e0', opacity: isDisabled ? 0.4 : 1 }}
         disabled={isDisabled}
       >
            <AttachFileIcon fontSize="small" />
       </IconButton>
+
+      {reasoningControlEnabled && (
+        <IconButton
+          size="small"
+          onClick={() => setReasoningEnabled((v) => !v)}
+          disabled={isDisabled}
+          aria-label={reasoningEnabled ? 'Reasoning on (click to turn off)' : 'Reasoning off (click to turn on)'}
+          aria-pressed={reasoningEnabled}
+          sx={{
+            p: 0.5,
+            color: reasoningEnabled ? '#ffca28' : '#e0e0e0',
+            opacity: isDisabled ? 0.4 : reasoningEnabled ? 1 : 0.6,
+          }}
+        >
+          {reasoningEnabled ? <LightbulbIcon fontSize="small" /> : <LightbulbOutlinedIcon fontSize="small" />}
+        </IconButton>
+      )}
 
        <TextField
          fullWidth
@@ -153,12 +181,12 @@ const ChatInput: React.FC<ChatInputProps> = ({
              alignItems: 'center',
              '& fieldset': { border: 'none', borderColor: '#444' },
              '& .MuiOutlinedInput-input': {
-               padding: '6px 8px',
+               padding: '6px 8px 6px 4px',
                fontSize: '0.875rem',
                lineHeight: 1.4,
              },
              '& .MuiInputBase-inputMultiline': {
-               padding: '6px 8px',
+               padding: '6px 8px 6px 4px',
              },
             '&:hover fieldset': { borderColor: '#555' },
             '&.Mui-focused fieldset': { borderColor: '#1976d2' },

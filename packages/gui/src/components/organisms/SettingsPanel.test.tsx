@@ -297,6 +297,7 @@ describe('SettingsPanel', () => {
         'settings-section-connection',
         'settings-section-generation',
         'settings-section-appearance',
+        'settings-section-advanced',
       ];
       for (const id of ids) {
         expect(screen.getByTestId(id)).toBeInTheDocument();

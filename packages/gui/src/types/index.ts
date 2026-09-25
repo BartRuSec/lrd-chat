@@ -129,6 +129,8 @@ export interface Settings {
   contextTokens?: number;
   /** Tell the model where an attached file is on disk. */
   exposeAttachmentPaths?: boolean;
+  /** Whether the composer shows a per-message reasoning on/off toggle. No model-capability detection — sent regardless and ignored by models that don't reason. */
+  reasoningControlEnabled?: boolean;
   // Optional bearer token / API key for hosted OpenAI-compatible backends.
   // Held in memory only; at rest it is encrypted with the OS keychain
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.
@@ -326,6 +328,8 @@ export interface LRDChatAPI {
     // Optional (not last-required) — a required parameter may not follow
     // `apiKey?`; the main process guards a missing value with DEFAULT_API_TYPE.
     apiType?: ApiType,
+    /** Per-message reasoning override. `undefined` = no explicit providerOptions (today's default behavior). */
+    reasoningEnabled?: boolean,
   ) => void;
   /** The ONE streaming subscription — every progress report arrives here. */
   onStreamEvent: (cb: (envelope: StreamEnvelope) => void) => () => void;
