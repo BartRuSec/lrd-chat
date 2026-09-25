@@ -51,6 +51,9 @@ function createWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      // Packaged builds must not expose DevTools at all — this disables the
+      // default menu item, its keyboard shortcut, and "Inspect Element".
+      devTools: !app.isPackaged,
     },
   });
 
@@ -78,8 +81,9 @@ function createWindow(): BrowserWindow {
   if (app.isPackaged) {
     win.loadFile(getGuiURL());
   } else {
+    // DevTools stay closed on startup — open them with the default Electron
+    // shortcut (Cmd+Alt+I on macOS, Ctrl+Shift+I elsewhere) when needed.
     win.loadURL(VITE_DEV_SERVER_URL);
-    win.webContents.openDevTools();
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -112,10 +116,11 @@ app.whenReady().then(() => {
   // instance running right now keeps its own files.
   sweepStaleWorkspaces();
 
-  // Set the macOS dock icon during dev and in the packaged app. An .icns path
-  // fails to load in this Electron version, so use a transparent 512px PNG.
+  // Override the macOS dock icon only in dev — the packaged app already ships
+  // with the correct icon set at install time. An .icns path fails to load in
+  // this Electron version, so use a transparent 512px PNG.
   // app.dock is macOS-only and may be undefined on other platforms.
-  if (process.platform === 'darwin') {
+  if (!app.isPackaged && process.platform === 'darwin') {
     app.dock?.setIcon(iconPath('icon-transparent.png'));
   }
 
