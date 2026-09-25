@@ -50,7 +50,6 @@ export interface TurnFinalizeContext {
  */
 export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): Promise<void> => {
   const { sessionId, status } = turn;
-  ctx.clearTurn(sessionId);
 
   const sessionStore = useSessionStore.getState();
   const isActive = sessionStore.activeSessionId === sessionId;
@@ -119,11 +118,21 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   }
 
   if (isActive) {
+    // Load the persisted messages BEFORE dropping the live turn, so the
+    // in-flight `AssistantTurn` bubble is never removed from the DOM before
+    // its persisted replacement is in `messages` to take its place — doing
+    // it the other way around shrinks the scrollable content for one render,
+    // which can make the browser clamp a scrolled-up viewport back toward
+    // the bottom and get misread as the user re-latching to it.
     await ctx.loadMessages(sessionId);
-  } else if (status === 'done' && sessionExists()) {
-    // Background success: the answer is already in the DB — the sidebar's
-    // green dot (pendingResponses) is the way back to it.
-    ctx.setPendingResponse(sessionId, { messageId: crypto.randomUUID(), createdAt: Date.now() });
+    ctx.clearTurn(sessionId);
+  } else {
+    ctx.clearTurn(sessionId);
+    if (status === 'done' && sessionExists()) {
+      // Background success: the answer is already in the DB — the sidebar's
+      // green dot (pendingResponses) is the way back to it.
+      ctx.setPendingResponse(sessionId, { messageId: crypto.randomUUID(), createdAt: Date.now() });
+    }
   }
 
   if (status === 'done') await promoteAndTitle(sessionId);

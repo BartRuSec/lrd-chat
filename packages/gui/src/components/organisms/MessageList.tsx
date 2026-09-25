@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useCallback, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useCallback, useState } from 'react';
 import { Box, IconButton, Typography } from '@mui/material';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import MessageBubble from '../molecules/MessageBubble';
@@ -15,10 +15,6 @@ interface MessageListProps {
 
 /** Distance (px) from the bottom within which a scroll re-latches to "follow". */
 const RELATCH_THRESHOLD_PX = 8;
-/** Window (ms) during which our own programmatic scrolls are ignored by the
- *  scroll listener — must cover a `behavior: 'smooth'` scroll's event tail,
- *  not just its (synchronous) start. */
-const PROGRAMMATIC_SCROLL_SUPPRESS_MS = 150;
 
 /**
  * The scrollable message area: empty state, persisted message bubbles and —
@@ -53,14 +49,24 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
   }
 
   // Scroll events caused by OUR OWN programmatic scrolling must not be read
-  // as "the user scrolled away" by handleScroll below. A boolean flag can't
-  // do this reliably — `behavior: 'smooth'` spreads its scroll events out
-  // over time — so we suppress for a short window instead.
-  const suppressUntilRef = useRef(0);
+  // as "the user scrolled away" by handleScroll below. Rather than guessing
+  // how long that takes (a `behavior: 'smooth'` scroll's event tail has no
+  // fixed duration, and streaming can re-snap faster than any fixed window),
+  // track what we last told the element to do and compare against the LIVE
+  // position — self-corrects regardless of timing.
+  //
+  // `animated` matters: an `'auto'` snap is synchronous — the instant it
+  // runs, scrollTop IS the target, so there is no "mid-flight" window to
+  // wait out, and a later event showing a different position is necessarily
+  // a separate, later action (streaming re-snapping to newer content, or a
+  // genuine scrollbar drag) rather than this same scroll still in progress.
+  // A `'smooth'` scroll, by contrast, animates over real time, so its own
+  // tail of scroll events legitimately needs to be waited out.
+  const pendingScrollRef = useRef<{ target: number; animated: boolean } | null>(null);
   const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
     const el = messagesContainerRef.current;
     if (!el) return;
-    suppressUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
+    pendingScrollRef.current = { target: el.scrollHeight - el.clientHeight, animated: behavior === 'smooth' };
     if (behavior === 'smooth') {
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     } else {
@@ -69,19 +75,36 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
   }, []);
 
   // Re-latches or unsticks based on the user's own scroll position (covers
-  // scrollbar-drag, which fires no wheel/touch event); ignored during our
-  // own programmatic scrolls above.
+  // scrollbar-drag, which fires no wheel/touch event).
   const handleScroll = useCallback(() => {
     const el = messagesContainerRef.current;
     if (!el) return;
-    if (performance.now() < suppressUntilRef.current) return;
+    const pending = pendingScrollRef.current;
+    if (pending) {
+      const freshTarget = el.scrollHeight - el.clientHeight;
+      if (freshTarget > pending.target + RELATCH_THRESHOLD_PX) {
+        // Content grew since our last scroll call — this event reflects a
+        // now-stale target, not user intent. The streaming effect will issue
+        // a fresh scrollToBottom for the new content; leave stickToBottom as-is.
+        return;
+      }
+      if (pending.animated && el.scrollTop < pending.target - RELATCH_THRESHOLD_PX) {
+        return; // still catching up to our own smooth-scroll animation
+      }
+      pendingScrollRef.current = null; // arrived, and no new content since — safe to evaluate
+    }
     setStickToBottom(el.scrollHeight - el.scrollTop - el.clientHeight < RELATCH_THRESHOLD_PX);
   }, []);
 
   // Any user-initiated upward scroll intent unsticks IMMEDIATELY — no
   // distance threshold to outrun while stream chunks keep re-snapping the
-  // view before a threshold-based check would otherwise catch up.
-  const unstick = useCallback(() => setStickToBottom(false), []);
+  // view before a threshold-based check would otherwise catch up. Also
+  // cancels any in-flight programmatic-scroll tracking so it can't keep
+  // ignoring scroll events after the user has taken over.
+  const unstick = useCallback(() => {
+    pendingScrollRef.current = null;
+    setStickToBottom(false);
+  }, []);
   const handleWheel = useCallback(
     (e: React.WheelEvent) => {
       if (e.deltaY < 0) unstick();
@@ -131,6 +154,16 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
     scrollToBottom('smooth');
   }, [scrollToBottom]);
 
+  // The jump button must never show over content with nowhere to scroll to
+  // (an empty or short session) — independent of how `stickToBottom` got to
+  // `false`.
+  const [canScroll, setCanScroll] = useState(false);
+  useLayoutEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    setCanScroll(el.scrollHeight > el.clientHeight);
+  }, [messages, turn]);
+
   return (
     <Box sx={{ position: 'relative', flexGrow: 1, minHeight: 0, display: 'flex' }}>
       <Box
@@ -173,7 +206,7 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
         {turn && <AssistantTurn turn={turn} />}
       </Box>
 
-      {!stickToBottom && (
+      {!stickToBottom && canScroll && (
         <IconButton
           onClick={handleJumpToBottom}
           aria-label="Jump to latest message"

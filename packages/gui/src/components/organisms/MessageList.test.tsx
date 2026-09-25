@@ -20,25 +20,43 @@ vi.mock('../../stores/chatStore', () => ({
 
 // jsdom implements none of these as real layout — stub them so the
 // stick/unstick-to-bottom distance math has something meaningful to read.
-// scrollHeight/clientHeight are fixed; scrollTop is a plain writable value
-// so `scrollTo({ top })` and manual scroll simulation both work as expected.
+// scrollHeight/clientHeight are mutable (tests can grow content mid-stream,
+// or shrink it to a non-overflowing size); scrollTop clamps like a real
+// browser's, so `scrollTo({ top })` and manual scroll simulation both behave
+// as expected.
 let scrollTopValue = 0;
+let scrollHeightValue = 1000;
+let clientHeightValue = 500;
 beforeEach(() => {
   scrollTopValue = 0;
-  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { value: 1000, configurable: true });
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { value: 500, configurable: true });
+  scrollHeightValue = 1000;
+  clientHeightValue = 500;
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    get() {
+      return scrollHeightValue;
+    },
+    configurable: true,
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    get() {
+      return clientHeightValue;
+    },
+    configurable: true,
+  });
   Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
     get() {
       return scrollTopValue;
     },
     set(v: number) {
-      scrollTopValue = v;
+      scrollTopValue = Math.max(0, Math.min(v, scrollHeightValue - clientHeightValue));
     },
     configurable: true,
   });
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
     value: vi.fn((opts?: ScrollToOptions) => {
-      if (opts && typeof opts.top === 'number') scrollTopValue = opts.top;
+      if (opts && typeof opts.top === 'number') {
+        scrollTopValue = Math.max(0, Math.min(opts.top, scrollHeightValue - clientHeightValue));
+      }
     }),
     writable: true,
     configurable: true,
@@ -137,5 +155,34 @@ describe('MessageList', () => {
     rerender(<MessageList messages={[]} activeSessionId="s2" />);
 
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
+  });
+
+  it('never shows the jump-to-bottom button when the content does not overflow', () => {
+    // Content fits within the viewport — nothing to scroll to.
+    scrollHeightValue = 500;
+    clientHeightValue = 500;
+    renderList({ turn: turnWith({ status: 'streaming' }) });
+    fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
+    expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
+  });
+
+  it('stays stuck to the bottom when content grows past the last auto-scroll before the scroll event lands', () => {
+    renderList({ turn: turnWith({ status: 'streaming' }) });
+    const container = screen.getByTestId('messages-container');
+    // The streaming effect just auto-scrolled to the current bottom (1000/500 → scrollTop 500).
+    // Simulate another chunk growing the content BEFORE that scroll event is processed.
+    scrollHeightValue = 1100;
+    fireEvent.scroll(container);
+    expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
+  });
+
+  it('still detects a genuine scrollbar-drag-away during active streaming', () => {
+    renderList({ turn: turnWith({ status: 'streaming' }) });
+    const container = screen.getByTestId('messages-container');
+    // Let the mount's own programmatic scroll(s) resolve naturally first.
+    fireEvent.scroll(container);
+    // No new content since — a scroll event now reflects a real user action.
+    fireEvent.scroll(container, { target: { scrollTop: 0 } });
+    expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
   });
 });
