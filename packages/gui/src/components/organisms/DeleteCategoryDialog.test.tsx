@@ -7,6 +7,7 @@ const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
   collapsed: false,
+  filter: { phrases: [], matchMode: 'any', active: false },
   createdAt: 1,
   updatedAt: 1,
   ...over,

@@ -997,3 +997,70 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
     expect(after.activeSessionId).toBeNull();
   });
 });
+
+describe('applyAutoAssignedCategory', () => {
+  const makeSession = (id: string, name: string, categoryId: string | null = null): Session => ({
+    id,
+    name,
+    model: 'm1',
+    systemPrompt: '',
+    categoryId,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  it('patches an uncategorized session into the given category, at the FRONT of that category subsequence', () => {
+    act(() => {
+      useSessionStore.setState({
+        sessions: [makeSession('c1', 'C1', 'cat-1'), makeSession('a', 'A'), makeSession('b', 'B')],
+      });
+    });
+
+    act(() => {
+      useSessionStore.getState().applyAutoAssignedCategory('a', 'cat-1');
+    });
+
+    const after = useSessionStore.getState();
+    expect(after.sessions.map((s) => s.id)).toEqual(['a', 'c1', 'b']);
+    expect(after.sessions.find((s) => s.id === 'a')?.categoryId).toBe('cat-1');
+  });
+
+  it('appends when the category has no existing member yet (position is moot — the session is the sole one)', () => {
+    act(() => {
+      useSessionStore.setState({
+        sessions: [makeSession('a', 'A'), makeSession('b', 'B', 'cat-other')],
+      });
+    });
+
+    act(() => {
+      useSessionStore.getState().applyAutoAssignedCategory('a', 'cat-1');
+    });
+
+    expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['b', 'a']);
+  });
+
+  it('is a no-op when the session is unknown', () => {
+    act(() => {
+      useSessionStore.setState({ sessions: [makeSession('a', 'A')] });
+    });
+    const before = useSessionStore.getState().sessions;
+
+    act(() => {
+      useSessionStore.getState().applyAutoAssignedCategory('ghost', 'cat-1');
+    });
+
+    expect(useSessionStore.getState().sessions).toBe(before); // same reference — set() never ran a change
+  });
+
+  it('is a no-op when the session already has a category (stale/late result guard)', () => {
+    act(() => {
+      useSessionStore.setState({ sessions: [makeSession('a', 'A', 'cat-existing')] });
+    });
+
+    act(() => {
+      useSessionStore.getState().applyAutoAssignedCategory('a', 'cat-1');
+    });
+
+    expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBe('cat-existing');
+  });
+});

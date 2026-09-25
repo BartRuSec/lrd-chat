@@ -82,21 +82,29 @@ const uiStoreMock = (over: { sidebarOpen?: boolean } = {}) => ({
  * `createCategory` appends a new category so the render flow can assert the
  * resulting header.
  */
+const defaultMockFilter = { phrases: [] as string[], matchMode: 'any' as const, active: false };
 const mockCategories: {
-  list: Array<{ id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number }>;
+  list: Array<{
+    id: string;
+    name: string;
+    collapsed: boolean;
+    filter: { phrases: string[]; matchMode: 'all' | 'any'; active: boolean };
+    createdAt: number;
+    updatedAt: number;
+  }>;
 } = { list: [] };
 const mockCategoryActions = {
   createCategory: vi.fn((name: string) => {
-    mockCategories.list = [
-      ...mockCategories.list,
-      { id: 'c-new', name, collapsed: false, createdAt: 1, updatedAt: 1 },
-    ];
-    return Promise.resolve();
+    const created = { id: 'c-new', name, collapsed: false, filter: defaultMockFilter, createdAt: 1, updatedAt: 1 };
+    mockCategories.list = [...mockCategories.list, created];
+    return Promise.resolve(created);
   }),
   renameCategory: vi.fn(() => Promise.resolve()),
   deleteCategory: vi.fn(() => Promise.resolve()),
   reorderCategories: vi.fn(() => Promise.resolve()),
   setCategoryCollapsed: vi.fn(() => Promise.resolve()),
+  setCategoryFilter: vi.fn(() => Promise.resolve()),
+  applyCategoryFilterToExisting: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
 };
 vi.mock('../../hooks/useCategories', () => ({
   useCategories: () => ({
@@ -1312,7 +1320,14 @@ describe('Sidebar — drag & drop reorder', () => {
 
 
 describe('Sidebar — categories', () => {
-  const makeCategory = (id: string, name: string, collapsed = false) => ({ id, name, collapsed, createdAt: 1, updatedAt: 1 });
+  const makeCategory = (id: string, name: string, collapsed = false) => ({
+    id,
+    name,
+    collapsed,
+    filter: defaultMockFilter,
+    createdAt: 1,
+    updatedAt: 1,
+  });
   /** The move submenu is the last open menu — the category header shares its option texts. */
   const lastMenu = () => {
     const menus = Array.from(document.querySelectorAll('[role="menu"]'));
@@ -1366,6 +1381,24 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to create category' });
+    });
+    expect(screen.getByText('New Category')).toBeInTheDocument();
+  });
+
+  it('a setCategoryFilter failure (e.g. the active-filter cap) surfaces its own message verbatim, keeping the dialog open', async () => {
+    mockCategoryActions.setCategoryFilter.mockImplementationOnce(() =>
+      Promise.reject(new Error('Failed to update category filter: maximum of 100 active filters already reached')),
+    );
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockCategoryActions.createCategory).toHaveBeenCalledWith('Work');
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({
+        severity: 'error',
+        message: 'Failed to update category filter: maximum of 100 active filters already reached',
+      });
     });
     expect(screen.getByText('New Category')).toBeInTheDocument();
   });
@@ -1519,6 +1552,48 @@ describe('Sidebar — categories', () => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to update category' }),
     );
   });
+
+  it('"Apply to existing sessions" is offered only for an active filter, and confirming toasts the summary', async () => {
+    mockCategories.list = [
+      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+    ];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
+    mockCategoryActions.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 2, assigned: 1 });
+    render(<Sidebar />);
+
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Apply to existing sessions'));
+    expect(screen.getByText('All unassigned — 2', { exact: false })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
+
+    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1', undefined));
+    expect(mockShowToast).toHaveBeenCalledWith({
+      severity: 'success',
+      message: '1 of 2 chats assigned to "Work"',
+    });
+  });
+
+  it('an inactive filter never shows "Apply to existing sessions"', () => {
+    mockCategories.list = [makeCategory('c1', 'Work')]; // default filter is inactive
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    expect(screen.queryByText('Apply to existing sessions')).not.toBeInTheDocument();
+  });
+
+  it('a failed apply-filter toasts "Failed to apply category filter"', async () => {
+    mockCategories.list = [
+      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+    ];
+    mockCategoryActions.applyCategoryFilterToExisting.mockRejectedValueOnce(new Error('boom'));
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Apply to existing sessions'));
+    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to apply category filter' });
+    });
+  });
 });
 
 describe('Sidebar — category drag & drop', () => {
@@ -1532,16 +1607,28 @@ describe('Sidebar — category drag & drop', () => {
   const importCategoryDndSidebar = async (seed: { id: string; name: string }[]) => {
     vi.resetModules();
     const holder: {
-      categories: Array<{ id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number }>;
-    } = { categories: seed.map((c) => ({ ...c, collapsed: false, createdAt: 1, updatedAt: 1 })) };
+      categories: Array<{
+        id: string;
+        name: string;
+        collapsed: boolean;
+        filter: { phrases: string[]; matchMode: 'all' | 'any'; active: boolean };
+        createdAt: number;
+        updatedAt: number;
+      }>;
+    } = {
+      categories: seed.map((c) => ({
+        ...c,
+        collapsed: false,
+        filter: { phrases: [], matchMode: 'any' as const, active: false },
+        createdAt: 1,
+        updatedAt: 1,
+      })),
+    };
     const mockReorderCategories = vi.fn((ids: string[]) => {
       const byId = new Map(holder.categories.map((c) => [c.id, c]));
       holder.categories = ids
         .map((id) => byId.get(id))
-        .filter(
-          (c): c is { id: string; name: string; collapsed: boolean; createdAt: number; updatedAt: number } =>
-            Boolean(c),
-        );
+        .filter((c): c is (typeof holder.categories)[number] => Boolean(c));
       return Promise.resolve();
     });
     vi.doMock('../../hooks/useSessions', () => ({
@@ -1570,6 +1657,8 @@ describe('Sidebar — category drag & drop', () => {
         deleteCategory: vi.fn(() => Promise.resolve()),
         reorderCategories: mockReorderCategories,
         setCategoryCollapsed: vi.fn(() => Promise.resolve()),
+        setCategoryFilter: vi.fn(() => Promise.resolve()),
+        applyCategoryFilterToExisting: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
       }),
     }));
     vi.doMock('../../stores/uiStore', () => ({

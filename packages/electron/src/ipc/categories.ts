@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
-import type { Category } from '../types.js';
+import type { Category, CategoryFilterInput, ApplyCategoryFilterResult } from '../types.js';
 
 export function registerCategoryHandlers(): void {
   ipcMain.handle('categor:list', (): Category[] => {
@@ -51,4 +51,25 @@ export function registerCategoryHandlers(): void {
       throw new Error(`Failed to update category: ${error}`);
     }
   });
+
+  ipcMain.handle('categor:setFilter', (_event, id: string, filter: CategoryFilterInput): Category => {
+    try {
+      const updated = db.setCategoryFilter(id, filter);
+      if (!updated) throw new Error(`Category not found: ${id}`);
+      return updated;
+    } catch (error) {
+      throw new Error(`Failed to update category filter: ${error}`);
+    }
+  });
+
+  ipcMain.handle(
+    'categor:applyFilterToExisting',
+    (_event, categoryId: string, limit?: number): ApplyCategoryFilterResult => {
+      try {
+        return db.applyCategoryFilterToExisting(categoryId, limit);
+      } catch (error) {
+        throw new Error(`Failed to apply category filter: ${error}`);
+      }
+    },
+  );
 }

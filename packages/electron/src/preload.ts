@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
+import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, AddMessageResult, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -32,11 +32,15 @@ const lrdChatApi = {
     ipcRenderer.invoke('categor:reorder', orderedIds),
   setCategoryCollapsed: (id: string, collapsed: boolean): Promise<void> =>
     ipcRenderer.invoke('categor:setCollapsed', id, collapsed),
+  setCategoryFilter: (id: string, filter: CategoryFilterInput): Promise<Category> =>
+    ipcRenderer.invoke('categor:setFilter', id, filter),
+  applyCategoryFilterToExisting: (categoryId: string, limit?: number): Promise<ApplyCategoryFilterResult> =>
+    ipcRenderer.invoke('categor:applyFilterToExisting', categoryId, limit),
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
-  addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>
+  addMessage: (message: Omit<Message, 'createdAt'>): Promise<AddMessageResult> =>
     ipcRenderer.invoke('messages:add', message),
   // apiType is optional — a required parameter may not follow `apiKey?`; the
   // main process guards a missing value with DEFAULT_API_TYPE.

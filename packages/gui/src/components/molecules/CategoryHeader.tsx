@@ -25,6 +25,8 @@ export interface CategoryHeaderProps {
   onDragEndCategory?: () => void;
   onEdit: (category: Category) => void;
   onDelete: (category: Category) => void;
+  /** Bulk-apply the category's active filter to currently-unassigned sessions. */
+  onApplyFilterToExisting: (category: Category) => void;
 }
 
 /**
@@ -54,6 +56,7 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
   onDragEndCategory,
   onEdit,
   onDelete,
+  onApplyFilterToExisting,
 }) => {
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -158,6 +161,17 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
         >
           Edit
         </MenuItem>
+        {category.filter.active && (
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              onApplyFilterToExisting(category);
+            }}
+            data-testid={`category-apply-filter-${category.id}`}
+          >
+            Apply to existing sessions
+          </MenuItem>
+        )}
         <MenuItem
           onClick={() => {
             closeMenu();

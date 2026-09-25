@@ -2,9 +2,10 @@ import Database from 'better-sqlite3';
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Session, Category, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
+import { selectMatchingCategory, type FilterCategoryConfig } from './categoryFilters.js';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CATEGORY_FILTERS } from '@lrdchat/constants';
 import { serializeMcpServerConfig, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
 import { initSchema } from './migrate.js';
 
@@ -110,8 +111,23 @@ interface CategoryRow {
   sort_order: number;
   /** Persisted collapse state (schema v12): 0 = expanded, 1 = collapsed. */
   collapsed: number;
+  /** JSON array of trimmed phrase strings (schema v4). */
+  filter_phrases: string;
+  filter_match_mode: 'all' | 'any';
+  filter_active: number;
   created_at: number;
   updated_at: number;
+}
+
+/** Best-effort JSON-array-of-strings parse — malformed/foreign data degrades to `[]` rather than throwing. */
+function parsePhrasesJson(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.filter((p): p is string => typeof p === 'string');
+  } catch {
+    // fall through
+  }
+  return [];
 }
 
 function rowToCategory(row: CategoryRow): Category {
@@ -119,6 +135,11 @@ function rowToCategory(row: CategoryRow): Category {
     id: row.id,
     name: row.name,
     collapsed: row.collapsed === 1,
+    filter: {
+      phrases: parsePhrasesJson(row.filter_phrases),
+      matchMode: row.filter_match_mode,
+      active: row.filter_active === 1,
+    },
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -292,7 +313,14 @@ export function createCategory(name: string): Category {
   const sortOrder = maxRow.max_so === null ? 0 : maxRow.max_so + 1;
   db.prepare('INSERT INTO categories (id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
     .run(id, trimmed, sortOrder, now, now);
-  return { id, name: trimmed, collapsed: false, createdAt: now, updatedAt: now };
+  return {
+    id,
+    name: trimmed,
+    collapsed: false,
+    filter: { phrases: [], matchMode: 'any', active: false },
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 export function getAllCategories(): Category[] {
@@ -398,17 +426,157 @@ export function setCategoryCollapsed(id: string, collapsed: boolean): void {
 }
 
 /**
+ * Replaces a category's keyword-filter config wholesale. Unlike
+ * `setCategoryCollapsed` (a view setting), this DOES bump `updated_at` — the
+ * filter is category content. Editing later never retroactively touches
+ * existing session assignments: this function only writes to `categories`.
+ *
+ * Activating a filter (`active: true`) is rejected once
+ * `MAX_ACTIVE_CATEGORY_FILTERS` other categories already have theirs active
+ * — the per-message auto-assign check costs one query whose size scales
+ * with the number of active filters' distinct phrases (see
+ * `categoryFilters.ts`), so this bounds worst-case statement size. The GUI
+ * mirrors this cap so the common case never reaches it.
+ */
+export function setCategoryFilter(id: string, filter: CategoryFilterInput): Category | null {
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(id);
+  if (!existing) throw new Error(`setCategoryFilter: unknown category id '${id}'`);
+  if (filter.matchMode !== 'all' && filter.matchMode !== 'any') {
+    throw new Error(`setCategoryFilter: invalid matchMode '${filter.matchMode}'`);
+  }
+  if (filter.active) {
+    const activeCount = (
+      db.prepare('SELECT COUNT(*) AS n FROM categories WHERE filter_active = 1 AND id != ?').get(id) as {
+        n: number;
+      }
+    ).n;
+    if (activeCount >= MAX_ACTIVE_CATEGORY_FILTERS) {
+      throw new Error(`setCategoryFilter: maximum of ${MAX_ACTIVE_CATEGORY_FILTERS} active filters already reached`);
+    }
+  }
+  const phrases = filter.phrases.map((p) => p.trim()).filter((p) => p.length > 0);
+  db.prepare('UPDATE categories SET filter_phrases = ?, filter_match_mode = ?, filter_active = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(phrases), filter.matchMode, filter.active ? 1 : 0, Date.now(), id);
+  return getCategory(id);
+}
+
+/**
+ * Applies active keyword filters to ONE session, only if it is currently
+ * uncategorized. Fully synchronous — no `await` anywhere in this function —
+ * which is what makes the check-then-set race-free: better-sqlite3 is
+ * synchronous and the Electron main process is single-threaded, so nothing
+ * can interleave between the guard SELECT and the assignment UPDATE within
+ * one call. Never introduce an `await` in the middle of this function; that
+ * would reopen the race this synchronous design currently prevents.
+ *
+ * Returns the assigned category id, or `null` (no active filters configured,
+ * none matched, or the session was already categorized).
+ */
+export function autoAssignCategoryForSession(sessionId: string): string | null {
+  const db = getDb();
+  const session = db.prepare('SELECT category_id FROM sessions WHERE id = ?').get(sessionId) as
+    | { category_id: string | null }
+    | undefined;
+  if (!session || session.category_id !== null) return null;
+
+  const rows = db
+    .prepare('SELECT id, filter_phrases, filter_match_mode FROM categories WHERE filter_active = 1 ORDER BY sort_order ASC, id ASC')
+    .all() as Array<{ id: string; filter_phrases: string; filter_match_mode: 'all' | 'any' }>;
+  if (rows.length === 0) return null; // fast path: no active filters — one cheap indexed scan, zero phrase queries
+
+  const configs: FilterCategoryConfig[] = rows
+    .map((r) => ({ id: r.id, phrases: parsePhrasesJson(r.filter_phrases), matchMode: r.filter_match_mode }))
+    .filter((c) => c.phrases.length > 0);
+  if (configs.length === 0) return null;
+
+  const categoryId = selectMatchingCategory(db, sessionId, configs);
+  if (categoryId) setSessionCategory(sessionId, categoryId, 'start');
+  return categoryId;
+}
+
+/**
+ * Bulk "apply to existing sessions": only ever touches sessions with
+ * `category_id IS NULL` — never overrides a manual or previous assignment.
+ * `limit`, when given, selects the N most-recently-ACTIVE unassigned
+ * sessions, ordered by last message timestamp (NOT `sessions.updated_at`,
+ * which is only touched by rename/create — it does not track chat activity
+ * and would misrank a renamed-but-stale session above an active one),
+ * falling back to `created_at` for a session with no messages yet.
+ *
+ * One explicit transaction (same BEGIN/loop/COMMIT/rollback-on-catch shape
+ * as `deleteCategory('with-sessions')`).
+ */
+export function applyCategoryFilterToExisting(categoryId: string, limit?: number): ApplyCategoryFilterResult {
+  const db = getDb();
+  const category = getCategory(categoryId);
+  if (!category) throw new Error(`applyCategoryFilterToExisting: unknown category id '${categoryId}'`);
+  if (!category.filter.active) throw new Error(`applyCategoryFilterToExisting: category '${categoryId}' filter is not active`);
+  if (category.filter.phrases.length === 0) return { checked: 0, assigned: 0 };
+
+  const limitClause = typeof limit === 'number' ? 'LIMIT @limit' : '';
+  const rows = db
+    .prepare(
+      `
+      SELECT s.id AS id
+      FROM sessions s
+      LEFT JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
+        ON m.session_id = s.id
+      WHERE s.category_id IS NULL
+      ORDER BY COALESCE(m.last_activity, s.created_at) DESC
+      ${limitClause}
+    `,
+    )
+    .all(typeof limit === 'number' ? { limit } : {}) as Array<{ id: string }>;
+
+  const config: FilterCategoryConfig = { id: category.id, phrases: category.filter.phrases, matchMode: category.filter.matchMode };
+  let assigned = 0;
+  db.exec('BEGIN');
+  try {
+    // Each 'start' placement becomes the new global minimum, pushing ahead
+    // of everything assigned before it — so matches are ASSIGNED in reverse
+    // (least-recently-active first) to land, front-to-back, in the same
+    // most-recently-active-first order `rows` was fetched in.
+    for (const { id: sessionId } of [...rows].reverse()) {
+      if (selectMatchingCategory(db, sessionId, [config])) {
+        setSessionCategory(sessionId, categoryId, 'start');
+        assigned++;
+      }
+    }
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
+  return { checked: rows.length, assigned };
+}
+
+/**
  * Assigns a session to a category (`null` = top level) and returns the
  * refreshed session. Exactly one category per session — the single-column
  * UPDATE clears the previous assignment by construction. Deliberately no
  * `updated_at` bump: assignment is not activity. `sort_order` is a single
  * flat counter across ALL sessions (matches `createSession`/
  * `reorderSessions`/`getAllSessions`'s `ORDER BY sort_order`), so the moved
- * session is appended at the global MAX + 1 — never scoped to the
+ * session is placed at the global MAX + 1 or MIN - 1 — never scoped to the
  * destination category, or it can collide with an unrelated session that
  * already holds that same per-category-relative value.
+ *
+ * `position` (default `'end'`) controls where within the destination list —
+ * top-level or the category — the session lands:
+ * - `'end'`: the manual/menu "Move to category" path — appended after
+ *   everything else, matching how it has always behaved.
+ * - `'start'`: the keyword-filter auto-assign path (`autoAssignCategoryForSession`,
+ *   `applyCategoryFilterToExisting`) — placed first, the same MIN - 1
+ *   convention `createSession` already uses for a brand-new session, so a
+ *   session the user is newly seeing land in this category surfaces at the
+ *   top rather than getting buried under existing ones.
  */
-export function setSessionCategory(sessionId: string, categoryId: string | null): Session {
+export function setSessionCategory(
+  sessionId: string,
+  categoryId: string | null,
+  position: 'start' | 'end' = 'end',
+): Session {
   const db = getDb();
   const sessionRow = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
   if (!sessionRow) throw new Error(`setSessionCategory: unknown session id '${sessionId}'`);
@@ -416,8 +584,11 @@ export function setSessionCategory(sessionId: string, categoryId: string | null)
     const catRow = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
     if (!catRow) throw new Error(`setSessionCategory: unknown category id '${categoryId}'`);
   }
-  const maxRow = db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions').get() as { so: number };
-  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, maxRow.so, sessionId);
+  const orderRow =
+    position === 'start'
+      ? (db.prepare('SELECT COALESCE(MIN(sort_order), 1) - 1 AS so FROM sessions').get() as { so: number })
+      : (db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions').get() as { so: number });
+  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, orderRow.so, sessionId);
   const refreshed = getSession(sessionId);
   if (!refreshed) throw new Error(`setSessionCategory: session '${sessionId}' vanished before refresh`);
   return refreshed;

@@ -52,6 +52,7 @@ vi.mock('./sessionStore', () => {
     switchSession: Mock;
     renameSession: Mock;
     deleteSession: Mock;
+    applyAutoAssignedCategory: Mock;
   } = {
     activeSessionId: 'test-session',
     pendingSessionId: null,
@@ -62,6 +63,7 @@ vi.mock('./sessionStore', () => {
     switchSession: vi.fn(),
     renameSession: vi.fn().mockResolvedValue(undefined),
     deleteSession: vi.fn().mockResolvedValue(undefined),
+    applyAutoAssignedCategory: vi.fn(),
   };
   return {
     useSessionStore: {
@@ -123,6 +125,7 @@ const mockedSessionState = (): {
   switchSession: Mock;
   renameSession: Mock;
   deleteSession: Mock;
+  applyAutoAssignedCategory: Mock;
 } => useSessionStore.getState() as unknown as ReturnType<typeof mockedSessionState>;
 
 const mockedSettings = (): {
@@ -1092,6 +1095,26 @@ describe('Chat Store — messages', () => {
     expect(useChatStore.getState().messages).toHaveLength(1);
     expect(useChatStore.getState().messages[0].content).toBe('Hello');
     expect(msg.content).toBe('Hello');
+  });
+
+  it('addMessage applies an auto-assigned category to sessionStore when the backend reports one', async () => {
+    vi.mocked(db.addMessage).mockResolvedValueOnce({
+      id: 'm1',
+      sessionId: 'test-session',
+      role: 'user',
+      content: 'react hooks',
+      createdAt: Date.now(),
+      autoAssignedCategoryId: 'cat-react',
+    });
+
+    await useChatStore.getState().addMessage({ id: 'm1', sessionId: 'test-session', role: 'user', content: 'react hooks' });
+
+    expect(mockedSessionState().applyAutoAssignedCategory).toHaveBeenCalledWith('test-session', 'cat-react');
+  });
+
+  it('addMessage does not touch sessionStore when no category was auto-assigned', async () => {
+    await useChatStore.getState().addMessage({ id: 'm2', sessionId: 'test-session', role: 'user', content: 'hi' });
+    expect(mockedSessionState().applyAutoAssignedCategory).not.toHaveBeenCalled();
   });
 });
 

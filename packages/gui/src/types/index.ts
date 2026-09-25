@@ -18,14 +18,44 @@ export interface Session {
   updatedAt: number;
 }
 
+/** 'all' = a session must contain every phrase; 'any' = at least one. */
+export type CategoryFilterMatchMode = 'all' | 'any';
+
+/**
+ * A category's optional keyword filter. When `active`, it auto-assigns a
+ * currently-uncategorized session whose message content matches, evaluated
+ * in category `sort_order` (display order = filter priority). Editing a
+ * filter never retroactively changes existing assignments. (Duplicated in
+ * electron/src/types.ts — the packages cannot import from each other.)
+ */
+export interface CategoryFilter {
+  phrases: string[];
+  matchMode: CategoryFilterMatchMode;
+  active: boolean;
+}
+
 /** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
 export interface Category {
   id: string;
   name: string;
   /** Persisted collapse state (schema v12) — true = rows hidden. */
   collapsed: boolean;
+  filter: CategoryFilter;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Input for `setCategoryFilter` — the whole filter config, replaced wholesale. */
+export interface CategoryFilterInput {
+  phrases: string[];
+  matchMode: CategoryFilterMatchMode;
+  active: boolean;
+}
+
+/** Result of the bulk "apply to existing sessions" category-filter operation. */
+export interface ApplyCategoryFilterResult {
+  checked: number;
+  assigned: number;
 }
 
 /** One session whose user/assistant messages contain the search query. */
@@ -58,6 +88,16 @@ export interface Message {
   attachments?: AttachmentMeta[];
   /** Tool calls made while producing this message (assistant rows only). */
   toolCalls?: MessageToolCall[];
+}
+
+/**
+ * Return of `addMessage`/`messages:add` — the persisted message plus the
+ * category auto-assigned as a side effect of this call, if any (only ever
+ * set when the session was previously uncategorized and a matching active
+ * keyword filter fired); `null` otherwise.
+ */
+export interface AddMessageResult extends Message {
+  autoAssignedCategoryId: string | null;
 }
 
 export interface Attachment {
@@ -314,10 +354,15 @@ export interface LRDChatAPI {
   reorderCategories: (orderedIds: string[]) => Promise<void>;
   /** Toggles a category's persisted collapse state (schema v12 `categories.collapsed`). */
   setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
+  /** Replaces a category's keyword-filter config wholesale. Rejects activating past `MAX_ACTIVE_CATEGORY_FILTERS`. */
+  setCategoryFilter: (id: string, filter: CategoryFilterInput) => Promise<Category>;
+  /** Applies one category's active filter to currently-unassigned sessions (optionally the N most recently active). */
+  applyCategoryFilterToExisting: (categoryId: string, limit?: number) => Promise<ApplyCategoryFilterResult>;
   /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;
-  addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
+  /** `autoAssignedCategoryId` is set when this call caused an active keyword filter to auto-assign the session. */
+  addMessage: (message: Omit<Message, 'createdAt'>) => Promise<AddMessageResult>;
   streamMessage: (
     sessionId: string,
     turnId: string,

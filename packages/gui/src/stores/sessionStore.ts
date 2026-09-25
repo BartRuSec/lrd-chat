@@ -22,6 +22,17 @@ interface SessionState {
    */
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<void>;
   /**
+   * Local-only patch for a session the backend auto-assigned during
+   * `addMessage` (the DB write already happened inside that IPC call — this
+   * only syncs the in-memory list so the sidebar regroups the row, without a
+   * full `loadSessions()` round trip on every message). No-ops if the local
+   * session no longer has `categoryId === null` (a stale/late result — e.g.
+   * the user manually moved it while the IPC call was in flight). Reuses
+   * `setSessionCategory`'s exact insert-after-last-of-category splice so
+   * local order matches the DB's end-append `sort_order` write.
+   */
+  applyAutoAssignedCategory: (sessionId: string, categoryId: string) => void;
+  /**
    * Removes the given session ids from every piece of session/chat state
    * (list, active/pending, pendingResponses) —
    * the post-delete cleanup, extracted so category deletion can reuse the
@@ -170,6 +181,25 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         if (others[i].categoryId === categoryId) { insertAt = i + 1; break; }
       }
       if (insertAt > others.length) insertAt = others.length;
+      return { sessions: [...others.slice(0, insertAt), updated, ...others.slice(insertAt)] };
+    });
+  },
+
+  applyAutoAssignedCategory: (sessionId: string, categoryId: string) => {
+    set((state) => {
+      const target = state.sessions.find((s) => s.id === sessionId);
+      if (!target || target.categoryId !== null) return state;
+      const others = state.sessions.filter((s) => s.id !== sessionId);
+      // Front of the destination subsequence — mirrors the DB's 'start'
+      // placement for auto-assign (`setSessionCategory(..., 'start')`): the
+      // newly-matched session should surface first, not get buried under
+      // whatever was already in the category. No existing member → append
+      // (the session is the sole one either way, so position is moot).
+      let insertAt = others.length;
+      for (let i = 0; i < others.length; i++) {
+        if (others[i].categoryId === categoryId) { insertAt = i; break; }
+      }
+      const updated = { ...target, categoryId };
       return { sessions: [...others.slice(0, insertAt), updated, ...others.slice(insertAt)] };
     });
   },

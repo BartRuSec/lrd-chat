@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Category } from '../types';
+import type { Category, CategoryFilterInput, ApplyCategoryFilterResult } from '../types';
 import * as db from '../db/client';
 import { useSessionStore } from './sessionStore';
 import { useChatStore } from './chatStore';
@@ -20,6 +20,10 @@ interface CategoryState {
   reorderCategories: (orderedIds: string[]) => Promise<void>;
   /** Toggles a category's persisted collapse state (`categories.collapsed`, schema v12). */
   setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
+  /** Replaces a category's keyword-filter config wholesale. Throws (incl. past the active-filter cap) — the caller toasts. */
+  setCategoryFilter: (id: string, filter: CategoryFilterInput) => Promise<void>;
+  /** Applies one category's active filter to currently-unassigned sessions. Throws — the caller toasts. */
+  applyCategoryFilterToExisting: (categoryId: string, limit?: number) => Promise<ApplyCategoryFilterResult>;
 }
 
 export const useCategoryStore = create<CategoryState>()((set) => ({
@@ -105,5 +109,19 @@ export const useCategoryStore = create<CategoryState>()((set) => ({
     set((state) => ({
       categories: state.categories.map((c) => (c.id === id ? { ...c, collapsed } : c)),
     }));
+  },
+
+  setCategoryFilter: async (id: string, filter: CategoryFilterInput) => {
+    const updated = await db.setCategoryFilter(id, filter); // throws on failure (incl. unknown id, the active-filter cap) — the caller toasts
+    set((state) => ({ categories: state.categories.map((c) => (c.id === id ? updated : c)) }));
+  },
+
+  applyCategoryFilterToExisting: async (categoryId: string, limit?: number) => {
+    const result = await db.applyCategoryFilterToExisting(categoryId, limit); // throws on failure — the caller toasts
+    // A bulk op can change many rows at once — unlike the single-session
+    // per-message path (sessionStore.applyAutoAssignedCategory), a full
+    // refresh here is the appropriate tradeoff.
+    if (result.assigned > 0) await useSessionStore.getState().loadSessions();
+    return result;
   },
 }));

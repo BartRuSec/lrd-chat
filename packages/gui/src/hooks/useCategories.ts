@@ -15,6 +15,8 @@ export const useCategories = () => {
   const deleteCategory = useCategoryStore((s) => s.deleteCategory);
   const reorderCategories = useCategoryStore((s) => s.reorderCategories);
   const setCategoryCollapsed = useCategoryStore((s) => s.setCategoryCollapsed);
+  const setCategoryFilter = useCategoryStore((s) => s.setCategoryFilter);
+  const applyCategoryFilterToExisting = useCategoryStore((s) => s.applyCategoryFilterToExisting);
 
   return {
     categories,
@@ -25,5 +27,7 @@ export const useCategories = () => {
     deleteCategory,
     reorderCategories,
     setCategoryCollapsed,
+    setCategoryFilter,
+    applyCategoryFilterToExisting,
   };
 };

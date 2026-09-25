@@ -122,12 +122,27 @@ const LIKE_ROWS_SQL = `
  * One-shot degradation flag (L-9): once any FTS query throws, every later
  * call goes straight to the LIKE path. Reset between tests via
  * `resetFtsBrokenForTests()` (same seam pattern as `setDbPathForTests`).
+ *
+ * Exposed via `isFtsBroken()`/`markFtsBroken()` so `categoryFilters.ts` (the
+ * keyword-filter matcher) shares this exact same sticky state — an FTS
+ * failure from either code path degrades both, rather than each keeping its
+ * own independent flag.
  */
 let ftsBroken = false;
 
 /** Test-only seam — resets the sticky FTS-failure flag between tests. */
 export function resetFtsBrokenForTests(): void {
   ftsBroken = false;
+}
+
+/** Whether the sticky FTS-failure flag is set (see `ftsBroken` above). */
+export function isFtsBroken(): boolean {
+  return ftsBroken;
+}
+
+/** Sets the sticky FTS-failure flag — called once any FTS query throws. */
+export function markFtsBroken(): void {
+  ftsBroken = true;
 }
 
 const runQueries = (

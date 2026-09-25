@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Category } from '../types.js';
 
 const mockCategories: Category[] = [];
+const defaultFilter = { phrases: [], matchMode: 'any' as const, active: false };
 
 const mockDb = {
   getAllCategories: vi.fn(() => mockCategories),
@@ -9,6 +10,7 @@ const mockDb = {
     id: `cat-${mockCategories.length + 1}`,
     name,
     collapsed: false,
+    filter: defaultFilter,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   })),
@@ -16,6 +18,8 @@ const mockDb = {
   deleteCategory: vi.fn(),
   reorderCategories: vi.fn(),
   setCategoryCollapsed: vi.fn(),
+  setCategoryFilter: vi.fn(() => null as Category | null),
+  applyCategoryFilterToExisting: vi.fn(() => ({ checked: 0, assigned: 0 })),
 };
 
 vi.mock('electron', () => ({
@@ -31,6 +35,8 @@ vi.mock('../db/db', () => ({
   deleteCategory: mockDb.deleteCategory,
   reorderCategories: mockDb.reorderCategories,
   setCategoryCollapsed: mockDb.setCategoryCollapsed,
+  setCategoryFilter: mockDb.setCategoryFilter,
+  applyCategoryFilterToExisting: mockDb.applyCategoryFilterToExisting,
 }));
 
 const { registerCategoryHandlers } = await import('./categories.js');
@@ -57,7 +63,7 @@ describe('Category IPC Handlers', () => {
   };
 
   it('categor:list returns db categories', () => {
-    mockCategories.push({ id: 'cat-1', name: 'Work', collapsed: false, createdAt: 1, updatedAt: 1 });
+    mockCategories.push({ id: 'cat-1', name: 'Work', collapsed: false, filter: defaultFilter, createdAt: 1, updatedAt: 1 });
     const handler = findHandler('categor:list');
 
     const result = handler({}) as Category[];
@@ -94,7 +100,7 @@ describe('Category IPC Handlers', () => {
   });
 
   it('categor:rename delegates (id, name)', () => {
-    mockDb.renameCategory.mockReturnValue({ id: 'cat-1', name: 'Work 2', collapsed: false, createdAt: 1, updatedAt: 2 });
+    mockDb.renameCategory.mockReturnValue({ id: 'cat-1', name: 'Work 2', collapsed: false, filter: defaultFilter, createdAt: 1, updatedAt: 2 });
     const handler = findHandler('categor:rename');
 
     expect(() => handler({}, 'cat-1', 'Work 2')).not.toThrow();
@@ -170,5 +176,53 @@ describe('Category IPC Handlers', () => {
     const handler = findHandler('categor:setCollapsed');
 
     expect(() => handler({}, 'cat-1', true)).toThrow('Failed to update category:');
+  });
+
+  it('categor:setFilter delegates (id, filter) and returns the updated category', () => {
+    const updated = { id: 'cat-1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any' as const, active: true }, createdAt: 1, updatedAt: 2 };
+    mockDb.setCategoryFilter.mockReturnValue(updated);
+    const handler = findHandler('categor:setFilter');
+
+    const result = handler({}, 'cat-1', { phrases: ['react'], matchMode: 'any', active: true });
+
+    expect(mockDb.setCategoryFilter).toHaveBeenCalledWith('cat-1', { phrases: ['react'], matchMode: 'any', active: true });
+    expect(result).toEqual(updated);
+  });
+
+  it('categor:setFilter throws Category not found when db returns null', () => {
+    mockDb.setCategoryFilter.mockReturnValue(null);
+    const handler = findHandler('categor:setFilter');
+
+    expect(() => handler({}, 'ghost', { phrases: [], matchMode: 'any', active: false })).toThrow('Category not found');
+  });
+
+  it('categor:setFilter wraps db errors (e.g. the active-filter cap)', () => {
+    mockDb.setCategoryFilter.mockImplementation(() => {
+      throw new Error('setCategoryFilter: maximum of 100 active filters already reached');
+    });
+    const handler = findHandler('categor:setFilter');
+
+    expect(() => handler({}, 'cat-1', { phrases: [], matchMode: 'any', active: true })).toThrow(
+      'Failed to update category filter:',
+    );
+  });
+
+  it('categor:applyFilterToExisting delegates (categoryId, limit) and returns the summary', () => {
+    mockDb.applyCategoryFilterToExisting.mockReturnValue({ checked: 10, assigned: 3 });
+    const handler = findHandler('categor:applyFilterToExisting');
+
+    const result = handler({}, 'cat-1', 10);
+
+    expect(mockDb.applyCategoryFilterToExisting).toHaveBeenCalledWith('cat-1', 10);
+    expect(result).toEqual({ checked: 10, assigned: 3 });
+  });
+
+  it('categor:applyFilterToExisting wraps db errors', () => {
+    mockDb.applyCategoryFilterToExisting.mockImplementation(() => {
+      throw new Error('boom');
+    });
+    const handler = findHandler('categor:applyFilterToExisting');
+
+    expect(() => handler({}, 'cat-1', undefined)).toThrow('Failed to apply category filter:');
   });
 });

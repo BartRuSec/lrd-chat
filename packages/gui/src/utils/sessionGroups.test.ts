@@ -17,6 +17,7 @@ const makeCategory = (id: string, name: string): Category => ({
   id,
   name,
   collapsed: false,
+  filter: { phrases: [], matchMode: 'any', active: false },
   createdAt: 1,
   updatedAt: 1,
 });

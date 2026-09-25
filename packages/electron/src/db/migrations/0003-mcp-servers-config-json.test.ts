@@ -90,6 +90,18 @@ const OLD_SCHEMA_SQL = `
     created_at INTEGER,
     updated_at INTEGER
   );
+
+  -- v2/v3-shape categories table (pre-migration0004) — present so migration0004
+  -- (which ALTERs this table) can also run when the seeded fixture is behind
+  -- the current BASE_VERSION, same as a real upgrade would see.
+  CREATE TABLE categories (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER,
+    updated_at INTEGER
+  );
 `;
 
 /** Writes a pre-migration (v2-shape) `mcp_servers` table directly, then stamps `user_version = 2`. */

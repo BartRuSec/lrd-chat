@@ -7,6 +7,7 @@ const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
   collapsed: false,
+  filter: { phrases: [], matchMode: 'any', active: false },
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -24,6 +25,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     const name = screen.getByText('Work');
@@ -48,6 +50,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     fireEvent.click(view.container.querySelector('.category-row') as HTMLElement);
@@ -63,6 +66,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     expect(view.getByRole('button', { name: 'Collapse category Work' })).toBeTruthy();
@@ -75,6 +79,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     expect(collapsed.getByRole('button', { name: 'Expand category Work' })).toBeTruthy();
@@ -89,6 +94,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     expect(expanded.getByTestId('ExpandMoreIcon')).toBeTruthy();
@@ -105,6 +111,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     expect(collapsed.getByTestId('ChevronRightIcon')).toBeTruthy();
@@ -120,6 +127,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     // jsdom does not resolve the emotion cascade — assert on the emitted
@@ -149,6 +157,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
@@ -168,6 +177,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
@@ -190,6 +200,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
@@ -210,6 +221,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
         onDragStartCategory={vi.fn()}
       />,
     );
@@ -225,6 +237,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={onEdit}
         onDelete={onDelete}
+        onApplyFilterToExisting={vi.fn()}
       />,
     );
     expect(plain.container.querySelector('.category-row')).not.toHaveAttribute('draggable');
@@ -243,6 +256,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
         onDragStartCategory={onDragStartCategory}
         onDragOverCategory={onDragOverCategory}
         onDropCategory={onDropCategory}
@@ -269,6 +283,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
         isDragSource
       />,
     );
@@ -309,6 +324,7 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
         dragIndicator="top"
       />,
     );
@@ -323,9 +339,61 @@ describe('CategoryHeader', () => {
         isSessionDropTarget={false}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
         dragIndicator="bottom"
       />,
     );
     expect(borderRuleFor(bottom, 'border-bottom')).toBe(true);
+  });
+
+  it('shows "Apply to existing sessions" only when the filter is active', () => {
+    const inactive = render(
+      <CategoryHeader
+        category={makeCategory()}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
+      />,
+    );
+    fireEvent.click(inactive.getByLabelText('Menu for category Work'));
+    expect(inactive.queryByText('Apply to existing sessions')).toBeNull();
+    inactive.unmount();
+
+    const active = render(
+      <CategoryHeader
+        category={makeCategory({ filter: { phrases: ['x'], matchMode: 'any', active: true } })}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onApplyFilterToExisting={vi.fn()}
+      />,
+    );
+    fireEvent.click(active.getByLabelText('Menu for category Work'));
+    expect(active.getByText('Apply to existing sessions')).toBeTruthy();
+  });
+
+  it('clicking "Apply to existing sessions" fires the callback with the category and closes the menu', async () => {
+    const onApplyFilterToExisting = vi.fn();
+    const category = makeCategory({ filter: { phrases: ['x'], matchMode: 'any', active: true } });
+    render(
+      <CategoryHeader
+        category={category}
+        collapsed={false}
+        onToggleCollapse={vi.fn()}
+        isSessionDropTarget={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onApplyFilterToExisting={onApplyFilterToExisting}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Apply to existing sessions'));
+    expect(onApplyFilterToExisting).toHaveBeenCalledWith(category);
+    await waitFor(() => expect(screen.queryByText('Apply to existing sessions')).not.toBeInTheDocument());
   });
 });

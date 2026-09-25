@@ -1,4 +1,4 @@
-import type { Session, Category, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, AddMessageResult, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -90,17 +90,31 @@ export async function setCategoryCollapsed(id: string, collapsed: boolean): Prom
   return electron.setCategoryCollapsed(id, collapsed);
 }
 
+export async function setCategoryFilter(id: string, filter: CategoryFilterInput): Promise<Category> {
+  const electron = checkElectron();
+  return electron.setCategoryFilter(id, filter);
+}
+
+export async function applyCategoryFilterToExisting(
+  categoryId: string,
+  limit?: number,
+): Promise<ApplyCategoryFilterResult> {
+  const electron = checkElectron();
+  return electron.applyCategoryFilterToExisting(categoryId, limit);
+}
+
 export async function setSessionCategory(sessionId: string, categoryId: string | null): Promise<Session> {
   const electron = checkElectron();
   return electron.setSessionCategory(sessionId, categoryId);
 }
 
-export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {
+export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<AddMessageResult> {
   const electron = checkElectron();
   const persisted = await electron.addMessage(message);
   return {
     ...message,
     createdAt: persisted.createdAt || Date.now(),
+    autoAssignedCategoryId: persisted.autoAssignedCategoryId,
   };
 }
 

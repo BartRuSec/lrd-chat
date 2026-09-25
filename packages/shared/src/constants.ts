@@ -129,3 +129,15 @@ export const ATTACHMENT_TEXT_CHAR_CAP = 12000;
 export const ATTACHMENT_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 /** Maximum inline images kept in one turn when the context budget is tight. */
 export const ATTACHMENT_MAX_INLINE_IMAGES = 4;
+
+// ── Category keyword filters ────────────────────────────────────────────────
+/**
+ * Hard cap on how many categories may have an active keyword filter at once.
+ * The per-message auto-assign check costs one SQL statement with one branch
+ * per DISTINCT phrase across all active filters (see
+ * `packages/electron/src/db/categoryFilters.ts`) — this bounds worst-case
+ * statement size regardless of how many categories exist. A local desktop
+ * app realistically never approaches this; it exists to stop a pathological
+ * configuration from making every message send noticeably slower.
+ */
+export const MAX_ACTIVE_CATEGORY_FILTERS = 100;

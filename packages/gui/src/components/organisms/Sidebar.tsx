@@ -31,12 +31,13 @@ import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
 import { buildSessionGroups } from '../../utils/sessionGroups';
-import type { Session, SessionSearchHit, Category } from '../../types';
+import type { Session, SessionSearchHit, Category, CategoryFilterInput } from '../../types';
 import SessionRow from '../molecules/SessionRow';
 import CollapsedSessionList from '../molecules/CollapsedSessionList';
 import CategoryHeader from '../molecules/CategoryHeader';
 import CategoryDialog from './CategoryDialog';
 import DeleteCategoryDialog from './DeleteCategoryDialog';
+import ApplyCategoryFilterDialog from './ApplyCategoryFilterDialog';
 
 /** Debounce for the (async) content search — the synchronous name filter never waits. */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -99,6 +100,8 @@ const Sidebar: React.FC = () => {
     deleteCategory,
     reorderCategories,
     setCategoryCollapsed,
+    setCategoryFilter,
+    applyCategoryFilterToExisting,
   } = useCategories();
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -118,6 +121,8 @@ const Sidebar: React.FC = () => {
   });
   // Category delete target + its (unfiltered) session count for the dialog text.
   const [deleteTarget, setDeleteTarget] = useState<{ category: Category; sessionCount: number } | null>(null);
+  // "Apply filter to existing sessions" target — null = dialog closed.
+  const [applyFilterTarget, setApplyFilterTarget] = useState<Category | null>(null);
   // Transient drag view state (same rule as selectMode — NOT a store). The
   // `kind` discriminator keeps session and category drags independent.
   const [drag, setDrag] = useState<{
@@ -272,19 +277,48 @@ const Sidebar: React.FC = () => {
   };
 
   // ── Categories (create / edit / delete / move) ───────────────────────────
-  const submitCategoryDialog = async (name: string) => {
+  const submitCategoryDialog = async (name: string, filter: CategoryFilterInput) => {
     const { category } = categoryDialog;
+    let targetId: string;
     try {
       if (category) {
         await renameCategory(category.id, name);
-        showToast({ severity: 'success', message: 'Category renamed' });
+        targetId = category.id;
       } else {
-        await createCategory(name);
-        showToast({ severity: 'success', message: 'Category created' });
+        targetId = (await createCategory(name)).id;
       }
-      setCategoryDialog({ open: false, category: null });
     } catch {
       showToast({ severity: 'error', message: category ? 'Failed to rename category' : 'Failed to create category' });
+      return;
+    }
+    try {
+      // A separate try/catch: this is the one call that can fail for a
+      // reason worth showing verbatim (the active-filter cap), distinct from
+      // the generic create/rename failure above.
+      await setCategoryFilter(targetId, filter);
+      showToast({ severity: 'success', message: category ? 'Category updated' : 'Category created' });
+      setCategoryDialog({ open: false, category: null });
+    } catch (e) {
+      showToast({ severity: 'error', message: e instanceof Error ? e.message : 'Failed to update category filter' });
+    }
+  };
+
+  const handleApplyFilterToExisting = (category: Category) => {
+    setApplyFilterTarget(category);
+  };
+
+  const handleApplyFilterConfirm = async (scope: { limit?: number }) => {
+    const target = applyFilterTarget;
+    setApplyFilterTarget(null);
+    if (!target) return;
+    try {
+      const result = await applyCategoryFilterToExisting(target.id, scope.limit);
+      showToast({
+        severity: 'success',
+        message: `${result.assigned} of ${result.checked} chats assigned to "${target.name}"`,
+      });
+    } catch {
+      showToast({ severity: 'error', message: 'Failed to apply category filter' });
     }
   };
 
@@ -688,6 +722,7 @@ const Sidebar: React.FC = () => {
               dragIndicator={drag && drag.kind === 'category' && drag.overId === category.id ? drag.edge : null}
               onEdit={handleCategoryEdit}
               onDelete={handleCategoryDelete}
+              onApplyFilterToExisting={handleApplyFilterToExisting}
               {...(dragEnabled
                 ? {
                     onDragStartCategory: handleCategoryDragStart,
@@ -746,6 +781,14 @@ const Sidebar: React.FC = () => {
         category={deleteTarget?.category ?? null}
         sessionCount={deleteTarget?.sessionCount ?? 0}
         onConfirm={handleDeleteCategoryConfirm}
+      />
+
+      <ApplyCategoryFilterDialog
+        open={applyFilterTarget !== null}
+        onClose={() => setApplyFilterTarget(null)}
+        category={applyFilterTarget}
+        unassignedCount={sessions.filter((s) => s.categoryId === null).length}
+        onConfirm={handleApplyFilterConfirm}
       />
     </Box>
   );

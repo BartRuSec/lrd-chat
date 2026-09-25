@@ -10,14 +10,43 @@ export interface Session {
   updatedAt: number;
 }
 
+/** 'all' = a session must contain every phrase; 'any' = at least one. */
+export type CategoryFilterMatchMode = 'all' | 'any';
+
+/**
+ * A category's optional keyword filter. When `active`, it auto-assigns a
+ * currently-uncategorized session whose message content matches, evaluated
+ * in category `sort_order` (display order = filter priority). Editing a
+ * filter never retroactively changes existing assignments.
+ */
+export interface CategoryFilter {
+  phrases: string[];
+  matchMode: CategoryFilterMatchMode;
+  active: boolean;
+}
+
 /** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
 export interface Category {
   id: string;
   name: string;
   /** Persisted collapse state (schema v12) — true = rows hidden. */
   collapsed: boolean;
+  filter: CategoryFilter;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Input for `setCategoryFilter` — the whole filter config, replaced wholesale. */
+export interface CategoryFilterInput {
+  phrases: string[];
+  matchMode: CategoryFilterMatchMode;
+  active: boolean;
+}
+
+/** Result of the bulk "apply to existing sessions" category-filter operation. */
+export interface ApplyCategoryFilterResult {
+  checked: number;
+  assigned: number;
 }
 
 /** One session whose user/assistant messages contain the search query. */
@@ -50,6 +79,16 @@ export interface Message {
   attachments?: AttachmentMeta[];
   /** Tool calls made while producing this message (assistant rows only). */
   toolCalls?: MessageToolCall[];
+}
+
+/**
+ * Return of `addMessage`/`messages:add` — the persisted message plus the
+ * category auto-assigned as a side effect of this call, if any (only ever
+ * set when the session was previously uncategorized and a matching active
+ * keyword filter fired); `null` otherwise.
+ */
+export interface AddMessageResult extends Message {
+  autoAssignedCategoryId: string | null;
 }
 
 export interface Attachment {

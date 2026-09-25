@@ -90,6 +90,11 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
           model,
           ...(tools.length > 0 ? { toolCalls: tools } : {}),
         })
+        .then((result) => {
+          if (result.autoAssignedCategoryId) {
+            useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
+          }
+        })
         .catch((e) => console.error('Failed to persist response:', e));
     }
 
@@ -97,6 +102,11 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     if (marker && sessionExists()) {
       await db
         .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker })
+        .then((result) => {
+          if (result.autoAssignedCategoryId) {
+            useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
+          }
+        })
         .catch((e) => console.error('Failed to persist turn marker:', e));
     }
   }
