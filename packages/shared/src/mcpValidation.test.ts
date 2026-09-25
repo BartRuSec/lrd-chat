@@ -1,19 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { validateMcpServerInput } from './mcpValidation';
-import type { NewMcpServerInput } from '../types';
+import { validateMcpServerInput, type NewMcpServerInputLike } from './mcpValidation.js';
 
-const stdioBase: NewMcpServerInput = {
+const stdioBase: NewMcpServerInputLike = {
   name: 'My Server',
   type: 'stdio',
   command: 'node /path/to/server.js --flag value',
-  enabled: true,
 };
 
-const httpBase: NewMcpServerInput = {
+const httpBase: NewMcpServerInputLike = {
   name: 'My Server',
   type: 'http',
   url: 'http://localhost:9000/mcp',
-  enabled: true,
 };
 
 describe('validateMcpServerInput', () => {
@@ -94,5 +91,31 @@ describe('validateMcpServerInput', () => {
 
   it('maxToolCalls: undefined → valid (the field is optional)', () => {
     expect(validateMcpServerInput({ ...stdioBase, maxToolCalls: undefined })).toEqual({ valid: true, errors: {} });
+  });
+
+  it('timeout: a positive integer → valid', () => {
+    expect(validateMcpServerInput({ ...stdioBase, timeout: 5000 })).toEqual({ valid: true, errors: {} });
+  });
+
+  it('timeout: 0 → timeout error (0 has no meaning for a duration)', () => {
+    const r = validateMcpServerInput({ ...stdioBase, timeout: 0 });
+    expect(r.valid).toBe(false);
+    expect(r.errors.timeout).toBe('Timeout must be a positive integer (milliseconds)');
+  });
+
+  it('timeout: -5 → timeout error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, timeout: -5 });
+    expect(r.valid).toBe(false);
+    expect(r.errors.timeout).toBe('Timeout must be a positive integer (milliseconds)');
+  });
+
+  it('timeout: 1.5 → timeout error', () => {
+    const r = validateMcpServerInput({ ...stdioBase, timeout: 1.5 });
+    expect(r.valid).toBe(false);
+    expect(r.errors.timeout).toBe('Timeout must be a positive integer (milliseconds)');
+  });
+
+  it('timeout: undefined → valid (the field is optional)', () => {
+    expect(validateMcpServerInput({ ...stdioBase, timeout: undefined })).toEqual({ valid: true, errors: {} });
   });
 });

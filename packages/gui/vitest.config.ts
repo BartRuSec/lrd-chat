@@ -6,6 +6,7 @@ export default defineConfig({
     alias: {
       '@lrdchat/stream': resolve(__dirname, '../shared/src/stream.ts'),
       '@lrdchat/constants': resolve(__dirname, '../shared/src/constants.ts'),
+      '@lrdchat': resolve(__dirname, '../shared/src'),
     },
   },
   test: {

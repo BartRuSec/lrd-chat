@@ -2,6 +2,11 @@ import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
 import { mcpManager } from '../mcp/manager.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+import { validateMcpServerInput } from '@lrdchat/mcpValidation';
+
+/** Formats a failed `validateMcpServerInput` result into one error message. */
+const validationErrorMessage = (errors: Record<string, string | undefined>): string =>
+  Object.values(errors).filter((v): v is string => Boolean(v)).join('; ');
 
 export function registerMcpHandlers(): void {
   ipcMain.handle('mcp:list', (): McpServer[] => {
@@ -13,6 +18,10 @@ export function registerMcpHandlers(): void {
   });
 
   ipcMain.handle('mcp:add', (_event, input: NewMcpServerInput): McpServer => {
+    const validation = validateMcpServerInput(input);
+    if (!validation.valid) {
+      throw new Error(`Invalid MCP server config: ${validationErrorMessage(validation.errors)}`);
+    }
     try {
       const server = db.addMcpServer(input);
       if (server.enabled) {
@@ -29,6 +38,10 @@ export function registerMcpHandlers(): void {
   });
 
   ipcMain.handle('mcp:update', async (_event, id: string, input: NewMcpServerInput): Promise<McpServer> => {
+    const validation = validateMcpServerInput(input);
+    if (!validation.valid) {
+      throw new Error(`Invalid MCP server config: ${validationErrorMessage(validation.errors)}`);
+    }
     try {
       const updated = db.updateMcpServer(id, input);
       if (!updated) throw new Error(`MCP server not found: ${id}`);

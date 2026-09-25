@@ -267,6 +267,8 @@ export interface McpServer {
    * positive integer with no upper bound. Absent (legacy row/input) → 8.
    */
   maxToolCalls?: number;
+  /** Per-server connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
+  timeout?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -336,6 +338,8 @@ export interface LRDChatAPI {
   addAttachment: (messageId: string, file: FileData) => Promise<AttachmentMeta>;
   prepareAttachments: (req: PrepareAttachmentsRequest) => Promise<PreparedAttachment[]>;
   saveArtifact: (filePath: string, suggestedName: string) => Promise<boolean>;
+  /** Writes arbitrary text content to a user-chosen path (Save As) — used by the MCP "export all" feature. */
+  saveTextFile: (contents: string, suggestedName: string) => Promise<boolean>;
   readArtifact: (filePath: string) => Promise<FileData | null>;
   getPathForFile: (file: File) => string;
   getFile: (attachmentId: string) => Promise<{ data: Uint8Array; mime: string }>;

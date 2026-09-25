@@ -161,10 +161,15 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.enabled).toBe(false);
   });
 
-  it('env + apiKey round-trip through storage', () => {
-    const server = db.addMcpServer(stdioInput({ env: { FOO: 'bar' }, apiKey: 'sk-1' }));
+  it('stdio env round-trips through storage', () => {
+    const server = db.addMcpServer(stdioInput({ env: { FOO: 'bar' } }));
     const loaded = db.getMcpServer(server.id);
     expect(loaded?.env).toEqual({ FOO: 'bar' });
+  });
+
+  it('http apiKey round-trips through storage', () => {
+    const server = db.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
+    const loaded = db.getMcpServer(server.id);
     expect(loaded?.apiKey).toBe('sk-1');
   });
 
@@ -175,22 +180,32 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.apiKey).toBeUndefined();
   });
 
-  it('updateMcpServer sets env + apiKey on an existing row', () => {
+  it('updateMcpServer sets env on an existing stdio row', () => {
     const created = db.addMcpServer(stdioInput());
-    const updated = db.updateMcpServer(created.id, stdioInput({ env: { A: '1' }, apiKey: 'sk-2' }));
+    const updated = db.updateMcpServer(created.id, stdioInput({ env: { A: '1' } }));
     expect(updated?.env).toEqual({ A: '1' });
-    expect(updated?.apiKey).toBe('sk-2');
     const loaded = db.getMcpServer(created.id);
     expect(loaded?.env).toEqual({ A: '1' });
-    expect(loaded?.apiKey).toBe('sk-2');
   });
 
-  it('updateMcpServer clears env/apiKey when passed undefined (columns NULL)', () => {
-    const created = db.addMcpServer(stdioInput({ env: { A: '1' }, apiKey: 'sk-1' }));
+  it('updateMcpServer sets apiKey on an existing http row', () => {
+    const created = db.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', enabled: true });
+    const updated = db.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-2', enabled: true });
+    expect(updated?.apiKey).toBe('sk-2');
+    expect(db.getMcpServer(created.id)?.apiKey).toBe('sk-2');
+  });
+
+  it('updateMcpServer clears env when passed undefined (config_json omits it)', () => {
+    const created = db.addMcpServer(stdioInput({ env: { A: '1' } }));
     db.updateMcpServer(created.id, stdioInput());
     const loaded = db.getMcpServer(created.id);
     expect(loaded?.env).toBeUndefined();
-    expect(loaded?.apiKey).toBeUndefined();
+  });
+
+  it('updateMcpServer clears apiKey when passed undefined', () => {
+    const created = db.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
+    db.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', enabled: true });
+    expect(db.getMcpServer(created.id)?.apiKey).toBeUndefined();
   });
 
   it('omitted args/headers load as undefined', () => {
@@ -227,6 +242,22 @@ describe('mcp_servers CRUD', () => {
     expect(db.getMcpServer(server.id)?.enabled).toBe(true);
   });
 
+  it('timeout round-trips through storage; absent stays undefined', () => {
+    const withTimeout = db.addMcpServer(stdioInput({ timeout: 5000 }));
+    expect(db.getMcpServer(withTimeout.id)?.timeout).toBe(5000);
+
+    const withoutTimeout = db.addMcpServer(stdioInput());
+    expect(db.getMcpServer(withoutTimeout.id)?.timeout).toBeUndefined();
+  });
+
+  it('updateMcpServer changes the timeout, including clearing it back to undefined', () => {
+    const created = db.addMcpServer(stdioInput({ timeout: 5000 }));
+    const updated = db.updateMcpServer(created.id, stdioInput({ timeout: 9000 }));
+    expect(updated?.timeout).toBe(9000);
+    const cleared = db.updateMcpServer(created.id, stdioInput());
+    expect(cleared?.timeout).toBeUndefined();
+  });
+
   it('updateMcpServer updates all fields, bumps updatedAt, preserves createdAt', () => {
     const created = db.addMcpServer(stdioInput({ args: ['a.js'] }));
     const createdAt = created.createdAt;
@@ -239,14 +270,12 @@ describe('mcp_servers CRUD', () => {
         command: 'node new.js',
         args: ['b.js', '--x'],
         url: undefined,
-        headers: { H: 'v' },
         enabled: false,
       });
       expect(updated).not.toBeNull();
       expect(updated?.name).toBe('Renamed');
       expect(updated?.command).toBe('node new.js');
       expect(updated?.args).toEqual(['b.js', '--x']);
-      expect(updated?.headers).toEqual({ H: 'v' });
       expect(updated?.enabled).toBe(false);
       expect(updated?.createdAt).toBe(createdAt);
       expect(updated?.updatedAt).toBe(clock);
@@ -308,9 +337,8 @@ describe('initSchema — fresh install', () => {
     const sessionCols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(sessionCols).toContain('sort_order');
     const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
-    expect(cols).toContain('env');
-    expect(cols).toContain('api_key');
-    expect(cols).toContain('max_tool_calls');
+    expect(cols).toContain('config_json');
+    expect(cols).toContain('enabled');
     d.close();
   });
 
@@ -672,7 +700,14 @@ describe('categories', () => {
     expect(raw.map((r) => r.id)).toEqual([s2.id, mover.id]);
   });
 
-  it('setSessionCategory into an EMPTY category lands at sort_order 0', () => {
+  it('setSessionCategory into an EMPTY category still uses the GLOBAL max (not scoped to that category)', () => {
+    // Regression test: `sort_order` is one flat counter across ALL sessions
+    // (same convention as createSession/reorderSessions/getAllSessions), so
+    // an empty destination category must NOT reset the counter to 0 — that
+    // would collide with whatever unrelated session already holds
+    // sort_order 0 elsewhere. mover is the only session, so it already
+    // holds sort_order 0 (see createSession); moving it must land at the
+    // global MAX + 1, i.e. 1.
     const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Empty');
 
@@ -683,7 +718,31 @@ describe('categories', () => {
       .getDb()
       .prepare('SELECT sort_order FROM sessions WHERE id = ?')
       .get(mover.id) as { sort_order: number };
-    expect(raw.sort_order).toBe(0);
+    expect(raw.sort_order).toBe(1);
+  });
+
+  it('setSessionCategory into a brand-new EMPTY category never collides with a session in another category', () => {
+    // The bug this guards against: moving a session into a freshly created,
+    // empty category used to compute sort_order scoped to THAT category
+    // (MAX of an empty set = 0), which could equal a sort_order already
+    // used by a completely unrelated session sitting in a different
+    // category — ambiguous/unstable sidebar ordering. Global MAX + 1 can
+    // never collide with any existing row.
+    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const catA = db.createCategory('A');
+    db.setSessionCategory(s1.id, catA.id);
+    db.setSessionCategory(s2.id, catA.id);
+
+    const catB = db.createCategory('B');
+    db.setSessionCategory(s2.id, catB.id);
+
+    const raw = db
+      .getDb()
+      .prepare('SELECT id, sort_order FROM sessions')
+      .all() as Array<{ id: string; sort_order: number }>;
+    const sortOrders = raw.map((r) => r.sort_order);
+    expect(new Set(sortOrders).size).toBe(sortOrders.length);
   });
 
   it('setCategoryCollapsed toggles the persisted flag (true then false)', () => {

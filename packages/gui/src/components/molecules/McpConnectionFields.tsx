@@ -12,6 +12,8 @@ interface McpConnectionFieldsProps {
   url: string;
   onUrlChange: (url: string) => void;
   errors: { name?: string; command?: string; url?: string };
+  /** Suppresses the Name field — used when a caller renders Name itself outside this component (e.g. so it stays visible across a Visual/JSON mode toggle). Defaults to false. */
+  hideName?: boolean;
 }
 
 /** The MCP dialog's Transport Select + Name + Command/URL trio (controlled). */
@@ -25,6 +27,7 @@ const McpConnectionFields: React.FC<McpConnectionFieldsProps> = ({
   url,
   onUrlChange,
   errors,
+  hideName = false,
 }) => (
   <>
 <FormControl>
@@ -40,14 +43,16 @@ const McpConnectionFields: React.FC<McpConnectionFieldsProps> = ({
   </Select>
 </FormControl>
 
-<TextField
-  label="Name"
-  value={name}
-  onChange={(e) => onNameChange(e.target.value)}
-  error={Boolean(errors.name)}
-  helperText={errors.name}
-  placeholder="My MCP Server"
-/>
+{!hideName && (
+  <TextField
+    label="Name"
+    value={name}
+    onChange={(e) => onNameChange(e.target.value)}
+    error={Boolean(errors.name)}
+    helperText={errors.name}
+    placeholder="My MCP Server"
+  />
+)}
 
 {type === 'stdio' ? (
   <TextField

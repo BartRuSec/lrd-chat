@@ -110,6 +110,12 @@ describe('MCP IPC handlers', () => {
     expect(() => handler?.(null, stdioInput())).toThrow('Failed to add MCP server');
   });
 
+  it('mcp:add rejects invalid input without reaching the DB', async () => {
+    const handler = getHandler('mcp:add');
+    expect(() => handler?.(null, stdioInput({ name: '' }))).toThrow('Invalid MCP server config');
+    expect(mockDb.addMcpServer).not.toHaveBeenCalled();
+  });
+
   it('mcp:update happy path (enabled): persists, disconnects, reconnects with the updated config', async () => {
     const updated = server({ name: 'Renamed', command: 'node renamed.js' });
     mockDb.updateMcpServer.mockReturnValue(updated);
@@ -147,6 +153,14 @@ describe('MCP IPC handlers', () => {
     // The handler is async (it awaits the disconnect) — assert on the
     // rejection, not a synchronous throw.
     await expect(handler?.(null, 'srv-1', stdioInput())).rejects.toThrow('Failed to update MCP server');
+  });
+
+  it('mcp:update rejects invalid input without reaching the DB', async () => {
+    const handler = getHandler('mcp:update');
+    await expect(handler?.(null, 'srv-1', stdioInput({ command: undefined }))).rejects.toThrow(
+      'Invalid MCP server config',
+    );
+    expect(mockDb.updateMcpServer).not.toHaveBeenCalled();
   });
 
   it('mcp:delete disconnects (ignoring errors) and deletes', async () => {

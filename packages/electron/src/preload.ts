@@ -112,6 +112,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:disconnect', id),
   saveArtifact: (filePath: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('files:saveArtifact', filePath, suggestedName),
+  saveTextFile: (contents: string, suggestedName: string): Promise<boolean> =>
+    ipcRenderer.invoke('files:saveTextFile', contents, suggestedName),
   readArtifact: (filePath: string): Promise<FileData | null> =>
     ipcRenderer.invoke('files:readArtifact', filePath),
 };

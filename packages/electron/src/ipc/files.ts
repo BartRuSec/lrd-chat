@@ -139,6 +139,21 @@ export function registerFileHandlers(): void {
     },
   );
 
+  /**
+   * Writes arbitrary text content to a user-chosen path (Save As). Unlike
+   * `files:saveArtifact`, there is no existing source file — the caller
+   * already has the content in memory (e.g. exported MCP server config JSON).
+   */
+  ipcMain.handle(
+    'files:saveTextFile',
+    async (_event, contents: string, suggestedName: string): Promise<boolean> => {
+      const result = await dialog.showSaveDialog({ defaultPath: suggestedName });
+      if (result.canceled || !result.filePath) return false;
+      await fs.promises.writeFile(result.filePath, contents, 'utf-8');
+      return true;
+    },
+  );
+
   /** Reads a produced file back so it can be attached to the conversation. */
   ipcMain.handle('files:readArtifact', async (_event, filePath: string): Promise<FileData | null> => {
     try {

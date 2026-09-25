@@ -14,7 +14,7 @@
  * already current), and `docs/CONVENTIONS.md` → Schema Migrations for the
  * full rule.
  */
-export const BASE_VERSION = 2;
+export const BASE_VERSION = 3;
 
 export const BASE_SCHEMA_SQL = `
   CREATE TABLE categories (
@@ -62,15 +62,8 @@ export const BASE_SCHEMA_SQL = `
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     type TEXT NOT NULL CHECK(type IN ('stdio', 'http')),
-    command TEXT,
-    args TEXT,
-    url TEXT,
-    headers TEXT,
-    env TEXT,
-    api_key TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
-    allow_attachments INTEGER NOT NULL DEFAULT 1,
-    max_tool_calls INTEGER NOT NULL DEFAULT 8,
+    config_json TEXT NOT NULL,
     created_at INTEGER,
     updated_at INTEGER
   );

@@ -216,6 +216,8 @@ export interface McpServer {
    * positive integer with no upper bound. Absent (legacy row/input) → 8.
    */
   maxToolCalls?: number;
+  /** Per-server connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
+  timeout?: number;
   createdAt: number;
   updatedAt: number;
 }

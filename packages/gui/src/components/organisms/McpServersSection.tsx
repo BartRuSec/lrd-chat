@@ -3,10 +3,15 @@ import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
+  Stack,
+  Tooltip,
   Typography,
 } from '@mui/material';
+import DownloadIcon from '@mui/icons-material/Download';
 import type { McpServer, McpServerStatus } from '../../types';
 import { useMcpStore } from '../../stores/mcpStore';
+import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
 import AddMcpDialog from './AddMcpDialog';
 import McpServerRow from '../molecules/McpServerRow';
 import SettingsSection from '../atoms/SettingsSection';
@@ -36,14 +41,33 @@ const McpServersSection: React.FC = () => {
     void loadServers();
   }, [loadServers]);
 
+  const handleExport = async (): Promise<void> => {
+    const json = serializeAllServersJson(servers);
+    await window.electron?.saveTextFile?.(json, 'mcp-servers.json');
+  };
+
   return (
     <Box>
       <SettingsSection
         title="MCP Servers"
         action={
-          <Button variant="outlined" size="small" onClick={() => setDialogOpen(true)}>
-            Add Server
-          </Button>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Tooltip title="Export all servers as JSON (includes API keys — keep the file secure)">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Export MCP servers"
+                  disabled={servers.length === 0}
+                  onClick={() => void handleExport()}
+                >
+                  <DownloadIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Button variant="outlined" size="small" onClick={() => setDialogOpen(true)}>
+              Add Server
+            </Button>
+          </Stack>
         }
       >
         {isLoading && servers.length === 0 ? (

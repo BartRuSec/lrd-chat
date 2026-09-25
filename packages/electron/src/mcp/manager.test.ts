@@ -217,6 +217,17 @@ describe('McpManager', () => {
       expect(lastClient().close).toHaveBeenCalled();
     });
 
+    it('uses a per-server timeout override instead of the global default', async () => {
+      vi.useFakeTimers();
+      mockState.connectImpl = () => new Promise(() => undefined); // hangs forever
+      const customTimeout = 3000;
+      const promise = manager.connect(stdioServer({ timeout: customTimeout }));
+      await vi.advanceTimersByTimeAsync(customTimeout);
+      const status = await promise;
+      expect(status.status).toBe('error');
+      expect(status.error).toContain('timed out after');
+    });
+
     it('marks the entry as error when connect throws', async () => {
       mockState.connectImpl = async () => {
         throw new Error('spawn failed');

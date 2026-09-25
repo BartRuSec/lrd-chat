@@ -58,6 +58,16 @@ const addEnvRow = (key: string, value: string) => {
   fireEvent.change(screen.getByLabelText('Env 1 value'), { target: { value: value } });
 };
 
+const addHeaderRow = (key: string, value: string) => {
+  fireEvent.click(screen.getByRole('button', { name: 'Add header' }));
+  fireEvent.change(screen.getByLabelText('Header 1 key'), { target: { value: key } });
+  fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: value } });
+};
+
+const toggleToJson = () => fireEvent.click(screen.getByRole('button', { name: 'Edit (JSON) mode' }));
+const toggleToVisual = () => fireEvent.click(screen.getByRole('button', { name: 'Visual mode' }));
+const jsonTextarea = (): HTMLTextAreaElement => screen.getByLabelText('Server config (JSON)') as HTMLTextAreaElement;
+
 describe('McpServerForm', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -586,6 +596,234 @@ describe('McpServerForm', () => {
       await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
       const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
       expect(input.env).toBeUndefined();
+    });
+  });
+
+  describe('headers (http, Visual mode)', () => {
+    it('shows the headers section only for the http transport', () => {
+      renderForm();
+      expect(screen.queryByText('Headers')).not.toBeInTheDocument();
+      selectType('http(s)');
+      expect(screen.getByText('Headers')).toBeInTheDocument();
+    });
+
+    it('prefills header rows from the server record', () => {
+      storeState.servers = [httpServer];
+      renderForm(httpServer);
+      expect((screen.getByLabelText('Header 1 key') as HTMLInputElement).value).toBe('Authorization');
+      expect((screen.getByLabelText('Header 1 value') as HTMLInputElement).value).toBe('Bearer x');
+    });
+
+    it('editing headers and saving submits the edited headers (no longer silently preserved)', async () => {
+      storeState.servers = [httpServer];
+      renderForm(httpServer);
+      fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: 'Bearer new' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.headers).toEqual({ Authorization: 'Bearer new' });
+    });
+
+    it('removing all header rows and saving submits headers: undefined', async () => {
+      storeState.servers = [httpServer];
+      renderForm(httpServer);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove header 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.headers).toBeUndefined();
+    });
+
+    it('submits a new http server with header rows included', async () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'http://beta:9000/mcp' } });
+      addHeaderRow('X-Key', 'abc');
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.headers).toEqual({ 'X-Key': 'abc' });
+    });
+
+    it('duplicate header names (case-insensitive) show the dialog error and do not submit', () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'http://beta:9000/mcp' } });
+      addHeaderRow('X-Key', '1');
+      fireEvent.click(screen.getByRole('button', { name: 'Add header' }));
+      fireEvent.change(screen.getByLabelText('Header 2 key'), { target: { value: 'x-key' } });
+      fireEvent.change(screen.getByLabelText('Header 2 value'), { target: { value: '2' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(screen.getByTestId('mcp-headers-error')).toHaveTextContent('Duplicate header name');
+      expect(mockAddServer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('connection timeout (ms)', () => {
+    it('add mode leaves the timeout field blank by default', () => {
+      renderForm();
+      expect((screen.getByLabelText('Connection timeout (ms)') as HTMLInputElement).value).toBe('');
+    });
+
+    it('edit mode prefills the timeout from the server value', () => {
+      const server = { ...editServer, timeout: 5000 };
+      storeState.servers = [server];
+      renderForm(server);
+      expect((screen.getByLabelText('Connection timeout (ms)') as HTMLInputElement).value).toBe('5000');
+    });
+
+    it('a blank timeout submits undefined (not an error)', async () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.timeout).toBeUndefined();
+    });
+
+    it('a positive integer timeout submits correctly', async () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.change(screen.getByLabelText('Connection timeout (ms)'), { target: { value: '3000' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input.timeout).toBe(3000);
+    });
+
+    it('a zero timeout is rejected (0 has no meaning for a duration)', () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.change(screen.getByLabelText('Connection timeout (ms)'), { target: { value: '0' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(screen.getByText('Timeout must be a positive integer (milliseconds)')).toBeInTheDocument();
+      expect(mockAddServer).not.toHaveBeenCalled();
+    });
+
+    it('a non-numeric timeout is rejected', () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node x.js' } });
+      fireEvent.change(screen.getByLabelText('Connection timeout (ms)'), { target: { value: 'abc' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(screen.getByText('Timeout must be a positive integer (milliseconds)')).toBeInTheDocument();
+      expect(mockAddServer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Visual / JSON mode toggle', () => {
+    it('Visual → JSON serializes the current form state, splitting a space-containing arg', () => {
+      renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node server.js --msg "hello world"' } });
+      toggleToJson();
+
+      const parsed = JSON.parse(jsonTextarea().value) as { command: string; args: string[] };
+      expect(parsed.command).toBe('node');
+      expect(parsed.args).toEqual(['server.js', '--msg', 'hello world']);
+    });
+
+    it('JSON → Visual populates fields, re-quoting args with spaces in the Command field', () => {
+      renderForm();
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), {
+        target: { value: JSON.stringify({ command: 'node', args: ['server.js', 'hello world'] }) },
+      });
+      toggleToVisual();
+
+      expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('node server.js "hello world"');
+    });
+
+    it("JSON → Visual on the user's own unwrapped shorthand adopts the name", () => {
+      renderForm();
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), {
+        target: { value: JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }) },
+      });
+      toggleToVisual();
+
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('gmail');
+      expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('npx -y @klodr/gmail-mcp');
+    });
+
+    it('invalid JSON blocks the toggle back to Visual and shows an inline error', () => {
+      renderForm();
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), { target: { value: '{ not valid json' } });
+      toggleToVisual();
+
+      expect(screen.getByTestId('mcp-json-error')).toHaveTextContent(/Invalid JSON/);
+      // Still in JSON mode — the Visual-only Command field is not rendered.
+      expect(screen.queryByLabelText('Command')).not.toBeInTheDocument();
+    });
+
+    it('Save while in JSON mode with valid JSON submits and closes', async () => {
+      const onClose = vi.fn();
+      renderForm(null, onClose);
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), { target: { value: JSON.stringify({ command: 'node', args: ['x.js'] }) } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input).toMatchObject({ name: 'Echo', type: 'stdio', command: 'node', args: ['x.js'], enabled: true });
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('Save while in JSON mode with a name-keyed shorthand adopts the name into the saved input', async () => {
+      renderForm();
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), {
+        target: { value: JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }) },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
+      const [input] = mockAddServer.mock.calls[0] as [NewMcpServerInput];
+      expect(input).toMatchObject({ name: 'gmail', type: 'stdio', command: 'npx', args: ['-y', '@klodr/gmail-mcp'] });
+    });
+
+    it('Save while in JSON mode with invalid JSON is blocked and the dialog stays open', async () => {
+      const onClose = vi.fn();
+      renderForm(null, onClose);
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), { target: { value: '{ nope' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(screen.getByTestId('mcp-json-error')).toHaveTextContent(/Invalid JSON/);
+      expect(mockAddServer).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('enabled is never taken from pasted JSON, even when present in the source', async () => {
+      storeState.servers = [{ ...editServer, enabled: false }];
+      renderForm({ ...editServer, enabled: false });
+      toggleToJson();
+      fireEvent.change(jsonTextarea(), {
+        target: { value: JSON.stringify({ command: 'node', args: ['x.js'], enabled: true }) },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));
+      const [, input] = mockUpdateServer.mock.calls[0] as [string, NewMcpServerInput];
+      // The row switch (live store), not the pasted JSON, still governs enabled.
+      expect(input.enabled).toBe(false);
     });
   });
 });

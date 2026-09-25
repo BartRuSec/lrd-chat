@@ -9,6 +9,9 @@
     "paths": {
       "@lrdchat/constants": ["../shared/src/constants.ts"],
       "@lrdchat/stream": ["../shared/src/stream.ts"],
+      "@lrdchat/commandLine": ["../shared/src/commandLine.ts"],
+      "@lrdchat/mcpConfigJson": ["../shared/src/mcpConfigJson.ts"],
+      "@lrdchat/mcpValidation": ["../shared/src/mcpValidation.ts"],
       "@lrdchat/*": ["../shared/src/*"]
     }
   },

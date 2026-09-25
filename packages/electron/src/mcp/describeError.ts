@@ -1,5 +1,5 @@
 import type { McpServer } from '../types.js';
-import { parseCommandLine } from './parseCommandLine.js';
+import { parseCommandLine } from '@lrdchat/commandLine';
 
 /**
  * Turns a raw connect failure into user-facing text. `ENOENT` (the #1 stdio

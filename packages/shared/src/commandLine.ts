@@ -67,3 +67,25 @@ export const parseCommandLine = (input: string): string[] => {
   push();
   return tokens;
 };
+
+const needsQuoting = (token: string): boolean => token === '' || /[\s"\\]/.test(token);
+
+const quoteToken = (token: string): string => {
+  if (!needsQuoting(token)) return token;
+  const escaped = token.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${escaped}"`;
+};
+
+/**
+ * Inverse of `parseCommandLine`: joins a command + args into a single
+ * editable line, double-quoting (and escaping `"`/`\` within) any token
+ * that contains whitespace, a quote, a backslash, or is empty — so
+ * `parseCommandLine(formatCommandLine(command, args))` round-trips back to
+ * `[command, ...args]` losslessly. An empty command with no args formats to
+ * `''` (the dialog's empty/add-mode state), not `'""'`.
+ */
+export const formatCommandLine = (command: string, args?: string[]): string => {
+  const list = args ?? [];
+  if (command === '' && list.length === 0) return '';
+  return [command, ...list].map(quoteToken).join(' ');
+};

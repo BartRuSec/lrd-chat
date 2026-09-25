@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import McpServersSection from './McpServersSection';
 import type { McpServer, McpServerStatus } from '../../types';
@@ -138,6 +138,39 @@ describe('McpServersSection', () => {
     render(<McpServersSection />);
     fireEvent.click(screen.getByRole('button', { name: 'Add Server' }));
     expect(screen.getByText('Add MCP Server')).toBeInTheDocument();
+  });
+
+  describe('export all servers', () => {
+    afterEach(() => {
+      delete window.electron;
+    });
+
+    it('the export button is disabled when there are no servers', () => {
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Export MCP servers' })).toBeDisabled();
+    });
+
+    it('the export button is enabled when there is at least one server', () => {
+      resetStore({ servers: [serverA] });
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Export MCP servers' })).not.toBeDisabled();
+    });
+
+    it('clicking export calls saveTextFile with a mcpServers-shaped JSON document', async () => {
+      const saveTextFile = vi.fn().mockResolvedValue(true);
+      window.electron = { saveTextFile } as unknown as typeof window.electron;
+      resetStore({ servers: [serverA, serverB] });
+      render(<McpServersSection />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Export MCP servers' }));
+
+      await vi.waitFor(() => expect(saveTextFile).toHaveBeenCalledTimes(1));
+      const [json, suggestedName] = saveTextFile.mock.calls[0] as [string, string];
+      expect(suggestedName).toBe('mcp-servers.json');
+      const parsed = JSON.parse(json) as { mcpServers: Record<string, { command?: string; url?: string }> };
+      expect(parsed.mcpServers.Alpha.command).toBe('node a.js');
+      expect(parsed.mcpServers.Beta.url).toBe('http://beta/mcp');
+    });
   });
 
   describe('edit + retry', () => {

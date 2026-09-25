@@ -1,0 +1,228 @@
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from './constants.js';
+
+export type McpTransportType = 'stdio' | 'http';
+
+/**
+ * The portable subset of an MCP server's config — parsed from pasted JSON,
+ * serialized for the dialog's JSON view, for "export all", and (via
+ * `packages/electron/src/db/db.ts`) for the DB's own `config_json` column.
+ *
+ * `enabled` is deliberately excluded: connection state is store-owned, and
+ * pasted/imported/stored JSON must never be able to toggle it.
+ */
+export interface ParsedMcpServerConfig {
+  /** Only set when parsed from a name-keyed shape (`{mcpServers: {name: {...}}}` or a bare `{name: {...}}`). */
+  name?: string;
+  type: McpTransportType;
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  apiKey?: string;
+  allowAttachments?: boolean;
+  maxToolCalls?: number;
+  /** Connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
+  timeout?: number;
+}
+
+export type McpConfigParseResult =
+  | { ok: true; value: ParsedMcpServerConfig }
+  | { ok: false; error: string };
+
+type JsonObject = Record<string, unknown>;
+
+const isPlainObject = (value: unknown): value is JsonObject =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  isPlainObject(value) && Object.values(value).every((v) => typeof v === 'string');
+
+/** A server body has a `command`, `url`, or explicit `type` key — distinguishes it from a bare name-keyed wrapper object. */
+const looksLikeServerBody = (value: unknown): value is JsonObject =>
+  isPlainObject(value) && ('command' in value || 'url' in value || 'type' in value);
+
+const err = (error: string): McpConfigParseResult => ({ ok: false, error });
+
+/**
+ * Parses ONE server's config from JSON text. Accepts:
+ *  (a) a bare per-server object: `{ command, args, env }` or `{ url, headers, apiKey, ... }`
+ *  (b) a wrapped `{ "mcpServers": { "<name>": {...} } }` object with EXACTLY one key
+ *  (c) a bare name-keyed shorthand `{ "<name>": { command/url/type: ... } }` — the
+ *      shape tools often show as a single entry, without the outer `mcpServers` wrapper
+ * Never throws.
+ */
+export const parseMcpServerConfigJson = (raw: string): McpConfigParseResult => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch (e) {
+    return err(`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  if (Array.isArray(parsed)) {
+    return err("Paste one server's config, not a list — use 'Export all' to move multiple servers at once.");
+  }
+  if (!isPlainObject(parsed)) {
+    return err('Config must be a JSON object.');
+  }
+
+  let name: string | undefined;
+  let body: JsonObject;
+
+  if (isPlainObject(parsed.mcpServers)) {
+    const keys = Object.keys(parsed.mcpServers);
+    if (keys.length === 0) return err("No servers found under 'mcpServers'.");
+    if (keys.length > 1) {
+      return err(
+        `This dialog edits one server at a time — found ${keys.length}: ${keys
+          .map((k) => `'${k}'`)
+          .join(', ')}. Paste a single server's config, or copy one entry out of 'mcpServers'.`,
+      );
+    }
+    name = keys[0];
+    const inner = parsed.mcpServers[name];
+    if (!isPlainObject(inner)) return err(`'mcpServers.${name}' must be an object.`);
+    body = inner;
+  } else if (Object.keys(parsed).length === 1 && !looksLikeServerBody(parsed)) {
+    const [key] = Object.keys(parsed);
+    const value = parsed[key];
+    if (looksLikeServerBody(value)) {
+      name = key;
+      body = value;
+    } else {
+      body = parsed;
+    }
+  } else {
+    body = parsed;
+  }
+
+  return parseServerBody(body, name);
+};
+
+const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigParseResult => {
+  let type: McpTransportType;
+  const rawType = body.type;
+  if (typeof rawType === 'string') {
+    if (rawType === 'stdio' || rawType === 'http') {
+      type = rawType;
+    } else if (rawType === 'sse') {
+      // This app's 'http' transport is StreamableHTTP — SSE servers are
+      // mapped onto it as a simplification.
+      type = 'http';
+    } else {
+      return err(`Unknown "type": "${rawType}" — expected "stdio" or "http".`);
+    }
+  } else {
+    const hasCommand = typeof body.command === 'string' && body.command.length > 0;
+    const hasUrl = typeof body.url === 'string' && body.url.length > 0;
+    if (hasCommand && hasUrl) {
+      return err(
+        'Config has both "command" and "url" with no explicit "type" — add "type": "stdio" or "type": "http" to disambiguate.',
+      );
+    }
+    if (hasCommand) type = 'stdio';
+    else if (hasUrl) type = 'http';
+    else return err('Config must include either "command" (stdio) or "url" (http).');
+  }
+
+  if (body.command !== undefined && typeof body.command !== 'string') {
+    return err('"command" must be a string.');
+  }
+  if (body.args !== undefined && (!Array.isArray(body.args) || !body.args.every((a) => typeof a === 'string'))) {
+    return err('"args" must be a list of strings.');
+  }
+  if (body.url !== undefined && typeof body.url !== 'string') {
+    return err('"url" must be a string.');
+  }
+  if (body.headers !== undefined && !isStringRecord(body.headers)) {
+    return err('"headers" must be an object of string values.');
+  }
+  if (body.env !== undefined && !isStringRecord(body.env)) {
+    return err('"env" must be an object of string values.');
+  }
+  if (body.apiKey !== undefined && typeof body.apiKey !== 'string') {
+    return err('"apiKey" must be a string.');
+  }
+  if (body.allowAttachments !== undefined && typeof body.allowAttachments !== 'boolean') {
+    return err('"allowAttachments" must be a boolean.');
+  }
+  if (
+    body.maxToolCalls !== undefined &&
+    (typeof body.maxToolCalls !== 'number' || !Number.isInteger(body.maxToolCalls) || body.maxToolCalls < 0)
+  ) {
+    return err('"maxToolCalls" must be 0 (unlimited) or a positive integer.');
+  }
+  if (
+    body.timeout !== undefined &&
+    (typeof body.timeout !== 'number' || !Number.isInteger(body.timeout) || body.timeout <= 0)
+  ) {
+    return err('"timeout" must be a positive integer (milliseconds).');
+  }
+
+  const value: ParsedMcpServerConfig = {
+    ...(name !== undefined ? { name } : {}),
+    type,
+    ...(typeof body.command === 'string' ? { command: body.command } : {}),
+    ...(Array.isArray(body.args) ? { args: body.args as string[] } : {}),
+    ...(typeof body.url === 'string' ? { url: body.url } : {}),
+    ...(isStringRecord(body.headers) ? { headers: body.headers } : {}),
+    ...(isStringRecord(body.env) ? { env: body.env } : {}),
+    ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+    ...(typeof body.allowAttachments === 'boolean' ? { allowAttachments: body.allowAttachments } : {}),
+    ...(typeof body.maxToolCalls === 'number' ? { maxToolCalls: body.maxToolCalls } : {}),
+    ...(typeof body.timeout === 'number' ? { timeout: body.timeout } : {}),
+  };
+  // Any `enabled` key on `body` is deliberately never read here.
+  return { ok: true, value };
+};
+
+/**
+ * Builds the plain per-server JSON body (canonical keys, gated by transport
+ * type, plus this app's extra fields when non-default). Never includes
+ * `name` (the caller owns naming — a dialog's Name field, or the key under
+ * `mcpServers` for `serializeAllServersJson`) or `enabled` (connection state,
+ * never portable config).
+ */
+export const serializeMcpServerConfig = (server: ParsedMcpServerConfig): Record<string, unknown> => {
+  const out: Record<string, unknown> = { type: server.type };
+  if (server.type === 'stdio') {
+    if (server.command !== undefined) out.command = server.command;
+    if (server.args !== undefined && server.args.length > 0) out.args = server.args;
+    if (server.env !== undefined && Object.keys(server.env).length > 0) out.env = server.env;
+  } else {
+    if (server.url !== undefined) out.url = server.url;
+    if (server.headers !== undefined && Object.keys(server.headers).length > 0) out.headers = server.headers;
+    if (server.apiKey) out.apiKey = server.apiKey;
+  }
+  if (server.allowAttachments === false) out.allowAttachments = false;
+  if (server.maxToolCalls !== undefined && server.maxToolCalls !== MCP_DEFAULT_TOOL_CALLS_PER_TURN) {
+    out.maxToolCalls = server.maxToolCalls;
+  }
+  if (server.timeout !== undefined) out.timeout = server.timeout;
+  return out;
+};
+
+/** Pretty JSON of ONE server's bare body — the dialog's "Edit (JSON)" view. */
+export const serializeSingleServerJson = (server: ParsedMcpServerConfig): string =>
+  JSON.stringify(serializeMcpServerConfig(server), null, 2);
+
+/**
+ * Pretty JSON of the whole `{ "mcpServers": { name: {...}, ... } }` document
+ * — the "export all" feature. Matches `claude_desktop_config.json`'s shape,
+ * so the file pastes/merges directly into that or Claude Code's MCP config,
+ * and each entry can independently be re-imported into this app's dialog.
+ * Name collisions (no DB uniqueness on server name) get deterministic
+ * suffixes in list order: `"name"`, `"name (2)"`, `"name (3)"`, ...
+ */
+export const serializeAllServersJson = (servers: Array<ParsedMcpServerConfig & { name: string }>): string => {
+  const seen = new Map<string, number>();
+  const out: Record<string, unknown> = {};
+  for (const server of servers) {
+    const count = (seen.get(server.name) ?? 0) + 1;
+    seen.set(server.name, count);
+    const key = count > 1 ? `${server.name} (${count})` : server.name;
+    out[key] = serializeMcpServerConfig(server);
+  }
+  return JSON.stringify({ mcpServers: out }, null, 2);
+};

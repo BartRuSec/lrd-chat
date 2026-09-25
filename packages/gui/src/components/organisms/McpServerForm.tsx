@@ -10,21 +10,32 @@ import {
   FormControlLabel,
   Switch,
   Typography,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import type { McpServer, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcpStore } from '../../stores/mcpStore';
-import { validateMcpServerInput } from '../../utils/mcpValidation';
-import EnvVarRows from '../molecules/EnvVarRows';
+import { validateMcpServerInput } from '@lrdchat/mcpValidation';
+import KeyValueRows from '../molecules/KeyValueRows';
 import McpConnectionFields from '../molecules/McpConnectionFields';
+import McpJsonEditor from '../molecules/McpJsonEditor';
+import { parseCommandLine, formatCommandLine } from '@lrdchat/commandLine';
+import { parseMcpServerConfigJson, serializeSingleServerJson, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
 
 /** The stdio command line for a server (command + explicit args). */
 const commandFor = (server: McpServer | null): string =>
   server ? [server.command ?? '', ...(server.args ?? [])].join(' ').trim() : '';
 
+/** Builds a `{key, value}` row list from a record, for KeyValueRows prefill. */
+const rowsFromRecord = (record: Record<string, string> | undefined): Array<{ key: string; value: string }> =>
+  record ? Object.entries(record).map(([key, value]) => ({ key, value })) : [];
+
 interface McpServerFormProps {
   onClose: () => void;
   server: McpServer | null;
 }
+
+type FormMode = 'visual' | 'json';
 
 /**
  * The MCP server dialog form body (stdio command line or http URL). Field
@@ -32,48 +43,161 @@ interface McpServerFormProps {
  * edit mode → the server's values) and the parent remounts this component
  * via `key` whenever the dialog opens for a different server — so there is
  * no effect-based prefill (and no cascading-rendering setState-in-effect).
- * On save, `enabled`/`headers` are re-read from the live store row (the
- * `server` prop is only the click-time prefill snapshot).
+ * On save, `enabled` is re-read from the live store row (the `server` prop
+ * is only the click-time prefill snapshot).
+ *
+ * Visual and "Edit (JSON)" are two views of the same connection body — the
+ * Name field is the only thing that stays visible in both (so there's no
+ * Name-vs-JSON-key ambiguity). Switching Visual→JSON always succeeds (it's
+ * just formatting); switching JSON→Visual is blocked with an inline error
+ * whenever the JSON doesn't parse into a valid config — you can never land
+ * on a Visual view of broken JSON.
  */
 const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const addServer = useMcpStore((s) => s.addServer);
   const updateServer = useMcpStore((s) => s.updateServer);
   const servers = useMcpStore((s) => s.servers);
 
+  const [mode, setMode] = useState<FormMode>('visual');
+  const [jsonText, setJsonText] = useState('');
+  const [jsonError, setJsonError] = useState<string | undefined>();
+
   const [name, setName] = useState(server?.name ?? '');
   const [type, setType] = useState<McpTransportType>(server?.type ?? 'stdio');
   const [command, setCommand] = useState(commandFor(server));
   const [url, setUrl] = useState(server?.url ?? '');
-  const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(
-    server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : [],
-  );
+  const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.env));
+  const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.headers));
   const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
   const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
   // Per-server per-turn tool-call limit (0 = unlimited). String state; an
   // absent server value (add mode, or a pre-v8 row) prefills the default 8.
   const [maxToolCalls, setMaxToolCalls] = useState(String(server?.maxToolCalls ?? 8));
-  const [errors, setErrors] = useState<{ name?: string; command?: string; url?: string; env?: string; maxToolCalls?: string }>({});
+  // Connection timeout override, ms. Empty = unset (falls back to the global default).
+  const [timeoutInput, setTimeoutInput] = useState(server?.timeout !== undefined ? String(server.timeout) : '');
+  const [errors, setErrors] = useState<{
+    name?: string;
+    command?: string;
+    url?: string;
+    env?: string;
+    headers?: string;
+    maxToolCalls?: string;
+    timeout?: string;
+  }>({});
   const [submitting, setSubmitting] = useState(false);
 
   /** Reset to the current mode's defaults (edit mode → the server's values). */
   const resetForm = () => {
+    setMode('visual');
+    setJsonText('');
+    setJsonError(undefined);
     setName(server?.name ?? '');
     setType(server?.type ?? 'stdio');
     setCommand(commandFor(server));
     setUrl(server?.url ?? '');
-    setEnvRows(server?.env ? Object.entries(server.env).map(([key, value]) => ({ key, value })) : []);
+    setEnvRows(rowsFromRecord(server?.env));
+    setHeaderRows(rowsFromRecord(server?.headers));
     setApiKey(server?.apiKey ?? '');
     setAllowAttachments(server?.allowAttachments !== false);
     setMaxToolCalls(String(server?.maxToolCalls ?? 8));
+    setTimeoutInput(server?.timeout !== undefined ? String(server.timeout) : '');
     setErrors({});
   };
 
   const updateEnvRow = (index: number, field: 'key' | 'value', value: string) => {
     setEnvRows((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
   };
-
   const removeEnvRow = (index: number) => {
     setEnvRows((rows) => rows.filter((_, i) => i !== index));
+  };
+
+  const updateHeaderRow = (index: number, field: 'key' | 'value', value: string) => {
+    setHeaderRows((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  };
+  const removeHeaderRow = (index: number) => {
+    setHeaderRows((rows) => rows.filter((_, i) => i !== index));
+  };
+
+  /** Serializes the current Visual-mode fields into a JSON-ready config (used by the Visual→JSON toggle). */
+  const buildParsedFromVisual = (): ParsedMcpServerConfig => {
+    const filledEnv = Object.fromEntries(
+      envRows.map((r) => ({ key: r.key.trim(), value: r.value })).filter((r) => r.key.length > 0).map((r) => [r.key, r.value]),
+    );
+    const filledHeaders = Object.fromEntries(
+      headerRows
+        .map((r) => ({ key: r.key.trim(), value: r.value }))
+        .filter((r) => r.key.length > 0)
+        .map((r) => [r.key, r.value]),
+    );
+    const trimmedLimit = maxToolCalls.trim();
+    const maxToolCallsValue = /^\d+$/.test(trimmedLimit) ? parseInt(trimmedLimit, 10) : undefined;
+    const trimmedTimeout = timeoutInput.trim();
+    const timeoutValue =
+      /^\d+$/.test(trimmedTimeout) && parseInt(trimmedTimeout, 10) > 0 ? parseInt(trimmedTimeout, 10) : undefined;
+
+    if (type === 'stdio') {
+      const tokens = parseCommandLine(command);
+      return {
+        type: 'stdio',
+        command: tokens[0] ?? '',
+        args: tokens.length > 1 ? tokens.slice(1) : undefined,
+        env: Object.keys(filledEnv).length > 0 ? filledEnv : undefined,
+        allowAttachments,
+        maxToolCalls: maxToolCallsValue,
+        timeout: timeoutValue,
+      };
+    }
+    return {
+      type: 'http',
+      url: url.trim(),
+      headers: Object.keys(filledHeaders).length > 0 ? filledHeaders : undefined,
+      apiKey: apiKey.trim() || undefined,
+      allowAttachments,
+      maxToolCalls: maxToolCallsValue,
+      timeout: timeoutValue,
+    };
+  };
+
+  /** Populates every Visual-mode field from a successfully parsed config (used by the JSON→Visual toggle and a JSON-mode Save). */
+  const applyParsedToVisual = (value: ParsedMcpServerConfig): void => {
+    setType(value.type);
+    if (value.type === 'stdio') {
+      setCommand(formatCommandLine(value.command ?? '', value.args));
+      setUrl('');
+      setApiKey('');
+      setHeaderRows([]);
+      setEnvRows(rowsFromRecord(value.env));
+    } else {
+      setUrl(value.url ?? '');
+      setCommand('');
+      setEnvRows([]);
+      setApiKey(value.apiKey ?? '');
+      setHeaderRows(rowsFromRecord(value.headers));
+    }
+    setAllowAttachments(value.allowAttachments !== false);
+    setMaxToolCalls(value.maxToolCalls !== undefined ? String(value.maxToolCalls) : '8');
+    setTimeoutInput(value.timeout !== undefined ? String(value.timeout) : '');
+    if (value.name !== undefined) setName(value.name);
+  };
+
+  const handleModeChange = (_event: React.MouseEvent<HTMLElement>, newMode: FormMode | null) => {
+    if (newMode === null || newMode === mode) return;
+    if (newMode === 'json') {
+      setJsonText(serializeSingleServerJson(buildParsedFromVisual()));
+      setJsonError(undefined);
+      setMode('json');
+      return;
+    }
+    // JSON → Visual: blocked with an inline error on invalid JSON — never
+    // land on a Visual view of broken JSON.
+    const result = parseMcpServerConfigJson(jsonText);
+    if (!result.ok) {
+      setJsonError(result.error);
+      return;
+    }
+    applyParsedToVisual(result.value);
+    setJsonError(undefined);
+    setMode('visual');
   };
 
   const handleClose = () => {
@@ -87,64 +211,138 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     // the live store row (not the `server` prop snapshot) so a background
     // refresh between opening the dialog and saving cannot be clobbered.
     const fresh = server ? servers.find((s) => s.id === server.id) : undefined;
-    // Env rows: keys are required (trimmed), values optional; rows with an
-    // empty key are silently dropped. Duplicate keys are a dialog-level
-    // error (the rows are validated here, not in the built record).
-    const filledRows = envRows
-      .map((row) => ({ key: row.key.trim(), value: row.value }))
-      .filter((row) => row.key.length > 0);
-    let envError: string | undefined;
-    const seenKeys = new Set<string>();
-    for (const row of filledRows) {
-      if (seenKeys.has(row.key)) {
-        envError = 'Duplicate environment variable name';
-        break;
+    const enabled = server ? (fresh?.enabled ?? server.enabled) : true;
+
+    let input: NewMcpServerInput;
+
+    if (mode === 'json') {
+      const parsed = parseMcpServerConfigJson(jsonText);
+      if (!parsed.ok) {
+        setJsonError(parsed.error);
+        return;
       }
-      seenKeys.add(row.key);
-    }
-    // Tool-call limit: 0 and arbitrarily large integers are valid (no upper
-    // bound). An EMPTY field is not an error — it falls back to the prefilled
-    // default (the server's value in edit mode, 8 in add mode); only a
-    // non-empty value that is not a non-negative integer raises the error.
-    const trimmedLimit = maxToolCalls.trim();
-    let limitValue: number | undefined;
-    let limitError: string | undefined;
-    if (trimmedLimit === '') {
-      limitValue = server?.maxToolCalls ?? 8;
-    } else if (/^\d+$/.test(trimmedLimit)) {
-      limitValue = parseInt(trimmedLimit, 10);
+      setJsonError(undefined);
+      // A wrapped-shape paste (`{"gmail": {...}}`) names the server — adopt
+      // it into the Name field so what's shown matches what gets saved.
+      if (parsed.value.name !== undefined && parsed.value.name !== name) setName(parsed.value.name);
+      const resolvedName = (parsed.value.name ?? name).trim();
+      input = {
+        name: resolvedName,
+        type: parsed.value.type,
+        command: parsed.value.type === 'stdio' ? parsed.value.command : undefined,
+        args: parsed.value.type === 'stdio' ? parsed.value.args : undefined,
+        url: parsed.value.type === 'http' ? parsed.value.url : undefined,
+        headers: parsed.value.type === 'http' ? parsed.value.headers : undefined,
+        env: parsed.value.type === 'stdio' ? parsed.value.env : undefined,
+        apiKey: parsed.value.type === 'http' ? parsed.value.apiKey : undefined,
+        enabled,
+        allowAttachments: parsed.value.allowAttachments,
+        maxToolCalls: parsed.value.maxToolCalls,
+        timeout: parsed.value.timeout,
+      };
+      const result = validateMcpServerInput(input);
+      if (!result.valid) {
+        setErrors(result.errors);
+        return;
+      }
+      setErrors({});
     } else {
-      limitError = 'Tool call limit must be 0 (unlimited) or a positive integer';
+      // Env rows: keys are required (trimmed), values optional; rows with an
+      // empty key are silently dropped. Duplicate keys are a dialog-level
+      // error (the rows are validated here, not in the built record).
+      const filledEnvRows = envRows
+        .map((row) => ({ key: row.key.trim(), value: row.value }))
+        .filter((row) => row.key.length > 0);
+      let envError: string | undefined;
+      const seenEnvKeys = new Set<string>();
+      for (const row of filledEnvRows) {
+        if (seenEnvKeys.has(row.key)) {
+          envError = 'Duplicate environment variable name';
+          break;
+        }
+        seenEnvKeys.add(row.key);
+      }
+
+      // Header rows: same shape as env rows, but header names are
+      // case-insensitive — "X-Key" and "x-key" collide.
+      const filledHeaderRows = headerRows
+        .map((row) => ({ key: row.key.trim(), value: row.value }))
+        .filter((row) => row.key.length > 0);
+      let headersError: string | undefined;
+      const seenHeaderKeys = new Set<string>();
+      for (const row of filledHeaderRows) {
+        const lower = row.key.toLowerCase();
+        if (seenHeaderKeys.has(lower)) {
+          headersError = 'Duplicate header name';
+          break;
+        }
+        seenHeaderKeys.add(lower);
+      }
+
+      // Tool-call limit: 0 and arbitrarily large integers are valid (no upper
+      // bound). An EMPTY field is not an error — it falls back to the prefilled
+      // default (the server's value in edit mode, 8 in add mode); only a
+      // non-empty value that is not a non-negative integer raises the error.
+      const trimmedLimit = maxToolCalls.trim();
+      let limitValue: number | undefined;
+      let limitError: string | undefined;
+      if (trimmedLimit === '') {
+        limitValue = server?.maxToolCalls ?? 8;
+      } else if (/^\d+$/.test(trimmedLimit)) {
+        limitValue = parseInt(trimmedLimit, 10);
+      } else {
+        limitError = 'Tool call limit must be 0 (unlimited) or a positive integer';
+      }
+
+      // Timeout: an EMPTY field means "unset" (use the global default) and is
+      // not an error; a non-empty value must be a positive integer (0 has no
+      // meaning for a duration, unlike the tool-call limit's 0 = unlimited).
+      const trimmedTimeout = timeoutInput.trim();
+      let timeoutValue: number | undefined;
+      let timeoutError: string | undefined;
+      if (trimmedTimeout === '') {
+        timeoutValue = undefined;
+      } else if (/^\d+$/.test(trimmedTimeout) && parseInt(trimmedTimeout, 10) > 0) {
+        timeoutValue = parseInt(trimmedTimeout, 10);
+      } else {
+        timeoutError = 'Timeout must be a positive integer (milliseconds)';
+      }
+
+      input = {
+        name: name.trim(),
+        type,
+        command: type === 'stdio' ? command.trim() : undefined,
+        url: type === 'http' ? url.trim() : undefined,
+        enabled,
+        headers:
+          type === 'http' && filledHeaderRows.length > 0
+            ? Object.fromEntries(filledHeaderRows.map((row) => [row.key, row.value]))
+            : undefined,
+        // Per-server credentials: env for stdio only, apiKey for http only —
+        // a type switch clears the other transport's field.
+        env:
+          type === 'stdio' && filledEnvRows.length > 0
+            ? Object.fromEntries(filledEnvRows.map((row) => [row.key, row.value]))
+            : undefined,
+        apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
+        allowAttachments,
+        maxToolCalls: limitValue,
+        timeout: timeoutValue,
+      };
+      const result = validateMcpServerInput(input);
+      if (!result.valid || envError || headersError || limitError || timeoutError) {
+        setErrors({
+          ...result.errors,
+          ...(envError ? { env: envError } : {}),
+          ...(headersError ? { headers: headersError } : {}),
+          ...(limitError ? { maxToolCalls: limitError } : {}),
+          ...(timeoutError ? { timeout: timeoutError } : {}),
+        });
+        return;
+      }
+      setErrors({});
     }
-    const input: NewMcpServerInput = {
-      name: name.trim(),
-      type,
-      command: type === 'stdio' ? command.trim() : undefined,
-      url: type === 'http' ? url.trim() : undefined,
-      enabled: server ? (fresh?.enabled ?? server.enabled) : true,
-      // The dialog has no headers field — preserve the existing http headers
-      // so saving an edit cannot wipe them.
-      headers: server && type === 'http' ? (fresh?.headers ?? server.headers) : undefined,
-      // Per-server credentials: env for stdio only, apiKey for http only —
-      // a type switch clears the other transport's field.
-      env:
-        type === 'stdio' && filledRows.length > 0
-          ? Object.fromEntries(filledRows.map((row) => [row.key, row.value]))
-          : undefined,
-      apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
-      allowAttachments,
-      maxToolCalls: limitValue,
-    };
-    const result = validateMcpServerInput(input);
-    if (!result.valid || envError || limitError) {
-      setErrors({
-        ...result.errors,
-        ...(envError ? { env: envError } : {}),
-        ...(limitError ? { maxToolCalls: limitError } : {}),
-      });
-      return;
-    }
-    setErrors({});
+
     setSubmitting(true);
     try {
       // A failed write raises its own toast; keep the dialog open so the
@@ -163,65 +361,121 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       <DialogTitle>{server ? 'Edit MCP Server' : 'Add MCP Server'}</DialogTitle>
       <DialogContent>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
-          <McpConnectionFields
-            type={type}
-            onTypeChange={setType}
-            name={name}
-            onNameChange={setName}
-            command={command}
-            onCommandChange={setCommand}
-            url={url}
-            onUrlChange={setUrl}
-            errors={errors}
-          />
-
-          {type === 'stdio' && (
-            <EnvVarRows
-              rows={envRows}
-              error={errors.env}
-              onUpdateRow={updateEnvRow}
-              onRemoveRow={removeEnvRow}
-              onAddRow={() => setEnvRows((rows) => [...rows, { key: '', value: '' }])}
-            />
-          )}
-
-          {type === 'http' && (
-            <TextField
-              label="API key"
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              helperText="Sent as Authorization: Bearer <key> on every request."
-            />
-          )}
+          <ToggleButtonGroup value={mode} exclusive onChange={handleModeChange} size="small" aria-label="Edit mode">
+            <ToggleButton value="visual" aria-label="Visual mode">
+              Visual
+            </ToggleButton>
+            <ToggleButton value="json" aria-label="Edit (JSON) mode">
+              Edit (JSON)
+            </ToggleButton>
+          </ToggleButtonGroup>
 
           <TextField
-            label="Tool call limit"
-            value={maxToolCalls}
-            onChange={(e) => setMaxToolCalls(e.target.value)}
-            inputProps={{ inputMode: 'numeric' }}
-            error={Boolean(errors.maxToolCalls)}
-            helperText={
-              errors.maxToolCalls ??
-              'Max tool calls this server may run per chat turn. 0 = unlimited. Default 8.'
-            }
+            label="Name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            error={Boolean(errors.name)}
+            helperText={errors.name}
+            placeholder="My MCP Server"
           />
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={allowAttachments}
-                onChange={(e) => setAllowAttachments(e.target.checked)}
-                inputProps={{ 'aria-label': 'Use for attachments' }}
+          {mode === 'visual' ? (
+            <>
+              <McpConnectionFields
+                type={type}
+                onTypeChange={setType}
+                name={name}
+                onNameChange={setName}
+                command={command}
+                onCommandChange={setCommand}
+                url={url}
+                onUrlChange={setUrl}
+                errors={errors}
+                hideName
               />
-            }
-            label="Use for attachments"
-          />
-          <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
-            Let this server's tools read files you attach. Turn it off for a server whose tools
-            are not about documents — it stays connected and available to the model.
-          </Typography>
+
+              {type === 'stdio' && (
+                <KeyValueRows
+                  rows={envRows}
+                  label="Environment variables"
+                  keyPlaceholder="NAME"
+                  valuePlaceholder="value"
+                  ariaPrefix="Env"
+                  addLabel="Add variable"
+                  errorTestId="mcp-env-error"
+                  error={errors.env}
+                  onUpdateRow={updateEnvRow}
+                  onRemoveRow={removeEnvRow}
+                  onAddRow={() => setEnvRows((rows) => [...rows, { key: '', value: '' }])}
+                />
+              )}
+
+              {type === 'http' && (
+                <>
+                  <TextField
+                    label="API key"
+                    type="password"
+                    autoComplete="off"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    helperText="Sent as Authorization: Bearer <key> on every request."
+                  />
+                  <KeyValueRows
+                    rows={headerRows}
+                    label="Headers"
+                    keyPlaceholder="Header-Name"
+                    valuePlaceholder="value"
+                    ariaPrefix="Header"
+                    addLabel="Add header"
+                    errorTestId="mcp-headers-error"
+                    error={errors.headers}
+                    helperText="If you set both an API key and a custom Authorization header, the API key wins."
+                    onUpdateRow={updateHeaderRow}
+                    onRemoveRow={removeHeaderRow}
+                    onAddRow={() => setHeaderRows((rows) => [...rows, { key: '', value: '' }])}
+                  />
+                </>
+              )}
+
+              <TextField
+                label="Tool call limit"
+                value={maxToolCalls}
+                onChange={(e) => setMaxToolCalls(e.target.value)}
+                inputProps={{ inputMode: 'numeric' }}
+                error={Boolean(errors.maxToolCalls)}
+                helperText={
+                  errors.maxToolCalls ??
+                  'Max tool calls this server may run per chat turn. 0 = unlimited. Default 8.'
+                }
+              />
+
+              <TextField
+                label="Connection timeout (ms)"
+                value={timeoutInput}
+                onChange={(e) => setTimeoutInput(e.target.value)}
+                inputProps={{ inputMode: 'numeric' }}
+                error={Boolean(errors.timeout)}
+                helperText={errors.timeout ?? 'Overrides the default connection timeout (15000 ms). Leave blank for the default.'}
+              />
+
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={allowAttachments}
+                    onChange={(e) => setAllowAttachments(e.target.checked)}
+                    inputProps={{ 'aria-label': 'Use for attachments' }}
+                  />
+                }
+                label="Use for attachments"
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ mt: -1 }}>
+                Let this server's tools read files you attach. Turn it off for a server whose tools
+                are not about documents — it stays connected and available to the model.
+              </Typography>
+            </>
+          ) : (
+            <McpJsonEditor value={jsonText} onChange={setJsonText} error={jsonError} />
+          )}
         </Box>
       </DialogContent>
       <DialogActions>

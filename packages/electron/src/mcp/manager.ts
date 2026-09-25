@@ -5,7 +5,7 @@ import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { withTimeout } from './timeout.js';
 import { formatToolResult } from './toolResult.js';
-import { parseCommandLine } from './parseCommandLine.js';
+import { parseCommandLine } from '@lrdchat/commandLine';
 import { getAugmentedPath } from './shellEnv.js';
 import { describeMcpConnectError } from './describeError.js';
 
@@ -124,7 +124,7 @@ export class McpManager {
           await client.connect(transport);
           return client.listTools();
         })(),
-        MCP_CONNECT_TIMEOUT,
+        config.timeout ?? MCP_CONNECT_TIMEOUT,
         `MCP server "${config.name}" connection`,
       );
       entry.client = client;

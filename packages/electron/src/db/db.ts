@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import type { Session, Category, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
+import { serializeMcpServerConfig, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
 import { initSchema } from './migrate.js';
 
 export { initSchema };
@@ -85,15 +86,8 @@ interface McpServerRow {
   id: string;
   name: string;
   type: 'stdio' | 'http';
-  command: string | null;
-  args: string | null;
-  url: string | null;
-  headers: string | null;
-  env: string | null;
-  api_key: string | null;
   enabled: number;
-  allow_attachments: number | null;
-  max_tool_calls: number | null;
+  config_json: string;
   created_at: number;
   updated_at: number;
 }
@@ -151,53 +145,41 @@ function rowToMessage(row: MessageRow): Message {
   };
 }
 
+/** Parses `mcp_servers.config_json` — trusted (this app always wrote it via `serializeMcpServerConfig`); falls back to an empty body if it's ever corrupt. */
+function parseConfigJson(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  return {};
+}
+
 function rowToMcpServer(row: McpServerRow): McpServer {
-  let args: string[] | undefined;
-  if (row.args) {
-    try {
-      const parsed: unknown = JSON.parse(row.args);
-      if (Array.isArray(parsed)) args = parsed as string[];
-    } catch {
-      args = undefined;
-    }
-  }
-  let headers: Record<string, string> | undefined;
-  if (row.headers) {
-    try {
-      const parsed: unknown = JSON.parse(row.headers);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        headers = parsed as Record<string, string>;
-      }
-    } catch {
-      headers = undefined;
-    }
-  }
-  let env: Record<string, string> | undefined;
-  if (row.env) {
-    try {
-      const parsed: unknown = JSON.parse(row.env);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        env = parsed as Record<string, string>;
-      }
-    } catch {
-      env = undefined;
-    }
-  }
+  const body = parseConfigJson(row.config_json);
   return {
     id: row.id,
     name: row.name,
     type: row.type,
-    command: row.command ?? undefined,
-    args,
-    url: row.url ?? undefined,
-    headers,
-    env,
-    apiKey: row.api_key ?? undefined,
+    command: typeof body.command === 'string' ? body.command : undefined,
+    args: Array.isArray(body.args) ? (body.args as string[]) : undefined,
+    url: typeof body.url === 'string' ? body.url : undefined,
+    headers:
+      body.headers && typeof body.headers === 'object' && !Array.isArray(body.headers)
+        ? (body.headers as Record<string, string>)
+        : undefined,
+    env:
+      body.env && typeof body.env === 'object' && !Array.isArray(body.env)
+        ? (body.env as Record<string, string>)
+        : undefined,
+    apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
     enabled: row.enabled === 1,
-    // Pre-v7 rows read back as 1 via the column default.
-    allowAttachments: row.allow_attachments !== 0,
-    // The column is NOT NULL (default 8); the guard is defensive.
-    maxToolCalls: typeof row.max_tool_calls === 'number' ? row.max_tool_calls : MCP_DEFAULT_TOOL_CALLS_PER_TURN,
+    // Pre-v7 rows/inputs read back as true (allowAttachments only ever
+    // serialized when explicitly false — see serializeMcpServerConfig).
+    allowAttachments: body.allowAttachments !== false,
+    maxToolCalls: typeof body.maxToolCalls === 'number' ? body.maxToolCalls : MCP_DEFAULT_TOOL_CALLS_PER_TURN,
+    timeout: typeof body.timeout === 'number' ? body.timeout : undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -419,9 +401,12 @@ export function setCategoryCollapsed(id: string, collapsed: boolean): void {
  * Assigns a session to a category (`null` = top level) and returns the
  * refreshed session. Exactly one category per session — the single-column
  * UPDATE clears the previous assignment by construction. Deliberately no
- * `updated_at` bump: assignment is not activity. The session is appended
- * at the END of the destination list (`sort_order` = that list's MAX + 1)
- * — a deterministic insertion order the GUI no longer re-sorts.
+ * `updated_at` bump: assignment is not activity. `sort_order` is a single
+ * flat counter across ALL sessions (matches `createSession`/
+ * `reorderSessions`/`getAllSessions`'s `ORDER BY sort_order`), so the moved
+ * session is appended at the global MAX + 1 — never scoped to the
+ * destination category, or it can collide with an unrelated session that
+ * already holds that same per-category-relative value.
  */
 export function setSessionCategory(sessionId: string, categoryId: string | null): Session {
   const db = getDb();
@@ -431,14 +416,7 @@ export function setSessionCategory(sessionId: string, categoryId: string | null)
     const catRow = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
     if (!catRow) throw new Error(`setSessionCategory: unknown category id '${categoryId}'`);
   }
-  // Append at the END of the destination list: sort_order = that list's
-  // current MAX + 1 (COALESCE guards the empty-list NULL → 0). The
-  // top-level list is the NULL category_id subsequence. Every session
-  // always has a non-NULL sort_order (v10 backfill + createSession).
-  const maxRow = (categoryId === null
-    ? db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions WHERE category_id IS NULL').get()
-    : db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions WHERE category_id = ?').get(categoryId)
-  ) as { so: number };
+  const maxRow = db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions').get() as { so: number };
   db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, maxRow.so, sessionId);
   const refreshed = getSession(sessionId);
   if (!refreshed) throw new Error(`setSessionCategory: session '${sessionId}' vanished before refresh`);
@@ -603,30 +581,32 @@ const normalizeMaxToolCalls = (value: unknown): number =>
     ? value
     : MCP_DEFAULT_TOOL_CALLS_PER_TURN;
 
+/** Builds the `mcp_servers.config_json` value — the connection body only (name/type/enabled are separate columns). */
+const buildConfigJson = (input: NewMcpServerInput): string => {
+  const config: ParsedMcpServerConfig = {
+    type: input.type,
+    command: input.command,
+    args: input.args,
+    url: input.url,
+    headers: input.headers,
+    env: input.env,
+    apiKey: input.apiKey,
+    allowAttachments: input.allowAttachments,
+    maxToolCalls: normalizeMaxToolCalls(input.maxToolCalls),
+    timeout: input.timeout,
+  };
+  return JSON.stringify(serializeMcpServerConfig(config));
+};
+
 export function addMcpServer(input: NewMcpServerInput): McpServer {
   const now = Date.now();
   const id = crypto.randomUUID();
   const db = getDb();
   const stmt = db.prepare(`
-    INSERT INTO mcp_servers (id, name, type, command, args, url, headers, enabled, created_at, updated_at, env, api_key, allow_attachments, max_tool_calls)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO mcp_servers (id, name, type, enabled, config_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
-  stmt.run(
-    id,
-    input.name,
-    input.type,
-    input.command ?? null,
-    input.args ? JSON.stringify(input.args) : null,
-    input.url ?? null,
-    input.headers ? JSON.stringify(input.headers) : null,
-    input.enabled ? 1 : 0,
-    now,
-    now,
-    input.env ? JSON.stringify(input.env) : null,
-    input.apiKey ?? null,
-    input.allowAttachments === false ? 0 : 1,
-    normalizeMaxToolCalls(input.maxToolCalls)
-  );
+  stmt.run(id, input.name, input.type, input.enabled ? 1 : 0, buildConfigJson(input), now, now);
   // `maxToolCalls` AFTER `...input` — otherwise the spread re-echoes the
   // input's (possibly absent) value instead of the normalized stored one.
   return {
@@ -650,24 +630,10 @@ export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer
   const db = getDb();
   const stmt = db.prepare(`
     UPDATE mcp_servers
-    SET name = ?, type = ?, command = ?, args = ?, url = ?, headers = ?, enabled = ?, updated_at = ?, env = ?, api_key = ?, allow_attachments = ?, max_tool_calls = ?
+    SET name = ?, type = ?, enabled = ?, config_json = ?, updated_at = ?
     WHERE id = ?
   `);
-  stmt.run(
-    input.name,
-    input.type,
-    input.command ?? null,
-    input.args ? JSON.stringify(input.args) : null,
-    input.url ?? null,
-    input.headers ? JSON.stringify(input.headers) : null,
-    input.enabled ? 1 : 0,
-    now,
-    input.env ? JSON.stringify(input.env) : null,
-    input.apiKey ?? null,
-    input.allowAttachments === false ? 0 : 1,
-    normalizeMaxToolCalls(input.maxToolCalls),
-    id
-  );
+  stmt.run(input.name, input.type, input.enabled ? 1 : 0, buildConfigJson(input), now, id);
   return getMcpServer(id);
 }
 

@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
     handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn),
   },
   app: { getPath: () => os.tmpdir() },
+  dialog: { showSaveDialog: vi.fn() },
 }));
 
 vi.mock('../db/db.js', () => ({
@@ -31,6 +32,7 @@ vi.mock('../mcp/manager.js', () => ({
 
 const db = await import('../db/db.js');
 const { mcpManager } = await import('../mcp/manager.js');
+const { dialog } = await import('electron');
 const { registerFileHandlers } = await import('./files.js');
 const enc = (t: string): Uint8Array => new TextEncoder().encode(t);
 
@@ -76,6 +78,30 @@ beforeEach(() => {
   vi.mocked(mcpManager.getServerSummaries).mockReturnValue([]);
   vi.mocked(mcpManager.resolveQualifiedName).mockReturnValue('tika__Extract_Text_from_Document');
   registerFileHandlers();
+});
+
+describe('files:saveTextFile', () => {
+  it('writes the given contents to the chosen path and returns true', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lrd-save-text-'));
+    const target = path.join(dir, 'mcp-servers.json');
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: false, filePath: target } as never);
+
+    const handler = handlers.get('files:saveTextFile');
+    const result = await handler?.({}, '{"mcpServers":{}}', 'mcp-servers.json');
+
+    expect(result).toBe(true);
+    expect(fs.readFileSync(target, 'utf-8')).toBe('{"mcpServers":{}}');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('returns false and writes nothing when the save dialog is cancelled', async () => {
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: undefined } as never);
+
+    const handler = handlers.get('files:saveTextFile');
+    const result = await handler?.({}, '{"mcpServers":{}}', 'mcp-servers.json');
+
+    expect(result).toBe(false);
+  });
 });
 
 describe('files:addAttachment', () => {
