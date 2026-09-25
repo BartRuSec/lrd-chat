@@ -8,6 +8,7 @@ const counts = (over: Partial<StatusCounts>): StatusCounts => ({
   status: 'done',
   successCount: 0,
   errorCount: 0,
+  limitedCount: 0,
   callingCount: 0,
   total: 0,
   ...over,
@@ -65,6 +66,38 @@ describe('ToolGroupChip', () => {
       />,
     );
     expect(screen.getByTestId('g')).toHaveClass('MuiChip-colorError');
+  });
+
+  it('renders amber (not red) for status=limited, with no icon overlap with error', () => {
+    render(
+      <ToolGroupChip
+        label="s"
+        counts={counts({ status: 'limited', limitedCount: 2, total: 2 })}
+        expanded={false}
+        onToggle={vi.fn()}
+        testId="g"
+      />,
+    );
+    const chip = screen.getByTestId('g');
+    expect(chip).toHaveClass('MuiChip-colorWarning');
+    expect(chip).not.toHaveClass('MuiChip-colorError');
+  });
+
+  it('is green (not red or amber) when some calls succeeded even though others were blocked by the turn budget', () => {
+    render(
+      <ToolGroupChip
+        label="s"
+        counts={counts({ status: 'done', successCount: 2, limitedCount: 4, total: 6 })}
+        expanded={false}
+        onToggle={vi.fn()}
+        testId="g"
+      />,
+    );
+    const chip = screen.getByTestId('g');
+    expect(chip).toHaveClass('MuiChip-colorSuccess');
+    expect(chip).toHaveTextContent('s · 6');
+    expect(chip).toHaveTextContent('(4 skipped)');
+    expect(chip).not.toHaveTextContent('failed');
   });
 
   it('is green (not red) when some calls succeeded even though others in the group failed', () => {

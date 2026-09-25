@@ -18,6 +18,15 @@ export const MCP_DEFAULT_TOOL_CALLS_PER_TURN = 8;
 /** The standard error text the agentic loop feeds back when a server's per-turn limit is reached. */
 export const mcpToolCallLimitMessage = (serverName: string, limit: number): string =>
   `MCP tool-call limit for server "${serverName}" reached (${limit} per turn)`;
+/**
+ * Appended to a tool's description (when its server has a finite limit) so
+ * the model knows the budget upfront, before deciding how many calls to
+ * make — including how many to batch in parallel within a single step,
+ * which the per-turn limit's enforcement cannot fully prevent after the
+ * fact (see `prepareStep` in `ipc/ai.ts`).
+ */
+export const mcpToolCallLimitHint = (limit: number): string =>
+  ` (Note: at most ${limit} call${limit === 1 ? '' : 's'} to this MCP server are allowed per turn, across all its tools — plan your calls accordingly and avoid requesting more than that at once, including in parallel.)`;
 /** Maximum characters of a single tool result fed back to the model. */
 export const MCP_TOOL_RESULT_CAP = 20000;
 /** GUI status polling while any server status is `connecting`. */

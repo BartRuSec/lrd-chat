@@ -39,6 +39,37 @@ describe('ToolCallChip', () => {
     );
     const chip = screen.getByTestId('tool-call-call-1');
     expect(chip.querySelector('svg path')?.getAttribute('d')).toBe(ERROR_ICON_PATH);
+    expect(chip).toHaveClass('MuiChip-colorError');
+  });
+
+  it('renders an amber "blocked", not a red "error", chip for status=limited', () => {
+    render(
+      <ToolCallChip
+        toolCall={{ ...base, status: 'limited', result: undefined, error: 'MCP tool-call limit for server "s" reached (2 per turn)' }}
+        isExpanded={false}
+        isFullyShown={false}
+        onToggle={vi.fn()}
+        onShowFull={vi.fn()}
+      />,
+    );
+    const chip = screen.getByTestId('tool-call-call-1');
+    expect(chip).toHaveClass('MuiChip-colorWarning');
+    expect(chip).not.toHaveClass('MuiChip-colorError');
+    // Detail preview reads the limit message, same field the error path uses.
+    expect(chip.querySelector('svg path')?.getAttribute('d')).not.toBe(ERROR_ICON_PATH);
+  });
+
+  it('expands to show the limit message for status=limited, same as an error would', () => {
+    render(
+      <ToolCallChip
+        toolCall={{ ...base, status: 'limited', result: undefined, error: 'MCP tool-call limit for server "s" reached (2 per turn)' }}
+        isExpanded
+        isFullyShown={false}
+        onToggle={vi.fn()}
+        onShowFull={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('MCP tool-call limit for server "s" reached (2 per turn)')).toBeInTheDocument();
   });
 
   it('expands the preview on click when detail is present', async () => {

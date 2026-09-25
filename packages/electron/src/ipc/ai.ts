@@ -128,17 +128,20 @@ export const buildLanguageModel = (type: ApiType, apiEndpoint: string, apiKey: s
 };
 
 /**
- * Rounds this turn may take, derived from the per-server limits of the
- * exposed servers: each server needs at most `limit` tool-calling rounds
- * in the worst case (one call per round) plus one final answer round.
- * Any unlimited (0) server lifts the cap entirely. No tools → 1.
+ * Rounds this turn may take — a backstop cap, not the primary limit
+ * enforcement (see `prepareStep` in `registerAIHandlers`, which stops
+ * offering an exhausted server's tools before the budget matters). Worst
+ * case the model round-robins across every exposed server, one call per
+ * step, until each server independently hits its own limit, plus one final
+ * answer step: `sum(limits) + 1`. Any unlimited (0) server lifts the cap
+ * entirely. No tools → 1.
  */
 export const computeTurnRoundBudget = (limits: Map<string, number>): number => {
   if (limits.size === 0) return 1;
   for (const limit of limits.values()) if (limit === 0) return Number.POSITIVE_INFINITY;
-  let max = 0;
-  for (const limit of limits.values()) if (limit > max) max = limit;
-  return max + 1;
+  let sum = 0;
+  for (const limit of limits.values()) sum += limit;
+  return sum + 1;
 };
 
 export function registerAIHandlers(): void {
@@ -181,12 +184,16 @@ export function registerAIHandlers(): void {
       // own multi-step tool loop; with none connected the request carries no
       // `tools` key at all (same backward-compat intent as the old
       // `buildOpenAIRequestBody`).
-      const mcpTools = buildAiSdkTools(emit);
+      const { tools: mcpTools, activeToolNames } = buildAiSdkTools(emit);
       const hasTools = Object.keys(mcpTools).length > 0;
 
       // Per-turn round budget derived from the per-server tool-call limits
       // (0 = unlimited). Fresh each turn via `buildAiSdkTools`'s own closed-
-      // over counters — the limit resets with the turn.
+      // over counters — the limit resets with the turn. This is now a
+      // backstop, not the primary limit enforcement: `prepareStep` below
+      // stops offering an exhausted server's tools to the model before it
+      // can retry, so a legitimate multi-server turn should finish well
+      // before this budget is ever reached.
       const roundBudget = computeTurnRoundBudget(mcpManager.getToolCallLimits());
 
       const languageModel = buildLanguageModel(type, apiEndpoint, apiKey, model);
@@ -213,6 +220,19 @@ export function registerAIHandlers(): void {
         // the conversion.
         allowSystemInMessages: true,
         tools: hasTools ? mcpTools : undefined,
+        // Narrows the tools offered each step to those whose server hasn't
+        // hit its per-turn limit yet. Once every connected server is
+        // exhausted this resolves to `[]`, which `ai` turns into no `tools`
+        // key at all for that step's request — the model then necessarily
+        // finishes with a non-tool-call reason and the loop ends there,
+        // rather than the model retrying an exhausted tool and getting
+        // rejected over and over until `stopWhen` finally cuts it off.
+        prepareStep: hasTools
+          ? () => {
+              const activeTools = activeToolNames();
+              return activeTools ? { activeTools } : {};
+            }
+          : undefined,
         stopWhen: roundBudget === Number.POSITIVE_INFINITY ? isLoopFinished() : stepCountIs(roundBudget),
         temperature: temperature ?? 0.7,
         maxOutputTokens: maxTokens ?? 4096,

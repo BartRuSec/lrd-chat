@@ -700,40 +700,57 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 
 ### Agentic Loop (`ipc/ai.ts`)
 
-The `ai:stream` handler runs an agentic loop. The round count is a **per-turn
-derived budget** from the per-server tool-call limits — `getToolCallLimits()`
-returns exactly the servers `getLlmToolsBundle()` exposes (connected + enabled
-+ ≥1 tool), so a no-tools server's limit can never inflate it: no exposed tools
-→ 1 round; any limit `0` (unlimited) → `Infinity`; otherwise `max(limits) + 1`
-(the `+1` reserves the final answer round).
+The `ai:stream` handler drives the `ai` SDK's own multi-step tool loop via
+`streamText({ tools, prepareStep, stopWhen, ... })` (`buildAiSdkTools` in
+`ipc/mcpToolSet.ts` builds the `ai` SDK `ToolSet`; `ipc/ai.ts` owns the
+`streamText` call and maps its `fullStream` parts onto `StreamEvent`s).
 
-```
-getLlmToolsBundle() → { tools, toolToServer }
-getToolCallLimits() → Map<serverId, limit>     # 0 = unlimited
-roundBudget = computeTurnRoundBudget(limits)   # 1 / Infinity / max + 1
-if tools.length > 0 (MCP servers connected):
-  for round in 0..roundBudget:
-    streamOnce(...)            # OpenAI or Anthropic SSE parse
-    if no tool_calls: break
-    for each tool_call:
-      emit({ type: 'tool-call', ... })
-      if this server already ran `limit` calls this turn:
-        emit tool-result error (mcpToolCallLimitMessage) + [Tool error] tool msg
-        continue               # not executed; the counter is NOT incremented
-      else: increment the server's per-turn counter
-      mcpManager.callTool(name, args)
-      if aborted: break                     # Stop pressed while the tool ran
-      emit({ type: 'tool-result', status: 'done' | 'error', ... })
-    append assistant(tool_calls) + tool messages to workingMessages
-emit({ type: 'done', content: allText, model })
-```
-
-- `streamOnce()` (extracted) accumulates text deltas + partial tool args; it is called for both OpenAI and Anthropic backends.
-- When **no** MCP servers are connected, `tools` is empty → the `tools` key is omitted from the request body → byte-identical to prior behavior.
-- **Every round emits live** — text and thinking alike, tool-calling rounds included. Nothing is buffered in the main process. A round cannot be classified before it ends (a model may narrate and only then call a tool), so buffering to hide that narration also withholds the final round, which is the entire answer; the renderer retracts the narration instead (see [AI Streaming Protocol](#ai-streaming-protocol)).
-- `allText` accumulates the **final** (tool-call-free) round only, so an intermediate round's text never reaches `done.content` or the database.
-- The `fetchAbortController` is shared across rounds and registered in `activeTurns` for the whole turn; `ai:abortStream` aborts the in-flight fetch, and the loop checks `signal.aborted` before each round and after every tool call.
-- Tool results are capped at `MCP_TOOL_RESULT_CAP` (20,000) chars. Tool calls are capped **per server per turn** by the server's `maxToolCalls` (default 8, `0` = unlimited): an over-limit call is not executed — the loop emits a `tool-result` error carrying `mcpToolCallLimitMessage` and appends a `[Tool error]` tool message, so the model receives the feedback and can still finish the turn; the round loop runs on the derived budget (see above).
+- **`prepareStep` is the primary limit enforcement.** Before every step it
+  reads `buildAiSdkTools`'s `activeToolNames()` — derived from the same
+  per-turn `callsPerServer` counters `execute()` maintains — and narrows
+  `activeTools` to exclude any server that has already used up its per-turn
+  `maxToolCalls`. Once every connected server is exhausted, `activeTools` is
+  `[]`, which the SDK turns into no `tools` key at all on that step's
+  request; the model then has nothing left to call and necessarily finishes
+  with a non-`tool-calls` reason, ending the loop with its final answer — no
+  fixed round count is required to make that happen, and a server's tool
+  simply stops being offered once its limit is hit rather than being
+  offered and then rejected.
+- **`stopWhen: stepCountIs(roundBudget)` is a backstop, not the primary
+  mechanism.** `roundBudget = computeTurnRoundBudget(getToolCallLimits())`:
+  no exposed tools → 1; any limit `0` (unlimited) → `Infinity`; otherwise
+  `sum(limits) + 1` (worst case the model round-robins one call per step
+  across every server until each is independently exhausted, plus one final
+  answer step). `getToolCallLimits()` returns exactly the servers
+  `getLlmToolsBundle()` exposes (connected + enabled + ≥1 tool), so a
+  no-tools server's limit can never inflate it.
+- **The `execute()`-time rejection in `mcpToolSet.ts` is now only a safety
+  net** for calls made in parallel within a single step — several tool
+  calls to the same server issued together in one step can jointly overshoot
+  the limit before the next step's `prepareStep` gets a chance to react.
+  That path is unchanged from before: it does not execute the call, emits a
+  `tool-result` error carrying `mcpToolCallLimitMessage`, and returns a
+  `[Tool error]` string as the tool's result so the model gets in-band
+  feedback. A sequential retry *after* `prepareStep` has already excluded a
+  tool never reaches this path at all — the `ai` SDK's own tool-call
+  validation treats it as calling an unknown tool for that step and handles
+  it internally, without any additional `StreamEvent`.
+- When **no** MCP servers are connected, `tools` is empty → the `tools` key
+  is omitted from the request → byte-identical to prior behavior.
+- **Every round emits live** — text and thinking alike, tool-calling rounds
+  included. Nothing is buffered in the main process. A round cannot be
+  classified before it ends (a model may narrate and only then call a
+  tool), so buffering to hide that narration also withholds the final
+  round, which is the entire answer; the renderer retracts the narration
+  instead (see [AI Streaming Protocol](#ai-streaming-protocol)).
+- The final `done.content` comes from `result.text` (the SDK's own
+  accumulated final-step text), so an intermediate tool-calling round's text
+  never reaches `done.content` or the database.
+- One `AbortController` per turn is registered in `activeTurns` for the
+  whole turn (not per step) — `ai:abortStream` aborts it, `streamText`
+  receives it as `abortSignal`, and the fullStream loop also checks
+  `signal.aborted` explicitly so a Stop pressed mid-tool-call is honored.
+- Tool results are capped at `MCP_TOOL_RESULT_CAP` (20,000) chars.
 
 ### GUI → Main Flow
 

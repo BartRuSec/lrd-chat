@@ -463,9 +463,9 @@ describe('computeTurnRoundBudget + mcpToolCallLimitMessage', () => {
     expect(computeTurnRoundBudget(new Map([['a', 8], ['b', 0]]))).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it('finite limits → max + 1 (the +1 reserves the final answer round)', () => {
+  it('finite limits → sum + 1 (the +1 reserves the final answer round)', () => {
     expect(computeTurnRoundBudget(new Map([['a', 8]]))).toBe(9);
-    expect(computeTurnRoundBudget(new Map([['a', 2], ['b', 5]]))).toBe(6);
+    expect(computeTurnRoundBudget(new Map([['a', 2], ['b', 5]]))).toBe(8);
     expect(computeTurnRoundBudget(new Map([['a', 10000]]))).toBe(10001);
   });
 
@@ -580,7 +580,57 @@ describe('Agentic tool-calling loop (MCP)', () => {
     expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'recovered' }));
   });
 
-  it('default tool-call limit (8) → budget 9 rounds: 8 executed, 9th rejected with the limit message', async () => {
+  it('prepareStep stops offering an exhausted server\'s tools — the model finishes instead of being allowed to retry', async () => {
+    oneServer();
+    mockMcpManager.callTool.mockResolvedValue('x');
+    mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 2]]));
+
+    // Only 2 tool-calling rounds are scripted, followed by a natural
+    // text-only finish — with the limit reached after round 2, the real
+    // fix means the model is never offered the tool again for round 3, so
+    // there is nothing left for it to retry.
+    currentOpenAIModel = modelWithRounds([
+      round([toolCall('call_1', 'echo_server__echo', {}), finish('tool-calls')]),
+      round([toolCall('call_2', 'echo_server__echo', {}), finish('tool-calls')]),
+      round([...textDelta('done after limit'), finish()]),
+    ]);
+
+    const handler = getStreamHandler();
+    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    await handler(event, basePayload);
+
+    expect(mockMcpManager.callTool).toHaveBeenCalledTimes(2);
+    const results = eventsOfType(event.sender.send, 'tool-result');
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.status === 'done')).toBe(true);
+    expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'done after limit' }));
+
+    // The real proof this is `prepareStep` filtering, not just "the mock
+    // wasn't scripted to retry": rounds 1-2 are still offered the tool,
+    // round 3's actual request to the model carries no tools at all.
+    expect(currentOpenAIModel.doStreamCalls[0]?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'echo_server__echo' })]),
+    );
+    expect(currentOpenAIModel.doStreamCalls[1]?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'echo_server__echo' })]),
+    );
+    expect(currentOpenAIModel.doStreamCalls[2]?.tools ?? []).toEqual([]);
+  });
+
+  // This test (and "custom raised limit (3)" below) scripts a misbehaving
+  // model that keeps requesting the tool one round past its limit anyway.
+  // Verified against the real `ai` SDK (not just asserted): once
+  // `prepareStep` excludes a tool from `activeTools` for a step, a model
+  // that calls it anyway never reaches our `execute()` at all — the SDK's
+  // own tool-call validation treats it as an unknown tool for that step,
+  // synthesizes an internal tool-error fed back to the model, and neither
+  // our `[Tool error]` message nor any `tool-call`/`tool-result`
+  // `StreamEvent` is produced for that attempt (unlike the true
+  // `execute()`-time safety net, which only fires for calls made in
+  // parallel within a single step — see "per-server limits are
+  // independent" below). The turn simply completes once `stopWhen`'s
+  // step-count backstop is reached, with no extra chip of any kind.
+  it('default tool-call limit (8): 8 executed; a 9th attempt produces no extra chip and the turn still completes', async () => {
     oneServer();
     mockMcpManager.callTool.mockResolvedValue('x');
     mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 8]]));
@@ -595,11 +645,12 @@ describe('Agentic tool-calling loop (MCP)', () => {
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(8);
+    expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(8);
     const results = eventsOfType(event.sender.send, 'tool-result');
-    expect(results.filter((r) => r.status === 'done')).toHaveLength(8);
-    const rejected = results.filter((r) => r.status === 'error');
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0].error).toBe(mcpToolCallLimitMessage('Echo Server', 8));
+    expect(results).toHaveLength(8);
+    expect(results.every((r) => r.status === 'done')).toBe(true);
+    expect(eventsOfType(event.sender.send, 'error')).toHaveLength(0);
+    expect(eventsOfType(event.sender.send, 'done')).toHaveLength(1);
   });
 
   it('0 = unlimited → no fixed round cap (5 tool-calling rounds then a final answer)', async () => {
@@ -623,7 +674,9 @@ describe('Agentic tool-calling loop (MCP)', () => {
     expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'unlimited final' }));
   });
 
-  it('custom raised limit (3) → budget 4 rounds: 3 executed, 4th rejected', async () => {
+  // See the comment above "default tool-call limit (8)" — same verified
+  // behavior at a different limit.
+  it('custom raised limit (3): 3 executed; a 4th attempt produces no extra chip and the turn still completes', async () => {
     oneServer();
     mockMcpManager.callTool.mockResolvedValue('x');
     mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 3]]));
@@ -638,13 +691,18 @@ describe('Agentic tool-calling loop (MCP)', () => {
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(3);
+    expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(3);
     const results = eventsOfType(event.sender.send, 'tool-result');
-    expect(results.filter((r) => r.status === 'done')).toHaveLength(3);
-    const rejected = results.filter((r) => r.status === 'error');
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0].error).toBe(mcpToolCallLimitMessage('Echo Server', 3));
+    expect(results).toHaveLength(3);
+    expect(results.every((r) => r.status === 'done')).toBe(true);
+    expect(eventsOfType(event.sender.send, 'error')).toHaveLength(0);
+    expect(eventsOfType(event.sender.send, 'done')).toHaveLength(1);
   });
 
+  // All 4 calls happen within a single round, before any `prepareStep` gets
+  // a chance to react — this is exactly the same-step overshoot case the
+  // `execute()`-time safety net exists for, and this test's unchanged pass
+  // is the confirmation that net survived the `prepareStep` refactor.
   it('per-server limits are independent — parallel calls in one round count per server', async () => {
     mockMcpManager.getLlmToolsBundle.mockReturnValue({
       tools: [
@@ -678,9 +736,11 @@ describe('Agentic tool-calling loop (MCP)', () => {
     const results = eventsOfType(event.sender.send, 'tool-result');
     expect(results).toHaveLength(4);
     expect(results.filter((r) => r.status === 'done')).toHaveLength(3);
-    const rejected = results.filter((r) => r.status === 'error');
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]).toEqual(expect.objectContaining({ callId: 'call_a3', serverName: 'Alpha', error: mcpToolCallLimitMessage('Alpha', 2) }));
+    // Blocked by the budget, not a genuine failure — 'limited', not 'error'.
+    const blocked = results.filter((r) => r.status === 'limited');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toEqual(expect.objectContaining({ callId: 'call_a3', serverName: 'Alpha', error: mcpToolCallLimitMessage('Alpha', 2) }));
+    expect(results.filter((r) => r.status === 'error')).toHaveLength(0);
     expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'parallel final' }));
   });
 

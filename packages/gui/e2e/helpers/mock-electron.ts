@@ -19,7 +19,8 @@
  * 20 ms (68-char canned response ≈ 1.7 s total). The MCP tool-loop scene
  * (user message contains `TOOL_LOOP_TRIGGER` + a connected echo server)
  * emits `__toolLoopRounds` tool-call rounds (default 1 — 200 ms / 400 ms,
- * streaming at 500 ms, byte-identical to the plain scene).
+ * streaming at 500 ms, byte-identical to the plain scene), capped at the
+ * server's per-turn `maxToolCalls` limit if it has one (0 = unlimited).
  */
 
 export const MOCK_ELECTRON_SCRIPT = `
@@ -408,36 +409,27 @@ window.electron = {
       ? this.__mcpServers.find((s) => s.id === echoStatus.serverId)
       : null;
     if (userContent.includes('MCP-E2E-HELLO') && echoServer) {
-      // Opt-in round multiplier (default 1 → the plain 1-round scene). When
-      // set to R, the mock mirrors the main-process contract for THIS single
-      // exposed server: rounds 1..L settle as done, rounds > L settle as
-      // error with the exact limit message (L = the server's maxToolCalls, 0 =
-      // unlimited). The round-based rule is SINGLE-SERVER BY DESIGN — specs
-      // set R = L + 1 (the main-process budget) for finite L; never extend
-      // this scene to multi-server enforcement (covered by ai.test.ts).
-      const rounds = this.__toolLoopRounds || 1;
+      // Opt-in round multiplier (default 1 -> the plain 1-round scene). Mirrors
+      // the real fix: once a server's per-turn limit (L = maxToolCalls, 0 =
+      // unlimited) is reached, its tool stops being offered - there is no
+      // over-limit round to simulate any more, so a requested round count
+      // above L is simply capped at L, and every simulated round settles
+      // done. The round-based rule is SINGLE-SERVER BY DESIGN - never
+      // extend this scene to multi-server enforcement (covered by ai.test.ts).
+      const requestedRounds = this.__toolLoopRounds || 1;
       const toolName = String(echoServer.name).replace(/[^a-zA-Z0-9_-]/g, '_') + '__echo';
       const serverName = echoServer.name;
       const limit = __normalizeMaxToolCalls(echoServer.maxToolCalls);
-      // Duplicates mcpToolCallLimitMessage (in-page scripts cannot import
-      // shared — the exact-string e2e assertion is the sync guard).
-      const limitMessage =
-        'MCP tool-call limit for server "' + serverName + '" reached (' + limit + ' per turn)';
+      const rounds = limit > 0 ? Math.min(requestedRounds, limit) : requestedRounds;
       for (let r = 1; r <= rounds; r++) {
         const callId = 'call-mock-' + r;
-        const overLimit = limit > 0 && r > limit;
         setTimeout(() => {
           if (this._abortedSessionIds.has(sessionId)) return;
           this._emit(sessionId, { type: 'tool-call', callId, toolName, serverName });
         }, 200 * r);
         setTimeout(() => {
           if (this._abortedSessionIds.has(sessionId)) return;
-          this._emit(
-            sessionId,
-            overLimit
-              ? { type: 'tool-result', callId, toolName, serverName, status: 'error', error: limitMessage }
-              : { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' },
-          );
+          this._emit(sessionId, { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' });
         }, 400 * r);
       }
       startStreaming(400 * rounds + 100);
@@ -666,7 +658,7 @@ export const DEFAULT_ENDPOINT = 'http://localhost:8000/v1';
  * Tool-loop trigger: when the LAST user message contains this string AND a
  * connected echo fixture server exists, the mock emits `__toolLoopRounds`
  * tool-call rounds (default 1; tool-call → tool-result StreamEvents, the
- * echoed string per round — over-limit rounds carry the exact limit error)
+ * echoed string per round — capped at the server's per-turn limit, if any)
  * before streaming the canned response.
  */
 export const TOOL_LOOP_TRIGGER = 'MCP-E2E-HELLO';

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mcpToolCallLimitMessage } from '@lrdchat/constants';
+import { mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrdchat/constants';
 import type { StreamEvent } from '@lrdchat/stream';
+import type { ToolSet } from 'ai';
 
 const mockMcpManager = {
   getLlmToolsBundle: vi.fn(),
@@ -32,7 +33,7 @@ const { buildAiSdkTools } = await import('./mcpToolSet.js');
 const route = (serverId: string, originalName: string, name: string) => ({ serverId, originalName, name });
 
 /** Extracts the (single) `execute` for a qualified tool name, typed loosely — this is a test-only shape cast. */
-const executeOf = (toolSet: ReturnType<typeof buildAiSdkTools>, name: string) =>
+const executeOf = (toolSet: ToolSet, name: string) =>
   (toolSet[name] as unknown as { execute: (input: unknown, options: { toolCallId: string; abortSignal?: AbortSignal }) => Promise<unknown> }).execute;
 
 describe('buildAiSdkTools', () => {
@@ -53,7 +54,7 @@ describe('buildAiSdkTools', () => {
       tools: [{ type: 'function', function: { name: 'echo_server__echo', description: 'echoes', parameters: { type: 'object' } } }],
       toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
     });
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     expect(Object.keys(toolSet)).toEqual(['echo_server__echo']);
   });
 
@@ -64,7 +65,7 @@ describe('buildAiSdkTools', () => {
     });
     mockMcpManager.callTool.mockResolvedValue('42');
 
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     const result = await executeOf(toolSet, 'echo_server__echo')({ a: 1 }, { toolCallId: 'call_1' });
 
     expect(result).toBe('42');
@@ -82,7 +83,7 @@ describe('buildAiSdkTools', () => {
     });
     mockMcpManager.callTool.mockRejectedValue(new Error('boom'));
 
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     const result = await executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: 'call_1' });
 
     expect(result).toBe('[Tool error] boom');
@@ -99,7 +100,7 @@ describe('buildAiSdkTools', () => {
       { filename: 'out.pdf', mimeType: 'application/pdf', size: 10, path: '/tmp/out.pdf' },
     ]);
 
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     await executeOf(toolSet, 'writer__save')({ output_path: '/tmp/out.pdf' }, { toolCallId: 'call_1' });
 
     expect(mockArtifacts.outputCandidates).toHaveBeenCalledWith({ output_path: '/tmp/out.pdf' });
@@ -114,7 +115,7 @@ describe('buildAiSdkTools', () => {
     mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 1]]));
     mockMcpManager.callTool.mockResolvedValue('x');
 
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     const execute = executeOf(toolSet, 'echo_server__echo');
 
     const r1 = await execute({}, { toolCallId: 'call_1' });
@@ -126,7 +127,80 @@ describe('buildAiSdkTools', () => {
     expect(r2).toBe(`[Tool error] ${mcpToolCallLimitMessage('Echo Server', 1)}`);
     expect(r3).toBe(`[Tool error] ${mcpToolCallLimitMessage('Echo Server', 1)}`);
     const results = events.filter((e) => e.type === 'tool-result');
-    expect(results.map((r) => r.status)).toEqual(['done', 'error', 'error']);
+    expect(results.map((r) => r.status)).toEqual(['done', 'limited', 'limited']);
+  });
+
+  describe('tool description limit hint', () => {
+    it('appends the limit hint when the server has a finite limit', () => {
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', description: 'echoes', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+      });
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 2]]));
+
+      const { tools: toolSet } = buildAiSdkTools(emit);
+      const description = (toolSet['echo_server__echo'] as unknown as { description?: string }).description;
+      expect(description).toBe(`echoes${mcpToolCallLimitHint(2)}`);
+    });
+
+    it('leaves the description untouched for an unlimited (limit 0) server', () => {
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', description: 'echoes', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+      });
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 0]]));
+
+      const { tools: toolSet } = buildAiSdkTools(emit);
+      const description = (toolSet['echo_server__echo'] as unknown as { description?: string }).description;
+      expect(description).toBe('echoes');
+    });
+  });
+
+  describe('activeToolNames', () => {
+    it('returns undefined before any calls and while under the limit', async () => {
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+      });
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 2]]));
+      mockMcpManager.callTool.mockResolvedValue('x');
+
+      const { tools: toolSet, activeToolNames } = buildAiSdkTools(emit);
+      expect(activeToolNames()).toBeUndefined();
+
+      await executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: 'call_1' });
+      expect(activeToolNames()).toBeUndefined(); // 1 used of 2 — still under the limit
+    });
+
+    it('excludes the exhausted server once used >= limit', async () => {
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+      });
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 1]]));
+      mockMcpManager.callTool.mockResolvedValue('x');
+
+      const { tools: toolSet, activeToolNames } = buildAiSdkTools(emit);
+      await executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: 'call_1' });
+
+      expect(activeToolNames()).toEqual([]);
+    });
+
+    it('stays undefined forever for an unlimited (limit 0) server', async () => {
+      mockMcpManager.getLlmToolsBundle.mockReturnValue({
+        tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+        toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+      });
+      mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 0]]));
+      mockMcpManager.callTool.mockResolvedValue('x');
+
+      const { tools: toolSet, activeToolNames } = buildAiSdkTools(emit);
+      for (let i = 0; i < 20; i += 1) {
+        await executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: `call_${i}` });
+      }
+
+      expect(activeToolNames()).toBeUndefined();
+    });
   });
 
   it('a call still in flight when the turn aborts settles quietly — no tool-result, no artifact', async () => {
@@ -137,7 +211,7 @@ describe('buildAiSdkTools', () => {
     let resolveCall: (value: string) => void = () => {};
     mockMcpManager.callTool.mockImplementation(() => new Promise<string>((resolve) => { resolveCall = resolve; }));
 
-    const toolSet = buildAiSdkTools(emit);
+    const { tools: toolSet } = buildAiSdkTools(emit);
     const controller = new AbortController();
     const pending = executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: 'call_1', abortSignal: controller.signal });
 
@@ -157,8 +231,8 @@ describe('buildAiSdkTools', () => {
     mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 1]]));
     mockMcpManager.callTool.mockResolvedValue('x');
 
-    await executeOf(buildAiSdkTools(emit), 'echo_server__echo')({}, { toolCallId: 'call_1' });
-    const secondTurnResult = await executeOf(buildAiSdkTools(emit), 'echo_server__echo')({}, { toolCallId: 'call_2' });
+    await executeOf(buildAiSdkTools(emit).tools, 'echo_server__echo')({}, { toolCallId: 'call_1' });
+    const secondTurnResult = await executeOf(buildAiSdkTools(emit).tools, 'echo_server__echo')({}, { toolCallId: 'call_2' });
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(2);
     expect(secondTurnResult).toBe('x');

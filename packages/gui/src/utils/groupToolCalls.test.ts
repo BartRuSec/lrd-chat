@@ -46,6 +46,37 @@ describe('summarizeStatus', () => {
     expect(s.status).toBe('done');
     expect(s.errorCount).toBe(0);
   });
+
+  it('green (done) alongside calls blocked by the turn budget, same as alongside failures', () => {
+    const s = summarizeStatus([
+      call({ callId: 'c1', toolName: 't', serverName: 's', status: 'done' }),
+      call({ callId: 'c2', toolName: 't', serverName: 's', status: 'limited' }),
+      call({ callId: 'c3', toolName: 't', serverName: 's', status: 'limited' }),
+    ]);
+    expect(s.status).toBe('done');
+    expect(s.successCount).toBe(1);
+    expect(s.limitedCount).toBe(2);
+    expect(s.errorCount).toBe(0);
+  });
+
+  it('amber (limited) when nothing succeeded and nothing genuinely failed, only budget-blocked', () => {
+    const s = summarizeStatus([
+      call({ callId: 'c1', toolName: 't', serverName: 's', status: 'limited' }),
+      call({ callId: 'c2', toolName: 't', serverName: 's', status: 'limited' }),
+    ]);
+    expect(s.status).toBe('limited');
+    expect(s.successCount).toBe(0);
+    expect(s.errorCount).toBe(0);
+    expect(s.limitedCount).toBe(2);
+  });
+
+  it('a genuine failure outranks a budget-blocked call when neither succeeded', () => {
+    const s = summarizeStatus([
+      call({ callId: 'c1', toolName: 't', serverName: 's', status: 'error' }),
+      call({ callId: 'c2', toolName: 't', serverName: 's', status: 'limited' }),
+    ]);
+    expect(s.status).toBe('error');
+  });
 });
 
 describe('groupCallsByServer', () => {

@@ -20,7 +20,7 @@ export type TurnBlock =
       callId: string;
       toolName: string;
       serverName: string;
-      status: 'calling' | 'done' | 'error';
+      status: 'calling' | 'done' | 'error' | 'limited';
       result?: string;
       error?: string;
     };

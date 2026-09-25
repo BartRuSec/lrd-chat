@@ -26,8 +26,9 @@ const RUN_SUFFIX = Date.now().toString(36);
  *    friendly ENOENT text (describeMcpConnectError contract)
  *  – the agentic tool-call round: tool-call → tool-result StreamEvents (the
  *    echoed string) → canned assistant text
- *  – the per-server tool-call limit scene: `__toolLoopRounds = L + 1` mirrors
- *    the main-process round budget (L = the server's maxToolCalls, 0 = unlimited)
+ *  – the per-server tool-call limit scene: the mock caps `__toolLoopRounds`
+ *    at L (the server's maxToolCalls, 0 = unlimited) — mirrors the real fix,
+ *    where a server's tool simply stops being offered once its limit is hit
  *
  * No Electron, no MCP SDK, no child processes — fully offline.
  */
@@ -419,7 +420,7 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
     );
   }
 
-  test('tool loop honors the per-server limit (L=2) → 3 chips: 2 done + 1 limit error; the turn still completes', async ({ page }) => {
+  test('tool loop honors the per-server limit (L=2) → 2 done chips, no error chip, the turn still completes', async ({ page }) => {
     const name = `limit-${RUN_SUFFIX}`;
     const id = await addEchoServer(page, name, true, 2);
     let removeStream: (() => void) | null = null;
@@ -434,8 +435,9 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
         `mcp-limit-${RUN_SUFFIX}`,
       );
 
-      // The main-process round budget for a finite limit L is L + 1 — mirror
-      // it so the chip counts match what the real loop would produce.
+      // Request more rounds than the limit — the mock caps at L=2, mirroring
+      // the real fix: the server's tool simply stops being offered once its
+      // limit is hit, so there is no over-limit round to produce a chip for.
       await page.evaluate(() => {
         (window as unknown as { electron: { __toolLoopRounds: number } }).electron.__toolLoopRounds = 3;
       });
@@ -456,19 +458,15 @@ test.describe('MCP IPC (mock + stdio fixture rules)', () => {
         });
         toolEvents = state.tools;
         doneEvents = state.done;
-        if (toolEvents.filter((e) => e.kind === 'result').length >= 3 && doneEvents.length >= 1) break;
+        if (toolEvents.filter((e) => e.kind === 'result').length >= 2 && doneEvents.length >= 1) break;
         await sleep(200);
       }
 
       const results = toolEvents.filter((e) => e.kind === 'result');
-      expect(results).toHaveLength(3);
-      expect(results.filter((e) => e.status === 'done')).toHaveLength(2);
-      const rejected = results.filter((e) => e.status === 'error');
-      expect(rejected).toHaveLength(1);
-      // The EXACT shared message — the sync guard against mcpToolCallLimitMessage.
-      expect(rejected[0]?.error).toBe(`MCP tool-call limit for server "${name}" reached (2 per turn)`);
-      expect(rejected[0]?.callId).toBe('call-mock-3');
-      // The turn completes: the final answer streams after the rejected round.
+      expect(results).toHaveLength(2);
+      expect(results.every((e) => e.status === 'done')).toBe(true);
+      // The turn completes: the final answer streams after the last round the
+      // limit allowed — no rejected/error chip is produced any more.
       expect(doneEvents).toHaveLength(1);
       const chunks = await page.evaluate(() => (window as unknown as { __streamChunks: string[] }).__streamChunks);
       expect(chunks.join('').length > 0).toBe(true);

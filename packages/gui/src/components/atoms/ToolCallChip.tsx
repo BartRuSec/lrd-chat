@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Chip, Typography } from '@mui/material';
 import CheckIcon from '@mui/icons-material/Check';
 import ErrorIcon from '@mui/icons-material/Error';
+import BlockIcon from '@mui/icons-material/Block';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
 import type { ToolCallDisplay } from '../../utils/turnReducer';
 
@@ -28,9 +29,16 @@ const ToolCallChip: React.FC<ToolCallChipProps> = ({
   onShowFull,
 }) => {
   const icon =
-    toolCall.status === 'calling' ? <PendingActionsIcon /> : toolCall.status === 'done' ? <CheckIcon /> : <ErrorIcon />;
-  const color = toolCall.status === 'calling' ? ('primary' as const) : toolCall.status === 'done' ? ('success' as const) : ('error' as const);
-  const detailText = toolCall.status === 'error' ? toolCall.error ?? '' : toolCall.result ?? '';
+    toolCall.status === 'calling' ? <PendingActionsIcon />
+    : toolCall.status === 'done' ? <CheckIcon />
+    : toolCall.status === 'limited' ? <BlockIcon />
+    : <ErrorIcon />;
+  const color =
+    toolCall.status === 'calling' ? ('primary' as const)
+    : toolCall.status === 'done' ? ('success' as const)
+    : toolCall.status === 'limited' ? ('warning' as const)
+    : ('error' as const);
+  const detailText = toolCall.status === 'error' || toolCall.status === 'limited' ? toolCall.error ?? '' : toolCall.result ?? '';
   const canExpand = detailText.length > 0;
 
   return (

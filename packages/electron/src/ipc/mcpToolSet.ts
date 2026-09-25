@@ -1,5 +1,5 @@
 import { tool, jsonSchema, type ToolSet } from 'ai';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage } from '@lrdchat/constants';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/manager.js';
 import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/artifacts.js';
 import type { StreamEmit } from './ai.js';
@@ -22,10 +22,26 @@ import type { StreamEmit } from './ai.js';
  * detection anyway, and emitting the same way `ai.ts`'s old round loop did
  * keeps the `StreamEvent` timing identical.
  */
-export const buildAiSdkTools = (emit: StreamEmit): ToolSet => {
+export interface McpAiTools {
+  tools: ToolSet;
+  /**
+   * Qualified tool names still callable given the calls made so far this
+   * turn, or `undefined` when no server is exhausted yet (the common case —
+   * lets a caller treat it as "no `activeTools` override needed"). Read by
+   * `ai.ts`'s `prepareStep` before every step so an exhausted server's tools
+   * stop being offered to the model — the primary limit-enforcement path.
+   * The `execute`-time rejection below is now only a safety net for calls
+   * made in parallel within a single step, which `prepareStep` cannot see
+   * coming.
+   */
+  activeToolNames: () => string[] | undefined;
+}
+
+export const buildAiSdkTools = (emit: StreamEmit): McpAiTools => {
   const { tools, toolToServer } = mcpManager.getLlmToolsBundle();
   const callLimits = mcpManager.getToolCallLimits();
   const callsPerServer = new Map<string, number>();
+  const toolServerIds = new Map<string, string>();
 
   const toolSet: ToolSet = {};
   for (const fn of tools) {
@@ -34,21 +50,34 @@ export const buildAiSdkTools = (emit: StreamEmit): ToolSet => {
     const serverName = route?.name ?? 'unknown';
     const serverId = route?.serverId ?? 'unknown';
     const displayToolName = route?.originalName ?? qualifiedName;
+    toolServerIds.set(qualifiedName, serverId);
+    const serverLimit = callLimits.get(serverId) ?? MCP_DEFAULT_TOOL_CALLS_PER_TURN;
+    // Told upfront so the model doesn't have to discover the budget by
+    // getting a call rejected — this is what actually keeps a model from
+    // firing off more parallel calls in one step than the limit allows,
+    // since the reactive rejection below can only catch that after the
+    // fact (see McpAiTools' doc comment).
+    const description = serverLimit > 0
+      ? `${fn.function.description ?? ''}${mcpToolCallLimitHint(serverLimit)}`.trim()
+      : fn.function.description;
 
     toolSet[qualifiedName] = tool({
-      description: fn.function.description,
+      description,
       inputSchema: jsonSchema(fn.function.parameters ?? { type: 'object', properties: {} }),
       execute: async (args: unknown, { toolCallId, abortSignal }) => {
         emit({ type: 'tool-call', callId: toolCallId, toolName: displayToolName, serverName });
 
-        const limit = callLimits.get(serverId) ?? MCP_DEFAULT_TOOL_CALLS_PER_TURN;
         const used = callsPerServer.get(serverId) ?? 0;
-        if (limit > 0 && used >= limit) {
+        if (serverLimit > 0 && used >= serverLimit) {
           // Over the per-server per-turn limit: don't execute, but report it
           // — the model needs the feedback to wrap the turn up. Does NOT
-          // increment the counter.
-          const errMsg = mcpToolCallLimitMessage(serverName, limit);
-          emit({ type: 'tool-result', callId: toolCallId, toolName: displayToolName, serverName, status: 'error', error: errMsg });
+          // increment the counter. `status: 'limited'` (not 'error') so the
+          // GUI doesn't render this as a crash — this is the safety net for
+          // a model that batches more parallel calls in one step than the
+          // limit allows, which `prepareStep` (ai.ts) cannot prevent ahead
+          // of time; it is expected to fire routinely, not just rarely.
+          const errMsg = mcpToolCallLimitMessage(serverName, serverLimit);
+          emit({ type: 'tool-result', callId: toolCallId, toolName: displayToolName, serverName, status: 'limited', error: errMsg });
           return `[Tool error] ${errMsg}`;
         }
         callsPerServer.set(serverId, used + 1);
@@ -79,5 +108,22 @@ export const buildAiSdkTools = (emit: StreamEmit): ToolSet => {
       },
     });
   }
-  return toolSet;
+
+  const activeToolNames = (): string[] | undefined => {
+    let anyExhausted = false;
+    for (const [serverId, limit] of callLimits) {
+      if (limit > 0 && (callsPerServer.get(serverId) ?? 0) >= limit) {
+        anyExhausted = true;
+        break;
+      }
+    }
+    if (!anyExhausted) return undefined;
+    return Object.keys(toolSet).filter((name) => {
+      const serverId = toolServerIds.get(name) ?? 'unknown';
+      const limit = callLimits.get(serverId) ?? MCP_DEFAULT_TOOL_CALLS_PER_TURN;
+      return !(limit > 0 && (callsPerServer.get(serverId) ?? 0) >= limit);
+    });
+  };
+
+  return { tools: toolSet, activeToolNames };
 };

@@ -43,8 +43,13 @@ export type StreamEvent =
   | { type: 'text-delta'; text: string }
   /** An MCP tool call started. */
   | { type: 'tool-call'; callId: string; toolName: string; serverName: string }
-  /** An MCP tool call settled. */
-  | { type: 'tool-result'; callId: string; toolName: string; serverName: string; status: 'done' | 'error'; result?: string; error?: string }
+  /**
+   * An MCP tool call settled. `status: 'limited'` means the call was never
+   * executed because the server's per-turn call budget was already spent —
+   * distinct from `'error'` (the call ran and genuinely failed) so the UI
+   * doesn't render a blocked-by-budget call as if something broke.
+   */
+  | { type: 'tool-result'; callId: string; toolName: string; serverName: string; status: 'done' | 'error' | 'limited'; result?: string; error?: string }
   /** A file an MCP tool produced during this turn. */
   | { type: 'artifact'; filename: string; mimeType: string; size: number; path: string }
   /** The turn completed. `content` is the answer the main process assembled. */
