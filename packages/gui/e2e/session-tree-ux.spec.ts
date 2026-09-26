@@ -238,6 +238,29 @@ test.describe('Session Tree UX', () => {
     await expect(page.getByTestId('toast')).toContainText('Chat moved to top level');
   });
 
+  test('dragging a session out of a category onto the empty top-level drop zone moves it to top level', async ({ page }) => {
+    // No top-level session is seeded — the ONLY way to reach the top level
+    // via drag-and-drop is the always-present fallback drop zone.
+    const categoryId = await seedCategory(page, 'Work');
+    const movedId = await seedSession(page, 'moved');
+    await assignSession(page, movedId, categoryId);
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+
+    await expect(page.getByTestId('top-level-drop-zone')).toBeVisible();
+    await dragSession(page, movedId, 'top-level-drop-zone', null);
+
+    await expect.poll(() => listOrder(page)).toEqual([
+      `session-row-${movedId}`,
+      `category-row-${categoryId}`,
+    ]);
+    expect(await sessionCategory(page, movedId)).toBe(null);
+    await expect(page.getByTestId('toast')).toContainText('Chat moved to top level');
+    // Moving the last category session out empties it — the drop zone
+    // disappears now that a top-level row exists again.
+    await expect(page.getByTestId('top-level-drop-zone')).not.toBeVisible();
+  });
+
   test('in-category sessions can be drag-reordered', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
     // Seed order a → b: the category displays [b, a] (unshift + append).

@@ -45,6 +45,13 @@ import ApplyCategoryFilterDialog from './ApplyCategoryFilterDialog';
 const SEARCH_DEBOUNCE_MS = 300;
 
 /**
+ * Sentinel `drag.overId` for the top-level drop zone (below) — distinguishes
+ * "hovering the empty-top-level fallback target" from `overId: null` ("no
+ * row hovered").
+ */
+const TOP_LEVEL_DROP_ID = '__top-level__';
+
+/**
  * Session-list column. Expanded: New-chat button, search field, a "Chats"
  * list — a top-level (no-category) block followed by one block per category
  * (bold `CategoryHeader` with Edit/Delete menu, drag-reorderable, an
@@ -575,6 +582,39 @@ const Sidebar: React.FC = () => {
     setDrag(null);
   };
 
+  /**
+   * Fallback "move to top level" drop target, rendered only while
+   * `topLevelSessions` is empty. Every other drop-to-top-level path
+   * (`handleRowDrop`) infers `targetCategoryId: null` from the row being
+   * dropped ON — with zero top-level rows there is nowhere to drop, so a
+   * session dragged out of a category has no way back to the top level.
+   */
+  const handleTopLevelDragOver = (e: React.DragEvent) => {
+    if (!drag || drag.kind !== 'session') return; // cross-kind drags are no-ops
+    e.preventDefault(); // required to allow the drop
+    setDrag((prev) =>
+      prev && prev.kind === 'session' && prev.overId !== TOP_LEVEL_DROP_ID
+        ? { ...prev, overId: TOP_LEVEL_DROP_ID, edge: 'bottom' }
+        : prev,
+    );
+  };
+
+  const handleTopLevelDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    const final = drag;
+    setDrag(null);
+    if (!final || final.kind !== 'session') return; // cross-kind
+    const sources = final.sourceIds;
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const sourceSessions = sources.map((sid) => byId.get(sid)).filter((s): s is Session => Boolean(s));
+    const others = sessions.filter((s) => !sources.includes(s.id));
+    // Only rendered while topLevelSessions is empty, so the front of the
+    // flat order is unambiguously "the top level" — no existing top-level
+    // row to interleave with.
+    const next: Session[] = [...sourceSessions, ...others];
+    await applySessionMove(sources, next, null);
+  };
+
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const contentHitById = useMemo(
     () => new Map<string, SessionSearchHit>(contentHits.map((h) => [h.sessionId, h])),
@@ -806,6 +846,29 @@ const Sidebar: React.FC = () => {
         )}
 
         {topLevelSessions.map((session) => renderSessionRow(session, false))}
+
+        {/* Fallback drop target so a session can be dragged OUT of a category
+            back to the top level even when no top-level row currently exists
+            to drop onto (every other top-level drop is inferred from the
+            hovered row — see handleRowDrop). Invisible at rest; a thin
+            highlighted strip only while a session drag is over it. */}
+        {topLevelSessions.length === 0 && (
+          <Box
+            data-testid="top-level-drop-zone"
+            onDragOver={handleTopLevelDragOver}
+            onDrop={handleTopLevelDrop}
+            sx={{
+              height: 28,
+              mx: 1,
+              borderRadius: 1,
+              ...(drag?.kind === 'session' && drag.overId === TOP_LEVEL_DROP_ID
+                ? { border: '2px dashed', borderColor: 'primary.main' }
+                : drag?.kind === 'session'
+                  ? { border: '2px dashed', borderColor: 'divider' }
+                  : {}),
+            }}
+          />
+        )}
 
         {groupsWithVisibility.map(({ category, sessions: groupSessions, effectiveCollapsed }) => (
           <React.Fragment key={category.id}>

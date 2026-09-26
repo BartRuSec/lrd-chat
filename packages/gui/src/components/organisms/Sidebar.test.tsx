@@ -1585,6 +1585,37 @@ describe('Sidebar — categories', () => {
     expect(screen.getByTestId('session-checkbox-s3')).toBeChecked();
   });
 
+  it('the top-level drop zone only renders when there is no top-level chat', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', 'c1')];
+    const { container, rerender } = render(<Sidebar />);
+    expect(container.querySelector('[data-testid="top-level-drop-zone"]')).not.toBeInTheDocument();
+
+    mockStore.sessions = [makeCatSession('s2', 'Chat Two', 'c1')];
+    rerender(<Sidebar />);
+    expect(container.querySelector('[data-testid="top-level-drop-zone"]')).toBeInTheDocument();
+  });
+
+  it('dropping a session from a category onto the empty top-level drop zone moves it out (no top-level row to drop onto otherwise)', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1'), makeCatSession('s2', 'Chat Two', 'c1')];
+    const { container } = render(<Sidebar />);
+
+    const source = container.querySelector('[data-testid="session-row-s1"]') as HTMLElement;
+    const dropZone = container.querySelector('[data-testid="top-level-drop-zone"]') as HTMLElement;
+    expect(dropZone).toBeInTheDocument();
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireEvent.dragOver(dropZone, { dataTransfer: { setData: vi.fn() } });
+    fireEvent.drop(dropZone, { dataTransfer: { setData: vi.fn() } });
+
+    await waitFor(() => {
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null);
+    });
+    expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s1', 's2']);
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
+  });
+
   it('moving a chat to a category toasts success; "No category" uses the top-level message', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     render(<Sidebar />);
