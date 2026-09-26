@@ -42,6 +42,17 @@ async function abortSessionViaStore(page: import('@playwright/test').Page, sessi
 test.describe('Stream Control E2E', () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript({ content: MOCK_ELECTRON_SCRIPT });
+    // useAutoResolveIndicators' D-8 backstop re-checks every 30s (real time,
+    // untouched by the __timeOffset hook above — it's a wall-clock interval,
+    // not a Date.now read). Its own timing is unit-tested with mocked
+    // setInterval in useAutoResolveIndicators.test.ts; here we only care
+    // that the wiring works end-to-end, so shrink just that one interval
+    // length rather than burning 30+ real seconds per run.
+    await page.addInitScript(() => {
+      const realSetInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
+        realSetInterval(handler, timeout === 30_000 ? 200 : timeout, ...args)) as typeof window.setInterval;
+    });
     await page.goto('/');
     await page.waitForLoadState('networkidle');
     await new Promise((r) => setTimeout(r, 1000));
@@ -277,8 +288,6 @@ test.describe('Stream Control E2E', () => {
   // ── NEW: background auto-resolve via time offset (design §6.2) ───────────
 
   test('background auto-resolve via time offset clears toast after TTL', async ({ page }) => {
-    test.setTimeout(120000); // Need ~35s total (30s interval + buffer)
-
     // Create session A
     await page.getByRole('button', { name: 'New chat', exact: true }).click();
     await page.waitForTimeout(300);
@@ -313,11 +322,8 @@ test.describe('Stream Control E2E', () => {
       (window as unknown as { __timeOffset: number }).__timeOffset = 6 * 60 * 1000;
     });
 
-    // Wait for the 30s interval tick in useAutoResolveIndicators
-    // (31s = 30s interval + 1s buffer)
-    await page.waitForTimeout(31000);
-
-    // The dot should be auto-resolved (removed)
-    await expect(pendingDot).toHaveCount(0);
+    // Wait for the (test-accelerated, see beforeEach) interval tick in
+    // useAutoResolveIndicators — the dot should be auto-resolved (removed).
+    await expect(pendingDot).toHaveCount(0, { timeout: 2000 });
   });
 });
