@@ -1577,8 +1577,11 @@ describe('Sidebar — categories', () => {
     expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2');
     expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s2', 's4', 's1', 's3']);
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '2 chats moved' });
-    // The whole selection moved — select mode exits automatically.
-    expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
+    // A move relocates the selection, it doesn't clear it — select mode
+    // stays on and both moved sessions stay checked.
+    expect(screen.getByRole('button', { name: 'Delete selected chats' })).toBeInTheDocument();
+    expect(screen.getByTestId('session-checkbox-s1')).toBeChecked();
+    expect(screen.getByTestId('session-checkbox-s3')).toBeChecked();
   });
 
   it('moving a chat to a category toasts success; "No category" uses the top-level message', async () => {

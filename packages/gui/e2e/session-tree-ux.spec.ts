@@ -309,8 +309,10 @@ test.describe('Session Tree UX', () => {
     ]);
     expect(await sessionCategory(page, topId)).toBe(cat2Id);
     expect(await sessionCategory(page, inCat1Id)).toBe(cat2Id);
-    // The moved selection is gone — select mode exits (checkboxes gone).
-    await expect(page.getByTestId(`session-checkbox-${topId}`)).toHaveCount(0);
+    // A move relocates the selection, it doesn't clear it — select mode
+    // stays on and both moved sessions stay checked.
+    await expect(page.getByTestId(`session-checkbox-${topId}`)).toBeChecked();
+    await expect(page.getByTestId(`session-checkbox-${inCat1Id}`)).toBeChecked();
     await expect(page.getByTestId('toast')).toContainText('2 chats moved');
   });
 

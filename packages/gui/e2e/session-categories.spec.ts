@@ -429,7 +429,10 @@ test.describe('Session Categories', () => {
     await expect(page.getByText('2 chats moved')).toBeVisible();
     expect(await sessionCategory(page, quantumOneId)).toBe(homeId);
     expect(await sessionCategory(page, quantumTwoId)).toBe(homeId);
-    // The whole selection moved — select mode exits automatically.
-    await expect(page.getByRole('button', { name: 'Delete selected chats' })).toHaveCount(0);
+    // A move relocates the selection, it doesn't clear it — select mode
+    // stays on and both moved sessions stay checked.
+    await expect(page.getByRole('button', { name: 'Delete selected chats' })).toBeVisible();
+    await expect(page.getByTestId(`session-checkbox-${quantumOneId}`)).toBeChecked();
+    await expect(page.getByTestId(`session-checkbox-${quantumTwoId}`)).toBeChecked();
   });
 });

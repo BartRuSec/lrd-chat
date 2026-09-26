@@ -435,13 +435,9 @@ const Sidebar: React.FC = () => {
       } else if (moving.length > 1) {
         showToast({ severity: 'success', message: `${moving.length} chats moved` });
       }
-      // Multi-select DnD hygiene (Q4): the moved selection is gone — drop
-      // the moved ids; an empty selection exits select mode.
-      if (selectMode) {
-        const remaining = selectedIds.filter((sid) => !moving.includes(sid));
-        if (remaining.length === 0) exitSelectMode();
-        else setSelectedIds(remaining);
-      }
+      // A move relocates the selected sessions, it doesn't remove them —
+      // select mode and the selection both survive so the user can keep
+      // acting on the same chats (e.g. move them again, then delete them).
     } catch {
       showToast({ severity: 'error', message: moving.length === 0 ? 'Failed to reorder chats' : 'Failed to move chats' });
     }
