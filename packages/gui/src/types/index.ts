@@ -345,6 +345,12 @@ export interface LRDChatAPI {
   renameSession: (id: string, name: string) => Promise<void>;
   getSession: (id: string) => Promise<Session | null>;
   getAllSessions: () => Promise<Session[]>;
+  /**
+   * Copies a message range from one session into a brand-new session:
+   * 'prefix' = start..anchor inclusive ("Fork"), 'suffix' = anchor..end
+   * inclusive ("Split"). The source session is never modified.
+   */
+  forkSession: (sourceSessionId: string, anchorMessageId: string, mode: 'prefix' | 'suffix', newName: string) => Promise<Session>;
   /** Rewrites sidebar row order over the full id list (top-first); persists to the DB. */
   reorderSessions: (orderedIds: string[]) => Promise<void>;
   /** Sessions whose user/assistant message content matches the query (case-insensitive substring). */

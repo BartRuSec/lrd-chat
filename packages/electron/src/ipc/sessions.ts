@@ -17,6 +17,23 @@ export function registerSessionHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    'session:fork',
+    (_event, sourceSessionId: string, anchorMessageId: string, mode: 'prefix' | 'suffix', newName: string): Session => {
+      try {
+        return db.forkSession({
+          sourceSessionId,
+          anchorMessageId,
+          mode,
+          newSessionId: crypto.randomUUID(),
+          newName,
+        });
+      } catch (error) {
+        throw new Error(`Failed to fork session: ${error}`);
+      }
+    },
+  );
+
   ipcMain.handle('session:delete', (_event, id: string): void => {
     try {
       db.deleteSession(id);

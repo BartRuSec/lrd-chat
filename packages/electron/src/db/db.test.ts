@@ -531,6 +531,134 @@ describe('sessions — sort_order', () => {
   });
 });
 
+describe('forkSession', () => {
+  // Seeds session 's' with [user, assistant(tool_calls), user, assistant] —
+  // rowids 1..4 — plus an attachment on message 2, so every copy path
+  // (message fields, FTS, attachments) has something to exercise.
+  const seed = () => {
+    db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: 'be terse' });
+    const m1 = db.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
+    const m2 = db.addMessage({
+      id: 'm2', sessionId: 's', role: 'assistant', content: 'hello', model: 'gpt-4',
+      toolCalls: [{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }],
+    });
+    const m3 = db.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
+    const m4 = db.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back', model: 'gpt-4' });
+    // Pin m2's created_at to a fixed past value so a fork that wrongly
+    // re-stamped "now" would be caught (rather than a flaky near-now match).
+    const pastCreatedAt = 1_000_000_000_000;
+    db.getDb().prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(pastCreatedAt, 'm2');
+    db.addAttachment({ id: 'a1', messageId: 'm2', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
+    db.getDb().prepare("UPDATE attachments SET extracted_text = ?, extracted_by = ? WHERE id = 'a1'").run('extracted!', 'tika');
+    return { m1, m2, m3, m4, pastCreatedAt };
+  };
+
+  const ftsMessageIds = (sessionId: string): string[] =>
+    (db.getDb().prepare('SELECT message_id FROM messages_fts WHERE session_id = ?').all(sessionId) as Array<{ message_id: string }>).map((r) => r.message_id);
+
+  it('prefix mode copies start..anchor inclusive, nothing after (new ids, original content/order)', () => {
+    seed();
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    const copied = db.getMessages(forked.id);
+    expect(copied.map((m) => m.content)).toEqual(['hi', 'hello']);
+    expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
+    // New ids — a copy must never reuse the source message's id.
+    expect(copied.map((m) => m.id)).not.toContain('m1');
+    expect(copied.map((m) => m.id)).not.toContain('m2');
+  });
+
+  it('suffix mode copies anchor..end inclusive, nothing before (new ids, original content/order)', () => {
+    seed();
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm3', mode: 'suffix', newSessionId: 'f2', newName: 'Original (split)' });
+    const copied = db.getMessages(forked.id);
+    expect(copied.map((m) => m.content)).toEqual(['more', 'more back']);
+    expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(copied.map((m) => m.id)).not.toContain('m3');
+    expect(copied.map((m) => m.id)).not.toContain('m4');
+  });
+
+  it('leaves the original session and its messages untouched (copy, not move)', () => {
+    seed();
+    db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    expect(db.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('preserves original created_at, model and tool_calls on the copy (not Date.now())', () => {
+    const { pastCreatedAt } = seed();
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    const copy = db.getMessages(forked.id).find((m) => m.role === 'assistant');
+    expect(copy?.createdAt).toBe(pastCreatedAt);
+    expect(copy?.model).toBe('gpt-4');
+    expect(copy?.toolCalls).toEqual([{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }]);
+  });
+
+  it('mirrors messages_fts for copied user/assistant rows, keyed on the new message id', () => {
+    seed();
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    const copiedIds = db.getMessages(forked.id).map((m) => m.id);
+    const ftsIds = ftsMessageIds(forked.id);
+    expect(ftsIds.sort()).toEqual([...copiedIds].sort());
+    expect(ftsIds).not.toContain('m1');
+    expect(ftsIds).not.toContain('m2');
+  });
+
+  it('excludes system rows from the messages_fts mirror', () => {
+    seed();
+    db.addMessage({ id: 'msys', sessionId: 's', role: 'system', content: '⏹ Generation stopped' });
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'msys', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    const copiedSystem = db.getMessages(forked.id).find((m) => m.role === 'system');
+    if (!copiedSystem) throw new Error('expected a copied system message');
+    expect(ftsMessageIds(forked.id)).not.toContain(copiedSystem.id);
+  });
+
+  it('copies attachments with new ids, all columns, re-keyed to the new message id, leaving the original untouched', () => {
+    seed();
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    const copiedMessage = db.getMessages(forked.id).find((m) => m.role === 'assistant');
+    if (!copiedMessage) throw new Error('expected a copied assistant message');
+    expect(copiedMessage.attachments).toHaveLength(1);
+    const copiedAttachment = copiedMessage.attachments?.[0];
+    if (!copiedAttachment) throw new Error('expected a copied attachment');
+    expect(copiedAttachment.id).not.toBe('a1');
+    expect(copiedAttachment.filename).toBe('note.txt');
+    expect(copiedAttachment.mimeType).toBe('text/plain');
+    expect(copiedAttachment.size).toBe(3);
+    const raw = db.getDb().prepare('SELECT extracted_text, extracted_by, message_id FROM attachments WHERE id = ?').get(copiedAttachment.id) as { extracted_text: string; extracted_by: string; message_id: string };
+    expect(raw.extracted_text).toBe('extracted!');
+    expect(raw.extracted_by).toBe('tika');
+    expect(raw.message_id).toBe(copiedMessage.id);
+    // Original untouched.
+    const original = db.getMessages('s').find((m) => m.id === 'm2');
+    if (!original) throw new Error('expected the original message to still exist');
+    expect(original.attachments).toHaveLength(1);
+    expect(original.attachments?.[0].id).toBe('a1');
+  });
+
+  it('new session copies source model/systemPrompt, stays top-level, and lands at the top of sort_order', () => {
+    seed();
+    db.createSession({ id: 'other', name: 'Other', model: 'gpt-3.5', systemPrompt: '' }); // pushes sort_order lower
+    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
+    expect(forked.model).toBe('gpt-4');
+    expect(forked.systemPrompt).toBe('be terse');
+    expect(forked.categoryId).toBeNull();
+    expect(db.getAllSessions()[0].id).toBe(forked.id);
+  });
+
+  it('throws on an anchor message that does not belong to the given session, writing nothing', () => {
+    seed();
+    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
+    const om = db.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
+    const sessionsBefore = db.getAllSessions().length;
+
+    expect(() =>
+      db.forkSession({ sourceSessionId: 's', anchorMessageId: om.id, mode: 'prefix', newSessionId: 'f1', newName: 'x' })
+    ).toThrow(/anchor message/);
+
+    expect(db.getAllSessions().length).toBe(sessionsBefore);
+    expect(db.getMessages('s').length).toBe(4);
+  });
+});
+
 describe('categories', () => {
   // ── schema lines — RAW handle (DDL shape only; no FK/CRUD assertions) ───
 

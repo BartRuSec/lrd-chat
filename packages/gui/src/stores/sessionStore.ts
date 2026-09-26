@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Session } from '../types';
 import * as db from '../db/client';
 import { useChatStore } from './chatStore';
-import { isNewChatName } from '../utils/naming';
+import { isNewChatName, nextForkName } from '../utils/naming';
 
 interface SessionState {
   sessions: Session[];
@@ -11,6 +11,12 @@ interface SessionState {
   isLoading: boolean;
   loadSessions: () => Promise<void>;
   createSession: (name: string, model: string, systemPrompt?: string, number?: number) => Promise<Session>;
+  /**
+   * Copies a message range from `sourceSessionId` into a brand-new session
+   * and switches to it immediately — 'prefix' = "Fork" (start..anchor),
+   * 'suffix' = "Split" (anchor..end). The source session is never modified.
+   */
+  forkSession: (sourceSessionId: string, anchorMessageId: string, mode: 'prefix' | 'suffix') => Promise<Session>;
   deleteSession: (id: string) => Promise<void>;
   deleteSessions: (ids: string[]) => Promise<void>;
   renameSession: (id: string, name: string) => Promise<void>;
@@ -111,6 +117,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return session;
     } catch (e) {
       console.error('Failed to create session:', e);
+      throw e;
+    }
+  },
+
+  forkSession: async (sourceSessionId: string, anchorMessageId: string, mode: 'prefix' | 'suffix') => {
+    const source = get().sessions.find((s) => s.id === sourceSessionId);
+    const newName = nextForkName(get().sessions, source?.name ?? 'Chat', mode === 'prefix' ? 'fork' : 'split');
+    try {
+      const session = await db.forkSession(sourceSessionId, anchorMessageId, mode, newName);
+      set((state) => ({ sessions: [session, ...state.sessions] }));
+      // Unlike createSession (which preserves activeSessionId and leaves the
+      // switch to chatStore's deferred-creation dance), fork/split auto-
+      // switches immediately — there's no pending-session dance here.
+      get().switchSession(session.id);
+      return session;
+    } catch (e) {
+      console.error('Failed to fork session:', e);
       throw e;
     }
   },

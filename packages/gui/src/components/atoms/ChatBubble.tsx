@@ -7,6 +7,8 @@ interface ChatBubbleProps {
   label: string;
   /** Formatted time, omitted when there is nothing meaningful to show. */
   time?: string;
+  /** Optional header action (e.g. fork/split trigger) — MessageBubble-only; AssistantTurn never passes this. */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -17,7 +19,7 @@ interface ChatBubbleProps {
  * live turn) so the answer does not visibly change shape the moment it is
  * written to the database.
  */
-const ChatBubble: React.FC<ChatBubbleProps> = ({ variant, label, time, children }) => {
+const ChatBubble: React.FC<ChatBubbleProps> = ({ variant, label, time, action, children }) => {
   const isUser = variant === 'user';
 
   return (
@@ -37,7 +39,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ variant, label, time, children 
           borderRadius: isUser ? '10px 10px 3px 10px' : '10px 10px 10px 3px',
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
           <Typography variant="caption" sx={{ opacity: 0.7, fontWeight: 600, mr: 0.75 }}>
             {label}
           </Typography>
@@ -46,6 +48,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = ({ variant, label, time, children 
               {time}
             </Typography>
           )}
+          {action}
         </Box>
         {children}
       </Paper>

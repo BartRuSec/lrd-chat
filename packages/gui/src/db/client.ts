@@ -35,6 +35,16 @@ export async function createSession(session: {
   return electron.createSession(session.name, session.model, session.systemPrompt);
 }
 
+export async function forkSession(
+  sourceSessionId: string,
+  anchorMessageId: string,
+  mode: 'prefix' | 'suffix',
+  newName: string
+): Promise<Session> {
+  const electron = checkElectron();
+  return electron.forkSession(sourceSessionId, anchorMessageId, mode, newName);
+}
+
 export async function deleteSession(id: string): Promise<void> {
   const electron = checkElectron();
   return electron.deleteSession(id);
