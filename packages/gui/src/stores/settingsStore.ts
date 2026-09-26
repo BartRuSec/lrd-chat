@@ -15,6 +15,7 @@ const defaultSettings: Settings = {
   apiType: DEFAULT_API_TYPE,
   exposeAttachmentPaths: true,
   reasoningControlEnabled: false,
+  reasoningEnabled: true,
 };
 
 interface SettingsState extends Settings {
@@ -156,6 +157,7 @@ export const useSettingsStore = create<SettingsState>()(
         contextTokens: s.contextTokens,
         exposeAttachmentPaths: s.exposeAttachmentPaths,
         reasoningControlEnabled: s.reasoningControlEnabled,
+        reasoningEnabled: s.reasoningEnabled,
       }),
     }
   )

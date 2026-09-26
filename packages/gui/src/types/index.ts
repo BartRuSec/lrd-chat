@@ -171,6 +171,8 @@ export interface Settings {
   exposeAttachmentPaths?: boolean;
   /** Whether the composer shows a per-message reasoning on/off toggle. No model-capability detection — sent regardless and ignored by models that don't reason. */
   reasoningControlEnabled?: boolean;
+  /** Per-message reasoning on/off, remembered while reasoningControlEnabled is on. */
+  reasoningEnabled?: boolean;
   // Optional bearer token / API key for hosted OpenAI-compatible backends.
   // Held in memory only; at rest it is encrypted with the OS keychain
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.

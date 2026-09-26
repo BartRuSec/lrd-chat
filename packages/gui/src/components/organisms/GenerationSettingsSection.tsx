@@ -39,6 +39,7 @@ const GenerationSettingsSection: React.FC<GenerationSettingsSectionProps> = ({
       label="System Prompt"
       value={localSystemPrompt}
       onChange={(e) => onSystemPromptChange(e.target.value)}
+      onBlur={() => onBlur()}
       variant="outlined"
       size="small"
       multiline

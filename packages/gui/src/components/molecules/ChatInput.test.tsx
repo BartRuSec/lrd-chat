@@ -15,7 +15,13 @@ const mockSessionStore = {
   activeSessionId: 's1',
 };
 
-const mockSettings = { reasoningControlEnabled: false };
+const mockSettings: { reasoningControlEnabled: boolean; reasoningEnabled: boolean; updateSetting: (key: string, value: unknown) => void } = {
+  reasoningControlEnabled: false,
+  reasoningEnabled: true,
+  updateSetting: (key, value) => {
+    (mockSettings as Record<string, unknown>)[key] = value;
+  },
+};
 
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockChat,
@@ -36,6 +42,7 @@ describe('ChatInput', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSettings.reasoningControlEnabled = false;
+    mockSettings.reasoningEnabled = true;
     // Real chatStore — a prior test's unsent pending files (the chip-removal
     // tests never click Send, so `clearPendingFiles` never fires) must not
     // leak into a later test's send assertion.
@@ -441,9 +448,10 @@ describe('ChatInput', () => {
 
   it('clicking the reasoning toggle turns it off for the next send', async () => {
     mockSettings.reasoningControlEnabled = true;
-    const { container } = render(<ChatInput />);
+    const { container, rerender } = render(<ChatInput />);
 
     fireEvent.click(screen.getByLabelText('Reasoning on (click to turn off)'));
+    rerender(<ChatInput />);
     expect(screen.getByLabelText('Reasoning off (click to turn on)')).toBeInTheDocument();
     expect(container.querySelector('[data-testid="LightbulbOutlinedIcon"]')).toBeInTheDocument();
 

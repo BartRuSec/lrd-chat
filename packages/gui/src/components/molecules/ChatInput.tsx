@@ -28,10 +28,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragCounter = useRef(0);
   const { sendMessage, turn } = useChat();
-  const { reasoningControlEnabled } = useSettings();
-  // Default on — the point of the toggle is to sometimes turn reasoning OFF.
-  // Resets to on each app/component lifetime; not persisted per message.
-  const [reasoningEnabled, setReasoningEnabled] = useState(true);
+  const { reasoningControlEnabled, reasoningEnabled, updateSetting } = useSettings();
   // MCP attachment extraction can take seconds before the stream opens.
   const isPreparing = turn?.status === 'preparing';
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);
@@ -186,7 +183,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
       {reasoningControlEnabled && (
         <IconButton
           size="small"
-          onClick={() => setReasoningEnabled((v) => !v)}
+          onClick={() => updateSetting('reasoningEnabled', !reasoningEnabled)}
           disabled={isDisabled}
           aria-label={reasoningEnabled ? 'Reasoning on (click to turn off)' : 'Reasoning off (click to turn on)'}
           aria-pressed={reasoningEnabled}
