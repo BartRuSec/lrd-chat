@@ -46,9 +46,13 @@ function __restoreMockState() {
       const state = JSON.parse(raw);
       window.electron._sessions = state.sessions || [];
       window.electron._messages = state.messages || {};
-      // State saved by a pre-feature mock lacks "collapsed" — fall back to
-      // expanded (the v12 DB default).
-      window.electron._categories = (state.categories || []).map((c) => ({ ...c, collapsed: c.collapsed ?? false }));
+      // State saved by a pre-feature mock lacks "collapsed" / "filter" —
+      // fall back to their v12/keyword-filter DB defaults.
+      window.electron._categories = (state.categories || []).map((c) => ({
+        ...c,
+        collapsed: c.collapsed ?? false,
+        filter: c.filter ?? { phrases: [], matchMode: 'any', active: false },
+      }));
     }
   } catch (e) { /* ignore */ }
 }
@@ -206,6 +210,10 @@ window.electron = {
       id: 'cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       name,
       collapsed: false,
+      // Mirrors the real DB layer's default (db.ts createCategory) — every
+      // category always carries a filter; CategoryHeader reads
+      // category.filter.active unconditionally.
+      filter: { phrases: [], matchMode: 'any', active: false },
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -261,6 +269,28 @@ window.electron = {
     category.collapsed = collapsed;
     __saveMockState();
     return Promise.resolve();
+  },
+
+  // Mirrors db.ts setCategoryFilter (incl. the MAX_ACTIVE_CATEGORY_FILTERS
+  // cap) — CategoryDialog's submit awaits this after create/rename, so a
+  // missing/throwing mock here leaves the dialog stuck open.
+  setCategoryFilter(id, filter) {
+    const category = this._categories.find((c) => c.id === id);
+    if (!category) return Promise.reject(new Error('Category not found: ' + id));
+    if (filter.active) {
+      const activeCount = this._categories.filter((c) => c.filter.active && c.id !== id).length;
+      if (activeCount >= 100) {
+        return Promise.reject(new Error('setCategoryFilter: maximum of 100 active filters already reached'));
+      }
+    }
+    category.filter = {
+      phrases: filter.phrases.map((p) => p.trim()).filter((p) => p.length > 0),
+      matchMode: filter.matchMode,
+      active: filter.active,
+    };
+    category.updatedAt = Date.now();
+    __saveMockState();
+    return Promise.resolve({ ...category });
   },
 
   setSessionCategory(sessionId, categoryId) {

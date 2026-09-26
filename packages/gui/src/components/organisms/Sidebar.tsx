@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Checkbox,
   List,
   ListItem,
   ListItemText,
@@ -59,7 +60,16 @@ const SEARCH_DEBOUNCE_MS = 300;
  * debounced (300 ms) main-process FTS call, unioned with the name filter,
  * with errors raised through the shared toast queue (`uiStore.showToast`).
  * Search filters WITHIN the grouped view — every category header stays
- * visible while searching.
+ * visible while searching, and a category holding at least one matching
+ * session auto-expands for the duration of the search (its PERSISTED
+ * collapse state is untouched — clearing the query reverts to it; toggling
+ * a header while auto-expanded writes back the same persisted value rather
+ * than inverting it, so a click can't silently un-collapse it for later —
+ * see `handleToggleCollapse`). A select-mode "select all" checkbox in the
+ * header selects every currently RENDERED session — search-matching only
+ * while a query is active, AND excluding anything hidden inside a still-
+ * collapsed category — see `groupsWithVisibility` / `filteredIds` /
+ * `handleSelectAllFiltered`.
  *
  * Drag & drop (native HTML5, no library): the local `drag` state carries a
  * `kind: 'session' | 'category'` discriminator. Sessions drag over rows
@@ -70,10 +80,13 @@ const SEARCH_DEBOUNCE_MS = 300;
  * mode, dragging a selected row moves the WHOLE selection (display order);
  * an unselected row moves alone. Category headers drag over each other
  * (`categor:reorder`); session→header and category→row drops are handled,
- * not no-ops. Search disables all dragging (a filtered list has no
- * unambiguous target list); select mode does not. Collapse state is
- * persisted per category (schema v12 `categories.collapsed`) and a
- * collapsed category renders its header only.
+ * not no-ops. All the move math (target index, in-category tail) reads the
+ * FULL unfiltered `sessions`/`categories` arrays, so dragging works
+ * identically whether or not a search is active — including moving a
+ * search-and/or-checkbox-selected multi-selection onto another category via
+ * drag. Collapse state is persisted per category (schema v12
+ * `categories.collapsed`) and a collapsed category renders its header only
+ * (unless auto-expanded by a live search match, above).
  *
  * Per-row hover, marquee title, badges and select-mode checkboxes live in
  * `molecules/SessionRow` (+ atoms); the collapsed strip in
@@ -159,11 +172,6 @@ const Sidebar: React.FC = () => {
   };
 
   const trimmedQuery = searchQuery.trim();
-  // Never drag a filtered subset — a search result has no unambiguous target
-  // list. Select mode no longer disables drag (Q4): dragging a selected row
-  // moves the whole selection. Applies to BOTH kinds of drag (sessions and
-  // category headers).
-  const dragEnabled = !trimmedQuery;
   useEffect(() => {
     if (!trimmedQuery) return;
     latestContentQuery.current = trimmedQuery;
@@ -362,16 +370,23 @@ const Sidebar: React.FC = () => {
     }
   };
 
-  /** Header click — toggles the persisted collapse state (schema v12). */
-  const handleToggleCollapse = (category: Category) => {
-    setCategoryCollapsed(category.id, !category.collapsed).catch(() => {
+  /**
+   * Header click — toggles the persisted collapse state (schema v12).
+   * Toggles off the DISPLAYED (`effectiveCollapsed`) state, not the raw
+   * `category.collapsed` — while a search auto-expands a collapsed
+   * category, `category.collapsed` is still `true`, so inverting IT
+   * directly would silently flip the persisted flag to "expanded" (a click
+   * that visually did nothing while searching would permanently un-collapse
+   * the category once the query clears).
+   */
+  const handleToggleCollapse = (category: Category, effectiveCollapsed: boolean) => {
+    setCategoryCollapsed(category.id, !effectiveCollapsed).catch(() => {
       showToast({ severity: 'error', message: 'Failed to update category' });
     });
   };
 
   // ── Drag & drop reorder (native HTML5 events; full id list over IPC) ───
   const handleRowDragStart = (id: string) => {
-    if (!dragEnabled) return;
     // Multi-select DnD (Q4): dragging a SELECTED row in select mode moves
     // the whole selection, ordered by DISPLAY position (top block first,
     // then each category — the order the user sees; click order of
@@ -466,7 +481,6 @@ const Sidebar: React.FC = () => {
 
   // Category-header drag — same interaction as rows, over `categories`.
   const handleCategoryDragStart = (id: string) => {
-    if (!dragEnabled) return;
     setDrag({ kind: 'category', sourceIds: [id], overId: id, edge: 'bottom' });
   };
 
@@ -548,11 +562,48 @@ const Sidebar: React.FC = () => {
     [filteredSessions, categories],
   );
 
+  // One pass folding in each group's DISPLAYED collapse state — auto-expanded
+  // (visually only) while a search matches a session inside it, otherwise the
+  // persisted `category.collapsed`. Both rendering and "select all" below
+  // read this so they never disagree about what a collapsed group hides.
+  const groupsWithVisibility = useMemo(
+    () =>
+      groups.map((g) => ({
+        ...g,
+        effectiveCollapsed: trimmedQuery && g.sessions.length > 0 ? false : g.category.collapsed,
+      })),
+    [groups, trimmedQuery],
+  );
+
   // "Move to category" submenu options — `null` = "No category" (top level).
   const moveToCategoryOptions = useMemo<Array<{ id: string | null; name: string }>>(
     () => [{ id: null, name: 'No category' }, ...categories.map((c) => ({ id: c.id, name: c.name }))],
     [categories],
   );
+
+  // Select-all (Q: search + bulk select): "select all" targets whatever is
+  // currently RENDERED — every visible session when there's no query (a
+  // session hidden inside a collapsed category is excluded), only the
+  // visible search-matching ones while a query is active.
+  const filteredIds = useMemo(
+    () => [
+      ...topLevelSessions.map((s) => s.id),
+      ...groupsWithVisibility
+        .filter((g) => !g.effectiveCollapsed)
+        .flatMap((g) => g.sessions.map((s) => s.id)),
+    ],
+    [topLevelSessions, groupsWithVisibility],
+  );
+  const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id));
+  const someFilteredSelected = filteredIds.some((id) => selectedIds.includes(id));
+  const handleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const allSelected = filteredIds.length > 0 && filteredIds.every((id) => prev.includes(id));
+      return allSelected
+        ? prev.filter((id) => !filteredIds.includes(id))
+        : Array.from(new Set([...prev, ...filteredIds]));
+    });
+  };
 
   const renderSessionRow = (session: Session, indented: boolean) => (
     <SessionRow
@@ -574,14 +625,10 @@ const Sidebar: React.FC = () => {
       moveToCategoryOptions={moveToCategoryOptions}
       onMoveToCategory={handleMoveToCategory}
       indented={indented}
-      {...(dragEnabled
-        ? {
-            onDragStartRow: handleRowDragStart,
-            onDragOverRow: handleRowDragOver,
-            onDropRow: handleRowDrop,
-            onDragEndRow: handleRowDragEnd,
-          }
-        : {})}
+      onDragStartRow={handleRowDragStart}
+      onDragOverRow={handleRowDragOver}
+      onDropRow={handleRowDrop}
+      onDragEndRow={handleRowDragEnd}
     />
   );
 
@@ -651,8 +698,24 @@ const Sidebar: React.FC = () => {
 
       <Divider />
 
-      {/* Header action row: "Chats" label + add-category / select / delete-selected / collapse */}
+      {/* Header action row: select-all / "Chats" label + add-category / select / delete-selected / collapse */}
       <Box sx={{ px: 1.5, pt: 1.25, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        {selectMode && (
+          <Checkbox
+            size="small"
+            checked={allFilteredSelected}
+            indeterminate={someFilteredSelected && !allFilteredSelected}
+            disabled={filteredIds.length === 0}
+            onChange={handleSelectAllFiltered}
+            inputProps={
+              {
+                'data-testid': 'select-all-checkbox',
+                'aria-label': trimmedQuery ? 'Select all matching chats' : 'Select all chats',
+              } as React.InputHTMLAttributes<HTMLInputElement>
+            }
+            sx={{ p: 0.25 }}
+          />
+        )}
         <Typography
           variant="overline"
           sx={{ mr: 'auto', color: 'text.secondary', letterSpacing: '0.12em' }}
@@ -711,28 +774,24 @@ const Sidebar: React.FC = () => {
 
         {topLevelSessions.map((session) => renderSessionRow(session, false))}
 
-        {groups.map(({ category, sessions: groupSessions }) => (
+        {groupsWithVisibility.map(({ category, sessions: groupSessions, effectiveCollapsed }) => (
           <React.Fragment key={category.id}>
             <CategoryHeader
               category={category}
-              collapsed={category.collapsed}
-              onToggleCollapse={handleToggleCollapse}
+              collapsed={effectiveCollapsed}
+              onToggleCollapse={() => handleToggleCollapse(category, effectiveCollapsed)}
               isSessionDropTarget={drag?.kind === 'session' && drag.overId === category.id}
               isDragSource={drag?.kind === 'category' && drag.sourceIds[0] === category.id}
               dragIndicator={drag && drag.kind === 'category' && drag.overId === category.id ? drag.edge : null}
               onEdit={handleCategoryEdit}
               onDelete={handleCategoryDelete}
               onApplyFilterToExisting={handleApplyFilterToExisting}
-              {...(dragEnabled
-                ? {
-                    onDragStartCategory: handleCategoryDragStart,
-                    onDragOverCategory: handleCategoryDragOver,
-                    onDropCategory: handleCategoryDrop,
-                    onDragEndCategory: handleCategoryDragEnd,
-                  }
-                : {})}
+              onDragStartCategory={handleCategoryDragStart}
+              onDragOverCategory={handleCategoryDragOver}
+              onDropCategory={handleCategoryDrop}
+              onDragEndCategory={handleCategoryDragEnd}
             />
-            {!category.collapsed && groupSessions.map((session) => renderSessionRow(session, true))}
+            {!effectiveCollapsed && groupSessions.map((session) => renderSessionRow(session, true))}
           </React.Fragment>
         ))}
       </List>

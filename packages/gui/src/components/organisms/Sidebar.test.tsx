@@ -1274,14 +1274,34 @@ describe('Sidebar — drag & drop reorder', () => {
     expect(mockReorder).not.toHaveBeenCalled();
   });
 
-  it('rows are not draggable while a search query is active', async () => {
+  it('rows stay draggable while a search query is active (only the non-matching rows are hidden)', async () => {
     const { SidebarModule } = await importReorderSidebar(seed());
     const { container } = render(<SidebarModule />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
 
-    expect(rowEl(container, 's1')).not.toHaveAttribute('draggable');
+    expect(rowEl(container, 's1')).toHaveAttribute('draggable', 'true');
     expect(screen.queryByText('Chat Two')).not.toBeInTheDocument();
+  });
+
+  it('a drag reorders correctly while searching — same math as with no search', async () => {
+    const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
+    const { container } = render(<SidebarModule />);
+
+    // "chat" matches all three seeded rows, so the reorder targets stay visible.
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'chat' } });
+
+    const source = rowEl(container, 's1');
+    const target = rowEl(container, 's3');
+    pinRect(target);
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireDragOver(target, 30);
+    fireEvent.drop(target, { dataTransfer: { setData: vi.fn() }, clientY: 30 });
+
+    await waitFor(() => {
+      expect(mockReorder).toHaveBeenCalledWith(['s2', 's3', 's1']);
+    });
   });
 
   it('rows stay draggable in select mode (multi-select DnD)', async () => {
@@ -1446,6 +1466,119 @@ describe('Sidebar — categories', () => {
     expect(screen.getByText('Work')).toBeInTheDocument();
     expect(screen.queryByText('Top chat')).not.toBeInTheDocument();
     expect(screen.queryByText('No chats found')).not.toBeInTheDocument();
+  });
+
+  it('a collapsed category auto-expands (visually) while search matches a session inside it, and reverts once the query clears', () => {
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockStore.sessions = [makeCatSession('s1', 'Quantum chat', 'c1')];
+    render(<Sidebar />);
+    expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
+    expect(screen.queryByText('Quantum chat')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+    expect(screen.getByText('Quantum chat')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse category Work' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: '' } });
+    expect(screen.queryByText('Quantum chat')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
+  });
+
+  it('a collapsed category with no search match inside it stays collapsed', () => {
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockStore.sessions = [makeCatSession('s1', 'Random chat', 'c1')];
+    render(<Sidebar />);
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'zzz-no-match' } });
+    expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
+  });
+
+  it('clicking an auto-expanded (search-matched, persisted-collapsed) header writes back the SAME persisted value — it never silently un-collapses the category', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockStore.sessions = [makeCatSession('s1', 'Quantum chat', 'c1')];
+    render(<Sidebar />);
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+    // The header now reads "Collapse" (it's visually expanded) even though
+    // the persisted flag is still `true` — clicking it must not invert that.
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse category Work' }));
+    await waitFor(() => {
+      expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', true);
+    });
+  });
+
+  it('select-all excludes sessions hidden inside a still-collapsed (non-matching) category', () => {
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockStore.sessions = [
+      makeCatSession('s1', 'Top chat', null),
+      makeCatSession('s2', 'Hidden in Work', 'c1'),
+    ];
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    // s2 has no rendered checkbox — its category is collapsed and there's no search.
+    expect(screen.queryByTestId('session-checkbox-s2')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('select-all-checkbox'));
+
+    expect(screen.getByTestId('session-checkbox-s1')).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
+    // Only the one rendered/selected chat — s2 must not have been swept in invisibly.
+    expect(screen.getByText(/1 chat/)).toBeInTheDocument();
+  });
+
+  it('the select-all checkbox in select mode selects only the currently search-matching sessions, and toggles them off', () => {
+    mockCategories.list = [];
+    mockStore.sessions = [
+      makeCatSession('s1', 'Quantum One', null),
+      makeCatSession('s2', 'Other chat', null),
+      makeCatSession('s3', 'Quantum Two', null),
+    ];
+    render(<Sidebar />);
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+
+    fireEvent.click(screen.getByTestId('session-checkbox-s1'));
+    // MUI drives the indeterminate visual off `data-indeterminate`, not the
+    // native DOM `.indeterminate` property `toBePartiallyChecked` reads.
+    expect(screen.getByTestId('select-all-checkbox')).toHaveAttribute('data-indeterminate', 'true');
+
+    fireEvent.click(screen.getByTestId('select-all-checkbox'));
+    expect(screen.getByTestId('session-checkbox-s1')).toBeChecked();
+    expect(screen.getByTestId('session-checkbox-s3')).toBeChecked();
+    expect(screen.queryByTestId('session-checkbox-s2')).not.toBeInTheDocument(); // hidden by the search
+
+    fireEvent.click(screen.getByTestId('select-all-checkbox'));
+    expect(screen.getByTestId('session-checkbox-s1')).not.toBeChecked();
+    expect(screen.getByTestId('session-checkbox-s3')).not.toBeChecked();
+  });
+
+  it('dragging a search-matching + checkbox-selected session onto another category header bulk-moves the whole selection', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work'), makeCategory('c2', 'Home')];
+    mockStore.sessions = [
+      makeCatSession('s1', 'Quantum One', null),
+      makeCatSession('s2', 'Random', null),
+      makeCatSession('s3', 'Quantum Two', null),
+      makeCatSession('s4', 'Home chat', 'c2'),
+    ];
+    const { container } = render(<Sidebar />);
+
+    fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
+    fireEvent.click(screen.getByTestId('select-all-checkbox'));
+
+    const source = container.querySelector('[data-testid="session-row-s1"]') as HTMLElement;
+    const targetHeader = container.querySelector('[data-testid="category-row-c2"]') as HTMLElement;
+    expect(source).toHaveAttribute('draggable', 'true');
+
+    fireEvent.dragStart(source, { dataTransfer: { setData: vi.fn() } });
+    fireEvent.drop(targetHeader, { dataTransfer: { setData: vi.fn() } });
+
+    await waitFor(() => {
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c2');
+    });
+    expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2');
+    expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s2', 's4', 's1', 's3']);
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '2 chats moved' });
+    // The whole selection moved — select mode exits automatically.
+    expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
   });
 
   it('moving a chat to a category toasts success; "No category" uses the top-level message', async () => {

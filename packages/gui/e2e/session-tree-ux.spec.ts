@@ -348,7 +348,7 @@ test.describe('Session Tree UX', () => {
     await expect(page.getByTestId(`session-checkbox-${bId}`)).toBeChecked();
   });
 
-  test('rows are draggable in select mode but not while searching', async ({ page }) => {
+  test('rows stay draggable in select mode and while searching', async ({ page }) => {
     const aId = await seedSession(page, 'alpha');
     await page.reload();
     await page.waitForLoadState('networkidle');
@@ -360,7 +360,7 @@ test.describe('Session Tree UX', () => {
     await page.getByRole('button', { name: 'Select chats' }).click();
 
     await page.locator('input[aria-label="Search chats"]').fill('alpha');
-    await expect(row).not.toHaveAttribute('draggable', 'true');
+    await expect(row).toHaveAttribute('draggable', 'true');
 
     await page.locator('input[aria-label="Search chats"]').fill('');
     await expect(row).toHaveAttribute('draggable', 'true');

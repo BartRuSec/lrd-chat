@@ -50,7 +50,9 @@ test.describe('Settings visibility + model-selection gating', () => {
     const apiEndpointField = page.getByLabel('API endpoint');
     await expect(apiEndpointField).toBeVisible({ timeout: 5000 });
 
-    const apiKeyField = page.getByLabel('API key');
+    // Not getByLabel('API key') — it substring-matches the MCP export
+    // tooltip's "...includes API keys..." too (strict-mode violation).
+    const apiKeyField = page.getByRole('textbox', { name: 'API Key' });
     await expect(apiKeyField).toBeVisible({ timeout: 5000 });
 
     const testConnectionBtn = page.getByRole('button', { name: 'Test connection' });

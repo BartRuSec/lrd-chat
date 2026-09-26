@@ -37,6 +37,17 @@ const assignSession = async (page: Page, sessionId: string, categoryId: string |
     [sessionId, categoryId] as [string, string | null],
   );
 
+const setCategoryCollapsed = async (page: Page, categoryId: string, collapsed: boolean): Promise<void> =>
+  page.evaluate(
+    ([cid, coll]) => {
+      const electron = (window as unknown as {
+        electron: { setCategoryCollapsed: (cid: string, collapsed: boolean) => Promise<unknown> };
+      }).electron;
+      return electron.setCategoryCollapsed(cid, coll as boolean) as Promise<void>;
+    },
+    [categoryId, collapsed] as [string, boolean],
+  );
+
 const sessionCategory = async (page: Page, sessionId: string): Promise<string | null> =>
   page.evaluate((sid) => {
     const electron = (window as unknown as {
@@ -343,16 +354,18 @@ test.describe('Session Categories', () => {
     expect(await sessionCategory(page, sessionId)).toBe(firstId);
   });
 
-  test('S4 — category headers are not draggable while searching; select mode keeps them draggable', async ({ page }) => {
+  test('S4 — category headers stay draggable while searching and in select mode', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
     await page.reload();
     await page.waitForLoadState('networkidle');
     const header = page.getByTestId(`category-row-${categoryId}`);
     await expect(header).toHaveAttribute('draggable', 'true');
 
+    // Search no longer disables dragging — a header stays draggable whether
+    // or not it currently holds a match.
     await page.locator('input[aria-label="Search chats"]').fill('zzz-no-match');
     await expect(header).toBeVisible();
-    await expect(header).not.toHaveAttribute('draggable', 'true');
+    await expect(header).toHaveAttribute('draggable', 'true');
     await page.locator('input[aria-label="Search chats"]').fill('');
     await expect(header).toHaveAttribute('draggable', 'true');
 
@@ -362,5 +375,61 @@ test.describe('Session Categories', () => {
     await expect(header).toHaveAttribute('draggable', 'true');
     await page.getByRole('button', { name: 'Select chats' }).click();
     await expect(header).toHaveAttribute('draggable', 'true');
+  });
+
+  test('S5 — search auto-expands a matching collapsed category; select-all + drag bulk-moves the search results to another category', async ({ page }) => {
+    const workId = await seedCategory(page, 'Work');
+    const homeId = await seedCategory(page, 'Home');
+    const quantumOneId = await seedSession(page, 'Quantum One');
+    await seedSession(page, 'Other chat');
+    const quantumTwoId = await seedSession(page, 'Quantum Two');
+    await assignSession(page, quantumTwoId, workId);
+    await setCategoryCollapsed(page, workId, true);
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+
+    // Work starts collapsed — its session is hidden.
+    await expect(page.getByRole('button', { name: 'Expand category Work' })).toBeVisible();
+    await expect(page.getByTestId(`session-row-${quantumTwoId}`)).toHaveCount(0);
+
+    // Searching a term matching a session inside Work auto-expands it
+    // (visually) without touching the persisted flag.
+    await page.locator('input[aria-label="Search chats"]').fill('quantum');
+    await expect(page.getByRole('button', { name: 'Collapse category Work' })).toBeVisible();
+    await expect(page.getByTestId(`session-row-${quantumTwoId}`)).toBeVisible();
+    await expect(page.getByText('Other chat')).toHaveCount(0);
+
+    // Select mode + "select all" picks up every currently visible
+    // (search-matching) session, including the one inside the auto-expanded
+    // category.
+    await page.getByRole('button', { name: 'Select chats' }).click();
+    await page.getByTestId('select-all-checkbox').click();
+    await expect(page.getByTestId(`session-checkbox-${quantumOneId}`)).toBeChecked();
+    await expect(page.getByTestId(`session-checkbox-${quantumTwoId}`)).toBeChecked();
+
+    // Dragging one of the selected (search-matching) rows onto another
+    // category header bulk-moves the WHOLE selection there.
+    await page.evaluate(
+      async ({ src, dst }) => {
+        const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+        const source = document.querySelector(`[data-testid="session-row-${src}"]`);
+        const target = document.querySelector(`[data-testid="category-row-${dst}"]`);
+        if (!source || !target) throw new Error(`row missing: ${src} / ${dst}`);
+        const dataTransfer = new DataTransfer();
+        source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer }));
+        await wait(50);
+        target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
+        await wait(50);
+        target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+        source.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer }));
+      },
+      { src: quantumOneId, dst: homeId },
+    );
+
+    await expect(page.getByText('2 chats moved')).toBeVisible();
+    expect(await sessionCategory(page, quantumOneId)).toBe(homeId);
+    expect(await sessionCategory(page, quantumTwoId)).toBe(homeId);
+    // The whole selection moved — select mode exits automatically.
+    await expect(page.getByRole('button', { name: 'Delete selected chats' })).toHaveCount(0);
   });
 });

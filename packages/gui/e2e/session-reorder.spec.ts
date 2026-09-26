@@ -137,7 +137,9 @@ test.describe('Session Reorder (drag & drop)', () => {
     await expect.poll(() => domOrder(page)).toEqual([betaId, alphaId, gammaId]);
 
     await page.getByRole('button', { name: 'New chat' }).click();
-    await expect(page.getByText('New chat created')).toBeVisible({ timeout: 5000 });
+    // No confirmation toast on new-chat creation (removed as unnecessary) —
+    // wait for the 4th row to land instead.
+    await expect.poll(() => domOrder(page)).toHaveLength(4);
 
     const order = await domOrder(page);
     const seeded = new Set([alphaId, betaId, gammaId]);
@@ -146,7 +148,7 @@ test.describe('Session Reorder (drag & drop)', () => {
     expect(order.slice(1)).toEqual([betaId, alphaId, gammaId]);
   });
 
-  test('rows are not draggable while a search query is active', async ({ page }) => {
+  test('rows stay draggable while a search query is active', async ({ page }) => {
     const { alphaId } = await seedAndReload(page);
 
     const rows = page.locator('[data-testid^="session-row-"]');
@@ -154,10 +156,11 @@ test.describe('Session Reorder (drag & drop)', () => {
 
     await page.locator('input[aria-label="Search chats"]').fill('alpha');
 
-    // The match stays visible…
-    await expect(page.locator(`[data-testid="session-row-${alphaId}"]`)).toBeVisible();
-    // …but it is no longer draggable.
-    await expect(rows.first()).not.toHaveAttribute('draggable', 'true');
+    // The match stays visible AND draggable — drag & drop behaves the same
+    // with or without an active search.
+    const match = page.locator(`[data-testid="session-row-${alphaId}"]`);
+    await expect(match).toBeVisible();
+    await expect(match).toHaveAttribute('draggable', 'true');
   });
 
   test('select mode keeps rows draggable (multi-select DnD)', async ({ page }) => {

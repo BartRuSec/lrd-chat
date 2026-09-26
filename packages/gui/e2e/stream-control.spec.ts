@@ -208,10 +208,12 @@ test.describe('Stream Control E2E', () => {
     // Wait for A to complete in background
     await page.waitForTimeout(3000);
 
-    // A's completion should surface as a toast (A is background, B is active)
-    const contentAfter = await page.evaluate(() => document.body.innerText);
-    expect(contentAfter).toContain('Response for');
-    expect(contentAfter).toContain('ready');
+    // A's completion should surface as the sidebar's pending-response green
+    // dot (A is background, B is active) — the single-slot "Response ready"
+    // toast was removed in favor of this per-session indicator.
+    await expect(
+      page.locator(`[data-testid="session-row-${idA}"] [data-testid="pending-response-dot"]`),
+    ).toBeVisible({ timeout: 5000 });
   });
 
   // ── NEW: stop → partial + marker (design §6.2) ───────────────────────────
@@ -298,13 +300,13 @@ test.describe('Stream Control E2E', () => {
     await switchSessionViaStore(page, idB!);
     await page.waitForTimeout(300);
 
-    // Wait for A to complete in background → toast appears
+    // Wait for A to complete in background → pending-response dot appears
+    // (the single-slot "Response ready" toast was removed in favor of this
+    // per-session sidebar indicator).
     await page.waitForTimeout(3000);
 
-    // Verify toast is visible
-    let content = await page.evaluate(() => document.body.innerText);
-    expect(content).toContain('Response for');
-    expect(content).toContain('ready');
+    const pendingDot = page.locator(`[data-testid="session-row-${idA}"] [data-testid="pending-response-dot"]`);
+    await expect(pendingDot).toBeVisible({ timeout: 5000 });
 
     // Set time offset to 6 minutes (beyond the 5-minute TTL)
     await page.evaluate(() => {
@@ -315,8 +317,7 @@ test.describe('Stream Control E2E', () => {
     // (31s = 30s interval + 1s buffer)
     await page.waitForTimeout(31000);
 
-    // The toast should be auto-resolved (removed)
-    content = await page.evaluate(() => document.body.innerText);
-    expect(content).not.toContain('Response for');
+    // The dot should be auto-resolved (removed)
+    await expect(pendingDot).toHaveCount(0);
   });
 });
