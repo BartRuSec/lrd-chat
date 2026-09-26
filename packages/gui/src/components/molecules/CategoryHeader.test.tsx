@@ -346,7 +346,7 @@ describe('CategoryHeader', () => {
     expect(borderRuleFor(bottom, 'border-bottom')).toBe(true);
   });
 
-  it('shows "Apply to existing sessions" only when the filter is active', () => {
+  it('shows "Execute filter" only when the filter is active', () => {
     const inactive = render(
       <CategoryHeader
         category={makeCategory()}
@@ -359,7 +359,7 @@ describe('CategoryHeader', () => {
       />,
     );
     fireEvent.click(inactive.getByLabelText('Menu for category Work'));
-    expect(inactive.queryByText('Apply to existing sessions')).toBeNull();
+    expect(inactive.queryByText('Execute filter')).toBeNull();
     inactive.unmount();
 
     const active = render(
@@ -374,10 +374,10 @@ describe('CategoryHeader', () => {
       />,
     );
     fireEvent.click(active.getByLabelText('Menu for category Work'));
-    expect(active.getByText('Apply to existing sessions')).toBeTruthy();
+    expect(active.getByText('Execute filter')).toBeTruthy();
   });
 
-  it('clicking "Apply to existing sessions" fires the callback with the category and closes the menu', async () => {
+  it('clicking "Execute filter" fires the callback with the category and closes the menu', async () => {
     const onApplyFilterToExisting = vi.fn();
     const category = makeCategory({ filter: { phrases: ['x'], matchMode: 'any', active: true } });
     render(
@@ -392,8 +392,8 @@ describe('CategoryHeader', () => {
       />,
     );
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Apply to existing sessions'));
+    fireEvent.click(screen.getByText('Execute filter'));
     expect(onApplyFilterToExisting).toHaveBeenCalledWith(category);
-    await waitFor(() => expect(screen.queryByText('Apply to existing sessions')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Execute filter')).not.toBeInTheDocument());
   });
 });

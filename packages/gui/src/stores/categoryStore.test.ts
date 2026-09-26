@@ -322,4 +322,17 @@ describe('categoryStore', () => {
       })
     ).rejects.toThrow('db down');
   });
+
+  it('applyCategoryFilterToExisting(reload: false) skips the session refresh even when something was assigned', async () => {
+    mocks.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 5, assigned: 2 });
+
+    let result: { checked: number; assigned: number } | undefined;
+    await act(async () => {
+      result = await useCategoryStore.getState().applyCategoryFilterToExisting('c1', 25, false);
+    });
+
+    expect(mocks.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1', 25);
+    expect(result).toEqual({ checked: 5, assigned: 2 });
+    expect(mocks.loadSessions).not.toHaveBeenCalled();
+  });
 });

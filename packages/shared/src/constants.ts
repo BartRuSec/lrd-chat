@@ -141,3 +141,24 @@ export const ATTACHMENT_MAX_INLINE_IMAGES = 4;
  * configuration from making every message send noticeably slower.
  */
 export const MAX_ACTIVE_CATEGORY_FILTERS = 100;
+
+/**
+ * Below this many unassigned sessions, "Execute filter" applies immediately
+ * with no confirmation step — a single bulk-apply transaction over this many
+ * rows finishes fast enough not to need a heads-up. Above it, we confirm
+ * first and show progress, since checking that many sessions (and their
+ * messages) takes a noticeable moment. Purely a performance threshold — the
+ * operation itself is non-destructive (only assigns currently-uncategorized
+ * sessions).
+ */
+export const CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD = 50;
+
+/**
+ * Chunk size the renderer uses when driving a confirmed bulk-apply through
+ * repeated `applyCategoryFilterToExisting(categoryId, limit)` calls so it can
+ * show real per-batch progress. Each batch is its own complete DB
+ * transaction (never held open across an `await`), so batches run
+ * sequentially with no concurrency risk — this only trades a few extra
+ * transactions for visible progress, nothing perf-critical.
+ */
+export const CATEGORY_FILTER_APPLY_BATCH_SIZE = 25;

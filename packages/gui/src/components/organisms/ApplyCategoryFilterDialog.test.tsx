@@ -22,6 +22,7 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
       onClose={onClose}
       category={makeCategory()}
       unassignedCount={10}
+      progress={null}
       onConfirm={onConfirm}
       {...props}
     />,
@@ -32,35 +33,21 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
 describe('ApplyCategoryFilterDialog', () => {
   it('does not render when category is null', () => {
     render(
-      <ApplyCategoryFilterDialog open onClose={vi.fn()} category={null} unassignedCount={0} onConfirm={vi.fn()} />,
+      <ApplyCategoryFilterDialog open onClose={vi.fn()} category={null} unassignedCount={0} progress={null} onConfirm={vi.fn()} />,
     );
-    expect(screen.queryByText('Apply Filter to Existing Sessions')).not.toBeInTheDocument();
+    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument();
   });
 
-  it('shows the unassigned count and the category name', () => {
+  it('shows the unassigned count and the category name in the warning', () => {
     renderDialog({ unassignedCount: 42 });
-    expect(screen.getByText(/All unassigned — 42/)).toBeInTheDocument();
+    expect(screen.getByText(/Check 42 unassigned chats/)).toBeInTheDocument();
     expect(screen.getByText(/"Work"/)).toBeInTheDocument();
   });
 
-  it('defaults to "all" scope — confirm calls onConfirm({})', () => {
+  it('Confirm fires onConfirm', () => {
     const { onConfirm } = renderDialog();
     fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
-    expect(onConfirm).toHaveBeenCalledWith({});
-  });
-
-  it('selecting "limit" reveals a number field; confirm is disabled until a valid positive integer is entered', () => {
-    const { onConfirm } = renderDialog();
-    fireEvent.click(screen.getByTestId('apply-filter-dialog-limit'));
-    expect(screen.getByTestId('apply-filter-dialog-confirm')).toBeDisabled();
-
-    fireEvent.change(screen.getByTestId('apply-filter-dialog-limit-input'), { target: { value: '0' } });
-    expect(screen.getByTestId('apply-filter-dialog-confirm')).toBeDisabled();
-
-    fireEvent.change(screen.getByTestId('apply-filter-dialog-limit-input'), { target: { value: '5' } });
-    expect(screen.getByTestId('apply-filter-dialog-confirm')).not.toBeDisabled();
-    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
-    expect(onConfirm).toHaveBeenCalledWith({ limit: 5 });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('confirm is disabled when there are zero unassigned sessions', () => {
@@ -73,5 +60,24 @@ describe('ApplyCategoryFilterDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('shows a determinate progress bar and hides Cancel/Confirm while a batch run is in flight', () => {
+    renderDialog({ progress: { processed: 10, total: 40 } });
+    expect(screen.getByText(/10 of 40/)).toBeInTheDocument();
+    const bar = screen.getByTestId('apply-filter-dialog-progress');
+    expect(bar).toHaveAttribute('aria-valuenow', '25');
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('apply-filter-dialog-confirm')).not.toBeInTheDocument();
+  });
+
+  it('Escape closes the dialog when idle, but not while a batch run is in flight', () => {
+    const idle = renderDialog();
+    fireEvent.keyDown(idle.utils.getByRole('dialog'), { key: 'Escape' });
+    expect(idle.onClose).toHaveBeenCalledTimes(1);
+
+    const running = renderDialog({ progress: { processed: 5, total: 20 } });
+    fireEvent.keyDown(running.utils.getByRole('dialog'), { key: 'Escape' });
+    expect(running.onClose).not.toHaveBeenCalled();
   });
 });

@@ -1033,7 +1033,10 @@ describe('applyCategoryFilterToExisting', () => {
     expect(order.map((r) => r.id)).toEqual(['newer', 'older']);
   });
 
-  it('limit selects the N most-recently-ACTIVE unassigned sessions, not by sessions.updated_at', () => {
+  it('limit selects the N LEAST-recently-ACTIVE remaining unassigned sessions, not by sessions.updated_at', () => {
+    // Repeated limited calls (used by the renderer to show progress) must
+    // process oldest-activity-first so that later, more-recent batches keep
+    // landing further toward the front — see the composition test below.
     const cat = db.createCategory('React');
     db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
 
@@ -1043,7 +1046,8 @@ describe('applyCategoryFilterToExisting', () => {
     db.addMessage({ id: 'm-stale', sessionId: stale.id, role: 'user', content: 'react long ago' });
     db.renameSession(stale.id, 'Stale renamed');
 
-    // "active": never renamed, but its message is recent — must outrank "stale".
+    // "active": never renamed, but its message is recent — must NOT be
+    // picked by a limit of 1 (it's the more-recent one, saved for a later batch).
     const active = db.createSession({ id: 'active', name: 'Active', model: 'gpt-4', systemPrompt: '' });
     db.addMessage({ id: 'm-active', sessionId: active.id, role: 'user', content: 'react just now' });
 
@@ -1058,8 +1062,51 @@ describe('applyCategoryFilterToExisting', () => {
     const result = db.applyCategoryFilterToExisting(cat.id, 1);
 
     expect(result.checked).toBe(1);
-    expect(db.getSession(active.id)?.categoryId).toBe(cat.id);
-    expect(db.getSession(stale.id)?.categoryId).toBeNull();
+    expect(db.getSession(stale.id)?.categoryId).toBe(cat.id);
+    expect(db.getSession(active.id)?.categoryId).toBeNull();
+  });
+
+  it('repeated limited calls compose into the same final categorization and ordering as one unlimited call', () => {
+    // Each scenario runs against its own fresh DB (via setDbPathForTests) so
+    // the "chunked" and "unlimited" runs never share an unassigned-session
+    // pool — both filters would otherwise race over the same rows.
+    const setupSessions = () => {
+      const cat = db.createCategory('React');
+      db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
+      const raw = db.getDb();
+      const make = (id: string, activityMs: number) => {
+        db.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
+        db.addMessage({ id: `m-${id}`, sessionId: id, role: 'user', content: 'react is great' });
+        raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(activityMs, `m-${id}`);
+      };
+      // Four sessions, oldest to newest activity.
+      make('a', 1000);
+      make('b', 1001);
+      make('c', 2000);
+      make('d', 2001);
+      return cat;
+    };
+    const orderOf = (catId: string) =>
+      (db.getDb().prepare('SELECT id FROM sessions WHERE category_id = ? ORDER BY sort_order ASC').all(catId) as Array<{ id: string }>).map(
+        (r) => r.id,
+      );
+
+    const chunked = setupSessions();
+    let checked = 0;
+    do {
+      checked = db.applyCategoryFilterToExisting(chunked.id, 1).checked;
+    } while (checked > 0);
+    const chunkedOrder = orderOf(chunked.id);
+
+    db.closeDb();
+    dbFile = path.join(tmpDir, 'test2.db');
+    db.setDbPathForTests(dbFile);
+    const unlimited = setupSessions();
+    db.applyCategoryFilterToExisting(unlimited.id);
+    const unlimitedOrder = orderOf(unlimited.id);
+
+    expect(chunkedOrder).toEqual(unlimitedOrder);
+    expect(chunkedOrder).toEqual(['d', 'c', 'b', 'a']);
   });
 
   it('throws when the filter is not active; unknown category id throws', () => {

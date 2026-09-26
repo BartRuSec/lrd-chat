@@ -31,6 +31,7 @@ import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
+import { CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD, CATEGORY_FILTER_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 import { buildSessionGroups } from '../../utils/sessionGroups';
 import type { Session, SessionSearchHit, Category, CategoryFilterInput } from '../../types';
 import SessionRow from '../molecules/SessionRow';
@@ -134,8 +135,10 @@ const Sidebar: React.FC = () => {
   });
   // Category delete target + its (unfiltered) session count for the dialog text.
   const [deleteTarget, setDeleteTarget] = useState<{ category: Category; sessionCount: number } | null>(null);
-  // "Apply filter to existing sessions" target — null = dialog closed.
+  // "Execute filter" confirmation target — null = dialog closed.
   const [applyFilterTarget, setApplyFilterTarget] = useState<Category | null>(null);
+  // Non-null while a confirmed bulk-apply is running its batches — drives the dialog's progress bar.
+  const [applyFilterProgress, setApplyFilterProgress] = useState<{ processed: number; total: number } | null>(null);
   // Transient drag view state (same rule as selectMode — NOT a store). The
   // `kind` discriminator keeps session and category drags independent.
   const [drag, setDrag] = useState<{
@@ -311,23 +314,57 @@ const Sidebar: React.FC = () => {
     }
   };
 
-  const handleApplyFilterToExisting = (category: Category) => {
-    setApplyFilterTarget(category);
-  };
-
-  const handleApplyFilterConfirm = async (scope: { limit?: number }) => {
-    const target = applyFilterTarget;
-    setApplyFilterTarget(null);
-    if (!target) return;
+  const runApplyFilter = async (target: Category, total: number) => {
+    let checkedTotal = 0;
+    let assignedTotal = 0;
     try {
-      const result = await applyCategoryFilterToExisting(target.id, scope.limit);
+      if (total <= CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD) {
+        const result = await applyCategoryFilterToExisting(target.id);
+        checkedTotal = result.checked;
+        assignedTotal = result.assigned;
+      } else {
+        setApplyFilterProgress({ processed: 0, total });
+        // Batches run sequentially (each `await`ed before the next fires) so
+        // the DB never sees overlapping transactions; each batch's result
+        // bumps the progress bar the dialog is showing. `reload: false` on
+        // every batch — the dialog is modal, so a live-updating session list
+        // underneath buys nothing while it's open, and would otherwise
+        // multiply the reload cost the batching was meant to keep cheap. One
+        // reload after the loop (below) picks up everything at once.
+        while (true) {
+          const result = await applyCategoryFilterToExisting(target.id, CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
+          checkedTotal += result.checked;
+          assignedTotal += result.assigned;
+          setApplyFilterProgress({ processed: checkedTotal, total });
+          if (result.checked < CATEGORY_FILTER_APPLY_BATCH_SIZE) break;
+        }
+        if (assignedTotal > 0) await useSessionStore.getState().loadSessions();
+      }
       showToast({
         severity: 'success',
-        message: `${result.assigned} of ${result.checked} chats assigned to "${target.name}"`,
+        message: `${assignedTotal} of ${checkedTotal} chats assigned to "${target.name}"`,
       });
     } catch {
       showToast({ severity: 'error', message: 'Failed to apply category filter' });
+    } finally {
+      setApplyFilterProgress(null);
+      setApplyFilterTarget(null);
     }
+  };
+
+  const handleApplyFilterToExisting = (category: Category) => {
+    const unassignedCount = sessions.filter((s) => s.categoryId === null).length;
+    if (unassignedCount <= CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD) {
+      void runApplyFilter(category, unassignedCount);
+      return;
+    }
+    setApplyFilterTarget(category);
+  };
+
+  const handleApplyFilterConfirm = () => {
+    const target = applyFilterTarget;
+    if (!target) return;
+    void runApplyFilter(target, sessions.filter((s) => s.categoryId === null).length);
   };
 
   const handleCategoryEdit = (category: Category) => {
@@ -843,6 +880,7 @@ const Sidebar: React.FC = () => {
         onClose={() => setApplyFilterTarget(null)}
         category={applyFilterTarget}
         unassignedCount={sessions.filter((s) => s.categoryId === null).length}
+        progress={applyFilterProgress}
         onConfirm={handleApplyFilterConfirm}
       />
     </Box>

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
+import { CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD, CATEGORY_FILTER_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -1689,7 +1690,7 @@ describe('Sidebar — categories', () => {
     );
   });
 
-  it('"Apply to existing sessions" is offered only for an active filter, and confirming toasts the summary', async () => {
+  it('"Execute filter" is offered only for an active filter; below the confirm threshold it applies directly with no dialog', async () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
     ];
@@ -1698,23 +1699,21 @@ describe('Sidebar — categories', () => {
     render(<Sidebar />);
 
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Apply to existing sessions'));
-    expect(screen.getByText('All unassigned — 2', { exact: false })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Execute filter'));
+    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument(); // no confirmation dialog
 
-    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
-
-    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1', undefined));
+    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1'));
     expect(mockShowToast).toHaveBeenCalledWith({
       severity: 'success',
       message: '1 of 2 chats assigned to "Work"',
     });
   });
 
-  it('an inactive filter never shows "Apply to existing sessions"', () => {
+  it('an inactive filter never shows "Execute filter"', () => {
     mockCategories.list = [makeCategory('c1', 'Work')]; // default filter is inactive
     render(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    expect(screen.queryByText('Apply to existing sessions')).not.toBeInTheDocument();
+    expect(screen.queryByText('Execute filter')).not.toBeInTheDocument();
   });
 
   it('a failed apply-filter toasts "Failed to apply category filter"', async () => {
@@ -1724,11 +1723,44 @@ describe('Sidebar — categories', () => {
     mockCategoryActions.applyCategoryFilterToExisting.mockRejectedValueOnce(new Error('boom'));
     render(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Apply to existing sessions'));
-    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
+    fireEvent.click(screen.getByText('Execute filter'));
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to apply category filter' });
     });
+  });
+
+  it('above the confirm threshold, "Execute filter" shows a confirmation dialog and reports progress in batches', async () => {
+    mockCategories.list = [
+      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+    ];
+    const total = CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD + 1;
+    mockStore.sessions = Array.from({ length: total }, (_, i) => makeCatSession(`s${i}`, `Chat ${i}`, null));
+
+    // Two full batches then a short final batch to end the loop.
+    mockCategoryActions.applyCategoryFilterToExisting
+      .mockResolvedValueOnce({ checked: CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: CATEGORY_FILTER_APPLY_BATCH_SIZE })
+      .mockResolvedValueOnce({ checked: CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: CATEGORY_FILTER_APPLY_BATCH_SIZE })
+      .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: 0 });
+
+    render(<Sidebar />);
+    fireEvent.click(screen.getByLabelText('Menu for category Work'));
+    fireEvent.click(screen.getByText('Execute filter'));
+    expect(screen.getByText('Execute Filter')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
+
+    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledTimes(3));
+    // `reload: false` on every batch — the sidebar reloads once itself after the loop, not per batch.
+    expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenNthCalledWith(1, 'c1', CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
+    expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenNthCalledWith(3, 'c1', CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith({
+        severity: 'success',
+        message: `${2 * CATEGORY_FILTER_APPLY_BATCH_SIZE} of ${total} chats assigned to "Work"`,
+      }),
+    );
+    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument();
   });
 });
 

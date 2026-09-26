@@ -498,14 +498,26 @@ export function autoAssignCategoryForSession(sessionId: string): string | null {
 /**
  * Bulk "apply to existing sessions": only ever touches sessions with
  * `category_id IS NULL` — never overrides a manual or previous assignment.
- * `limit`, when given, selects the N most-recently-ACTIVE unassigned
- * sessions, ordered by last message timestamp (NOT `sessions.updated_at`,
- * which is only touched by rename/create — it does not track chat activity
- * and would misrank a renamed-but-stale session above an active one),
- * falling back to `created_at` for a session with no messages yet.
+ * `limit`, when given, caps how many unassigned sessions this call examines —
+ * used by the renderer to drive a confirmed bulk-apply through repeated
+ * smaller calls so it can report progress (see
+ * `CATEGORY_FILTER_APPLY_BATCH_SIZE`). Rows are fetched oldest-activity-first
+ * (last message timestamp, NOT `sessions.updated_at` — that's only touched by
+ * rename/create and would misrank a renamed-but-stale session above an
+ * active one — falling back to `created_at` for a session with no messages
+ * yet) and assigned in that exact order: each `'start'` placement becomes the
+ * new global minimum, pushing ahead of everything assigned before it, so
+ * assigning oldest-to-newest lands the newest-inserted at the very front —
+ * the same front-to-back most-recent-first result as a single unlimited
+ * call. This ordering is also what makes repeated `limit`-ed calls compose
+ * correctly: each call only ever sees the currently oldest *remaining*
+ * unassigned batch, since already-assigned sessions drop out of
+ * `WHERE category_id IS NULL`, so successive batches keep landing further
+ * toward the front in the right relative order.
  *
- * One explicit transaction (same BEGIN/loop/COMMIT/rollback-on-catch shape
- * as `deleteCategory('with-sessions')`).
+ * One explicit transaction per call (same BEGIN/loop/COMMIT/rollback-on-catch
+ * shape as `deleteCategory('with-sessions')`) — never held open across an
+ * `await`, so repeated renderer-driven calls never overlap.
  */
 export function applyCategoryFilterToExisting(categoryId: string, limit?: number): ApplyCategoryFilterResult {
   const db = getDb();
@@ -523,7 +535,7 @@ export function applyCategoryFilterToExisting(categoryId: string, limit?: number
       LEFT JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
         ON m.session_id = s.id
       WHERE s.category_id IS NULL
-      ORDER BY COALESCE(m.last_activity, s.created_at) DESC
+      ORDER BY COALESCE(m.last_activity, s.created_at) ASC
       ${limitClause}
     `,
     )
@@ -533,11 +545,7 @@ export function applyCategoryFilterToExisting(categoryId: string, limit?: number
   let assigned = 0;
   db.exec('BEGIN');
   try {
-    // Each 'start' placement becomes the new global minimum, pushing ahead
-    // of everything assigned before it — so matches are ASSIGNED in reverse
-    // (least-recently-active first) to land, front-to-back, in the same
-    // most-recently-active-first order `rows` was fetched in.
-    for (const { id: sessionId } of [...rows].reverse()) {
+    for (const { id: sessionId } of rows) {
       if (selectMatchingCategory(db, sessionId, [config])) {
         setSessionCategory(sessionId, categoryId, 'start');
         assigned++;

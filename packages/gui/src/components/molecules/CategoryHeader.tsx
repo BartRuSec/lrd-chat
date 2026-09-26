@@ -169,7 +169,7 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
             }}
             data-testid={`category-apply-filter-${category.id}`}
           >
-            Apply to existing sessions
+            Execute filter
           </MenuItem>
         )}
         <MenuItem

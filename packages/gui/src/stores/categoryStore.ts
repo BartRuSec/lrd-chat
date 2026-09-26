@@ -22,8 +22,15 @@ interface CategoryState {
   setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
   /** Replaces a category's keyword-filter config wholesale. Throws (incl. past the active-filter cap) — the caller toasts. */
   setCategoryFilter: (id: string, filter: CategoryFilterInput) => Promise<void>;
-  /** Applies one category's active filter to currently-unassigned sessions. Throws — the caller toasts. */
-  applyCategoryFilterToExisting: (categoryId: string, limit?: number) => Promise<ApplyCategoryFilterResult>;
+  /**
+   * Applies one category's active filter to currently-unassigned sessions.
+   * Throws — the caller toasts. `reload` (default true) can be set false to
+   * skip the post-assign session refresh — for a renderer-driven multi-batch
+   * run (see `Sidebar.runApplyFilter`), reloading after every batch would
+   * multiply the cost the batching was meant to keep visible-but-cheap; the
+   * caller reloads once after the whole run instead.
+   */
+  applyCategoryFilterToExisting: (categoryId: string, limit?: number, reload?: boolean) => Promise<ApplyCategoryFilterResult>;
 }
 
 export const useCategoryStore = create<CategoryState>()((set) => ({
@@ -116,12 +123,13 @@ export const useCategoryStore = create<CategoryState>()((set) => ({
     set((state) => ({ categories: state.categories.map((c) => (c.id === id ? updated : c)) }));
   },
 
-  applyCategoryFilterToExisting: async (categoryId: string, limit?: number) => {
+  applyCategoryFilterToExisting: async (categoryId: string, limit?: number, reload = true) => {
     const result = await db.applyCategoryFilterToExisting(categoryId, limit); // throws on failure — the caller toasts
     // A bulk op can change many rows at once — unlike the single-session
     // per-message path (sessionStore.applyAutoAssignedCategory), a full
-    // refresh here is the appropriate tradeoff.
-    if (result.assigned > 0) await useSessionStore.getState().loadSessions();
+    // refresh here is the appropriate tradeoff. Skipped when `reload` is
+    // false (see the interface doc comment).
+    if (reload && result.assigned > 0) await useSessionStore.getState().loadSessions();
     return result;
   },
 }));
