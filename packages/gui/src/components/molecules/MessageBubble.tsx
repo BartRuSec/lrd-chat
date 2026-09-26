@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import { Box, IconButton, Tooltip, Typography } from '@mui/material';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
-import AltRouteIcon from '@mui/icons-material/AltRoute';
+import SplitIcon from '@mui/icons-material/Splitscreen';
 import AttachmentChip from '../atoms/AttachmentChip';
 import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
@@ -81,7 +81,7 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
               onClick={handleSplit}
               sx={{ color: 'inherit', p: 0.25, opacity: 0.7, '&:hover': { opacity: 1 } }}
             >
-              <AltRouteIcon sx={{ fontSize: 14 }} />
+              <SplitIcon sx={{ fontSize: 14 }} />
             </IconButton>
           </Tooltip>
         ) : (
