@@ -20,6 +20,16 @@ interface CategoryState {
   reorderCategories: (orderedIds: string[]) => Promise<void>;
   /** Toggles a category's persisted collapse state (`categories.collapsed`, schema v12). */
   setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
+  /**
+   * Expands a category if it's currently collapsed — fired when auto-assign
+   * (`sessionStore.applyAutoAssignedCategory`) moves a session into it, so the
+   * sidebar reveals where the session landed (and a background session's
+   * pending-response dot stays visible) without forcing the current view.
+   * No-op if already expanded or the id is unknown. Fire-and-forget: a
+   * failure here is non-fatal (worst case the category just stays collapsed),
+   * so it logs rather than throws/toasts.
+   */
+  expandCategoryIfCollapsed: (id: string) => void;
   /** Replaces a category's keyword-filter config wholesale. Throws (incl. past the active-filter cap) — the caller toasts. */
   setCategoryFilter: (id: string, filter: CategoryFilterInput) => Promise<void>;
   /**
@@ -33,7 +43,7 @@ interface CategoryState {
   applyCategoryFilterToExisting: (categoryId: string, limit?: number, reload?: boolean) => Promise<ApplyCategoryFilterResult>;
 }
 
-export const useCategoryStore = create<CategoryState>()((set) => ({
+export const useCategoryStore = create<CategoryState>()((set, get) => ({
   categories: [],
   isLoading: false,
 
@@ -116,6 +126,14 @@ export const useCategoryStore = create<CategoryState>()((set) => ({
     set((state) => ({
       categories: state.categories.map((c) => (c.id === id ? { ...c, collapsed } : c)),
     }));
+  },
+
+  expandCategoryIfCollapsed: (id: string) => {
+    const category = get().categories.find((c) => c.id === id);
+    if (!category?.collapsed) return;
+    get()
+      .setCategoryCollapsed(id, false)
+      .catch((e) => console.error('Failed to auto-expand category:', e));
   },
 
   setCategoryFilter: async (id: string, filter: CategoryFilterInput) => {

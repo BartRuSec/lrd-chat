@@ -8,6 +8,7 @@ import {
   autoResolveIndicators,
 } from './chatStore';
 import { useSessionStore } from './sessionStore';
+import { useCategoryStore } from './categoryStore';
 import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
 import * as db from '../db/client';
@@ -72,6 +73,17 @@ vi.mock('./sessionStore', () => {
   };
 });
 
+vi.mock('./categoryStore', () => {
+  const categoryState: { expandCategoryIfCollapsed: Mock } = {
+    expandCategoryIfCollapsed: vi.fn(),
+  };
+  return {
+    useCategoryStore: {
+      getState: () => categoryState,
+    },
+  };
+});
+
 vi.mock('./settingsStore', () => {
   const settingsState: {
     apiEndpoint: string;
@@ -127,6 +139,9 @@ const mockedSessionState = (): {
   deleteSession: Mock;
   applyAutoAssignedCategory: Mock;
 } => useSessionStore.getState() as unknown as ReturnType<typeof mockedSessionState>;
+
+const mockedCategoryState = (): { expandCategoryIfCollapsed: Mock } =>
+  useCategoryStore.getState() as unknown as { expandCategoryIfCollapsed: Mock };
 
 const mockedSettings = (): {
   apiEndpoint: string;
@@ -908,6 +923,35 @@ describe('Chat Store — concurrency (2 sessions)', () => {
     expect(aSystems[0].content).toBe(FAILED_MARKER);
     expect(systemCalls().filter((m) => m.sessionId === 'B')).toHaveLength(0);
   });
+
+  it('a background completion that lands in a filtered category expands it (without switching sessions)', async () => {
+    const h = createStreamMock();
+    const ss = mockedSessionState();
+    ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
+    ss.activeSessionId = 'A';
+
+    await useChatStore.getState().sendMessage('message for A');
+    ss.activeSessionId = 'B';
+
+    // The user message's addMessage() already resolved above — this override
+    // targets the assistant row persisted by finalizeTurn on completion.
+    vi.mocked(db.addMessage).mockResolvedValueOnce({
+      id: 'assistant-a',
+      sessionId: 'A',
+      role: 'assistant',
+      content: 'a1',
+      createdAt: Date.now(),
+      autoAssignedCategoryId: 'cat-x',
+    });
+
+    h.fireDone('A', 'a1');
+    await flush();
+
+    expect(mockedSessionState().applyAutoAssignedCategory).toHaveBeenCalledWith('A', 'cat-x');
+    expect(mockedCategoryState().expandCategoryIfCollapsed).toHaveBeenCalledWith('cat-x');
+    // The background session's completion must not steal the user's current view.
+    expect(ss.activeSessionId).toBe('B');
+  });
 });
 
 describe('Chat Store — applyStreamEvent (routing and turn isolation)', () => {
@@ -1110,11 +1154,14 @@ describe('Chat Store — messages', () => {
     await useChatStore.getState().addMessage({ id: 'm1', sessionId: 'test-session', role: 'user', content: 'react hooks' });
 
     expect(mockedSessionState().applyAutoAssignedCategory).toHaveBeenCalledWith('test-session', 'cat-react');
+    // Reveals a collapsed destination category so the sidebar shows where the session landed.
+    expect(mockedCategoryState().expandCategoryIfCollapsed).toHaveBeenCalledWith('cat-react');
   });
 
-  it('addMessage does not touch sessionStore when no category was auto-assigned', async () => {
+  it('addMessage does not touch sessionStore or categoryStore when no category was auto-assigned', async () => {
     await useChatStore.getState().addMessage({ id: 'm2', sessionId: 'test-session', role: 'user', content: 'hi' });
     expect(mockedSessionState().applyAutoAssignedCategory).not.toHaveBeenCalled();
+    expect(mockedCategoryState().expandCategoryIfCollapsed).not.toHaveBeenCalled();
   });
 });
 

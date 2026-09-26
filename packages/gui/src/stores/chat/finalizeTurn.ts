@@ -24,6 +24,8 @@ export interface TurnFinalizeContext {
   clearTurn: (sessionId: string) => void;
   loadMessages: (sessionId: string) => Promise<void>;
   setPendingResponse: (sessionId: string, entry: PendingResponseEntry) => void;
+  /** Expands the category if auto-assign moved the session into a collapsed one. */
+  expandCategoryIfCollapsed: (categoryId: string) => void;
 }
 
 /**
@@ -93,6 +95,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
         .then((result) => {
           if (result.autoAssignedCategoryId) {
             useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
+            ctx.expandCategoryIfCollapsed(result.autoAssignedCategoryId);
           }
         })
         .catch((e) => console.error('Failed to persist response:', e));
@@ -105,6 +108,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
         .then((result) => {
           if (result.autoAssignedCategoryId) {
             useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
+            ctx.expandCategoryIfCollapsed(result.autoAssignedCategoryId);
           }
         })
         .catch((e) => console.error('Failed to persist turn marker:', e));

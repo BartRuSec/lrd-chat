@@ -65,6 +65,8 @@ vi.mock('./chatStore', () => ({
 
 import { useCategoryStore } from './categoryStore';
 
+const flushPromises = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('categoryStore', () => {
   const makeCategory = (id: string, name: string): Category => ({
     id,
@@ -270,6 +272,53 @@ describe('categoryStore', () => {
       })
     ).rejects.toThrow('db down');
     expect(useCategoryStore.getState().categories[1]).toMatchObject({ id: 'c2', collapsed: false });
+  });
+
+  it('expandCategoryIfCollapsed calls setCategoryCollapsed(false) only when the category is currently collapsed', async () => {
+    const collapsedCat = { ...makeCategory('c1', 'Work'), collapsed: true };
+    const expandedCat = makeCategory('c2', 'Home'); // collapsed: false
+    act(() => {
+      useCategoryStore.setState({ categories: [collapsedCat, expandedCat] });
+    });
+    mocks.setCategoryCollapsed.mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      useCategoryStore.getState().expandCategoryIfCollapsed('c1');
+    });
+
+    expect(mocks.setCategoryCollapsed).toHaveBeenCalledWith('c1', false);
+    expect(useCategoryStore.getState().categories[0]).toMatchObject({ id: 'c1', collapsed: false });
+  });
+
+  it('expandCategoryIfCollapsed no-ops for an already-expanded or unknown category', async () => {
+    const expandedCat = makeCategory('c2', 'Home'); // collapsed: false
+    act(() => {
+      useCategoryStore.setState({ categories: [expandedCat] });
+    });
+
+    act(() => {
+      useCategoryStore.getState().expandCategoryIfCollapsed('c2');
+      useCategoryStore.getState().expandCategoryIfCollapsed('does-not-exist');
+    });
+
+    expect(mocks.setCategoryCollapsed).not.toHaveBeenCalled();
+  });
+
+  it('expandCategoryIfCollapsed logs rather than throws when the db call rejects', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const collapsedCat = { ...makeCategory('c1', 'Work'), collapsed: true };
+    act(() => {
+      useCategoryStore.setState({ categories: [collapsedCat] });
+    });
+    mocks.setCategoryCollapsed.mockRejectedValueOnce(new Error('db down'));
+
+    await act(async () => {
+      useCategoryStore.getState().expandCategoryIfCollapsed('c1');
+      await flushPromises();
+    });
+
+    expect(spy).toHaveBeenCalledWith('Failed to auto-expand category:', expect.any(Error));
+    spy.mockRestore();
   });
 
   it('setCategoryFilter replaces the row with the returned category; db rejection propagates, state untouched', async () => {

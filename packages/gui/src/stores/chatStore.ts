@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import * as db from '../db/client';
 import { useSessionStore } from './sessionStore';
+import { useCategoryStore } from './categoryStore';
 import { useSettingsStore } from './settingsStore';
 import { buildContextWindow } from '../utils/messageWindow';
 import {
@@ -143,6 +144,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     loadMessages: (sessionId: string) => get().loadMessages(sessionId),
     setPendingResponse: (sessionId: string, entry: PendingResponseEntry) =>
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
+    expandCategoryIfCollapsed: (categoryId: string) =>
+      useCategoryStore.getState().expandCategoryIfCollapsed(categoryId),
   };
 
   return {
@@ -175,6 +178,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { autoAssignedCategoryId, ...msg } = await db.addMessage(message);
       if (autoAssignedCategoryId) {
         useSessionStore.getState().applyAutoAssignedCategory(message.sessionId, autoAssignedCategoryId);
+        useCategoryStore.getState().expandCategoryIfCollapsed(autoAssignedCategoryId);
       }
       // Append when `messages` already holds THIS session's rows, OR when it
       // is currently empty — an empty array belongs to no session, so there
