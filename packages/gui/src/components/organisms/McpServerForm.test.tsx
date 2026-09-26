@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import McpServerForm from './McpServerForm';
 import type { McpServer, NewMcpServerInput } from '../../types';
 
@@ -66,7 +67,21 @@ const addHeaderRow = (key: string, value: string) => {
 
 const toggleToJson = () => fireEvent.click(screen.getByRole('button', { name: 'Edit (JSON) mode' }));
 const toggleToVisual = () => fireEvent.click(screen.getByRole('button', { name: 'Visual mode' }));
-const jsonTextarea = (): HTMLTextAreaElement => screen.getByLabelText('Server config (JSON)') as HTMLTextAreaElement;
+// The JSON view is a CodeMirror editor (contenteditable), not a <textarea>.
+const jsonEditor = () => screen.getByRole('textbox', { name: 'Server config (JSON)' });
+const jsonEditorValue = () => jsonEditor().textContent ?? '';
+// Full-content replace: move to doc start (repeated ArrowUp — unlike Mod-Home/
+// Mod-a, plain arrow keys aren't platform-dependent), then extend the
+// selection well past the end of any realistic config (repeated Shift+ArrowDown
+// + Shift+End) and paste over it. Paste avoids userEvent.type's `{`/`}`
+// special-character escaping, which JSON is full of.
+const SELECT_ALL_KEYS = `${'{ArrowUp}'.repeat(30)}{Home}{Shift>}${'{ArrowDown}'.repeat(30)}{End}{/Shift}`;
+const setJsonValue = async (text: string) => {
+  const editor = jsonEditor();
+  await userEvent.click(editor);
+  await userEvent.keyboard(SELECT_ALL_KEYS);
+  await userEvent.paste(text);
+};
 
 describe('McpServerForm', () => {
   beforeEach(() => {
@@ -732,38 +747,34 @@ describe('McpServerForm', () => {
       fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'node server.js --msg "hello world"' } });
       toggleToJson();
 
-      const parsed = JSON.parse(jsonTextarea().value) as { command: string; args: string[] };
+      const parsed = JSON.parse(jsonEditorValue()) as { command: string; args: string[] };
       expect(parsed.command).toBe('node');
       expect(parsed.args).toEqual(['server.js', '--msg', 'hello world']);
     });
 
-    it('JSON → Visual populates fields, re-quoting args with spaces in the Command field', () => {
+    it('JSON → Visual populates fields, re-quoting args with spaces in the Command field', async () => {
       renderForm();
       toggleToJson();
-      fireEvent.change(jsonTextarea(), {
-        target: { value: JSON.stringify({ command: 'node', args: ['server.js', 'hello world'] }) },
-      });
+      await setJsonValue(JSON.stringify({ command: 'node', args: ['server.js', 'hello world'] }));
       toggleToVisual();
 
       expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('node server.js "hello world"');
     });
 
-    it("JSON → Visual on the user's own unwrapped shorthand adopts the name", () => {
+    it("JSON → Visual on the user's own unwrapped shorthand adopts the name", async () => {
       renderForm();
       toggleToJson();
-      fireEvent.change(jsonTextarea(), {
-        target: { value: JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }) },
-      });
+      await setJsonValue(JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }));
       toggleToVisual();
 
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('gmail');
       expect((screen.getByLabelText('Command') as HTMLInputElement).value).toBe('npx -y @klodr/gmail-mcp');
     });
 
-    it('invalid JSON blocks the toggle back to Visual and shows an inline error', () => {
+    it('invalid JSON blocks the toggle back to Visual and shows an inline error', async () => {
       renderForm();
       toggleToJson();
-      fireEvent.change(jsonTextarea(), { target: { value: '{ not valid json' } });
+      await setJsonValue('{ not valid json');
       toggleToVisual();
 
       expect(screen.getByTestId('mcp-json-error')).toHaveTextContent(/Invalid JSON/);
@@ -776,7 +787,7 @@ describe('McpServerForm', () => {
       renderForm(null, onClose);
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
       toggleToJson();
-      fireEvent.change(jsonTextarea(), { target: { value: JSON.stringify({ command: 'node', args: ['x.js'] }) } });
+      await setJsonValue(JSON.stringify({ command: 'node', args: ['x.js'] }));
       fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
       await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
@@ -788,9 +799,7 @@ describe('McpServerForm', () => {
     it('Save while in JSON mode with a name-keyed shorthand adopts the name into the saved input', async () => {
       renderForm();
       toggleToJson();
-      fireEvent.change(jsonTextarea(), {
-        target: { value: JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }) },
-      });
+      await setJsonValue(JSON.stringify({ gmail: { command: 'npx', args: ['-y', '@klodr/gmail-mcp'] } }));
       fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
       await waitFor(() => expect(mockAddServer).toHaveBeenCalledTimes(1));
@@ -803,7 +812,7 @@ describe('McpServerForm', () => {
       renderForm(null, onClose);
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Echo' } });
       toggleToJson();
-      fireEvent.change(jsonTextarea(), { target: { value: '{ nope' } });
+      await setJsonValue('{ nope');
       fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
       expect(screen.getByTestId('mcp-json-error')).toHaveTextContent(/Invalid JSON/);
@@ -815,9 +824,7 @@ describe('McpServerForm', () => {
       storeState.servers = [{ ...editServer, enabled: false }];
       renderForm({ ...editServer, enabled: false });
       toggleToJson();
-      fireEvent.change(jsonTextarea(), {
-        target: { value: JSON.stringify({ command: 'node', args: ['x.js'], enabled: true }) },
-      });
+      await setJsonValue(JSON.stringify({ command: 'node', args: ['x.js'], enabled: true }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(mockUpdateServer).toHaveBeenCalledTimes(1));

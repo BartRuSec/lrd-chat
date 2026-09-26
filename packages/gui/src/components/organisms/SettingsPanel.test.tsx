@@ -331,10 +331,10 @@ describe('SettingsPanel', () => {
       expect(field).toBe(getMaxTokensInput());
     });
 
-    it('renders the System Prompt field inside the Generation section', () => {
+    it('renders the Edit System Prompt button inside the Generation section', () => {
       render(<SettingsPanel />);
       const section = screen.getByTestId('settings-section-generation');
-      expect(within(section).getByLabelText('System Prompt')).toBeInTheDocument();
+      expect(within(section).getByRole('button', { name: 'Edit System Prompt' })).toBeInTheDocument();
       expect(within(section).getByLabelText('Max Tokens')).toBeInTheDocument();
     });
   });

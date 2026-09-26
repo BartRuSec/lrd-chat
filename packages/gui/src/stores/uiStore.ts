@@ -39,7 +39,7 @@ export const useUiStore = create<UiState>()(persist((set) => ({
   sidebarOpen: true,
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   settingsOpen: false,
-  theme: { mode: 'dark', skin: 'graphite' },
+  theme: { mode: 'dark', skin: 'midnight' },
   toasts: [],
 
   showToast: (toast) => {

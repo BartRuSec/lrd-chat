@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, TextField, Typography } from '@mui/material';
+import { Box } from '@mui/material';
+import CodeEditor from '../atoms/CodeEditor';
 
 interface McpJsonEditorProps {
   value: string;
@@ -8,28 +9,22 @@ interface McpJsonEditorProps {
 }
 
 /**
- * The MCP dialog's "Edit (JSON)" view: a monospace multiline textarea for
+ * The MCP dialog's "Edit (JSON)" view: a syntax-highlighted JSON editor for
  * one server's connection body, plus an inline parse-error line. The Name
  * field is NOT part of this — it stays a separate, always-visible field
  * owned by `McpServerForm` so there's no Name-vs-JSON-key ambiguity.
  */
 const McpJsonEditor: React.FC<McpJsonEditorProps> = ({ value, onChange, error }) => (
   <Box>
-    <TextField
-      label="Server config (JSON)"
+    <CodeEditor
+      language="json"
       value={value}
-      onChange={(e) => onChange(e.target.value)}
-      multiline
-      minRows={12}
-      fullWidth
-      error={Boolean(error)}
-      sx={{ '& textarea': { fontFamily: 'monospace', fontSize: '0.85rem' } }}
+      onChange={onChange}
+      ariaLabel="Server config (JSON)"
+      minHeight="260px"
+      error={error}
+      errorTestId="mcp-json-error"
     />
-    {error && (
-      <Typography variant="body2" color="error" data-testid="mcp-json-error" sx={{ mt: 1 }}>
-        {error}
-      </Typography>
-    )}
   </Box>
 );
 

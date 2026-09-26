@@ -8,7 +8,11 @@ const defaultSettings: Settings = {
   // Canonical default — matches SettingsPanel's reset-to-default button and
   // the shared constant. (Previously a stray per-developer "mac-studio" value.)
   apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: 'You are a helpful assistant. Respond in the same language as the user.',
+  systemPrompt: `You are a helpful assistant. **Follow these rules:**
+
+1. **Prioritize Tools:** If you have access to tools (MCP) that can help answer the question (like a web search), **use them first** instead of relying solely on your internal knowledge.
+2. **Admit Uncertainty:** If you do not have enough information to answer confidently, **clearly state that you don't know** or that the information might be outdated. Do not hallucinate facts.
+3. **Language:** Always respond in the same language as the user's prompt.`,
   temperature: 0.7,
   maxTokens: 4096,
   selectedModel: '',

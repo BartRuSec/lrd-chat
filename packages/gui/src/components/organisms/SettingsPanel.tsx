@@ -15,7 +15,11 @@ import ConnectionSettingsSection from './ConnectionSettingsSection';
 import GenerationSettingsSection from './GenerationSettingsSection';
 import AppearanceSettingsSection from './AppearanceSettingsSection';
 
-const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same language as the user.';
+const DEFAULT_SYSTEM_PROMPT = `You are a helpful assistant. **Follow these rules:**
+
+1. **Prioritize Tools:** If you have access to tools (MCP) that can help answer the question (like a web search), **use them first** instead of relying solely on your internal knowledge.
+2. **Admit Uncertainty:** If you do not have enough information to answer confidently, **clearly state that you don't know** or that the information might be outdated. Do not hallucinate facts.
+3. **Language:** Always respond in the same language as the user's prompt.`;
 
 /**
  * The Settings panel. Single owner of all blur-autosave local state and the
@@ -155,6 +159,17 @@ const SettingsPanel: React.FC = () => {
     }
   };
 
+  // Save from the System Prompt dialog. Writes straight to the store — it
+  // must NOT go through `handleSaveOnBlur`, whose all-or-nothing validation
+  // (endpoint + maxTokens) could silently drop the prompt on an unrelated
+  // invalid field. `localSystemPrompt` is kept in sync too, so a later blur
+  // on another field (which re-persists `localSystemPrompt`) can't clobber
+  // this save with a stale pre-dialog value.
+  const handleSaveSystemPrompt = (next: string) => {
+    updateSetting('systemPrompt', next);
+    setLocalSystemPrompt(next);
+  };
+
   const handleReset = () => {
     resetSettings();
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
@@ -200,7 +215,7 @@ const SettingsPanel: React.FC = () => {
 
       <GenerationSettingsSection
         localSystemPrompt={localSystemPrompt}
-        onSystemPromptChange={setLocalSystemPrompt}
+        onSaveSystemPrompt={handleSaveSystemPrompt}
         temperature={temperature}
         onTemperatureChange={(v) => updateSetting('temperature', v)}
         localMaxTokens={localMaxTokens}

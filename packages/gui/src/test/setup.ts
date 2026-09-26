@@ -31,3 +31,13 @@ Object.defineProperty(globalThis.navigator, 'clipboard', {
   writable: true,
   configurable: true,
 });
+
+// jsdom has no layout engine, so `Range` doesn't implement client-rect
+// measurement — CodeMirror (used by `CodeEditor`) calls this on every
+// animation-frame remeasure. Stub it to an empty rect list rather than throw.
+if (!Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+}
+if (!Range.prototype.getBoundingClientRect) {
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+}

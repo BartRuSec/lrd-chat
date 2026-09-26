@@ -13,6 +13,10 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    exclude: ['**/e2e/**', '**/dist/**'],
+    // An explicit `exclude` replaces Vitest's default array (which includes
+    // node_modules) rather than extending it — restate node_modules here too,
+    // or a dependency shipping its own *.test.tsx (e.g. @uiw/react-codemirror)
+    // gets picked up and run as if it were part of this project.
+    exclude: ['**/node_modules/**', '**/e2e/**', '**/dist/**'],
   },
 })
