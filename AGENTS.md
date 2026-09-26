@@ -39,7 +39,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 - `packages/gui/COMPONENTS.md` — GUI component catalog. **Consult it before adding or hunting for a component**; it exists so you can open one file instead of the whole `src/components/` tree.
 - `ctx/` — working orchestrator context for the **current** feature: read `ctx/plan.md` and `ctx/progress.md` before starting work. **Gitignored (local only).**
 - `ctx/arch/` — finished features, archived per-feature (history reference).
-- `.opencode/agents/` — agent definitions for the orchestrator workflow (planner → coder → critic → documentation); the coder is the only agent that modifies source.
+- `.opencode/agents/` — agent definitions for the orchestrator workflow (planner → coder → critic → documentation); `small-feature` is the fast path for small changes (≤2 layers, no DB migration / new IPC) that skips `ctx/` entirely; the coder is the only agent that modifies source.
 - `.github/workflows/` — `validation.yml` (PR/main: install → icons → lint → typecheck → test → build), `release.yml` (tag `v*`: electron-builder mac/win/linux matrix).
 - `scripts/` — icon generation/validation.
 
