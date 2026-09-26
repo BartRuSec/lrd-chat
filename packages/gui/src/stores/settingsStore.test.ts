@@ -355,7 +355,7 @@ describe('Settings Store — partialize', () => {
 describe('Settings Store — API key at rest (safeStorage)', () => {
   beforeEach(() => {
     act(() => {
-      useSettingsStore.setState({ apiKey: undefined });
+      useSettingsStore.setState({ apiKey: undefined, apiKeyLoaded: false });
     });
   });
 
@@ -381,6 +381,7 @@ describe('Settings Store — API key at rest (safeStorage)', () => {
 
     expect(mockLoadApiKey).toHaveBeenCalled();
     expect(useSettingsStore.getState().apiKey).toBe('sk-restored');
+    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
   });
 
   it('loadStoredApiKey does not overwrite a key already in memory', async () => {
@@ -391,5 +392,16 @@ describe('Settings Store — API key at rest (safeStorage)', () => {
     await useSettingsStore.getState().loadStoredApiKey();
 
     expect(useSettingsStore.getState().apiKey).toBe('sk-typed');
+    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
+  });
+
+  it('loadStoredApiKey marks itself loaded even when no key was ever stored', async () => {
+    const mockLoadApiKey = vi.fn().mockResolvedValue(null);
+    vi.stubGlobal('electron', { loadApiKey: mockLoadApiKey });
+
+    await useSettingsStore.getState().loadStoredApiKey();
+
+    expect(useSettingsStore.getState().apiKey).toBeUndefined();
+    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
   });
 });

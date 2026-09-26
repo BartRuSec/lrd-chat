@@ -32,6 +32,7 @@ const SettingsPanel: React.FC = () => {
   const {
     apiEndpoint,
     apiKey,
+    apiKeyLoaded,
     systemPrompt,
     temperature,
     maxTokens,
@@ -126,10 +127,13 @@ const SettingsPanel: React.FC = () => {
     }
     setFieldErrors({ endpoint: false, maxTokens: false });
     updateSetting('apiEndpoint', normalizeEndpoint(localEndpoint));
-    // Race guard: only persist the API key when the store already holds one.
-    // loadStoredApiKey() populates the store asynchronously on mount — blurring
-    // before it resolves would otherwise unlink the encrypted key file.
-    if (apiKey) updateSetting('apiKey', localApiKey);
+    // Race guard: only persist the API key once loadStoredApiKey() has
+    // resolved. It populates the store asynchronously on mount — blurring
+    // before it resolves would otherwise overwrite the encrypted key file
+    // with an empty field. Gate on `apiKeyLoaded`, not `apiKey`, so a
+    // brand-new key (no key was ever stored, so `apiKey` stays falsy) can
+    // still be saved.
+    if (apiKeyLoaded) updateSetting('apiKey', localApiKey);
     updateSetting('systemPrompt', localSystemPrompt);
     updateSetting('maxTokens', Number(localMaxTokens));
     // contextTokens is not a guarded field: rather than blocking the save (or
@@ -208,6 +212,7 @@ const SettingsPanel: React.FC = () => {
         onApiTypeChange={(t) => void handleApiTypeChange(t)}
         localApiKey={localApiKey}
         onApiKeyChange={setLocalApiKey}
+        onApiKeyBlur={handleSaveOnBlur}
         isTesting={isTesting}
         onTest={() => void handleTest()}
         lastCheck={lastCheck}

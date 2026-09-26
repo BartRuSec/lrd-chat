@@ -35,6 +35,7 @@ const App: React.FC = () => {
   const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
   const apiKey = useSettingsStore((s) => s.apiKey);
   const apiType = useSettingsStore((s) => s.apiType);
+  const apiKeyLoaded = useSettingsStore((s) => s.apiKeyLoaded);
 
   // Restore the encrypted-at-rest API key into memory once at startup. The
   // connectivity effect below re-runs automatically once apiKey lands.
@@ -44,10 +45,13 @@ const App: React.FC = () => {
 
   // Auto-attempt connection check on mount and whenever the saved
   // endpoint/apiKey/apiType changes (covers startup, post-save, endpoint
-  // switch, and API-type switch).
+  // switch, and API-type switch). Gated on apiKeyLoaded so this doesn't fire
+  // once with no key (spurious 401 against a backend that requires auth)
+  // before loadStoredApiKey() has restored it from the keychain.
   useEffect(() => {
+    if (!apiKeyLoaded) return;
     void useSettingsStore.getState().checkBackendConnection();
-  }, [apiEndpoint, apiKey, apiType]);
+  }, [apiEndpoint, apiKey, apiType, apiKeyLoaded]);
 
   useEffect(() => {
     // Chain startup recovery onto the load — sessions must be present before

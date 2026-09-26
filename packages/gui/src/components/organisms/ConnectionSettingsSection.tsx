@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   TextField,
@@ -7,10 +7,14 @@ import {
   CircularProgress,
   FormControl,
   InputLabel,
+  InputAdornment,
+  IconButton,
   MenuItem,
   Select,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import Visibility from '@mui/icons-material/Visibility';
+import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import type { ApiType, EndpointCheckResult } from '../../types';
 import { formatEndpointError } from '../../utils/endpoint';
 import SettingsSection from '../atoms/SettingsSection';
@@ -24,6 +28,7 @@ interface ConnectionSettingsSectionProps {
   onApiTypeChange: (apiType: ApiType) => void;
   localApiKey: string;
   onApiKeyChange: (value: string) => void;
+  onApiKeyBlur: () => void;
   isTesting: boolean;
   onTest: () => void;
   lastCheck: EndpointCheckResult | null;
@@ -43,10 +48,16 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   onApiTypeChange,
   localApiKey,
   onApiKeyChange,
+  onApiKeyBlur,
   isTesting,
   onTest,
   lastCheck,
-}) => (
+}) => {
+  // Purely local UI state — masking is a display concern only, never
+  // persisted and never read outside this field.
+  const [showApiKey, setShowApiKey] = useState(false);
+
+  return (
   <SettingsSection title="Connection">
     <TextField
       fullWidth
@@ -83,12 +94,27 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
       id="api-key"
       value={localApiKey}
       onChange={(e) => onApiKeyChange(e.target.value)}
+      onBlur={() => onApiKeyBlur()}
       variant="outlined"
       size="small"
       inputProps={{
-        type: 'password',
+        type: showApiKey ? 'text' : 'password',
         autoComplete: 'off',
         spellCheck: false,
+      }}
+      InputProps={{
+        endAdornment: (
+          <InputAdornment position="end">
+            <IconButton
+              aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+              onClick={() => setShowApiKey((prev) => !prev)}
+              edge="end"
+              size="small"
+            >
+              {showApiKey ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+            </IconButton>
+          </InputAdornment>
+        ),
       }}
       sx={{ mb: 2 }}
       aria-describedby="api-key-help"
@@ -113,6 +139,7 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
     )}
 
   </SettingsSection>
-);
+  );
+};
 
 export default ConnectionSettingsSection;

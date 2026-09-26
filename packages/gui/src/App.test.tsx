@@ -40,6 +40,7 @@ const mockChatState = {
 const mockSettingsState = {
   apiEndpoint: DEFAULT_API_ENDPOINT,
   apiKey: '',
+  apiKeyLoaded: true,
   selectedModel: '',
   apiType: 'openai' as const,
   models: [],
@@ -137,6 +138,7 @@ describe('App', () => {
     mockUiState.closeSettings.mockClear();
     mockSettingsState.apiEndpoint = DEFAULT_API_ENDPOINT;
     mockSettingsState.apiKey = '';
+    mockSettingsState.apiKeyLoaded = true;
     mockCheckBackendConnection.mockClear();
     mockUiState.toasts = [];
   });
@@ -220,6 +222,16 @@ describe('App', () => {
     await waitFor(() => {
       expect(mockCheckBackendConnection).toHaveBeenCalled();
     });
+  });
+
+  it('does not probe the backend before loadStoredApiKey has resolved', async () => {
+    // Prevents a spurious unauthenticated ai:getModels call (401) firing
+    // with an empty apiKey while the keychain restore is still in flight.
+    mockSettingsState.apiKeyLoaded = false;
+    const App = (await import('./App')).default;
+    render(<App />);
+
+    expect(mockCheckBackendConnection).not.toHaveBeenCalled();
   });
 
   it('clicking Settings while open calls closeSettings', async () => {

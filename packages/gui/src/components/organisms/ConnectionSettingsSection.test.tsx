@@ -12,6 +12,7 @@ const makeProps = () => ({
   onApiTypeChange: vi.fn(),
   localApiKey: 'key',
   onApiKeyChange: vi.fn(),
+  onApiKeyBlur: vi.fn(),
   isTesting: false,
   onTest: vi.fn(),
   lastCheck: null as EndpointCheckResult | null,
@@ -35,8 +36,22 @@ describe('ConnectionSettingsSection', () => {
     expect(props.onEndpointBlur).toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'k2' } });
     expect(props.onApiKeyChange).toHaveBeenCalledWith('k2');
+    fireEvent.blur(screen.getByLabelText('API Key'));
+    expect(props.onApiKeyBlur).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     expect(props.onTest).toHaveBeenCalled();
+  });
+
+  it('toggles the API key field between masked and plain text', () => {
+    render(<ConnectionSettingsSection {...makeProps()} />);
+    const apiKeyInput = screen.getByLabelText('API Key') as HTMLInputElement;
+    expect(apiKeyInput).toHaveAttribute('type', 'password');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show API key' }));
+    expect(apiKeyInput).toHaveAttribute('type', 'text');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide API key' }));
+    expect(apiKeyInput).toHaveAttribute('type', 'password');
   });
 
   it('shows the error border when endpointError is set', () => {

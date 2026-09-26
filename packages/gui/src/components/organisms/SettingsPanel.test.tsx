@@ -12,10 +12,11 @@ const mockResetForEndpointSwitch = vi.fn().mockResolvedValue(undefined);
 
 const mockSettings = {
   apiEndpoint: DEFAULT_API_ENDPOINT,
-  // A truthy apiKey on the store — required so the blur-save guard
-  // `if (apiKey)` persists the key (and the "all guarded fields" test can
-  // assert the apiKey call).
   apiKey: DEFAULT_API_ENDPOINT,
+  // loadStoredApiKey() has "resolved" — required so the blur-save guard
+  // `if (apiKeyLoaded)` persists the key (and the "all guarded fields" test
+  // can assert the apiKey call).
+  apiKeyLoaded: true,
   systemPrompt: 'You are a helpful assistant.',
   temperature: 0.7,
   maxTokens: 4096,
@@ -208,6 +209,56 @@ describe('SettingsPanel', () => {
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', DEFAULT_API_ENDPOINT);
     expect(mockUpdateSetting).toHaveBeenCalledWith('systemPrompt', 'You are a helpful assistant.');
     expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096);
+  });
+
+  it('blurring the API key field alone saves it, without touching any other field', () => {
+    // The most common real path: the user pastes a key and tabs/clicks away
+    // from that field specifically — they never touch the endpoint or token
+    // fields. The API Key TextField must carry its own onBlur.
+    render(<SettingsPanel />);
+    const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
+    fireEvent.blur(apiKeyInput);
+
+    expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new');
+  });
+
+  it('clearing a previously-saved API key persists the empty value (e.g. a keyless gateway)', () => {
+    // apiKey starts non-empty (a key was saved before) — clearing the field
+    // and blurring must still push '' through, so the keychain file is
+    // actually removed rather than silently keeping the stale key.
+    mockSettings.apiKey = 'sk-existing';
+    mockSettings.apiKeyLoaded = true;
+    try {
+      render(<SettingsPanel />);
+      const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
+      fireEvent.change(apiKeyInput, { target: { value: '' } });
+      fireEvent.blur(apiKeyInput);
+
+      expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', '');
+    } finally {
+      mockSettings.apiKey = DEFAULT_API_ENDPOINT;
+      mockSettings.apiKeyLoaded = true;
+    }
+  });
+
+  it('blur saves a brand-new API key once loadStoredApiKey has resolved, even with none stored', () => {
+    // No key was ever stored (apiKey stays falsy after load) — the guard
+    // must key off apiKeyLoaded, not apiKey, or a first-time key can never
+    // be persisted.
+    mockSettings.apiKey = '';
+    mockSettings.apiKeyLoaded = true;
+    try {
+      render(<SettingsPanel />);
+      const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
+      fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
+      fireEvent.blur(apiKeyInput);
+
+      expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new');
+    } finally {
+      mockSettings.apiKey = DEFAULT_API_ENDPOINT;
+      mockSettings.apiKeyLoaded = true;
+    }
   });
 
   it('reset clears error flags', () => {

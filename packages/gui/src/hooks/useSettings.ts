@@ -3,6 +3,7 @@ import { useSettingsStore } from '../stores/settingsStore';
 export const useSettings = () => {
   const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
   const apiKey = useSettingsStore((s) => s.apiKey);
+  const apiKeyLoaded = useSettingsStore((s) => s.apiKeyLoaded);
   const systemPrompt = useSettingsStore((s) => s.systemPrompt);
   const temperature = useSettingsStore((s) => s.temperature);
   const maxTokens = useSettingsStore((s) => s.maxTokens);
@@ -23,6 +24,7 @@ export const useSettings = () => {
   return {
     apiEndpoint,
     apiKey,
+    apiKeyLoaded,
     systemPrompt,
     temperature,
     maxTokens,

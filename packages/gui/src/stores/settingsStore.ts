@@ -30,6 +30,12 @@ interface SettingsState extends Settings {
    * gate. Not persisted (excluded via `partialize`).
    */
   connectionStatus: ConnectionStatus;
+  /**
+   * Flips to true once `loadStoredApiKey()` has resolved (whether or not a
+   * key was found). Distinguishes "not loaded yet" from "loaded, no key" —
+   * `apiKey` alone can't, since both states are falsy.
+   */
+  apiKeyLoaded: boolean;
   updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   resetSettings: () => void;
   /** Restore the encrypted-at-rest API key (OS keychain) into memory at startup. */
@@ -51,6 +57,7 @@ export const useSettingsStore = create<SettingsState>()(
       ...defaultSettings,
       models: [],
       connectionStatus: 'disconnected',
+      apiKeyLoaded: false,
 
       updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => {
         set({ [key]: value });
@@ -77,7 +84,10 @@ export const useSettingsStore = create<SettingsState>()(
 
       loadStoredApiKey: async () => {
         const electron = window.electron;
-        if (!electron) return;
+        if (!electron) {
+          set({ apiKeyLoaded: true });
+          return;
+        }
         try {
           const stored = await electron.loadApiKey();
           // Only populate when the user hasn't already entered a key.
@@ -86,6 +96,8 @@ export const useSettingsStore = create<SettingsState>()(
           }
         } catch (e) {
           console.error('Failed to load stored API key:', e);
+        } finally {
+          set({ apiKeyLoaded: true });
         }
       },
 
