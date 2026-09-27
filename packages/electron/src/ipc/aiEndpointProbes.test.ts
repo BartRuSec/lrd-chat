@@ -82,6 +82,29 @@ describe('AI endpoint probes', () => {
         expect.objectContaining({ headers: expect.objectContaining({ 'x-api-key': 'sk-ant-key', 'anthropic-version': '2023-06-01' }) }),
       );
     });
+
+    it('dedupes duplicate ids in the /models body, keeping the first occurrence', async () => {
+      const fetchMock = vi.fn(() =>
+        Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            data: [
+              { id: 'qwen', name: 'qwen3.6-35b', owned_by: 'dock-a' },
+              { id: 'qwen', name: 'qwen3.6-35b', owned_by: 'dock-b' },
+              { id: 'm2', name: 'claude-3', owned_by: 'anthropic' },
+            ],
+          }),
+        })
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = await getHandler('ai:getModels')(null, 'http://localhost:8000/v1');
+
+      expect(result).toEqual([
+        expect.objectContaining({ id: 'qwen', ownedBy: 'dock-a' }),
+        expect.objectContaining({ id: 'm2', ownedBy: 'anthropic' }),
+      ]);
+    });
   });
 
   describe('ai:testConnection', () => {
@@ -140,6 +163,21 @@ describe('AI endpoint probes', () => {
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 401, statusText: 'Unauthorized' })));
       const result401 = await getTestConnectionHandler()(null, { apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic' });
       expect(result401.errorKind).toBe('auth-required');
+    });
+
+    it('dedupes duplicate ids in the /models body, keeping the first occurrence', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({
+          data: [
+            { id: 'qwen', name: 'qwen3.6-35b', owned_by: 'dock-a' },
+            { id: 'qwen', name: 'qwen3.6-35b', owned_by: 'dock-b' },
+          ],
+        }),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const result = await getTestConnectionHandler()(null, { apiEndpoint: 'http://localhost:8000/v1' });
+      expect(result.models).toEqual([expect.objectContaining({ id: 'qwen', ownedBy: 'dock-a' })]);
     });
   });
 });

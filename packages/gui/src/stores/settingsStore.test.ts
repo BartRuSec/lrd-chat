@@ -317,6 +317,44 @@ describe('Settings Store — checkBackendConnection', () => {
     expect(state.connectionStatus).not.toBe('connected');
   });
 
+  it('sequence guard: an earlier overlapping call cannot clobber a later one that resolves first, even with unchanged endpoint/apiKey/apiType', async () => {
+    // Two calls issued back-to-back with IDENTICAL params (e.g. a mount
+    // effect and a manual refresh both firing) — the endpoint-changed guard
+    // alone can't catch this since nothing about the connection changed.
+    let resolveFirst!: (models: Model[]) => void;
+    let resolveSecond!: (models: Model[]) => void;
+    const firstModels: Model[] = [{ id: 'stale', name: 'stale', ownedBy: '' }];
+    const secondModels: Model[] = [{ id: 'fresh', name: 'fresh', ownedBy: '' }];
+
+    const mockGetModels = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal('electron', { getAvailableModels: mockGetModels });
+
+    const firstCall = act(async () => {
+      await useSettingsStore.getState().checkBackendConnection();
+    });
+    const secondCall = act(async () => {
+      await useSettingsStore.getState().checkBackendConnection();
+    });
+
+    // The SECOND (newer) call resolves first...
+    act(() => {
+      resolveSecond(secondModels);
+    });
+    // ...then the FIRST (older, now-stale) call resolves after it.
+    act(() => {
+      resolveFirst(firstModels);
+    });
+
+    await Promise.all([firstCall, secondCall]);
+
+    // The later-issued call's result must win — the earlier one must not
+    // clobber it just because it happened to resolve last.
+    expect(useSettingsStore.getState().models).toEqual(secondModels);
+  });
+
 });
 
 describe('Settings Store — partialize', () => {

@@ -63,6 +63,30 @@ function anthropicAuthHeaders(apiKey?: string): Record<string, string> {
   return { 'anthropic-version': ANTHROPIC_VERSION, ...(apiKey ? { 'x-api-key': apiKey } : {}) };
 }
 
+function toModel(m: { id: string; name?: string; owned_by?: string; max_context_tokens?: number }): Model {
+  return {
+    id: m.id,
+    name: m.name || m.id,
+    ownedBy: m.owned_by || '',
+    maxContextTokens: m.max_context_tokens,
+  };
+}
+
+/**
+ * Some backends (e.g. multi-instance runtime docks) list the same model id
+ * more than once — one row per worker/replica. Keep the first occurrence so
+ * the selector never shows duplicate options or multiple "Active" chips for
+ * one selected id.
+ */
+function dedupeModels(models: Model[]): Model[] {
+  const seen = new Set<string>();
+  return models.filter((m) => {
+    if (seen.has(m.id)) return false;
+    seen.add(m.id);
+    return true;
+  });
+}
+
 export function registerAIEndpointProbeHandlers(): void {
   // Generic model listing — uses the PASSED apiEndpoint (fixed the hardcoded
   // DEFAULT_API_ENDPOINT bug) and an optional Authorization header.
@@ -79,12 +103,7 @@ export function registerAIEndpointProbeHandlers(): void {
         throw new Error(`Failed to fetch models: ${response.status} ${response.statusText}`);
       }
       const data = await response.json();
-      return (data.data || []).map((m: { id: string; name?: string; owned_by?: string; max_context_tokens?: number }) => ({
-        id: m.id,
-        name: m.name || m.id,
-        ownedBy: m.owned_by || '',
-        maxContextTokens: m.max_context_tokens,
-      }));
+      return dedupeModels((data.data || []).map(toModel));
     } catch (error) {
       throw new Error(`Failed to fetch models from the AI endpoint: ${error}`);
     }
@@ -132,7 +151,9 @@ export function registerAIEndpointProbeHandlers(): void {
     if (!list || list.length === 0 || !list.some((m) => typeof m.id === 'string')) {
       return { ok: false, compatible: false, errorKind: 'not-compatible' };
     }
-    const models: Model[] = list.map((m) => ({ id: m.id as string, name: (m.name as string) || m.id as string, ownedBy: (m.owned_by as string) || '', maxContextTokens: m.max_context_tokens as number | undefined }));
+    const models: Model[] = dedupeModels(
+      list.map((m) => toModel(m as { id: string; name?: string; owned_by?: string; max_context_tokens?: number })),
+    );
 
     return { ok: true, compatible: true, models };
   });

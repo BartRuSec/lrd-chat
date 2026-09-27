@@ -56,7 +56,7 @@ const AppBarModelSelector: React.FC = () => {
     : customOption;
 
   const getOptionLabel = (o: ModelSelectorOption) =>
-    o.kind === 'model' ? o.model.name : o.name || selectedModel || 'No model selected';
+    o.kind === 'model' ? o.model.name : o.name || CUSTOM_LABEL;
 
   const handleSwitch = (modelId: string) => {
     setIsSwitching(true);
@@ -137,6 +137,11 @@ const AppBarModelSelector: React.FC = () => {
           disabled={isDisabled}
           value={value}
           getOptionLabel={getOptionLabel}
+          // Without this, MUI keys each option by getOptionLabel(option) —
+          // the bare "custom" placeholder's label can coincide with a real
+          // model's label (see getOptionLabel), which collided React keys
+          // and let the placeholder spuriously pass the search filter.
+          getOptionKey={(o) => (o.kind === 'model' ? `model:${o.model.id}` : 'custom')}
           options={options}
           onChange={(_event, newValue) => {
             if (!newValue) return;

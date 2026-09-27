@@ -112,6 +112,40 @@ describe('AppBarModelSelector — connected state', () => {
     });
   });
 
+  it('does not collide the custom-model placeholder key with the active model (no duplicate React key warning)', async () => {
+    // Real backends return id === name for a model (confirmed against the
+    // live app), and `selectedModel` is stored as that same string — so the
+    // custom placeholder's buggy `getOptionLabel` fallback (`selectedModel`)
+    // collides with the active model's *name*, not its id. Mirror that here
+    // (mockModels' id/name intentionally differ elsewhere in this file, so
+    // this needs its own override to actually exercise the collision).
+    mockStoreState.selectedModel = 'gpt-4';
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    render(<AppBarModelSelector />);
+    const combobox = screen.getByRole('combobox');
+    fireEvent.mouseDown(combobox);
+
+    await waitFor(() => {
+      expect(screen.getByRole('listbox')).toBeInTheDocument();
+    });
+
+    // Exactly one row for the active model — the "custom" placeholder must
+    // not spuriously render as / collide with it (getOptionLabel for the
+    // placeholder used to fall back to `selectedModel`, giving it the same
+    // computed label — and therefore the same React key — as the real
+    // gpt-4 option).
+    expect(screen.getAllByText('gpt-4')).toHaveLength(1);
+
+    const duplicateKeyWarning = errorSpy.mock.calls.some((call) =>
+      String(call[0]).includes('Encountered two children with the same key'),
+    );
+    expect(duplicateKeyWarning).toBe(false);
+
+    errorSpy.mockRestore();
+  });
+
   it('no-op when selecting the same model', async () => {
     render(<AppBarModelSelector />);
 

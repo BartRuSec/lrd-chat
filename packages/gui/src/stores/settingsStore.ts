@@ -51,6 +51,14 @@ interface SettingsState extends Settings {
   checkBackendConnection: () => Promise<void>;
 }
 
+// Generation counter for `checkBackendConnection` — guards against
+// *overlapping* calls (mount effect + manual refresh + post-error recheck can
+// all fire close together with identical apiEndpoint/apiKey/apiType), not
+// just against the endpoint changing mid-flight. Without it, whichever
+// request happens to resolve LAST wins even if it was issued FIRST, so a
+// slower, stale response can clobber a newer, correct one.
+let connectionCheckSeq = 0;
+
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
@@ -136,8 +144,13 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       // Canonical connectivity gate — reuses `getAvailableModels` as a
-      // side-effect-free probe. A stale-response guard discards a response that
-      // resolves after `apiEndpoint`/`apiKey` have changed mid-flight.
+      // side-effect-free probe. Two guards protect against races: (1) a
+      // sequence token discards any response to a call that isn't the most
+      // recently ISSUED one, whether or not endpoint/apiKey/apiType changed —
+      // this is what protects against several overlapping calls (mount +
+      // manual refresh + post-error recheck) reordering in flight; (2) the
+      // endpoint/apiKey/apiType check additionally discards a response that
+      // resolves after those values changed mid-flight.
       checkBackendConnection: async (): Promise<void> => {
         const { apiEndpoint, apiKey, apiType } = get();
         const electron = window.electron;
@@ -145,14 +158,15 @@ export const useSettingsStore = create<SettingsState>()(
           set({ connectionStatus: 'disconnected', models: [] });
           return;
         }
+        const seq = ++connectionCheckSeq;
         set({ connectionStatus: 'connecting' });
         try {
           const models = await electron.getAvailableModels(apiEndpoint, apiKey, apiType);
-          // Stale-response guard: a newer check (endpoint/apiKey/apiType changed
-          // mid-flight) must not be clobbered by this older response.
+          if (seq !== connectionCheckSeq) return; // superseded by a later call
           if (get().apiEndpoint !== apiEndpoint || get().apiKey !== apiKey || get().apiType !== apiType) return;
           set({ connectionStatus: 'connected', models, selectedModel: get().selectedModel || (models.length > 0 ? models[0].id : '') });
         } catch {
+          if (seq !== connectionCheckSeq) return; // superseded by a later call
           if (get().apiEndpoint === apiEndpoint && get().apiKey === apiKey && get().apiType === apiType) {
             set({ connectionStatus: 'disconnected', models: [] });
           }
