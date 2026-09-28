@@ -22,8 +22,8 @@ const skinColors: Record<ThemeSkin, Record<PaletteMode, SkinColors>> = {
     light: { primary: '#50658f', secondary: '#536f9f', background: '#eef1f6', paper: '#ffffff', sidebar: '#e3e8f0', divider: '#c7d0df' },
   },
   graphite: {
-    dark: { primary: '#90caf9', secondary: '#f48fb1', background: '#121212', paper: '#1e1e1e', sidebar: '#181818', divider: '#333333' },
-    light: { primary: '#356fa8', secondary: '#ad4770', background: '#f4f5f7', paper: '#ffffff', sidebar: '#e9edf2', divider: '#d5dbe3' },
+    dark: { primary: '#c4c4c4', secondary: '#8f8f8f', background: '#121212', paper: '#1e1e1e', sidebar: '#181818', divider: '#333333' },
+    light: { primary: '#4a4a4a', secondary: '#6e6e6e', background: '#f5f5f5', paper: '#ffffff', sidebar: '#eaeaea', divider: '#d6d6d6' },
   },
   ocean: {
     dark: { primary: '#68c7d9', secondary: '#8ea8ff', background: '#0c1b24', paper: '#122b38', sidebar: '#0e222d', divider: '#245060' },
