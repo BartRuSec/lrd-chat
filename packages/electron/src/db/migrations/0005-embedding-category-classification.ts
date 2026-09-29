@@ -18,9 +18,10 @@ function parsePhrasesJson(raw: string): string[] {
  * later switch of embeddings model invalidates stale vectors), and
  * `filter_active` renamed to `auto_classify_active` (same on/off meaning —
  * "participate in auto-classification" — just no longer tied to a phrase
- * filter). No separate "source changed" hash column: `setCategoryContent` is
- * the only write path for name/description and nulls the cached embedding
- * itself on any change, so there is nothing left for a hash to detect.
+ * filter). No separate "source changed" hash column: `setCategoryContent` and
+ * `renameCategory` — the only write paths for name/description — each null
+ * the cached embedding themselves on a content change, so there is nothing
+ * left for a hash to detect.
  *
  * Existing `filter_phrases`, when non-empty, is seeded into `description` —
  * comma-joined — so a category the user already configured with keywords

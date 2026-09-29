@@ -163,12 +163,16 @@ export function registerCategoryHandlers(): void {
         const sessions = db.getUnassignedSessionsForClassification(limit);
         if (sessions.length === 0) return { checked: 0, assigned: 0 };
 
+        // A session with no messages yet has nothing to embed and can never match.
+        const embeddable = sessions.filter((s) => s.userMsg !== '' || s.aiMsg !== '');
+        if (embeddable.length === 0) return { checked: sessions.length, assigned: 0 };
+
         const vectors = await embedTexts(
-          sessions.map((s) => sessionEmbeddingText(s.userMsg, s.aiMsg)),
+          embeddable.map((s) => sessionEmbeddingText(s.userMsg, s.aiMsg)),
           embeddingConfig,
         );
 
-        const assignments = sessions
+        const assignments = embeddable
           .map((s, i) => ({ sessionId: s.id, match: pickBestCategory(vectors[i], classifiable) }))
           .filter((r) => r.match?.categoryId === categoryId)
           .map((r) => ({ sessionId: r.sessionId, categoryId }));

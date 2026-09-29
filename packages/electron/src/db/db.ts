@@ -435,7 +435,11 @@ export function renameCategory(id: string, name: string): Category | null {
   const trimmed = name.trim();
   if (trimmed.length === 0) throw new Error('renameCategory: name must not be empty');
   const db = getDb();
-  db.prepare('UPDATE categories SET name = ?, updated_at = ? WHERE id = ?').run(trimmed, Date.now(), id);
+  // Name feeds the embedding text (see categoryEmbeddingText), so a rename must
+  // invalidate any cached embedding the same way setCategoryContent does.
+  db.prepare(
+    'UPDATE categories SET name = ?, embedding = NULL, embedding_model = NULL, updated_at = ? WHERE id = ?'
+  ).run(trimmed, Date.now(), id);
   return getCategory(id);
 }
 

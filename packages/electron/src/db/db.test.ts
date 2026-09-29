@@ -725,6 +725,17 @@ describe('categories', () => {
     expect(db.getCategory(a.id)?.name).toBe('Alpha');
   });
 
+  it('renameCategory nulls out the cached embedding — the Sidebar renames via this path, not setCategoryContent', () => {
+    const a = db.createCategory('Maile');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' }]);
+    expect(db.getCategoriesNeedingEmbedding('m1')).toHaveLength(0);
+
+    db.renameCategory(a.id, 'Faktury');
+
+    expect(db.getCategoriesNeedingEmbedding('m1').map((c) => c.id)).toEqual([a.id]);
+  });
+
   it('reorderCategories rewrites positions 0..n-1 over the provided ids (top-first)', () => {
     const a = db.createCategory('A');
     const b = db.createCategory('B');
