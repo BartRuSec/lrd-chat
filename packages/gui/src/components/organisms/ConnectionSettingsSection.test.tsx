@@ -19,6 +19,7 @@ const makeProps = () => ({
   localEmbeddingsModel: '',
   onEmbeddingsModelChange: vi.fn(),
   onEmbeddingsModelBlur: vi.fn(),
+  availableModelIds: [] as string[],
 });
 
 describe('ConnectionSettingsSection', () => {
@@ -85,5 +86,32 @@ describe('ConnectionSettingsSection', () => {
   it('the embeddings model field is disabled for an anthropic connection — Anthropic has no embeddings API', () => {
     render(<ConnectionSettingsSection {...makeProps()} apiType="anthropic" localEmbeddingsModel="text-embedding-3-small" />);
     expect(screen.getByLabelText('Embeddings model')).toBeDisabled();
+  });
+
+  it('offers this connection’s fetched model ids as pickable options, without restricting typed input to them', () => {
+    const props = makeProps();
+    render(
+      <ConnectionSettingsSection
+        {...props}
+        availableModelIds={['gpt-4o', 'bge-small-en']}
+      />,
+    );
+    const field = screen.getByLabelText('Embeddings model') as HTMLInputElement;
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: 'bge' } });
+    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('bge');
+    expect(screen.getByRole('option', { name: 'bge-small-en' })).toBeInTheDocument();
+
+    // freeSolo: a value absent from the list is still accepted, not rejected.
+    fireEvent.change(field, { target: { value: 'a-model-the-endpoint-does-not-list' } });
+    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('a-model-the-endpoint-does-not-list');
+  });
+
+  it('still calls the blur handler through the Autocomplete wrapper', () => {
+    const props = makeProps();
+    render(<ConnectionSettingsSection {...props} availableModelIds={['gpt-4o']} />);
+    const field = screen.getByLabelText('Embeddings model');
+    fireEvent.blur(field);
+    expect(props.onEmbeddingsModelBlur).toHaveBeenCalled();
   });
 });

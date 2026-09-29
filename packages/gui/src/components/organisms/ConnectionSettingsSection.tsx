@@ -4,6 +4,7 @@ import {
   TextField,
   Button,
   Alert,
+  Autocomplete,
   CircularProgress,
   FormControl,
   InputLabel,
@@ -42,6 +43,15 @@ interface ConnectionSettingsSectionProps {
   localEmbeddingsModel: string;
   onEmbeddingsModelChange: (value: string) => void;
   onEmbeddingsModelBlur: () => void;
+  /**
+   * Model ids from this same connection's `GET /models` (the same list the
+   * chat model selector uses — `useSettingsStore`'s `models`, refreshed on
+   * connect/reconnect). An OpenAI-compatible `/models` listing usually mixes
+   * chat and embedding models with no reliable way to tell them apart, so
+   * this is offered as a picker, not a filtered/authoritative list — typing
+   * a value not in it is still accepted (`freeSolo`).
+   */
+  availableModelIds: string[];
 }
 
 /**
@@ -65,6 +75,7 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   localEmbeddingsModel,
   onEmbeddingsModelChange,
   onEmbeddingsModelBlur,
+  availableModelIds,
 }) => {
   // Purely local UI state — masking is a display concern only, never
   // persisted and never read outside this field.
@@ -133,23 +144,38 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
       aria-describedby="api-key-help"
       helperText="Encrypted in your OS keychain; never shown or logged."
     />
-    <TextField
+    <Autocomplete
+      freeSolo
       fullWidth
-      label="Embeddings model"
-      id="embeddings-model"
-      placeholder="e.g. text-embedding-3-small"
-      value={apiType === 'anthropic' ? '' : localEmbeddingsModel}
-      onChange={(e) => onEmbeddingsModelChange(e.target.value)}
-      onBlur={() => onEmbeddingsModelBlur()}
-      disabled={apiType === 'anthropic'}
-      variant="outlined"
       size="small"
+      disabled={apiType === 'anthropic'}
+      options={availableModelIds}
+      inputValue={apiType === 'anthropic' ? '' : localEmbeddingsModel}
+      onInputChange={(_event, value) => onEmbeddingsModelChange(value)}
       sx={{ mb: 2 }}
-      helperText={
-        apiType === 'anthropic'
-          ? 'Anthropic has no embeddings API — category auto-classification is unavailable on this connection.'
-          : 'Used only for category auto-classification, over this same connection. Leave blank to disable it.'
-      }
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          label="Embeddings model"
+          id="embeddings-model"
+          placeholder="e.g. text-embedding-3-small"
+          variant="outlined"
+          inputProps={{
+            ...params.inputProps,
+            onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+              params.inputProps.onBlur?.(e);
+              onEmbeddingsModelBlur();
+            },
+          }}
+          helperText={
+            apiType === 'anthropic'
+              ? 'Anthropic has no embeddings API — category auto-classification is unavailable on this connection.'
+              : availableModelIds.length > 0
+                ? 'Pick from this connection’s model list, or type an id it doesn’t list. Leave blank to disable auto-classification.'
+                : 'Used only for category auto-classification, over this same connection. Leave blank to disable it.'
+          }
+        />
+      )}
     />
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
       <Button

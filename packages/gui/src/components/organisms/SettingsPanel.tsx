@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Button, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../../stores/uiStore';
 import { useCategoryStore } from '../../stores/categoryStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import type { EndpointCheckResult, ApiType } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
@@ -48,6 +49,15 @@ const SettingsPanel: React.FC = () => {
   } = useSettings();
   const themeSkin = useUiStore((s) => s.theme.skin);
   const setThemeSkin = useUiStore((s) => s.setThemeSkin);
+  // Reuses the chat model list already fetched for this same connection —
+  // an OpenAI-compatible `/models` response mixes chat and embedding models
+  // with no reliable way to tell them apart, so this is a picker over the
+  // same list, not a filtered/authoritative one (see ConnectionSettingsSection).
+  // `models` selected as-is (stable reference until the store replaces it) —
+  // mapping to ids inside the selector would return a new array every render
+  // and loop Zustand's re-render check.
+  const models = useSettingsStore((s) => s.models);
+  const availableModelIds = useMemo(() => models.map((m) => m.id), [models]);
 
   const [localEndpoint, setLocalEndpoint] = useState(apiEndpoint);
   const [localApiKey, setLocalApiKey] = useState(apiKey || '');
@@ -234,6 +244,7 @@ const SettingsPanel: React.FC = () => {
         localEmbeddingsModel={localEmbeddingsModel}
         onEmbeddingsModelChange={setLocalEmbeddingsModel}
         onEmbeddingsModelBlur={handleSaveOnBlur}
+        availableModelIds={availableModelIds}
       />
 
       <GenerationSettingsSection
