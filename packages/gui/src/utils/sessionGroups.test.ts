@@ -16,8 +16,9 @@ const makeSession = (id: string, over: Partial<Session> = {}): Session => ({
 const makeCategory = (id: string, name: string): Category => ({
   id,
   name,
+  description: '',
   collapsed: false,
-  filter: { phrases: [], matchMode: 'any', active: false },
+  autoClassifyActive: false,
   createdAt: 1,
   updatedAt: 1,
 });

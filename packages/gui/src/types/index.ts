@@ -18,44 +18,44 @@ export interface Session {
   updatedAt: number;
 }
 
-/** 'all' = a session must contain every phrase; 'any' = at least one. */
-export type CategoryFilterMatchMode = 'all' | 'any';
-
-/**
- * A category's optional keyword filter. When `active`, it auto-assigns a
- * currently-uncategorized session whose message content matches, evaluated
- * in category `sort_order` (display order = filter priority). Editing a
- * filter never retroactively changes existing assignments. (Duplicated in
- * electron/src/types.ts — the packages cannot import from each other.)
- */
-export interface CategoryFilter {
-  phrases: string[];
-  matchMode: CategoryFilterMatchMode;
-  active: boolean;
-}
-
 /** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
 export interface Category {
   id: string;
   name: string;
+  /** Optional extra signal for classification — distinguishes this category from similarly-named ones. Never required. (Duplicated in electron/src/types.ts — the packages cannot import from each other.) */
+  description: string;
   /** Persisted collapse state (schema v12) — true = rows hidden. */
   collapsed: boolean;
-  filter: CategoryFilter;
+  /** Whether this category participates in embedding-based auto-classification (schema v5; renamed from the old keyword filter's `active`). */
+  autoClassifyActive: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-/** Input for `setCategoryFilter` — the whole filter config, replaced wholesale. */
-export interface CategoryFilterInput {
-  phrases: string[];
-  matchMode: CategoryFilterMatchMode;
+/** Input for `setCategoryContent` — name/description/auto-classify flag, replaced wholesale. */
+export interface CategoryContentInput {
+  name: string;
+  description: string;
   active: boolean;
 }
 
-/** Result of the bulk "apply to existing sessions" category-filter operation. */
-export interface ApplyCategoryFilterResult {
+/** Result of the bulk "classify unassigned sessions" operation. */
+export interface ClassifyUnassignedResult {
   checked: number;
   assigned: number;
+}
+
+/**
+ * Result of classifying one session (`categor:classifySession`) — see
+ * `packages/electron/src/db/embeddingClassifier.ts` for the decision rule.
+ * `score`/`runnerUp` are included even on `'no-match'` so the caller can log
+ * them for threshold calibration.
+ */
+export interface ClassifySessionResult {
+  outcome: 'classified' | 'no-match' | 'skipped';
+  categoryId: string | null;
+  score?: number;
+  runnerUp?: { categoryId: string; score: number };
 }
 
 /** One session whose user/assistant messages contain the search query. */
@@ -88,16 +88,6 @@ export interface Message {
   attachments?: AttachmentMeta[];
   /** Tool calls made while producing this message (assistant rows only). */
   toolCalls?: MessageToolCall[];
-}
-
-/**
- * Return of `addMessage`/`messages:add` — the persisted message plus the
- * category auto-assigned as a side effect of this call, if any (only ever
- * set when the session was previously uncategorized and a matching active
- * keyword filter fired); `null` otherwise.
- */
-export interface AddMessageResult extends Message {
-  autoAssignedCategoryId: string | null;
 }
 
 export interface Attachment {
@@ -177,6 +167,16 @@ export interface Settings {
   // Held in memory only; at rest it is encrypted with the OS keychain
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.
   apiKey?: string;
+  /**
+   * Embedding model id used for category auto-classification (e.g.
+   * 'text-embedding-3-small'). Reuses the chat connection's `apiEndpoint`/
+   * `apiKey` — only the model differs, since a chat model id is not an
+   * embedding model id. Empty/unset → auto-classification is a no-op.
+   * Anthropic (`apiType === 'anthropic'`) has no embeddings API at all — see
+   * `packages/electron/src/ipc/embeddings.ts` — so this field is only
+   * consulted when `apiType === 'openai'`.
+   */
+  embeddingsModel?: string;
 }
 
 /**
@@ -362,15 +362,39 @@ export interface LRDChatAPI {
   reorderCategories: (orderedIds: string[]) => Promise<void>;
   /** Toggles a category's persisted collapse state (schema v12 `categories.collapsed`). */
   setCategoryCollapsed: (id: string, collapsed: boolean) => Promise<void>;
-  /** Replaces a category's keyword-filter config wholesale. Rejects activating past `MAX_ACTIVE_CATEGORY_FILTERS`. */
-  setCategoryFilter: (id: string, filter: CategoryFilterInput) => Promise<Category>;
-  /** Applies one category's active filter to currently-unassigned sessions (optionally the N most recently active). */
-  applyCategoryFilterToExisting: (categoryId: string, limit?: number) => Promise<ApplyCategoryFilterResult>;
+  /** Replaces a category's name/description/auto-classify flag wholesale. Rejects activating past `MAX_ACTIVE_CLASSIFY_CATEGORIES`. */
+  setCategoryContent: (id: string, content: CategoryContentInput) => Promise<Category>;
+  /**
+   * Classifies one session by embedding similarity against all active
+   * categories (see `packages/electron/src/db/embeddingClassifier.ts`). A
+   * no-op (`outcome: 'skipped'`) when the session is already categorized, or
+   * no embeddings provider is configured (`apiType !== 'openai'` or no
+   * `embeddingsModel`).
+   */
+  classifySession: (params: {
+    sessionId: string;
+    userMsg: string;
+    aiMsg: string;
+    apiEndpoint: string;
+    apiKey?: string;
+    apiType: ApiType;
+    embeddingsModel?: string;
+  }) => Promise<ClassifySessionResult>;
+  /**
+   * Classifies currently-unassigned sessions against ALL active categories,
+   * but only assigns a session to `categoryId` when it is that session's
+   * best match (optionally capped at `limit` sessions per call, for batched
+   * progress — same shape as the old `applyCategoryFilterToExisting`).
+   */
+  classifyUnassigned: (
+    categoryId: string,
+    limit?: number,
+    embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+  ) => Promise<ClassifyUnassignedResult>;
   /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
   setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;
-  /** `autoAssignedCategoryId` is set when this call caused an active keyword filter to auto-assign the session. */
-  addMessage: (message: Omit<Message, 'createdAt'>) => Promise<AddMessageResult>;
+  addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   streamMessage: (
     sessionId: string,
     turnId: string,

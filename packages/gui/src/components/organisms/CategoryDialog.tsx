@@ -9,13 +9,11 @@ import {
   Switch,
   TextField,
   Tooltip,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
 } from '@mui/material';
-import { MAX_ACTIVE_CATEGORY_FILTERS } from '@lrdchat/constants';
-import type { Category, CategoryFilterInput, CategoryFilterMatchMode } from '../../types';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import type { Category, CategoryContentInput } from '../../types';
 import { useCategories } from '../../hooks/useCategories';
+import { useSettings } from '../../hooks/useSettings';
 
 export interface CategoryDialogProps {
   open: boolean;
@@ -23,7 +21,7 @@ export interface CategoryDialogProps {
   /** null = create mode ("New Category"); otherwise edit mode ("Edit Category"). */
   category: Category | null;
   /** The parent decides create-vs-rename, toasts and closes the dialog. */
-  onSubmit: (name: string, filter: CategoryFilterInput) => void;
+  onSubmit: (name: string, content: CategoryContentInput) => void;
 }
 
 /**
@@ -42,29 +40,36 @@ const CategoryDialog: React.FC<CategoryDialogProps> = ({ open, onClose, category
 interface CategoryDialogFormProps {
   onClose: () => void;
   category: Category | null;
-  onSubmit: (name: string, filter: CategoryFilterInput) => void;
+  onSubmit: (name: string, content: CategoryContentInput) => void;
 }
 
 const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, category, onSubmit }) => {
   const { categories } = useCategories();
+  const { apiType } = useSettings();
   const [name, setName] = useState(category?.name ?? '');
-  const [phrasesInput, setPhrasesInput] = useState(category?.filter.phrases.join(', ') ?? '');
-  const [matchMode, setMatchMode] = useState<CategoryFilterMatchMode>(category?.filter.matchMode ?? 'any');
-  const [active, setActive] = useState(category?.filter.active ?? false);
+  const [description, setDescription] = useState(category?.description ?? '');
+  const [active, setActive] = useState(category?.autoClassifyActive ?? false);
 
-  // Other categories' active filters — this category's own (if editing) is
-  // excluded so re-saving it never counts against its own cap slot.
-  const otherActiveCount = categories.filter((c) => c.filter.active && c.id !== category?.id).length;
-  const atCap = otherActiveCount >= MAX_ACTIVE_CATEGORY_FILTERS;
-  const activeSwitchDisabled = !active && atCap;
+  // Other categories' active auto-classify — this category's own (if
+  // editing) is excluded so re-saving it never counts against its own cap
+  // slot.
+  const otherActiveCount = categories.filter((c) => c.autoClassifyActive && c.id !== category?.id).length;
+  const atCap = otherActiveCount >= MAX_ACTIVE_CLASSIFY_CATEGORIES;
+  // Anthropic has no embeddings API at all (see
+  // packages/electron/src/ipc/embeddings.ts) — auto-classify simply cannot
+  // work regardless of the cap, so it's disabled outright rather than left
+  // toggleable-but-silently-inert.
+  const noEmbeddingsProvider = apiType === 'anthropic';
+  const activeSwitchDisabled = noEmbeddingsProvider || (!active && atCap);
+  const activeSwitchTooltip = noEmbeddingsProvider
+    ? 'Requires an OpenAI-compatible connection — Anthropic has no embeddings API.'
+    : activeSwitchDisabled
+      ? `Maximum of ${MAX_ACTIVE_CLASSIFY_CATEGORIES} auto-classify categories reached`
+      : '';
 
   const submit = () => {
     if (!name.trim()) return;
-    const phrases = phrasesInput
-      .split(',')
-      .map((p) => p.trim())
-      .filter((p) => p.length > 0);
-    onSubmit(name.trim(), { phrases, matchMode, active });
+    onSubmit(name.trim(), { name: name.trim(), description: description.trim(), active });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -95,34 +100,18 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
 
           <TextField
             fullWidth
-            label="Keyword filter"
-            placeholder="React, React Native, JSX"
-            helperText="Comma-separated words or phrases to auto-assign matching chats to this category."
-            value={phrasesInput}
-            onChange={(e) => setPhrasesInput(e.target.value)}
-            inputProps={{ 'data-testid': 'category-dialog-phrases' }}
+            multiline
+            minRows={2}
+            label="Description (optional)"
+            placeholder="e.g. client emails, inbox triage — not Slack or chat app questions"
+            helperText="Helps distinguish this category from similarly-named ones when auto-classifying chats. The category name alone is enough to classify by — this is an extra signal, not a requirement."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            inputProps={{ 'data-testid': 'category-dialog-description' }}
             sx={{ mt: 2.5 }}
           />
 
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-            Match
-          </Typography>
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={matchMode}
-            onChange={(_e, value: CategoryFilterMatchMode | null) => value && setMatchMode(value)}
-            sx={{ mt: 0.5 }}
-          >
-            <ToggleButton value="all" data-testid="category-dialog-match-mode-all">
-              All phrases
-            </ToggleButton>
-            <ToggleButton value="any" data-testid="category-dialog-match-mode-any">
-              Any phrase
-            </ToggleButton>
-          </ToggleButtonGroup>
-
-          <Tooltip title={activeSwitchDisabled ? `Maximum of ${MAX_ACTIVE_CATEGORY_FILTERS} active filters reached` : ''}>
+          <Tooltip title={activeSwitchTooltip}>
             <FormControlLabel
               sx={{ display: 'block', mt: 2 }}
               control={
@@ -130,10 +119,10 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
                   checked={active}
                   disabled={activeSwitchDisabled}
                   onChange={(e) => setActive(e.target.checked)}
-                  inputProps={{ 'aria-label': 'Active' }}
+                  inputProps={{ 'aria-label': 'Auto-classify' }}
                 />
               }
-              label="Active"
+              label="Auto-classify"
             />
           </Tooltip>
         </DialogContent>

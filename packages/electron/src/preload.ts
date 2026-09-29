@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, AddMessageResult, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
+import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -34,15 +34,29 @@ const lrdChatApi = {
     ipcRenderer.invoke('categor:reorder', orderedIds),
   setCategoryCollapsed: (id: string, collapsed: boolean): Promise<void> =>
     ipcRenderer.invoke('categor:setCollapsed', id, collapsed),
-  setCategoryFilter: (id: string, filter: CategoryFilterInput): Promise<Category> =>
-    ipcRenderer.invoke('categor:setFilter', id, filter),
-  applyCategoryFilterToExisting: (categoryId: string, limit?: number): Promise<ApplyCategoryFilterResult> =>
-    ipcRenderer.invoke('categor:applyFilterToExisting', categoryId, limit),
+  setCategoryContent: (id: string, content: CategoryContentInput): Promise<Category> =>
+    ipcRenderer.invoke('categor:setContent', id, content),
+  classifySession: (params: {
+    sessionId: string;
+    userMsg: string;
+    aiMsg: string;
+    apiEndpoint: string;
+    apiKey?: string;
+    apiType: ApiType;
+    embeddingsModel?: string;
+  }): Promise<ClassifySessionResult> =>
+    ipcRenderer.invoke('categor:classifySession', params),
+  classifyUnassigned: (
+    categoryId: string,
+    limit?: number,
+    embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+  ): Promise<ClassifyUnassignedResult> =>
+    ipcRenderer.invoke('categor:classifyUnassigned', categoryId, limit, embeddingsConfig),
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
-  addMessage: (message: Omit<Message, 'createdAt'>): Promise<AddMessageResult> =>
+  addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>
     ipcRenderer.invoke('messages:add', message),
   // apiType is optional — a required parameter may not follow `apiKey?`; the
   // main process guards a missing value with DEFAULT_API_TYPE.

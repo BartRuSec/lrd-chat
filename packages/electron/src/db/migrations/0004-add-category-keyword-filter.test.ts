@@ -105,7 +105,13 @@ afterEach(() => {
 });
 
 describe('migration0004 (categories keyword filter)', () => {
-  it('adds the three filter columns with their defaults to a pre-existing category row', () => {
+  it('a pre-existing category row survives the full v3→latest migration chain (0004 then 0005) with sensible defaults', () => {
+    // migration0004's own filter columns no longer survive to the current
+    // schema — migration0005 replaces them (see
+    // 0005-embedding-category-classification.test.ts for that step in
+    // isolation). What's still meaningful to verify here is that a v3 row
+    // upgrades cleanly all the way through both steps via the public API,
+    // exactly as it does for every real user's existing database.
     seedOldDb([{ id: 'c1', name: 'Work', sort_order: 0, created_at: 1, updated_at: 1 }]);
     db.setDbPathForTests(dbFile);
 
@@ -115,7 +121,8 @@ describe('migration0004 (categories keyword filter)', () => {
     expect(loaded[0]).toMatchObject({
       id: 'c1',
       name: 'Work',
-      filter: { phrases: [], matchMode: 'any', active: false },
+      description: '',
+      autoClassifyActive: false,
     });
   });
 

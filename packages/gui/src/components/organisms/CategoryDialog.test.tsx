@@ -3,13 +3,15 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import CategoryDialog from './CategoryDialog';
 import type { Category } from '../../types';
 import { useCategoryStore } from '../../stores/categoryStore';
-import { MAX_ACTIVE_CATEGORY_FILTERS } from '@lrdchat/constants';
+import { useSettingsStore } from '../../stores/settingsStore';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
+  description: '',
   collapsed: false,
-  filter: { phrases: [], matchMode: 'any', active: false },
+  autoClassifyActive: false,
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -25,6 +27,10 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
 };
 
 describe('CategoryDialog', () => {
+  afterEach(() => {
+    useSettingsStore.setState({ apiType: 'openai' });
+  });
+
   it('create mode: title "New Category", empty field, Save disabled until non-empty', () => {
     renderDialog();
     expect(screen.getByText('New Category')).toBeInTheDocument();
@@ -38,52 +44,43 @@ describe('CategoryDialog', () => {
     expect(screen.getByTestId('category-dialog-save')).not.toBeDisabled();
   });
 
-  it('Save submits the trimmed name with the default filter (any mode, inactive, no phrases)', () => {
+  it('Save submits the trimmed name with an empty description and auto-classify off by default', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: '  Work  ' } });
     fireEvent.click(screen.getByTestId('category-dialog-save'));
-    expect(onSubmit).toHaveBeenCalledWith('Work', { phrases: [], matchMode: 'any', active: false });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
   });
 
-  it('parses the comma-separated phrases field, trimming and dropping empties', () => {
+  it('trims the description field', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
-    fireEvent.change(screen.getByTestId('category-dialog-phrases'), {
-      target: { value: ' React,  React Native ,,JSX ' },
+    fireEvent.change(screen.getByTestId('category-dialog-description'), {
+      target: { value: '  client emails, inbox triage  ' },
     });
     fireEvent.click(screen.getByTestId('category-dialog-save'));
     expect(onSubmit).toHaveBeenCalledWith('Work', {
-      phrases: ['React', 'React Native', 'JSX'],
-      matchMode: 'any',
+      name: 'Work',
+      description: 'client emails, inbox triage',
       active: false,
     });
   });
 
-  it('match-mode toggle switches between any and all', () => {
+  it('auto-classify switch toggles on', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
-    fireEvent.click(screen.getByTestId('category-dialog-match-mode-all'));
+    fireEvent.click(screen.getByLabelText('Auto-classify'));
     fireEvent.click(screen.getByTestId('category-dialog-save'));
-    expect(onSubmit).toHaveBeenCalledWith('Work', { phrases: [], matchMode: 'all', active: false });
-  });
-
-  it('active switch toggles on', () => {
-    const { onSubmit } = renderDialog();
-    fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
-    fireEvent.click(screen.getByLabelText('Active'));
-    fireEvent.click(screen.getByTestId('category-dialog-save'));
-    expect(onSubmit).toHaveBeenCalledWith('Work', { phrases: [], matchMode: 'any', active: true });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: true });
   });
 
   it('edit mode: title "Edit Category", fields prefilled from the category', () => {
     renderDialog({
-      category: makeCategory({ name: 'Home', filter: { phrases: ['a', 'b'], matchMode: 'all', active: true } }),
+      category: makeCategory({ name: 'Home', description: 'client emails', autoClassifyActive: true }),
     });
     expect(screen.getByText('Edit Category')).toBeInTheDocument();
     expect(screen.getByTestId('category-dialog-name')).toHaveValue('Home');
-    expect(screen.getByTestId('category-dialog-phrases')).toHaveValue('a, b');
-    expect(screen.getByTestId('category-dialog-match-mode-all')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByLabelText('Active')).toBeChecked();
+    expect(screen.getByTestId('category-dialog-description')).toHaveValue('client emails');
+    expect(screen.getByLabelText('Auto-classify')).toBeChecked();
   });
 
   it('Cancel closes without submitting', () => {
@@ -98,7 +95,7 @@ describe('CategoryDialog', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
     fireEvent.keyDown(screen.getByTestId('category-dialog-name'), { key: 'Enter' });
-    expect(onSubmit).toHaveBeenCalledWith('Work', { phrases: [], matchMode: 'any', active: false });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
   });
 
   it('does not render when closed', () => {
@@ -106,30 +103,38 @@ describe('CategoryDialog', () => {
     expect(screen.queryByText('New Category')).not.toBeInTheDocument();
   });
 
-  describe('active-filter cap', () => {
+  describe('active-classify cap', () => {
     afterEach(() => {
       useCategoryStore.setState({ categories: [] });
     });
 
-    it('disables turning Active on once MAX_ACTIVE_CATEGORY_FILTERS other categories are already active', () => {
-      const active = Array.from({ length: MAX_ACTIVE_CATEGORY_FILTERS }, (_, i) =>
-        makeCategory({ id: `c${i}`, filter: { phrases: ['x'], matchMode: 'any', active: true } }),
+    it('disables turning Auto-classify on once MAX_ACTIVE_CLASSIFY_CATEGORIES other categories are already active', () => {
+      const active = Array.from({ length: MAX_ACTIVE_CLASSIFY_CATEGORIES }, (_, i) =>
+        makeCategory({ id: `c${i}`, autoClassifyActive: true }),
       );
       useCategoryStore.setState({ categories: active });
 
       renderDialog(); // new category — not itself in the active list
-      expect(screen.getByLabelText('Active')).toBeDisabled();
+      expect(screen.getByLabelText('Auto-classify')).toBeDisabled();
     });
 
     it('does not disable the switch for a category that is already active itself (its own slot does not count against it)', () => {
-      const active = Array.from({ length: MAX_ACTIVE_CATEGORY_FILTERS - 1 }, (_, i) =>
-        makeCategory({ id: `c${i}`, filter: { phrases: ['x'], matchMode: 'any', active: true } }),
+      const active = Array.from({ length: MAX_ACTIVE_CLASSIFY_CATEGORIES - 1 }, (_, i) =>
+        makeCategory({ id: `c${i}`, autoClassifyActive: true }),
       );
-      const self = makeCategory({ id: 'self', filter: { phrases: ['x'], matchMode: 'any', active: true } });
+      const self = makeCategory({ id: 'self', autoClassifyActive: true });
       useCategoryStore.setState({ categories: [...active, self] });
 
       renderDialog({ category: self });
-      expect(screen.getByLabelText('Active')).not.toBeDisabled();
+      expect(screen.getByLabelText('Auto-classify')).not.toBeDisabled();
+    });
+  });
+
+  describe('no embeddings provider (Anthropic connection)', () => {
+    it('disables the Auto-classify switch outright, regardless of the cap', () => {
+      useSettingsStore.setState({ apiType: 'anthropic' });
+      renderDialog();
+      expect(screen.getByLabelText('Auto-classify')).toBeDisabled();
     });
   });
 });

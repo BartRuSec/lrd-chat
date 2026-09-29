@@ -25,15 +25,16 @@ import SelectAllIcon from '@mui/icons-material/SelectAll';
 import CategoryIcon from '@mui/icons-material/Category';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
+import { useSettings } from '../../hooks/useSettings';
 import { searchSessions as dbSearchSessions } from '../../db/client';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
-import { CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD, CATEGORY_FILTER_APPLY_BATCH_SIZE } from '@lrdchat/constants';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 import { buildSessionGroups } from '../../utils/sessionGroups';
-import type { Session, SessionSearchHit, Category, CategoryFilterInput } from '../../types';
+import type { Session, SessionSearchHit, Category, CategoryContentInput } from '../../types';
 import SessionRow from '../molecules/SessionRow';
 import CollapsedSessionList from '../molecules/CollapsedSessionList';
 import CategoryHeader from '../molecules/CategoryHeader';
@@ -121,9 +122,10 @@ const Sidebar: React.FC = () => {
     deleteCategory,
     reorderCategories,
     setCategoryCollapsed,
-    setCategoryFilter,
-    applyCategoryFilterToExisting,
+    setCategoryContent,
+    classifyUnassigned,
   } = useCategories();
+  const { apiEndpoint, apiKey, apiType, embeddingsModel } = useSettings();
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
@@ -295,7 +297,7 @@ const Sidebar: React.FC = () => {
   };
 
   // ── Categories (create / edit / delete / move) ───────────────────────────
-  const submitCategoryDialog = async (name: string, filter: CategoryFilterInput) => {
+  const submitCategoryDialog = async (name: string, content: CategoryContentInput) => {
     const { category } = categoryDialog;
     let targetId: string;
     try {
@@ -311,22 +313,24 @@ const Sidebar: React.FC = () => {
     }
     try {
       // A separate try/catch: this is the one call that can fail for a
-      // reason worth showing verbatim (the active-filter cap), distinct from
-      // the generic create/rename failure above.
-      await setCategoryFilter(targetId, filter);
+      // reason worth showing verbatim (the active-classify cap), distinct
+      // from the generic create/rename failure above.
+      await setCategoryContent(targetId, content);
       showToast({ severity: 'success', message: category ? 'Category updated' : 'Category created' });
       setCategoryDialog({ open: false, category: null });
     } catch (e) {
-      showToast({ severity: 'error', message: e instanceof Error ? e.message : 'Failed to update category filter' });
+      showToast({ severity: 'error', message: e instanceof Error ? e.message : 'Failed to update category' });
     }
   };
+
+  const embeddingsConfig = { apiEndpoint, apiKey, apiType, embeddingsModel };
 
   const runApplyFilter = async (target: Category, total: number) => {
     let checkedTotal = 0;
     let assignedTotal = 0;
     try {
-      if (total <= CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD) {
-        const result = await applyCategoryFilterToExisting(target.id);
+      if (total <= CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD) {
+        const result = await classifyUnassigned(target.id, undefined, embeddingsConfig);
         checkedTotal = result.checked;
         assignedTotal = result.assigned;
       } else {
@@ -339,11 +343,11 @@ const Sidebar: React.FC = () => {
         // multiply the reload cost the batching was meant to keep cheap. One
         // reload after the loop (below) picks up everything at once.
         while (true) {
-          const result = await applyCategoryFilterToExisting(target.id, CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
+          const result = await classifyUnassigned(target.id, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, embeddingsConfig, false);
           checkedTotal += result.checked;
           assignedTotal += result.assigned;
           setApplyFilterProgress({ processed: checkedTotal, total });
-          if (result.checked < CATEGORY_FILTER_APPLY_BATCH_SIZE) break;
+          if (result.checked < CATEGORY_CLASSIFY_APPLY_BATCH_SIZE) break;
         }
         if (assignedTotal > 0) await useSessionStore.getState().loadSessions();
       }
@@ -352,7 +356,7 @@ const Sidebar: React.FC = () => {
         message: `${assignedTotal} of ${checkedTotal} chats assigned to "${target.name}"`,
       });
     } catch {
-      showToast({ severity: 'error', message: 'Failed to apply category filter' });
+      showToast({ severity: 'error', message: 'Failed to classify chats' });
     } finally {
       setApplyFilterProgress(null);
       setApplyFilterTarget(null);
@@ -361,7 +365,7 @@ const Sidebar: React.FC = () => {
 
   const handleApplyFilterToExisting = (category: Category) => {
     const unassignedCount = sessions.filter((s) => s.categoryId === null).length;
-    if (unassignedCount <= CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD) {
+    if (unassignedCount <= CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD) {
       void runApplyFilter(category, unassignedCount);
       return;
     }

@@ -32,6 +32,16 @@ interface ConnectionSettingsSectionProps {
   isTesting: boolean;
   onTest: () => void;
   lastCheck: EndpointCheckResult | null;
+  /**
+   * Embedding model id used for category auto-classification — reuses THIS
+   * connection's endpoint/key, only the model differs (a chat model id is not
+   * an embedding model id). Disabled when `apiType === 'anthropic'`:
+   * Anthropic has no embeddings API at all, so there is no valid model id to
+   * enter here regardless.
+   */
+  localEmbeddingsModel: string;
+  onEmbeddingsModelChange: (value: string) => void;
+  onEmbeddingsModelBlur: () => void;
 }
 
 /**
@@ -52,6 +62,9 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   isTesting,
   onTest,
   lastCheck,
+  localEmbeddingsModel,
+  onEmbeddingsModelChange,
+  onEmbeddingsModelBlur,
 }) => {
   // Purely local UI state — masking is a display concern only, never
   // persisted and never read outside this field.
@@ -119,6 +132,24 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
       sx={{ mb: 2 }}
       aria-describedby="api-key-help"
       helperText="Encrypted in your OS keychain; never shown or logged."
+    />
+    <TextField
+      fullWidth
+      label="Embeddings model"
+      id="embeddings-model"
+      placeholder="e.g. text-embedding-3-small"
+      value={apiType === 'anthropic' ? '' : localEmbeddingsModel}
+      onChange={(e) => onEmbeddingsModelChange(e.target.value)}
+      onBlur={() => onEmbeddingsModelBlur()}
+      disabled={apiType === 'anthropic'}
+      variant="outlined"
+      size="small"
+      sx={{ mb: 2 }}
+      helperText={
+        apiType === 'anthropic'
+          ? 'Anthropic has no embeddings API — category auto-classification is unavailable on this connection.'
+          : 'Used only for category auto-classification, over this same connection. Leave blank to disable it.'
+      }
     />
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
       <Button

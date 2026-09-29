@@ -46,12 +46,13 @@ function __restoreMockState() {
       const state = JSON.parse(raw);
       window.electron._sessions = state.sessions || [];
       window.electron._messages = state.messages || {};
-      // State saved by a pre-feature mock lacks "collapsed" / "filter" —
-      // fall back to their v12/keyword-filter DB defaults.
+      // State saved by a pre-feature mock lacks "collapsed" / "description" /
+      // "autoClassifyActive" — fall back to their v12/v5 DB defaults.
       window.electron._categories = (state.categories || []).map((c) => ({
         ...c,
         collapsed: c.collapsed ?? false,
-        filter: c.filter ?? { phrases: [], matchMode: 'any', active: false },
+        description: c.description ?? '',
+        autoClassifyActive: c.autoClassifyActive ?? false,
       }));
     }
   } catch (e) { /* ignore */ }
@@ -210,10 +211,9 @@ window.electron = {
       id: 'cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       name,
       collapsed: false,
-      // Mirrors the real DB layer's default (db.ts createCategory) — every
-      // category always carries a filter; CategoryHeader reads
-      // category.filter.active unconditionally.
-      filter: { phrases: [], matchMode: 'any', active: false },
+      // Mirrors the real DB layer's default (db.ts createCategory).
+      description: '',
+      autoClassifyActive: false,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -271,26 +271,37 @@ window.electron = {
     return Promise.resolve();
   },
 
-  // Mirrors db.ts setCategoryFilter (incl. the MAX_ACTIVE_CATEGORY_FILTERS
+  // Mirrors db.ts setCategoryContent (incl. the MAX_ACTIVE_CLASSIFY_CATEGORIES
   // cap) — CategoryDialog's submit awaits this after create/rename, so a
   // missing/throwing mock here leaves the dialog stuck open.
-  setCategoryFilter(id, filter) {
+  setCategoryContent(id, content) {
     const category = this._categories.find((c) => c.id === id);
     if (!category) return Promise.reject(new Error('Category not found: ' + id));
-    if (filter.active) {
-      const activeCount = this._categories.filter((c) => c.filter.active && c.id !== id).length;
+    if (content.active) {
+      const activeCount = this._categories.filter((c) => c.autoClassifyActive && c.id !== id).length;
       if (activeCount >= 100) {
-        return Promise.reject(new Error('setCategoryFilter: maximum of 100 active filters already reached'));
+        return Promise.reject(new Error('setCategoryContent: maximum of 100 auto-classify categories already reached'));
       }
     }
-    category.filter = {
-      phrases: filter.phrases.map((p) => p.trim()).filter((p) => p.length > 0),
-      matchMode: filter.matchMode,
-      active: filter.active,
-    };
+    category.name = content.name.trim();
+    category.description = content.description.trim();
+    category.autoClassifyActive = content.active;
     category.updatedAt = Date.now();
     __saveMockState();
     return Promise.resolve({ ...category });
+  },
+
+  // No embeddings provider is configured in the e2e mock scenes, so
+  // classification is always a no-op — mirrors the real skip path
+  // (categor:classifySession with apiType !== 'openai' or no
+  // embeddingsModel). finalizeTurn.ts calls this fire-and-forget after
+  // every completed turn; a missing mock here would throw on every scene.
+  classifySession(_params) {
+    return Promise.resolve({ outcome: 'skipped', categoryId: null });
+  },
+
+  classifyUnassigned(_categoryId, _limit, _embeddingsConfig) {
+    return Promise.resolve({ checked: 0, assigned: 0 });
   },
 
   setSessionCategory(sessionId, categoryId) {

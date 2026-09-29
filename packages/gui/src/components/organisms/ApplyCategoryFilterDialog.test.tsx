@@ -6,8 +6,9 @@ import type { Category } from '../../types';
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
+  description: '',
   collapsed: false,
-  filter: { phrases: ['react'], matchMode: 'any', active: true },
+  autoClassifyActive: true,
   createdAt: 1,
   updatedAt: 1,
   ...over,

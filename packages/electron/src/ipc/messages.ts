@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
-import type { Message, AddMessageResult } from '../types.js';
+import type { Message } from '../types.js';
 
 export function registerMessageHandlers(): void {
   ipcMain.handle('messages:get', (_event, sessionId: string): Message[] => {
@@ -12,19 +12,16 @@ export function registerMessageHandlers(): void {
   });
 
   /**
-   * The auto-assign check is invoked HERE, not inside `db.addMessage` — that
-   * function is a pure persistence primitive with dozens of direct call
-   * sites in tests; folding filter policy into it would make every caller
-   * implicitly pay for a categories lookup. This IPC handler is the "a user
-   * added a message" boundary, so it is the natural policy point. System
-   * markers never enter `messages_fts` and never trigger auto-assignment —
-   * same role gate as the FTS-insertion guard inside `db.addMessage`.
+   * A pure persistence primitive — no categorization policy here. Embedding
+   * classification is triggered from the renderer's `finalizeTurn.ts`
+   * (`categor:classifySession`), at the same "turn done" moment as session
+   * titling, not from this per-message boundary — it needs the whole first
+   * exchange (first user message + first assistant reply), not one message
+   * at a time, and the embedding call itself is too slow to run inline here.
    */
-  ipcMain.handle('messages:add', (_event, message: Omit<Message, 'createdAt'>): AddMessageResult => {
+  ipcMain.handle('messages:add', (_event, message: Omit<Message, 'createdAt'>): Message => {
     try {
-      const persisted = db.addMessage(message);
-      const autoAssignedCategoryId = message.role !== 'system' ? db.autoAssignCategoryForSession(message.sessionId) : null;
-      return { ...persisted, autoAssignedCategoryId };
+      return db.addMessage(message);
     } catch (error) {
       throw new Error(`Failed to add message: ${error}`);
     }

@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
   deleteCategory: vi.fn(),
   reorderCategories: vi.fn(),
   setCategoryCollapsed: vi.fn(),
-  setCategoryFilter: vi.fn(),
-  applyCategoryFilterToExisting: vi.fn(),
+  setCategoryContent: vi.fn(),
+  classifyUnassigned: vi.fn(),
   abortSession: vi.fn(),
   loadSessions: vi.fn(),
   sessionState: {
@@ -33,8 +33,8 @@ vi.mock('../db/client', () => ({
   deleteCategory: mocks.deleteCategory,
   reorderCategories: mocks.reorderCategories,
   setCategoryCollapsed: mocks.setCategoryCollapsed,
-  setCategoryFilter: mocks.setCategoryFilter,
-  applyCategoryFilterToExisting: mocks.applyCategoryFilterToExisting,
+  setCategoryContent: mocks.setCategoryContent,
+  classifyUnassigned: mocks.classifyUnassigned,
 }));
 
 vi.mock('./sessionStore', () => ({
@@ -71,8 +71,9 @@ describe('categoryStore', () => {
   const makeCategory = (id: string, name: string): Category => ({
     id,
     name,
+    description: '',
     collapsed: false,
-    filter: { phrases: [], matchMode: 'any', active: false },
+    autoClassifyActive: false,
     createdAt: 1,
     updatedAt: 1,
   });
@@ -321,66 +322,68 @@ describe('categoryStore', () => {
     spy.mockRestore();
   });
 
-  it('setCategoryFilter replaces the row with the returned category; db rejection propagates, state untouched', async () => {
+  it('setCategoryContent replaces the row with the returned category; db rejection propagates, state untouched', async () => {
     const before = makeCategory('c1', 'Work');
     act(() => {
       useCategoryStore.setState({ categories: [before] });
     });
-    const updated = { ...before, filter: { phrases: ['react'], matchMode: 'any' as const, active: true } };
-    mocks.setCategoryFilter.mockResolvedValueOnce(updated);
+    const updated = { ...before, description: 'client emails', autoClassifyActive: true };
+    mocks.setCategoryContent.mockResolvedValueOnce(updated);
 
     await act(async () => {
-      await useCategoryStore.getState().setCategoryFilter('c1', { phrases: ['react'], matchMode: 'any', active: true });
+      await useCategoryStore.getState().setCategoryContent('c1', { name: 'Work', description: 'client emails', active: true });
     });
 
-    expect(mocks.setCategoryFilter).toHaveBeenCalledWith('c1', { phrases: ['react'], matchMode: 'any', active: true });
+    expect(mocks.setCategoryContent).toHaveBeenCalledWith('c1', { name: 'Work', description: 'client emails', active: true });
     expect(useCategoryStore.getState().categories[0]).toEqual(updated);
 
-    mocks.setCategoryFilter.mockRejectedValueOnce(new Error('cap reached'));
+    mocks.setCategoryContent.mockRejectedValueOnce(new Error('cap reached'));
     await expect(
       act(async () => {
-        await useCategoryStore.getState().setCategoryFilter('c1', { phrases: [], matchMode: 'any', active: true });
+        await useCategoryStore.getState().setCategoryContent('c1', { name: 'Work', description: '', active: true });
       })
     ).rejects.toThrow('cap reached');
     expect(useCategoryStore.getState().categories[0]).toEqual(updated); // untouched
   });
 
-  it('applyCategoryFilterToExisting returns the summary and refreshes sessions only when something was assigned', async () => {
-    mocks.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 5, assigned: 2 });
+  const embeddingsConfig = { apiEndpoint: 'http://localhost:8000/v1', apiKey: undefined, apiType: 'openai' as const, embeddingsModel: 'text-embedding-3-small' };
+
+  it('classifyUnassigned returns the summary and refreshes sessions only when something was assigned', async () => {
+    mocks.classifyUnassigned.mockResolvedValueOnce({ checked: 5, assigned: 2 });
 
     let result: { checked: number; assigned: number } | undefined;
     await act(async () => {
-      result = await useCategoryStore.getState().applyCategoryFilterToExisting('c1', 5);
+      result = await useCategoryStore.getState().classifyUnassigned('c1', 5, embeddingsConfig);
     });
 
-    expect(mocks.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1', 5);
+    expect(mocks.classifyUnassigned).toHaveBeenCalledWith('c1', 5, embeddingsConfig);
     expect(result).toEqual({ checked: 5, assigned: 2 });
     expect(mocks.loadSessions).toHaveBeenCalledTimes(1);
 
     mocks.loadSessions.mockClear();
-    mocks.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 3, assigned: 0 });
+    mocks.classifyUnassigned.mockResolvedValueOnce({ checked: 3, assigned: 0 });
     await act(async () => {
-      await useCategoryStore.getState().applyCategoryFilterToExisting('c1');
+      await useCategoryStore.getState().classifyUnassigned('c1', undefined, embeddingsConfig);
     });
     expect(mocks.loadSessions).not.toHaveBeenCalled(); // nothing changed — no refresh needed
 
-    mocks.applyCategoryFilterToExisting.mockRejectedValueOnce(new Error('db down'));
+    mocks.classifyUnassigned.mockRejectedValueOnce(new Error('db down'));
     await expect(
       act(async () => {
-        await useCategoryStore.getState().applyCategoryFilterToExisting('c1');
+        await useCategoryStore.getState().classifyUnassigned('c1', undefined, embeddingsConfig);
       })
     ).rejects.toThrow('db down');
   });
 
-  it('applyCategoryFilterToExisting(reload: false) skips the session refresh even when something was assigned', async () => {
-    mocks.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 5, assigned: 2 });
+  it('classifyUnassigned(reload: false) skips the session refresh even when something was assigned', async () => {
+    mocks.classifyUnassigned.mockResolvedValueOnce({ checked: 5, assigned: 2 });
 
     let result: { checked: number; assigned: number } | undefined;
     await act(async () => {
-      result = await useCategoryStore.getState().applyCategoryFilterToExisting('c1', 25, false);
+      result = await useCategoryStore.getState().classifyUnassigned('c1', 25, embeddingsConfig, false);
     });
 
-    expect(mocks.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1', 25);
+    expect(mocks.classifyUnassigned).toHaveBeenCalledWith('c1', 25, embeddingsConfig);
     expect(result).toEqual({ checked: 5, assigned: 2 });
     expect(mocks.loadSessions).not.toHaveBeenCalled();
   });

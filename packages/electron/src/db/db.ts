@@ -2,10 +2,10 @@ import Database from 'better-sqlite3';
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import type { Session, Category, CategoryContentInput, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
-import { selectMatchingCategory, type FilterCategoryConfig } from './categoryFilters.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CATEGORY_FILTERS } from '@lrdchat/constants';
+import type { ClassifiableCategory } from './embeddingClassifier.js';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import { serializeMcpServerConfig, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
 import { initSchema } from './migrate.js';
 
@@ -111,35 +111,38 @@ interface CategoryRow {
   sort_order: number;
   /** Persisted collapse state (schema v12): 0 = expanded, 1 = collapsed. */
   collapsed: number;
-  /** JSON array of trimmed phrase strings (schema v4). */
-  filter_phrases: string;
-  filter_match_mode: 'all' | 'any';
-  filter_active: number;
+  /** Optional extra classification signal (schema v5). */
+  description: string;
+  /** Whether this category participates in auto-classification (schema v5; renamed from filter_active). */
+  auto_classify_active: number;
+  /** Cached embedding vector (schema v5) — Float32Array bytes, NULL = not yet computed. */
+  embedding: Buffer | null;
+  /** The embedding model `embedding` was computed with — a mismatch (model switched in Settings) invalidates it. */
+  embedding_model: string | null;
   created_at: number;
   updated_at: number;
 }
 
-/** Best-effort JSON-array-of-strings parse — malformed/foreign data degrades to `[]` rather than throwing. */
-function parsePhrasesJson(raw: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter((p): p is string => typeof p === 'string');
-  } catch {
-    // fall through
-  }
-  return [];
+/** Decodes a cached embedding BLOB back into a Float32Array, or `null` if not yet computed. */
+function decodeEmbedding(blob: Buffer | null): Float32Array | null {
+  if (!blob) return null;
+  // Respect byteOffset/byteLength explicitly — a Buffer's underlying
+  // ArrayBuffer may be a larger pooled allocation than this slice.
+  return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / Float32Array.BYTES_PER_ELEMENT);
+}
+
+/** Encodes a Float32Array for BLOB storage. */
+function encodeEmbedding(vec: Float32Array): Buffer {
+  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
 }
 
 function rowToCategory(row: CategoryRow): Category {
   return {
     id: row.id,
     name: row.name,
+    description: row.description,
     collapsed: row.collapsed === 1,
-    filter: {
-      phrases: parsePhrasesJson(row.filter_phrases),
-      matchMode: row.filter_match_mode,
-      active: row.filter_active === 1,
-    },
+    autoClassifyActive: row.auto_classify_active === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -402,8 +405,9 @@ export function createCategory(name: string): Category {
   return {
     id,
     name: trimmed,
+    description: '',
     collapsed: false,
-    filter: { phrases: [], matchMode: 'any', active: false },
+    autoClassifyActive: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -512,106 +516,166 @@ export function setCategoryCollapsed(id: string, collapsed: boolean): void {
 }
 
 /**
- * Replaces a category's keyword-filter config wholesale. Unlike
- * `setCategoryCollapsed` (a view setting), this DOES bump `updated_at` — the
- * filter is category content. Editing later never retroactively touches
- * existing session assignments: this function only writes to `categories`.
+ * Replaces a category's name/description/auto-classify flag wholesale.
+ * Unlike `setCategoryCollapsed` (a view setting), this DOES bump
+ * `updated_at` — name/description/active are category content. Editing
+ * later never retroactively touches existing session assignments: this
+ * function only writes to `categories`.
  *
- * Activating a filter (`active: true`) is rejected once
- * `MAX_ACTIVE_CATEGORY_FILTERS` other categories already have theirs active
- * — the per-message auto-assign check costs one query whose size scales
- * with the number of active filters' distinct phrases (see
- * `categoryFilters.ts`), so this bounds worst-case statement size. The GUI
- * mirrors this cap so the common case never reaches it.
+ * A name/description change invalidates the cached embedding (nulled here,
+ * not recomputed inline) — this stays instant/offline-capable; the next
+ * classification that consults this category lazily recomputes it (see
+ * `getCategoriesNeedingEmbedding`).
+ *
+ * Activating auto-classify (`active: true`) is rejected once
+ * `MAX_ACTIVE_CLASSIFY_CATEGORIES` other categories already have it active —
+ * bounds how many cached vectors one classification ever compares against.
+ * The GUI mirrors this cap so the common case never reaches it.
  */
-export function setCategoryFilter(id: string, filter: CategoryFilterInput): Category | null {
+export function setCategoryContent(id: string, content: CategoryContentInput): Category | null {
   const db = getDb();
-  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(id);
-  if (!existing) throw new Error(`setCategoryFilter: unknown category id '${id}'`);
-  if (filter.matchMode !== 'all' && filter.matchMode !== 'any') {
-    throw new Error(`setCategoryFilter: invalid matchMode '${filter.matchMode}'`);
-  }
-  if (filter.active) {
+  const existing = getCategory(id);
+  if (!existing) throw new Error(`setCategoryContent: unknown category id '${id}'`);
+  if (content.active) {
     const activeCount = (
-      db.prepare('SELECT COUNT(*) AS n FROM categories WHERE filter_active = 1 AND id != ?').get(id) as {
+      db.prepare('SELECT COUNT(*) AS n FROM categories WHERE auto_classify_active = 1 AND id != ?').get(id) as {
         n: number;
       }
     ).n;
-    if (activeCount >= MAX_ACTIVE_CATEGORY_FILTERS) {
-      throw new Error(`setCategoryFilter: maximum of ${MAX_ACTIVE_CATEGORY_FILTERS} active filters already reached`);
+    if (activeCount >= MAX_ACTIVE_CLASSIFY_CATEGORIES) {
+      throw new Error(`setCategoryContent: maximum of ${MAX_ACTIVE_CLASSIFY_CATEGORIES} auto-classify categories already reached`);
     }
   }
-  const phrases = filter.phrases.map((p) => p.trim()).filter((p) => p.length > 0);
-  db.prepare('UPDATE categories SET filter_phrases = ?, filter_match_mode = ?, filter_active = ?, updated_at = ? WHERE id = ?')
-    .run(JSON.stringify(phrases), filter.matchMode, filter.active ? 1 : 0, Date.now(), id);
+  const name = content.name.trim();
+  const description = content.description.trim();
+  const contentChanged = name !== existing.name || description !== existing.description;
+  if (contentChanged) {
+    db.prepare(
+      'UPDATE categories SET name = ?, description = ?, auto_classify_active = ?, embedding = NULL, embedding_model = NULL, updated_at = ? WHERE id = ?',
+    ).run(name, description, content.active ? 1 : 0, Date.now(), id);
+  } else {
+    db.prepare('UPDATE categories SET auto_classify_active = ?, updated_at = ? WHERE id = ?').run(
+      content.active ? 1 : 0,
+      Date.now(),
+      id,
+    );
+  }
   return getCategory(id);
 }
 
 /**
- * Applies active keyword filters to ONE session, only if it is currently
- * uncategorized. Fully synchronous — no `await` anywhere in this function —
- * which is what makes the check-then-set race-free: better-sqlite3 is
- * synchronous and the Electron main process is single-threaded, so nothing
- * can interleave between the guard SELECT and the assignment UPDATE within
- * one call. Never introduce an `await` in the middle of this function; that
- * would reopen the race this synchronous design currently prevents.
- *
- * Returns the assigned category id, or `null` (no active filters configured,
- * none matched, or the session was already categorized).
+ * Active categories whose cached embedding is missing or was computed with a
+ * different model than `model` (e.g. the user switched embeddings model in
+ * Settings) — the set the caller must (re)embed before classifying against
+ * them. Ordered `sort_order ASC, id ASC` (today's category priority order).
  */
-export function autoAssignCategoryForSession(sessionId: string): string | null {
+export function getCategoriesNeedingEmbedding(model: string): Category[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT * FROM categories
+       WHERE auto_classify_active = 1 AND (embedding IS NULL OR embedding_model IS NULL OR embedding_model != ?)
+       ORDER BY sort_order ASC, id ASC`,
+    )
+    .all(model) as CategoryRow[];
+  return rows.map(rowToCategory);
+}
+
+/** Persists freshly-computed category embeddings, one transaction for the whole batch. */
+export function saveCategoryEmbeddings(rows: Array<{ id: string; embedding: Float32Array; model: string }>): void {
+  const db = getDb();
+  const stmt = db.prepare('UPDATE categories SET embedding = ?, embedding_model = ? WHERE id = ?');
+  db.exec('BEGIN');
+  try {
+    for (const row of rows) stmt.run(encodeEmbedding(row.embedding), row.model, row.id);
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
+}
+
+/**
+ * Active categories with a usable (non-stale) cached embedding, ready for
+ * `embeddingClassifier.ts`'s `pickBestCategory`. Callers must first ensure
+ * `getCategoriesNeedingEmbedding` is empty for the model in use, or this may
+ * omit a category whose embedding hasn't been computed yet.
+ */
+export function getActiveClassifiableCategories(): ClassifiableCategory[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      'SELECT id, embedding FROM categories WHERE auto_classify_active = 1 AND embedding IS NOT NULL ORDER BY sort_order ASC, id ASC',
+    )
+    .all() as Array<{ id: string; embedding: Buffer }>;
+  return rows
+    .map((r) => ({ id: r.id, embedding: decodeEmbedding(r.embedding) }))
+    .filter((c): c is ClassifiableCategory => c.embedding !== null);
+}
+
+/**
+ * The one fully-synchronous commit step for embedding classification — no
+ * `await` anywhere in this function, which is what keeps the check-then-set
+ * race-free: better-sqlite3 is synchronous and the Electron main process is
+ * single-threaded, so nothing can interleave between the guard SELECT and
+ * the assignment UPDATE within one call. The (slow, network-bound) embedding
+ * work all happens BEFORE this is ever called — this function only
+ * re-validates and writes. Never introduce an `await` in the middle of this
+ * function; that would reopen the exact race this synchronous design
+ * prevents.
+ *
+ * Returns the assigned category id, or `null` if the session was already
+ * categorized by the time this runs (a manual move, or a concurrent call,
+ * beat it) — never overrides an existing assignment.
+ */
+export function commitAutoClassification(sessionId: string, categoryId: string): string | null {
   const db = getDb();
   const session = db.prepare('SELECT category_id FROM sessions WHERE id = ?').get(sessionId) as
     | { category_id: string | null }
     | undefined;
   if (!session || session.category_id !== null) return null;
-
-  const rows = db
-    .prepare('SELECT id, filter_phrases, filter_match_mode FROM categories WHERE filter_active = 1 ORDER BY sort_order ASC, id ASC')
-    .all() as Array<{ id: string; filter_phrases: string; filter_match_mode: 'all' | 'any' }>;
-  if (rows.length === 0) return null; // fast path: no active filters — one cheap indexed scan, zero phrase queries
-
-  const configs: FilterCategoryConfig[] = rows
-    .map((r) => ({ id: r.id, phrases: parsePhrasesJson(r.filter_phrases), matchMode: r.filter_match_mode }))
-    .filter((c) => c.phrases.length > 0);
-  if (configs.length === 0) return null;
-
-  const categoryId = selectMatchingCategory(db, sessionId, configs);
-  if (categoryId) setSessionCategory(sessionId, categoryId, 'start');
+  setSessionCategory(sessionId, categoryId, 'start');
   return categoryId;
 }
 
 /**
- * Bulk "apply to existing sessions": only ever touches sessions with
- * `category_id IS NULL` — never overrides a manual or previous assignment.
- * `limit`, when given, caps how many unassigned sessions this call examines —
- * used by the renderer to drive a confirmed bulk-apply through repeated
- * smaller calls so it can report progress (see
- * `CATEGORY_FILTER_APPLY_BATCH_SIZE`). Rows are fetched oldest-activity-first
- * (last message timestamp, NOT `sessions.updated_at` — that's only touched by
- * rename/create and would misrank a renamed-but-stale session above an
- * active one — falling back to `created_at` for a session with no messages
- * yet) and assigned in that exact order: each `'start'` placement becomes the
- * new global minimum, pushing ahead of everything assigned before it, so
- * assigning oldest-to-newest lands the newest-inserted at the very front —
- * the same front-to-back most-recent-first result as a single unlimited
- * call. This ordering is also what makes repeated `limit`-ed calls compose
- * correctly: each call only ever sees the currently oldest *remaining*
- * unassigned batch, since already-assigned sessions drop out of
- * `WHERE category_id IS NULL`, so successive batches keep landing further
- * toward the front in the right relative order.
- *
- * One explicit transaction per call (same BEGIN/loop/COMMIT/rollback-on-catch
- * shape as `deleteCategory('with-sessions')`) — never held open across an
- * `await`, so repeated renderer-driven calls never overlap.
+ * Bulk variant of `commitAutoClassification` — one transaction for the whole
+ * batch (no `await` inside the loop). Returns the number actually assigned
+ * (excludes any that lost the race to a manual move).
  */
-export function applyCategoryFilterToExisting(categoryId: string, limit?: number): ApplyCategoryFilterResult {
+export function commitAutoClassifications(assignments: Array<{ sessionId: string; categoryId: string }>): number {
   const db = getDb();
-  const category = getCategory(categoryId);
-  if (!category) throw new Error(`applyCategoryFilterToExisting: unknown category id '${categoryId}'`);
-  if (!category.filter.active) throw new Error(`applyCategoryFilterToExisting: category '${categoryId}' filter is not active`);
-  if (category.filter.phrases.length === 0) return { checked: 0, assigned: 0 };
+  let assigned = 0;
+  db.exec('BEGIN');
+  try {
+    for (const a of assignments) {
+      if (commitAutoClassification(a.sessionId, a.categoryId)) assigned++;
+    }
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
+  return assigned;
+}
 
+/**
+ * Currently-unassigned sessions with their first user/assistant message
+ * text, for bulk classification (`categor:classifyUnassigned`). `limit`,
+ * when given, caps how many sessions this call examines — used by the
+ * renderer to drive a confirmed bulk-run through repeated smaller calls so
+ * it can report progress (see `CATEGORY_CLASSIFY_APPLY_BATCH_SIZE`). Rows
+ * are fetched oldest-activity-first (last message timestamp, NOT
+ * `sessions.updated_at` — that's only touched by rename/create and would
+ * misrank a renamed-but-stale session above an active one — falling back to
+ * `created_at` for a session with no messages yet), mirroring the ordering
+ * `commitAutoClassification`'s `'start'` placement relies on to land the
+ * newest-inserted session at the very front.
+ */
+export function getUnassignedSessionsForClassification(
+  limit?: number,
+): Array<{ id: string; userMsg: string; aiMsg: string }> {
+  const db = getDb();
   const limitClause = typeof limit === 'number' ? 'LIMIT @limit' : '';
   const rows = db
     .prepare(
@@ -627,22 +691,17 @@ export function applyCategoryFilterToExisting(categoryId: string, limit?: number
     )
     .all(typeof limit === 'number' ? { limit } : {}) as Array<{ id: string }>;
 
-  const config: FilterCategoryConfig = { id: category.id, phrases: category.filter.phrases, matchMode: category.filter.matchMode };
-  let assigned = 0;
-  db.exec('BEGIN');
-  try {
-    for (const { id: sessionId } of rows) {
-      if (selectMatchingCategory(db, sessionId, [config])) {
-        setSessionCategory(sessionId, categoryId, 'start');
-        assigned++;
-      }
-    }
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-  db.exec('COMMIT');
-  return { checked: rows.length, assigned };
+  const userStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
+  );
+  const aiStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
+  );
+  return rows.map(({ id }) => ({
+    id,
+    userMsg: (userStmt.get(id) as { content: string } | undefined)?.content ?? '',
+    aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
+  }));
 }
 
 /**
@@ -660,8 +719,8 @@ export function applyCategoryFilterToExisting(categoryId: string, limit?: number
  * top-level or the category — the session lands:
  * - `'end'`: the manual/menu "Move to category" path — appended after
  *   everything else, matching how it has always behaved.
- * - `'start'`: the keyword-filter auto-assign path (`autoAssignCategoryForSession`,
- *   `applyCategoryFilterToExisting`) — placed first, the same MIN - 1
+ * - `'start'`: the embedding auto-classification path (`commitAutoClassification`,
+ *   `commitAutoClassifications`) — placed first, the same MIN - 1
  *   convention `createSession` already uses for a brand-new session, so a
  *   session the user is newly seeing land in this category surfaces at the
  *   top rather than getting buried under existing ones.

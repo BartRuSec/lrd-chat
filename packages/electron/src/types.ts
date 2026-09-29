@@ -10,43 +10,44 @@ export interface Session {
   updatedAt: number;
 }
 
-/** 'all' = a session must contain every phrase; 'any' = at least one. */
-export type CategoryFilterMatchMode = 'all' | 'any';
-
-/**
- * A category's optional keyword filter. When `active`, it auto-assigns a
- * currently-uncategorized session whose message content matches, evaluated
- * in category `sort_order` (display order = filter priority). Editing a
- * filter never retroactively changes existing assignments.
- */
-export interface CategoryFilter {
-  phrases: string[];
-  matchMode: CategoryFilterMatchMode;
-  active: boolean;
-}
-
 /** Named session group rendered as a sidebar block. Display order is DB-owned (`sort_order`) and rides the query. */
 export interface Category {
   id: string;
   name: string;
+  /** Optional extra signal for classification — distinguishes this category from similarly-named ones. Never required. */
+  description: string;
   /** Persisted collapse state (schema v12) — true = rows hidden. */
   collapsed: boolean;
-  filter: CategoryFilter;
+  /** Whether this category participates in embedding-based auto-classification (schema v5; renamed from the old keyword filter's `active`). */
+  autoClassifyActive: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-/** Input for `setCategoryFilter` — the whole filter config, replaced wholesale. */
-export interface CategoryFilterInput {
-  phrases: string[];
-  matchMode: CategoryFilterMatchMode;
+/** Input for `setCategoryContent` — name/description/auto-classify flag, replaced wholesale. */
+export interface CategoryContentInput {
+  name: string;
+  description: string;
   active: boolean;
 }
 
-/** Result of the bulk "apply to existing sessions" category-filter operation. */
-export interface ApplyCategoryFilterResult {
+/** Result of the bulk "classify unassigned sessions" operation. */
+export interface ClassifyUnassignedResult {
   checked: number;
   assigned: number;
+}
+
+/**
+ * Result of classifying one session (`categor:classifySession`) — see
+ * `packages/electron/src/db/embeddingClassifier.ts` for the decision rule.
+ * `score`/`runnerUp` are included even on `'no-match'` so the caller can log
+ * them for threshold calibration.
+ */
+export interface ClassifySessionResult {
+  outcome: 'classified' | 'no-match' | 'skipped';
+  categoryId: string | null;
+  score?: number;
+  runnerUp?: { categoryId: string; score: number };
 }
 
 /** One session whose user/assistant messages contain the search query. */
@@ -79,16 +80,6 @@ export interface Message {
   attachments?: AttachmentMeta[];
   /** Tool calls made while producing this message (assistant rows only). */
   toolCalls?: MessageToolCall[];
-}
-
-/**
- * Return of `addMessage`/`messages:add` — the persisted message plus the
- * category auto-assigned as a side effect of this call, if any (only ever
- * set when the session was previously uncategorized and a matching active
- * keyword filter fired); `null` otherwise.
- */
-export interface AddMessageResult extends Message {
-  autoAssignedCategoryId: string | null;
 }
 
 export interface Attachment {

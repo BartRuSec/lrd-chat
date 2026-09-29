@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
-import { CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD, CATEGORY_FILTER_APPLY_BATCH_SIZE } from '@lrdchat/constants';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -83,20 +83,20 @@ const uiStoreMock = (over: { sidebarOpen?: boolean } = {}) => ({
  * `createCategory` appends a new category so the render flow can assert the
  * resulting header.
  */
-const defaultMockFilter = { phrases: [] as string[], matchMode: 'any' as const, active: false };
 const mockCategories: {
   list: Array<{
     id: string;
     name: string;
+    description: string;
     collapsed: boolean;
-    filter: { phrases: string[]; matchMode: 'all' | 'any'; active: boolean };
+    autoClassifyActive: boolean;
     createdAt: number;
     updatedAt: number;
   }>;
 } = { list: [] };
 const mockCategoryActions = {
   createCategory: vi.fn((name: string) => {
-    const created = { id: 'c-new', name, collapsed: false, filter: defaultMockFilter, createdAt: 1, updatedAt: 1 };
+    const created = { id: 'c-new', name, description: '', collapsed: false, autoClassifyActive: false, createdAt: 1, updatedAt: 1 };
     mockCategories.list = [...mockCategories.list, created];
     return Promise.resolve(created);
   }),
@@ -104,8 +104,8 @@ const mockCategoryActions = {
   deleteCategory: vi.fn(() => Promise.resolve()),
   reorderCategories: vi.fn(() => Promise.resolve()),
   setCategoryCollapsed: vi.fn(() => Promise.resolve()),
-  setCategoryFilter: vi.fn(() => Promise.resolve()),
-  applyCategoryFilterToExisting: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
+  setCategoryContent: vi.fn(() => Promise.resolve()),
+  classifyUnassigned: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
 };
 vi.mock('../../hooks/useCategories', () => ({
   useCategories: () => ({
@@ -1344,8 +1344,9 @@ describe('Sidebar — categories', () => {
   const makeCategory = (id: string, name: string, collapsed = false) => ({
     id,
     name,
+    description: '',
     collapsed,
-    filter: defaultMockFilter,
+    autoClassifyActive: false,
     createdAt: 1,
     updatedAt: 1,
   });
@@ -1406,9 +1407,9 @@ describe('Sidebar — categories', () => {
     expect(screen.getByText('New Category')).toBeInTheDocument();
   });
 
-  it('a setCategoryFilter failure (e.g. the active-filter cap) surfaces its own message verbatim, keeping the dialog open', async () => {
-    mockCategoryActions.setCategoryFilter.mockImplementationOnce(() =>
-      Promise.reject(new Error('Failed to update category filter: maximum of 100 active filters already reached')),
+  it('a setCategoryContent failure (e.g. the active-classify cap) surfaces its own message verbatim, keeping the dialog open', async () => {
+    mockCategoryActions.setCategoryContent.mockImplementationOnce(() =>
+      Promise.reject(new Error('Failed to update category: maximum of 100 auto-classify categories already reached')),
     );
     render(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
@@ -1418,7 +1419,7 @@ describe('Sidebar — categories', () => {
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({
         severity: 'error',
-        message: 'Failed to update category filter: maximum of 100 active filters already reached',
+        message: 'Failed to update category: maximum of 100 auto-classify categories already reached',
       });
     });
     expect(screen.getByText('New Category')).toBeInTheDocument();
@@ -1721,57 +1722,59 @@ describe('Sidebar — categories', () => {
     );
   });
 
-  it('"Execute filter" is offered only for an active filter; below the confirm threshold it applies directly with no dialog', async () => {
+  it('"Execute filter" is offered only for an active category; below the confirm threshold it applies directly with no dialog', async () => {
     mockCategories.list = [
-      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+      { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
-    mockCategoryActions.applyCategoryFilterToExisting.mockResolvedValueOnce({ checked: 2, assigned: 1 });
+    mockCategoryActions.classifyUnassigned.mockResolvedValueOnce({ checked: 2, assigned: 1 });
     render(<Sidebar />);
 
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Execute filter'));
     expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument(); // no confirmation dialog
 
-    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledWith('c1'));
+    await waitFor(() =>
+      expect(mockCategoryActions.classifyUnassigned).toHaveBeenCalledWith('c1', undefined, expect.anything()),
+    );
     expect(mockShowToast).toHaveBeenCalledWith({
       severity: 'success',
       message: '1 of 2 chats assigned to "Work"',
     });
   });
 
-  it('an inactive filter never shows "Execute filter"', () => {
-    mockCategories.list = [makeCategory('c1', 'Work')]; // default filter is inactive
+  it('a category with auto-classify off never shows "Execute filter"', () => {
+    mockCategories.list = [makeCategory('c1', 'Work')]; // default is auto-classify off
     render(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     expect(screen.queryByText('Execute filter')).not.toBeInTheDocument();
   });
 
-  it('a failed apply-filter toasts "Failed to apply category filter"', async () => {
+  it('a failed classify-unassigned toasts "Failed to classify chats"', async () => {
     mockCategories.list = [
-      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+      { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
-    mockCategoryActions.applyCategoryFilterToExisting.mockRejectedValueOnce(new Error('boom'));
+    mockCategoryActions.classifyUnassigned.mockRejectedValueOnce(new Error('boom'));
     render(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Execute filter'));
     await waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to apply category filter' });
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to classify chats' });
     });
   });
 
   it('above the confirm threshold, "Execute filter" shows a confirmation dialog and reports progress in batches', async () => {
     mockCategories.list = [
-      { id: 'c1', name: 'Work', collapsed: false, filter: { phrases: ['react'], matchMode: 'any', active: true }, createdAt: 1, updatedAt: 1 },
+      { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
-    const total = CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD + 1;
+    const total = CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD + 1;
     mockStore.sessions = Array.from({ length: total }, (_, i) => makeCatSession(`s${i}`, `Chat ${i}`, null));
 
     // Two full batches then a short final batch to end the loop.
-    mockCategoryActions.applyCategoryFilterToExisting
-      .mockResolvedValueOnce({ checked: CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: CATEGORY_FILTER_APPLY_BATCH_SIZE })
-      .mockResolvedValueOnce({ checked: CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: CATEGORY_FILTER_APPLY_BATCH_SIZE })
-      .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_FILTER_APPLY_BATCH_SIZE, assigned: 0 });
+    mockCategoryActions.classifyUnassigned
+      .mockResolvedValueOnce({ checked: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE })
+      .mockResolvedValueOnce({ checked: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE })
+      .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: 0 });
 
     render(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
@@ -1780,15 +1783,15 @@ describe('Sidebar — categories', () => {
 
     fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
 
-    await waitFor(() => expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mockCategoryActions.classifyUnassigned).toHaveBeenCalledTimes(3));
     // `reload: false` on every batch — the sidebar reloads once itself after the loop, not per batch.
-    expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenNthCalledWith(1, 'c1', CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
-    expect(mockCategoryActions.applyCategoryFilterToExisting).toHaveBeenNthCalledWith(3, 'c1', CATEGORY_FILTER_APPLY_BATCH_SIZE, false);
+    expect(mockCategoryActions.classifyUnassigned).toHaveBeenNthCalledWith(1, 'c1', CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
+    expect(mockCategoryActions.classifyUnassigned).toHaveBeenNthCalledWith(3, 'c1', CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({
         severity: 'success',
-        message: `${2 * CATEGORY_FILTER_APPLY_BATCH_SIZE} of ${total} chats assigned to "Work"`,
+        message: `${2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE} of ${total} chats assigned to "Work"`,
       }),
     );
     expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument();
@@ -1809,16 +1812,18 @@ describe('Sidebar — category drag & drop', () => {
       categories: Array<{
         id: string;
         name: string;
+        description: string;
         collapsed: boolean;
-        filter: { phrases: string[]; matchMode: 'all' | 'any'; active: boolean };
+        autoClassifyActive: boolean;
         createdAt: number;
         updatedAt: number;
       }>;
     } = {
       categories: seed.map((c) => ({
         ...c,
+        description: '',
         collapsed: false,
-        filter: { phrases: [], matchMode: 'any' as const, active: false },
+        autoClassifyActive: false,
         createdAt: 1,
         updatedAt: 1,
       })),
@@ -1856,8 +1861,8 @@ describe('Sidebar — category drag & drop', () => {
         deleteCategory: vi.fn(() => Promise.resolve()),
         reorderCategories: mockReorderCategories,
         setCategoryCollapsed: vi.fn(() => Promise.resolve()),
-        setCategoryFilter: vi.fn(() => Promise.resolve()),
-        applyCategoryFilterToExisting: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
+        setCategoryContent: vi.fn(() => Promise.resolve()),
+        classifyUnassigned: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
       }),
     }));
     vi.doMock('../../stores/uiStore', () => ({

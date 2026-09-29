@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { NewMcpServerInput } from '../types.js';
 import { resetFtsBrokenForTests } from './ftsSearch.js';
-import { MAX_ACTIVE_CATEGORY_FILTERS } from '@lrdchat/constants';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 
 interface ShimStatement {
   run: (...params: unknown[]) => unknown;
@@ -985,104 +985,122 @@ describe('categories', () => {
   });
 });
 
-describe('setCategoryFilter', () => {
-  it('persists and round-trips phrases/matchMode/active, bumping updated_at', () => {
+describe('setCategoryContent', () => {
+  it('persists and round-trips name/description/active, bumping updated_at', () => {
     const a = db.createCategory('Work');
     const before = Date.now();
-    const updated = db.setCategoryFilter(a.id, { phrases: ['react', ' JSX '], matchMode: 'all', active: true });
-    expect(updated).toMatchObject({ filter: { phrases: ['react', 'JSX'], matchMode: 'all', active: true } });
+    const updated = db.setCategoryContent(a.id, { name: 'Work 2', description: 'client emails', active: true });
+    expect(updated).toMatchObject({ name: 'Work 2', description: 'client emails', autoClassifyActive: true });
     expect(updated?.updatedAt).toBeGreaterThanOrEqual(before);
-    expect(db.getCategory(a.id)?.filter).toEqual({ phrases: ['react', 'JSX'], matchMode: 'all', active: true });
+    expect(db.getCategory(a.id)).toMatchObject({ name: 'Work 2', description: 'client emails', autoClassifyActive: true });
   });
 
-  it('trims and drops empty phrases', () => {
+  it('trims name and description', () => {
     const a = db.createCategory('Work');
-    const updated = db.setCategoryFilter(a.id, { phrases: ['  ', 'x', ''], matchMode: 'any', active: false });
-    expect(updated?.filter.phrases).toEqual(['x']);
+    const updated = db.setCategoryContent(a.id, { name: '  Work  ', description: '  client emails  ', active: false });
+    expect(updated).toMatchObject({ name: 'Work', description: 'client emails' });
   });
 
   it('unknown category id throws', () => {
-    expect(() => db.setCategoryFilter('ghost', { phrases: [], matchMode: 'any', active: false })).toThrow(
-      "setCategoryFilter: unknown category id 'ghost'",
+    expect(() => db.setCategoryContent('ghost', { name: 'X', description: '', active: false })).toThrow(
+      "setCategoryContent: unknown category id 'ghost'",
     );
   });
 
-  it('invalid matchMode throws', () => {
+  it('a name/description change nulls out the cached embedding — lazily recomputed later', () => {
     const a = db.createCategory('Work');
-    expect(() =>
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      db.setCategoryFilter(a.id, { phrases: [], matchMode: 'bogus' as any, active: false }),
-    ).toThrow("setCategoryFilter: invalid matchMode 'bogus'");
+    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' }]);
+    db.setCategoryContent(a.id, { name: 'Work', description: '', active: true }); // active flips, but name/description are unchanged
+
+    // Unchanged content: the cached embedding survives.
+    expect(db.getCategoriesNeedingEmbedding('m1')).toHaveLength(0);
+
+    db.setCategoryContent(a.id, { name: 'Work', description: 'now with a description', active: true });
+
+    // Content changed: the embedding is invalidated, so the category is
+    // reported as needing a fresh one again.
+    expect(db.getCategoriesNeedingEmbedding('m1').map((c) => c.id)).toEqual([a.id]);
   });
 
-  it('rejects activating past MAX_ACTIVE_CATEGORY_FILTERS, leaving the row untouched', () => {
-    for (let i = 0; i < MAX_ACTIVE_CATEGORY_FILTERS; i++) {
+  it('rejects activating past MAX_ACTIVE_CLASSIFY_CATEGORIES, leaving the row untouched', () => {
+    for (let i = 0; i < MAX_ACTIVE_CLASSIFY_CATEGORIES; i++) {
       const c = db.createCategory(`Cat ${i}`);
-      db.setCategoryFilter(c.id, { phrases: ['x'], matchMode: 'any', active: true });
+      db.setCategoryContent(c.id, { name: c.name, description: '', active: true });
     }
     const extra = db.createCategory('One too many');
-    expect(() => db.setCategoryFilter(extra.id, { phrases: ['y'], matchMode: 'any', active: true })).toThrow(
-      `setCategoryFilter: maximum of ${MAX_ACTIVE_CATEGORY_FILTERS} active filters already reached`,
+    expect(() => db.setCategoryContent(extra.id, { name: extra.name, description: '', active: true })).toThrow(
+      `setCategoryContent: maximum of ${MAX_ACTIVE_CLASSIFY_CATEGORIES} auto-classify categories already reached`,
     );
-    expect(db.getCategory(extra.id)?.filter.active).toBe(false);
+    expect(db.getCategory(extra.id)?.autoClassifyActive).toBe(false);
   });
 
   it('re-saving an already-active category does not count itself against the cap', () => {
-    for (let i = 0; i < MAX_ACTIVE_CATEGORY_FILTERS; i++) {
+    for (let i = 0; i < MAX_ACTIVE_CLASSIFY_CATEGORIES; i++) {
       const c = db.createCategory(`Cat ${i}`);
-      db.setCategoryFilter(c.id, { phrases: ['x'], matchMode: 'any', active: true });
+      db.setCategoryContent(c.id, { name: c.name, description: '', active: true });
     }
     const all = db.getAllCategories();
-    // Re-activating (e.g. editing keywords) an already-active category must
-    // not be blocked by its own row counting toward the cap.
+    // Re-activating (e.g. editing the description) an already-active category
+    // must not be blocked by its own row counting toward the cap.
     expect(() =>
-      db.setCategoryFilter(all[0].id, { phrases: ['x', 'y'], matchMode: 'any', active: true }),
+      db.setCategoryContent(all[0].id, { name: all[0].name, description: 'updated', active: true }),
     ).not.toThrow();
   });
 });
 
-describe('autoAssignCategoryForSession', () => {
-  it('returns null and writes nothing when no category has an active filter', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    db.createCategory('Work'); // filter never set — inactive by default
-    expect(db.autoAssignCategoryForSession(s.id)).toBeNull();
-    expect(db.getSession(s.id)?.categoryId).toBeNull();
+describe('category embeddings — getCategoriesNeedingEmbedding / saveCategoryEmbeddings / getActiveClassifiableCategories', () => {
+  it('an active category with no cached embedding needs one; an inactive category never does', () => {
+    const active = db.createCategory('Active');
+    db.setCategoryContent(active.id, { name: active.name, description: '', active: true });
+    const inactive = db.createCategory('Inactive');
+
+    const needing = db.getCategoriesNeedingEmbedding('m1').map((c) => c.id);
+    expect(needing).toContain(active.id);
+    expect(needing).not.toContain(inactive.id);
   });
 
-  it('returns null and does not override an already-categorized session', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const manual = db.createCategory('Manual');
-    db.setSessionCategory(s.id, manual.id);
-    const auto = db.createCategory('Auto');
-    db.setCategoryFilter(auto.id, { phrases: ['hello'], matchMode: 'any', active: true });
-    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'hello there' });
+  it('a cached embedding computed with a DIFFERENT model is reported as stale', () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0]), model: 'old-model' }]);
 
-    expect(db.autoAssignCategoryForSession(s.id)).toBeNull();
-    expect(db.getSession(s.id)?.categoryId).toBe(manual.id);
+    expect(db.getCategoriesNeedingEmbedding('old-model')).toHaveLength(0); // fresh for THIS model
+    expect(db.getCategoriesNeedingEmbedding('new-model').map((c) => c.id)).toEqual([a.id]); // stale for a different one
   });
 
-  it('assigns a session matching a single active filter', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const cat = db.createCategory('React');
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
-    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'tell me about react hooks' });
+  it('saveCategoryEmbeddings round-trips through getActiveClassifiableCategories, ordered sort_order ASC', () => {
+    const a = db.createCategory('A');
+    const b = db.createCategory('B');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.setCategoryContent(b.id, { name: b.name, description: '', active: true });
+    db.saveCategoryEmbeddings([
+      { id: b.id, embedding: new Float32Array([0, 1, 0]), model: 'm1' },
+      { id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' },
+    ]);
 
-    const assigned = db.autoAssignCategoryForSession(s.id);
-
-    expect(assigned).toBe(cat.id);
-    expect(db.getSession(s.id)?.categoryId).toBe(cat.id);
+    const classifiable = db.getActiveClassifiableCategories();
+    expect(classifiable.map((c) => c.id)).toEqual([a.id, b.id]); // sort_order order, not save order
+    expect(Array.from(classifiable[0].embedding)).toEqual([1, 0, 0]);
+    expect(Array.from(classifiable[1].embedding)).toEqual([0, 1, 0]);
   });
 
-  it('places the auto-assigned session FIRST in the category, ahead of an existing member', () => {
+  it('getActiveClassifiableCategories omits an active category with no embedding yet', () => {
+    const a = db.createCategory('A');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    expect(db.getActiveClassifiableCategories()).toHaveLength(0);
+  });
+});
+
+describe('commitAutoClassification / commitAutoClassifications', () => {
+  it('assigns an uncategorized session, placing it FIRST in the category', () => {
     const existing = db.createSession({ id: 'existing', name: 'Existing', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('React');
     db.setSessionCategory(existing.id, cat.id);
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
-
     const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'react hooks' });
-    db.autoAssignCategoryForSession(s.id);
 
+    const assigned = db.commitAutoClassification(s.id, cat.id);
+
+    expect(assigned).toBe(cat.id);
     const raw = db
       .getDb()
       .prepare('SELECT id FROM sessions WHERE category_id = ? ORDER BY sort_order ASC')
@@ -1090,94 +1108,68 @@ describe('autoAssignCategoryForSession', () => {
     expect(raw.map((r) => r.id)).toEqual(['s1', 'existing']);
   });
 
-  it('picks the sort_order-first category when multiple active filters match', () => {
+  it('returns null and never overrides an already-categorized session', () => {
     const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const first = db.createCategory('First');
-    const second = db.createCategory('Second');
-    db.setCategoryFilter(first.id, { phrases: ['hello'], matchMode: 'any', active: true });
-    db.setCategoryFilter(second.id, { phrases: ['hello'], matchMode: 'any', active: true });
-    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'hello world' });
+    const manual = db.createCategory('Manual');
+    const auto = db.createCategory('Auto');
+    db.setSessionCategory(s.id, manual.id);
 
-    expect(db.autoAssignCategoryForSession(s.id)).toBe(first.id);
+    expect(db.commitAutoClassification(s.id, auto.id)).toBeNull();
+    expect(db.getSession(s.id)?.categoryId).toBe(manual.id);
   });
 
-  it("respects matchMode 'all' — no assignment when only some phrases match", () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const cat = db.createCategory('Both');
-    db.setCategoryFilter(cat.id, { phrases: ['react', 'typescript'], matchMode: 'all', active: true });
-    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'i love react' });
+  it('commitAutoClassifications assigns each in one batch, excluding any that lost the race to a manual move', () => {
+    const cat = db.createCategory('React');
+    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const manual = db.createCategory('Manual');
+    db.setSessionCategory(s2.id, manual.id); // s2 already categorized before the batch runs
 
-    expect(db.autoAssignCategoryForSession(s.id)).toBeNull();
-    expect(db.getSession(s.id)?.categoryId).toBeNull();
+    const assigned = db.commitAutoClassifications([
+      { sessionId: s1.id, categoryId: cat.id },
+      { sessionId: s2.id, categoryId: cat.id },
+    ]);
+
+    expect(assigned).toBe(1);
+    expect(db.getSession(s1.id)?.categoryId).toBe(cat.id);
+    expect(db.getSession(s2.id)?.categoryId).toBe(manual.id); // untouched
   });
 });
 
-describe('applyCategoryFilterToExisting', () => {
-  it('only assigns currently-unassigned sessions matching the filter; leaves others untouched', () => {
-    const cat = db.createCategory('React');
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
+describe('getUnassignedSessionsForClassification', () => {
+  it('only returns currently-unassigned sessions, with their first user/assistant message text', () => {
     const other = db.createCategory('Other');
+    const unassigned = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: unassigned.id, role: 'user', content: 'hello there' });
+    db.addMessage({ id: 'm2', sessionId: unassigned.id, role: 'assistant', content: 'hi, how can I help?' });
 
-    const matching = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: matching.id, role: 'user', content: 'react is great' });
+    const categorized = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm3', sessionId: categorized.id, role: 'user', content: 'irrelevant' });
+    db.setSessionCategory(categorized.id, other.id);
 
-    const nonMatching = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm2', sessionId: nonMatching.id, role: 'user', content: 'vue is great' });
+    const result = db.getUnassignedSessionsForClassification();
 
-    const alreadyCategorized = db.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm3', sessionId: alreadyCategorized.id, role: 'user', content: 'react is great' });
-    db.setSessionCategory(alreadyCategorized.id, other.id);
-
-    const result = db.applyCategoryFilterToExisting(cat.id);
-
-    expect(result).toEqual({ checked: 2, assigned: 1 }); // only the two unassigned sessions are checked
-    expect(db.getSession(matching.id)?.categoryId).toBe(cat.id);
-    expect(db.getSession(nonMatching.id)?.categoryId).toBeNull();
-    expect(db.getSession(alreadyCategorized.id)?.categoryId).toBe(other.id); // untouched
+    expect(result).toEqual([{ id: 's1', userMsg: 'hello there', aiMsg: 'hi, how can I help?' }]);
   });
 
-  it('assigns matches at the FRONT of the category, most-recently-active first', () => {
-    const cat = db.createCategory('React');
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
+  it('a session with no assistant reply yet gets an empty aiMsg', () => {
+    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'hello' });
 
-    const older = db.createSession({ id: 'older', name: 'Older', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm-older', sessionId: older.id, role: 'user', content: 'react is great' });
-    const newer = db.createSession({ id: 'newer', name: 'Newer', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm-newer', sessionId: newer.id, role: 'user', content: 'react is great too' });
-
-    // Force a deterministic activity gap (see the ordering test below for
-    // why this can't rely on wall-clock speed).
-    const raw = db.getDb();
-    raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(1000, 'm-older');
-    raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(2000, 'm-newer');
-
-    db.applyCategoryFilterToExisting(cat.id);
-
-    const order = db
-      .getDb()
-      .prepare('SELECT id FROM sessions WHERE category_id = ? ORDER BY sort_order ASC')
-      .all(cat.id) as Array<{ id: string }>;
-    // Most recently active lands first — not just "assigned", but ordered.
-    expect(order.map((r) => r.id)).toEqual(['newer', 'older']);
+    expect(db.getUnassignedSessionsForClassification()).toEqual([{ id: 's1', userMsg: 'hello', aiMsg: '' }]);
   });
 
   it('limit selects the N LEAST-recently-ACTIVE remaining unassigned sessions, not by sessions.updated_at', () => {
-    // Repeated limited calls (used by the renderer to show progress) must
-    // process oldest-activity-first so that later, more-recent batches keep
-    // landing further toward the front — see the composition test below.
-    const cat = db.createCategory('React');
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
-
     // "stale": its only message is old, but it was renamed recently (bumps
     // sessions.updated_at without adding real activity).
     const stale = db.createSession({ id: 'stale', name: 'Stale', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm-stale', sessionId: stale.id, role: 'user', content: 'react long ago' });
+    db.addMessage({ id: 'm-stale', sessionId: stale.id, role: 'user', content: 'long ago' });
     db.renameSession(stale.id, 'Stale renamed');
 
     // "active": never renamed, but its message is recent — must NOT be
     // picked by a limit of 1 (it's the more-recent one, saved for a later batch).
     const active = db.createSession({ id: 'active', name: 'Active', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm-active', sessionId: active.id, role: 'user', content: 'react just now' });
+    db.addMessage({ id: 'm-active', sessionId: active.id, role: 'user', content: 'just now' });
 
     // Force a deterministic activity gap regardless of wall-clock speed, and
     // push stale's updated_at WAY past active's message time — proving the
@@ -1187,71 +1179,43 @@ describe('applyCategoryFilterToExisting', () => {
     raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(2000, 'm-active');
     raw.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(9_999_999, stale.id);
 
-    const result = db.applyCategoryFilterToExisting(cat.id, 1);
+    const result = db.getUnassignedSessionsForClassification(1);
 
-    expect(result.checked).toBe(1);
-    expect(db.getSession(stale.id)?.categoryId).toBe(cat.id);
-    expect(db.getSession(active.id)?.categoryId).toBeNull();
+    expect(result.map((r) => r.id)).toEqual(['stale']);
   });
 
-  it('repeated limited calls compose into the same final categorization and ordering as one unlimited call', () => {
-    // Each scenario runs against its own fresh DB (via setDbPathForTests) so
-    // the "chunked" and "unlimited" runs never share an unassigned-session
-    // pool — both filters would otherwise race over the same rows.
-    const setupSessions = () => {
-      const cat = db.createCategory('React');
-      db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: true });
-      const raw = db.getDb();
-      const make = (id: string, activityMs: number) => {
-        db.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
-        db.addMessage({ id: `m-${id}`, sessionId: id, role: 'user', content: 'react is great' });
-        raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(activityMs, `m-${id}`);
-      };
-      // Four sessions, oldest to newest activity.
-      make('a', 1000);
-      make('b', 1001);
-      make('c', 2000);
-      make('d', 2001);
-      return cat;
-    };
-    const orderOf = (catId: string) =>
-      (db.getDb().prepare('SELECT id FROM sessions WHERE category_id = ? ORDER BY sort_order ASC').all(catId) as Array<{ id: string }>).map(
-        (r) => r.id,
-      );
-
-    const chunked = setupSessions();
-    let checked = 0;
-    do {
-      checked = db.applyCategoryFilterToExisting(chunked.id, 1).checked;
-    } while (checked > 0);
-    const chunkedOrder = orderOf(chunked.id);
-
-    db.closeDb();
-    dbFile = path.join(tmpDir, 'test2.db');
-    db.setDbPathForTests(dbFile);
-    const unlimited = setupSessions();
-    db.applyCategoryFilterToExisting(unlimited.id);
-    const unlimitedOrder = orderOf(unlimited.id);
-
-    expect(chunkedOrder).toEqual(unlimitedOrder);
-    expect(chunkedOrder).toEqual(['d', 'c', 'b', 'a']);
-  });
-
-  it('throws when the filter is not active; unknown category id throws', () => {
+  it("repeated limited calls (composing to a 'start'-placement batch) compose the same final order as one unlimited pass", () => {
+    // Mirrors the old applyCategoryFilterToExisting composition test: as long
+    // as a caller commits each batch via commitAutoClassification('start')
+    // before fetching the next, repeated limited calls compose into the same
+    // final front-to-back order as processing everything in one pass.
     const cat = db.createCategory('React');
-    db.setCategoryFilter(cat.id, { phrases: ['react'], matchMode: 'any', active: false });
-    expect(() => db.applyCategoryFilterToExisting(cat.id)).toThrow(
-      `applyCategoryFilterToExisting: category '${cat.id}' filter is not active`,
-    );
-    expect(() => db.applyCategoryFilterToExisting('ghost')).toThrow(
-      "applyCategoryFilterToExisting: unknown category id 'ghost'",
-    );
+    const raw = db.getDb();
+    const make = (id: string, activityMs: number) => {
+      db.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
+      db.addMessage({ id: `m-${id}`, sessionId: id, role: 'user', content: 'hi' });
+      raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(activityMs, `m-${id}`);
+    };
+    // Four sessions, oldest to newest activity.
+    make('a', 1000);
+    make('b', 1001);
+    make('c', 2000);
+    make('d', 2001);
+
+    let batch = db.getUnassignedSessionsForClassification(1);
+    while (batch.length > 0) {
+      for (const s of batch) db.commitAutoClassification(s.id, cat.id);
+      batch = db.getUnassignedSessionsForClassification(1);
+    }
+
+    const order = (
+      db.getDb().prepare('SELECT id FROM sessions WHERE category_id = ? ORDER BY sort_order ASC').all(cat.id) as Array<{ id: string }>
+    ).map((r) => r.id);
+    expect(order).toEqual(['d', 'c', 'b', 'a']);
   });
 
-  it('an active filter with no phrases is a no-op', () => {
-    const cat = db.createCategory('Empty');
-    db.setCategoryFilter(cat.id, { phrases: [], matchMode: 'any', active: true });
-    expect(db.applyCategoryFilterToExisting(cat.id)).toEqual({ checked: 0, assigned: 0 });
+  it('an empty pool returns an empty array', () => {
+    expect(db.getUnassignedSessionsForClassification()).toEqual([]);
   });
 });
 

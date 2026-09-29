@@ -161,7 +161,7 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
         >
           Edit
         </MenuItem>
-        {category.filter.active && (
+        {category.autoClassifyActive && (
           <MenuItem
             onClick={() => {
               closeMenu();

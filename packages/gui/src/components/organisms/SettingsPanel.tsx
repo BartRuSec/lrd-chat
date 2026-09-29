@@ -3,6 +3,7 @@ import { Box, Button, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../../stores/uiStore';
+import { useCategoryStore } from '../../stores/categoryStore';
 import type { EndpointCheckResult, ApiType } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
@@ -38,6 +39,7 @@ const SettingsPanel: React.FC = () => {
     maxTokens,
     contextTokens,
     apiType,
+    embeddingsModel,
     updateSetting,
     resetSettings,
     testConnection,
@@ -57,6 +59,7 @@ const SettingsPanel: React.FC = () => {
     setLastStoreApiKey(apiKey);
     setLocalApiKey(apiKey || '');
   }
+  const [localEmbeddingsModel, setLocalEmbeddingsModel] = useState(embeddingsModel ?? '');
   const [localSystemPrompt, setLocalSystemPrompt] = useState(systemPrompt);
   // Both token fields are held as strings so the user can clear them entirely
   // (a numeric state would snap an emptied field back to 0).
@@ -85,6 +88,16 @@ const SettingsPanel: React.FC = () => {
   const handleApiTypeChange = async (value: ApiType) => {
     if (value === apiType) return;
     updateSetting('apiType', value);
+    // Anthropic has no embeddings API at all — auto-classification simply
+    // cannot work on this connection regardless of each category's own
+    // toggle. A one-time heads-up when there's something that would actually
+    // stop working; this doesn't touch any category's stored flag.
+    if (value === 'anthropic' && useCategoryStore.getState().categories.some((c) => c.autoClassifyActive)) {
+      useUiStore.getState().showToast({
+        severity: 'warning',
+        message: 'Anthropic API — automatic categorization disabled for all categories.',
+      });
+    }
     try {
       await resetForEndpointSwitch();
       void checkBackendConnection();
@@ -134,6 +147,7 @@ const SettingsPanel: React.FC = () => {
     // brand-new key (no key was ever stored, so `apiKey` stays falsy) can
     // still be saved.
     if (apiKeyLoaded) updateSetting('apiKey', localApiKey);
+    updateSetting('embeddingsModel', localEmbeddingsModel.trim());
     updateSetting('systemPrompt', localSystemPrompt);
     updateSetting('maxTokens', Number(localMaxTokens));
     // contextTokens is not a guarded field: rather than blocking the save (or
@@ -178,6 +192,7 @@ const SettingsPanel: React.FC = () => {
     resetSettings();
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
     setLocalApiKey('');
+    setLocalEmbeddingsModel('');
     setLocalSystemPrompt(DEFAULT_SYSTEM_PROMPT);
     setLocalMaxTokens('4096');
     setLocalContextTokens(String(DEFAULT_CONTEXT_TOKENS));
@@ -216,6 +231,9 @@ const SettingsPanel: React.FC = () => {
         isTesting={isTesting}
         onTest={() => void handleTest()}
         lastCheck={lastCheck}
+        localEmbeddingsModel={localEmbeddingsModel}
+        onEmbeddingsModelChange={setLocalEmbeddingsModel}
+        onEmbeddingsModelBlur={handleSaveOnBlur}
       />
 
       <GenerationSettingsSection

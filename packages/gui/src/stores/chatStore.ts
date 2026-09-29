@@ -175,11 +175,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // User messages only — assistant/system messages are persisted by the
     // generation lifecycle (see the policy table in finalizeTurn).
     addMessage: async (message) => {
-      const { autoAssignedCategoryId, ...msg } = await db.addMessage(message);
-      if (autoAssignedCategoryId) {
-        useSessionStore.getState().applyAutoAssignedCategory(message.sessionId, autoAssignedCategoryId);
-        useCategoryStore.getState().expandCategoryIfCollapsed(autoAssignedCategoryId);
-      }
+      const msg = await db.addMessage(message);
       // Append when `messages` already holds THIS session's rows, OR when it
       // is currently empty — an empty array belongs to no session, so there
       // is nothing to corrupt (this is what keeps a brand-new chat's first

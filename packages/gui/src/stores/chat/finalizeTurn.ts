@@ -92,12 +92,6 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
           model,
           ...(tools.length > 0 ? { toolCalls: tools } : {}),
         })
-        .then((result) => {
-          if (result.autoAssignedCategoryId) {
-            useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
-            ctx.expandCategoryIfCollapsed(result.autoAssignedCategoryId);
-          }
-        })
         .catch((e) => console.error('Failed to persist response:', e));
     }
 
@@ -105,12 +99,6 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     if (marker && sessionExists()) {
       await db
         .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker })
-        .then((result) => {
-          if (result.autoAssignedCategoryId) {
-            useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.autoAssignedCategoryId);
-            ctx.expandCategoryIfCollapsed(result.autoAssignedCategoryId);
-          }
-        })
         .catch((e) => console.error('Failed to persist turn marker:', e));
     }
   }
@@ -149,15 +137,24 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     }
   }
 
-  if (status === 'done') await promoteAndTitle(sessionId);
+  if (status === 'done') await promoteAndTitle(sessionId, ctx);
 };
 
 /**
- * Promote a deferred ("New Chat") session and give it an AI-generated title —
- * only after a turn actually succeeded, so a failed first message never
- * renames anything.
+ * Promote a deferred ("New Chat") session, give it an AI-generated title, and
+ * trigger embedding-based category auto-classification — only after a turn
+ * actually succeeded, so a failed first message never renames or classifies
+ * anything.
+ *
+ * Both titling and classification are gated on `isNewChatName(session.name)`
+ * — the session's title staying "New Chat"-like is, in practice, "this is
+ * still the first exchange" (the heuristic title fallback below almost
+ * always renames it away from that on the very first successful turn), so
+ * this one guard doubles as classification's "only once per session" gate
+ * too — no separate "already attempted" column needed. Classification does
+ * NOT wait on titling's own success; they just happen to share this trigger.
  */
-const promoteAndTitle = async (sessionId: string): Promise<void> => {
+const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Promise<void> => {
   const ss = useSessionStore.getState();
   if (ss.pendingSessionId === sessionId) {
     // Only steal focus if the user is still looking at this session — a
@@ -181,6 +178,27 @@ const promoteAndTitle = async (sessionId: string): Promise<void> => {
   if (!userMsg) return;
 
   const settings = useSettingsStore.getState();
+
+  db.classifySession({
+    sessionId,
+    userMsg,
+    aiMsg,
+    apiEndpoint: settings.apiEndpoint,
+    apiKey: settings.apiKey,
+    apiType: settings.apiType,
+    embeddingsModel: settings.embeddingsModel,
+  })
+    .then((result) => {
+      if (result.outcome === 'classified' && result.categoryId) {
+        useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.categoryId);
+        ctx.expandCategoryIfCollapsed(result.categoryId);
+      }
+      // Calibration signal for EMBEDDING_MATCH_FLOOR/EMBEDDING_MATCH_MARGIN
+      // (@lrdchat/constants) — both are starting placeholders, tuned from
+      // real scores once there's real usage.
+      console.debug('[classify]', sessionId, result);
+    })
+    .catch((e) => console.error('Auto-classification failed:', e));
 
   try {
     const title = await generateTitleWithAI(

@@ -21,10 +21,12 @@ export interface ApplyCategoryFilterDialogProps {
 
 /**
  * Threshold-gated confirmation for "Execute filter" (category menu, shown
- * only when the category's filter is active and the unassigned count exceeds
- * `CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD` — a smaller count applies
- * directly with no dialog). Operates ONLY on currently-unassigned sessions —
- * categorized sessions are never touched.
+ * only when the category has auto-classify active and the unassigned count
+ * exceeds `CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD` — a smaller count
+ * applies directly with no dialog). Operates ONLY on currently-unassigned
+ * sessions — categorized sessions are never touched. A session is assigned
+ * to this category only when it's that session's best match among ALL
+ * active categories, not merely "does it clear this one's own bar".
  */
 const ApplyCategoryFilterDialog: React.FC<ApplyCategoryFilterDialogProps> = ({
   open,
@@ -43,7 +45,7 @@ const ApplyCategoryFilterDialog: React.FC<ApplyCategoryFilterDialogProps> = ({
         {progress ? (
           <>
             <Typography sx={{ mt: 1, mb: 1.5 }}>
-              Applying "{category.name}"'s keyword filter… {progress.processed} of {progress.total}
+              Classifying chats for "{category.name}"… {progress.processed} of {progress.total}
             </Typography>
             <LinearProgress
               variant="determinate"
@@ -56,7 +58,7 @@ const ApplyCategoryFilterDialog: React.FC<ApplyCategoryFilterDialogProps> = ({
           </>
         ) : (
           <Typography sx={{ mt: 1 }}>
-            Check {unassignedCount} unassigned chats against "{category.name}"'s keyword filter? This may take a moment.
+            Check {unassignedCount} unassigned chats for a match with "{category.name}"? This may take a moment.
           </Typography>
         )}
       </DialogContent>

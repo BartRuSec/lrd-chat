@@ -16,6 +16,9 @@ const makeProps = () => ({
   isTesting: false,
   onTest: vi.fn(),
   lastCheck: null as EndpointCheckResult | null,
+  localEmbeddingsModel: '',
+  onEmbeddingsModelChange: vi.fn(),
+  onEmbeddingsModelBlur: vi.fn(),
 });
 
 describe('ConnectionSettingsSection', () => {
@@ -67,5 +70,20 @@ describe('ConnectionSettingsSection', () => {
       />,
     );
     expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('the embeddings model field is editable for an openai connection', () => {
+    const props = makeProps();
+    render(<ConnectionSettingsSection {...props} localEmbeddingsModel="text-embedding-3-small" />);
+    const field = screen.getByLabelText('Embeddings model') as HTMLInputElement;
+    expect(field).not.toBeDisabled();
+    expect(field.value).toBe('text-embedding-3-small');
+    fireEvent.change(field, { target: { value: 'other-model' } });
+    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('other-model');
+  });
+
+  it('the embeddings model field is disabled for an anthropic connection — Anthropic has no embeddings API', () => {
+    render(<ConnectionSettingsSection {...makeProps()} apiType="anthropic" localEmbeddingsModel="text-embedding-3-small" />);
+    expect(screen.getByLabelText('Embeddings model')).toBeDisabled();
   });
 });

@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useUiStore } from '../../stores/uiStore';
+import { useCategoryStore } from '../../stores/categoryStore';
 
 const mockUpdateSetting = vi.fn();
 const mockResetSettings = vi.fn();
@@ -57,7 +58,8 @@ describe('SettingsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCheckBackendConnection.mockResolvedValue(undefined);
-    useUiStore.setState({ theme: { mode: 'dark', skin: 'graphite' } });
+    useUiStore.setState({ theme: { mode: 'dark', skin: 'graphite' }, toasts: [] });
+    useCategoryStore.setState({ categories: [] });
   });
 
   it('renders settings form', () => {
@@ -110,6 +112,32 @@ describe('SettingsPanel', () => {
 
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('apiType', 'openai');
     expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
+  });
+
+  it('switching to Anthropic while a category has auto-classify active warns that categorization is now disabled', () => {
+    useCategoryStore.setState({
+      categories: [
+        { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
+      ],
+    });
+    render(<SettingsPanel />);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
+
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      severity: 'warning',
+      message: 'Anthropic API — automatic categorization disabled for all categories.',
+    });
+  });
+
+  it('switching to Anthropic with no auto-classify categories active shows no warning', () => {
+    render(<SettingsPanel />);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
+
+    expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
   it('Save button removed; Reset button remains', () => {

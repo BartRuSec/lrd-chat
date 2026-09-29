@@ -20,6 +20,7 @@ const defaultSettings: Settings = {
   exposeAttachmentPaths: true,
   reasoningControlEnabled: false,
   reasoningEnabled: true,
+  embeddingsModel: '',
 };
 
 interface SettingsState extends Settings {
@@ -188,6 +189,7 @@ export const useSettingsStore = create<SettingsState>()(
         exposeAttachmentPaths: s.exposeAttachmentPaths,
         reasoningControlEnabled: s.reasoningControlEnabled,
         reasoningEnabled: s.reasoningEnabled,
+        embeddingsModel: s.embeddingsModel,
       }),
     }
   )

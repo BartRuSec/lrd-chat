@@ -1,4 +1,4 @@
-import type { Session, Category, CategoryFilterInput, ApplyCategoryFilterResult, Message, AddMessageResult, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, ApiType, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -100,17 +100,31 @@ export async function setCategoryCollapsed(id: string, collapsed: boolean): Prom
   return electron.setCategoryCollapsed(id, collapsed);
 }
 
-export async function setCategoryFilter(id: string, filter: CategoryFilterInput): Promise<Category> {
+export async function setCategoryContent(id: string, content: CategoryContentInput): Promise<Category> {
   const electron = checkElectron();
-  return electron.setCategoryFilter(id, filter);
+  return electron.setCategoryContent(id, content);
 }
 
-export async function applyCategoryFilterToExisting(
+export async function classifySession(params: {
+  sessionId: string;
+  userMsg: string;
+  aiMsg: string;
+  apiEndpoint: string;
+  apiKey?: string;
+  apiType: ApiType;
+  embeddingsModel?: string;
+}): Promise<ClassifySessionResult> {
+  const electron = checkElectron();
+  return electron.classifySession(params);
+}
+
+export async function classifyUnassigned(
   categoryId: string,
   limit?: number,
-): Promise<ApplyCategoryFilterResult> {
+  embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+): Promise<ClassifyUnassignedResult> {
   const electron = checkElectron();
-  return electron.applyCategoryFilterToExisting(categoryId, limit);
+  return electron.classifyUnassigned(categoryId, limit, embeddingsConfig);
 }
 
 export async function setSessionCategory(sessionId: string, categoryId: string | null): Promise<Session> {
@@ -118,14 +132,10 @@ export async function setSessionCategory(sessionId: string, categoryId: string |
   return electron.setSessionCategory(sessionId, categoryId);
 }
 
-export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<AddMessageResult> {
+export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {
   const electron = checkElectron();
   const persisted = await electron.addMessage(message);
-  return {
-    ...message,
-    createdAt: persisted.createdAt || Date.now(),
-    autoAssignedCategoryId: persisted.autoAssignedCategoryId,
-  };
+  return { ...message, createdAt: persisted.createdAt || Date.now() };
 }
 
 export async function addAttachment(messageId: string, file: FileData): Promise<AttachmentMeta> {

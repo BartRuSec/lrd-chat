@@ -6,8 +6,9 @@ import type { Category } from '../../types';
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',
   name: 'Work',
+  description: '',
   collapsed: false,
-  filter: { phrases: [], matchMode: 'any', active: false },
+  autoClassifyActive: false,
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -364,7 +365,7 @@ describe('CategoryHeader', () => {
 
     const active = render(
       <CategoryHeader
-        category={makeCategory({ filter: { phrases: ['x'], matchMode: 'any', active: true } })}
+        category={makeCategory({ autoClassifyActive: true })}
         collapsed={false}
         onToggleCollapse={vi.fn()}
         isSessionDropTarget={false}
@@ -379,7 +380,7 @@ describe('CategoryHeader', () => {
 
   it('clicking "Execute filter" fires the callback with the category and closes the menu', async () => {
     const onApplyFilterToExisting = vi.fn();
-    const category = makeCategory({ filter: { phrases: ['x'], matchMode: 'any', active: true } });
+    const category = makeCategory({ autoClassifyActive: true });
     render(
       <CategoryHeader
         category={category}

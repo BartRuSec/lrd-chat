@@ -130,35 +130,55 @@ export const ATTACHMENT_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
 /** Maximum inline images kept in one turn when the context budget is tight. */
 export const ATTACHMENT_MAX_INLINE_IMAGES = 4;
 
-// ── Category keyword filters ────────────────────────────────────────────────
+// ── Category embedding classification ──────────────────────────────────────
 /**
- * Hard cap on how many categories may have an active keyword filter at once.
- * The per-message auto-assign check costs one SQL statement with one branch
- * per DISTINCT phrase across all active filters (see
- * `packages/electron/src/db/categoryFilters.ts`) — this bounds worst-case
- * statement size regardless of how many categories exist. A local desktop
- * app realistically never approaches this; it exists to stop a pathological
- * configuration from making every message send noticeably slower.
+ * Hard cap on how many categories may have auto-classify active at once. The
+ * per-session classification compares against one cached vector per active
+ * category — this bounds worst-case comparison count regardless of how many
+ * categories exist. A local desktop app realistically never approaches this;
+ * it exists to stop a pathological configuration from making classification
+ * noticeably slower.
  */
-export const MAX_ACTIVE_CATEGORY_FILTERS = 100;
+export const MAX_ACTIVE_CLASSIFY_CATEGORIES = 100;
+
+/**
+ * Decision rule for `pickBestCategory` (see
+ * `packages/electron/src/db/embeddingClassifier.ts`): the top-scoring
+ * category is assigned only when its cosine similarity clears this floor AND
+ * beats the runner-up by at least `EMBEDDING_MATCH_MARGIN`. A floor alone
+ * would reintroduce the exact failure this replaced the keyword filter to
+ * fix — an overly-broad category sits moderately close to everything, so an
+ * absolute threshold lets it win everything again. The margin requirement
+ * specifically defeats that: a too-broad category drags its runner-up scores
+ * up with it, collapsing the margin, so the session correctly stays
+ * uncategorized instead of being force-assigned to a poor fit.
+ *
+ * Both constants are STARTING PLACEHOLDERS, not calibrated numbers — real
+ * embedding-model similarity scores for a short category name/description vs.
+ * a full first-exchange comparison land in a different band than intuition
+ * suggests. `finalizeTurn.ts` logs `{ top1, top2, margin, outcome }` on every
+ * classification attempt specifically so these two numbers can be tuned from
+ * real usage once there is real data, without touching the rule shape.
+ */
+export const EMBEDDING_MATCH_FLOOR = 0.5;
+export const EMBEDDING_MATCH_MARGIN = 0.05;
 
 /**
  * Below this many unassigned sessions, "Execute filter" applies immediately
- * with no confirmation step — a single bulk-apply transaction over this many
- * rows finishes fast enough not to need a heads-up. Above it, we confirm
- * first and show progress, since checking that many sessions (and their
- * messages) takes a noticeable moment. Purely a performance threshold — the
- * operation itself is non-destructive (only assigns currently-uncategorized
- * sessions).
+ * with no confirmation step — a single bulk-classify run over this many rows
+ * finishes fast enough not to need a heads-up. Above it, we confirm first and
+ * show progress, since embedding that many sessions takes a noticeable
+ * moment. Purely a performance threshold — the operation itself is
+ * non-destructive (only assigns currently-uncategorized sessions).
  */
-export const CATEGORY_FILTER_APPLY_CONFIRM_THRESHOLD = 50;
+export const CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD = 50;
 
 /**
- * Chunk size the renderer uses when driving a confirmed bulk-apply through
- * repeated `applyCategoryFilterToExisting(categoryId, limit)` calls so it can
- * show real per-batch progress. Each batch is its own complete DB
- * transaction (never held open across an `await`), so batches run
- * sequentially with no concurrency risk — this only trades a few extra
- * transactions for visible progress, nothing perf-critical.
+ * Chunk size the renderer uses when driving a confirmed bulk-classify through
+ * repeated `classifyUnassigned(categoryId, limit)` calls so it can show real
+ * per-batch progress, and the batch size passed to `embedMany` per call — a
+ * single huge batch risks a provider's per-request input/token cap. Each
+ * batch is its own complete DB transaction (never held open across an
+ * `await`), so batches run sequentially with no concurrency risk.
  */
-export const CATEGORY_FILTER_APPLY_BATCH_SIZE = 25;
+export const CATEGORY_CLASSIFY_APPLY_BATCH_SIZE = 25;
