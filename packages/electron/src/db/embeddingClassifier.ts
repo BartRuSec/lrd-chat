@@ -42,10 +42,25 @@ export const sessionEmbeddingText = (userMsg: string, assistantMsg: string): str
   `User: ${userMsg}\nAssistant: ${assistantMsg}`.slice(0, SESSION_TEXT_CHAR_CAP);
 
 /**
+ * Every category's raw similarity score against a session, best first. Ties
+ * (equal score) keep `categories`' input order — callers must pass it
+ * pre-sorted `sort_order ASC, id ASC` (today's category display/priority
+ * order). Exposed separately from `pickBestCategory` so callers can log the
+ * full ranking (e.g. to see WHY a session didn't clear the floor/margin bar —
+ * `pickBestCategory` itself only ever returns a match or `null`, discarding
+ * the scores on a reject).
+ */
+export const scoreCategories = (
+  sessionVector: Float32Array,
+  categories: ClassifiableCategory[],
+): Array<{ categoryId: string; score: number }> =>
+  categories
+    .map((category) => ({ categoryId: category.id, score: cosineSimilarity(sessionVector, category.embedding) }))
+    .sort((a, b) => b.score - a.score);
+
+/**
  * Picks the best-matching category for a session's embedding, or `null` if
- * none clears the bar. Ties (equal score) broken by array order — callers
- * must pass `categories` pre-sorted `sort_order ASC, id ASC` (today's
- * category display/priority order).
+ * none clears the bar.
  *
  * Deliberately a FLOOR + MARGIN rule, not a single absolute threshold: an
  * absolute floor alone reintroduces the exact failure the embedding
@@ -60,24 +75,13 @@ export const pickBestCategory = (
   sessionVector: Float32Array,
   categories: ClassifiableCategory[],
 ): BestCategoryMatch | null => {
-  if (categories.length === 0) return null;
-
-  let best: { categoryId: string; score: number } | null = null;
-  let runnerUp: { categoryId: string; score: number } | null = null;
-  for (const category of categories) {
-    const score = cosineSimilarity(sessionVector, category.embedding);
-    if (!best || score > best.score) {
-      runnerUp = best;
-      best = { categoryId: category.id, score };
-    } else if (!runnerUp || score > runnerUp.score) {
-      runnerUp = { categoryId: category.id, score };
-    }
-  }
+  const ranked = scoreCategories(sessionVector, categories);
+  const [best, second] = ranked;
   if (!best) return null;
 
-  const margin = runnerUp ? best.score - runnerUp.score : Infinity;
+  const margin = second ? best.score - second.score : Infinity;
   if (best.score < EMBEDDING_MATCH_FLOOR || margin < EMBEDDING_MATCH_MARGIN) {
     return null;
   }
-  return { categoryId: best.categoryId, score: best.score, runnerUp: runnerUp ?? undefined };
+  return { categoryId: best.categoryId, score: best.score, runnerUp: second };
 };

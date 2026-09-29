@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
-import { categoryEmbeddingText, sessionEmbeddingText, pickBestCategory } from '../db/embeddingClassifier.js';
+import { categoryEmbeddingText, sessionEmbeddingText, pickBestCategory, scoreCategories } from '../db/embeddingClassifier.js';
 import { embedTexts } from './embeddings.js';
 import type { Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, ApiType } from '../types.js';
 
@@ -113,6 +113,11 @@ export function registerCategoryHandlers(): void {
         if (classifiable.length === 0) return { outcome: 'skipped', categoryId: null };
 
         const [sessionVector] = await embedTexts([sessionEmbeddingText(params.userMsg, params.aiMsg)], embeddingConfig);
+        const ranked = scoreCategories(sessionVector, classifiable);
+        // Calibration signal for EMBEDDING_MATCH_FLOOR/_MARGIN (see constants.ts) —
+        // pickBestCategory below discards the scores on a reject, so log the full
+        // ranking here where it's still available.
+        console.debug('[classify:session]', params.sessionId, ranked);
         const match = pickBestCategory(sessionVector, classifiable);
         if (!match) return { outcome: 'no-match', categoryId: null };
 
@@ -172,8 +177,19 @@ export function registerCategoryHandlers(): void {
           embeddingConfig,
         );
 
-        const assignments = embeddable
-          .map((s, i) => ({ sessionId: s.id, match: pickBestCategory(vectors[i], classifiable) }))
+        const scored = embeddable.map((s, i) => ({
+          sessionId: s.id,
+          ranked: scoreCategories(vectors[i], classifiable),
+          match: pickBestCategory(vectors[i], classifiable),
+        }));
+        // Same calibration signal as classifySession, one line per session in the batch.
+        console.debug(
+          '[classify:bulk]',
+          categoryId,
+          scored.map(({ sessionId, ranked }) => ({ sessionId, ranked })),
+        );
+
+        const assignments = scored
           .filter((r) => r.match?.categoryId === categoryId)
           .map((r) => ({ sessionId: r.sessionId, categoryId }));
 

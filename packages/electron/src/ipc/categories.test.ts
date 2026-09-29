@@ -65,6 +65,7 @@ vi.mock('../db/embeddingClassifier.js', () => ({
   categoryEmbeddingText: (name: string, description: string) => `${name}|${description}`,
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   pickBestCategory: mockPickBestCategory,
+  scoreCategories: () => [],
 }));
 
 vi.mock('./embeddings.js', () => ({
