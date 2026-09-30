@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Settings, EndpointCheckResult, Model, ConnectionStatus, ApiType } from '../types';
-import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, DEFAULT_LOCAL_EMBEDDING_MODEL_ID } from '@lrdchat/constants';
 import { isValidUrlFormat } from '../utils/endpoint';
 
 const defaultSettings: Settings = {
@@ -20,6 +20,8 @@ const defaultSettings: Settings = {
   exposeAttachmentPaths: true,
   reasoningControlEnabled: false,
   reasoningEnabled: true,
+  embeddingsProvider: 'local',
+  localEmbeddingsModelId: DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
   embeddingsModel: '',
 };
 
@@ -37,6 +39,16 @@ interface SettingsState extends Settings {
    * `apiKey` alone can't, since both states are falsy.
    */
   apiKeyLoaded: boolean;
+  /**
+   * Whether `localEmbeddingsModelId` is actually downloaded on disk — live
+   * device state, not a user preference, so it's excluded from `partialize`
+   * and refreshed via `refreshLocalEmbeddingsReadiness()` rather than
+   * persisted. Read by `CategoryDialog` to decide whether to hide (not
+   * disable) the Auto-classify switch.
+   */
+  localEmbeddingsModelReady: boolean;
+  /** Re-checks `localEmbeddingsModelReady` against the currently-selected model — call after a download completes or the selected model changes. */
+  refreshLocalEmbeddingsReadiness: () => Promise<void>;
   updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   resetSettings: () => void;
   /** Restore the encrypted-at-rest API key (OS keychain) into memory at startup. */
@@ -67,6 +79,22 @@ export const useSettingsStore = create<SettingsState>()(
       models: [],
       connectionStatus: 'disconnected',
       apiKeyLoaded: false,
+      localEmbeddingsModelReady: false,
+
+      refreshLocalEmbeddingsReadiness: async (): Promise<void> => {
+        const electron = window.electron;
+        const modelId = get().localEmbeddingsModelId;
+        if (!electron || !modelId) {
+          set({ localEmbeddingsModelReady: false });
+          return;
+        }
+        try {
+          const ready = await electron.isLocalEmbeddingModelReady(modelId);
+          set({ localEmbeddingsModelReady: ready });
+        } catch {
+          set({ localEmbeddingsModelReady: false });
+        }
+      },
 
       updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => {
         set({ [key]: value });
@@ -82,7 +110,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       resetSettings: () => {
-        set({ ...defaultSettings, apiKey: undefined });
+        set({ ...defaultSettings, apiKey: undefined, localEmbeddingsModelReady: false });
         const electron = window.electron;
         if (electron) {
           electron.saveApiKey('').catch((e) => {
@@ -189,6 +217,8 @@ export const useSettingsStore = create<SettingsState>()(
         exposeAttachmentPaths: s.exposeAttachmentPaths,
         reasoningControlEnabled: s.reasoningControlEnabled,
         reasoningEnabled: s.reasoningEnabled,
+        embeddingsProvider: s.embeddingsProvider,
+        localEmbeddingsModelId: s.localEmbeddingsModelId,
         embeddingsModel: s.embeddingsModel,
       }),
     }

@@ -1,19 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Box, Button, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../../stores/uiStore';
 import { useCategoryStore } from '../../stores/categoryStore';
-import { useSettingsStore } from '../../stores/settingsStore';
-import type { EndpointCheckResult, ApiType } from '../../types';
+import type { EndpointCheckResult, ApiType, EmbeddingsProvider } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID } from '@lrdchat/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
 import McpServersSection from './McpServersSection';
 import AdvancedSettingsSection from './AdvancedSettingsSection';
 import ConnectionSettingsSection from './ConnectionSettingsSection';
+import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
 import GenerationSettingsSection from './GenerationSettingsSection';
 import AppearanceSettingsSection from './AppearanceSettingsSection';
 
@@ -40,7 +40,10 @@ const SettingsPanel: React.FC = () => {
     maxTokens,
     contextTokens,
     apiType,
+    embeddingsProvider,
+    localEmbeddingsModelId,
     embeddingsModel,
+    refreshLocalEmbeddingsReadiness,
     updateSetting,
     resetSettings,
     testConnection,
@@ -49,15 +52,6 @@ const SettingsPanel: React.FC = () => {
   } = useSettings();
   const themeSkin = useUiStore((s) => s.theme.skin);
   const setThemeSkin = useUiStore((s) => s.setThemeSkin);
-  // Reuses the chat model list already fetched for this same connection —
-  // an OpenAI-compatible `/models` response mixes chat and embedding models
-  // with no reliable way to tell them apart, so this is a picker over the
-  // same list, not a filtered/authoritative one (see ConnectionSettingsSection).
-  // `models` selected as-is (stable reference until the store replaces it) —
-  // mapping to ids inside the selector would return a new array every render
-  // and loop Zustand's re-render check.
-  const models = useSettingsStore((s) => s.models);
-  const availableModelIds = useMemo(() => models.map((m) => m.id), [models]);
 
   const [localEndpoint, setLocalEndpoint] = useState(apiEndpoint);
   const [localApiKey, setLocalApiKey] = useState(apiKey || '');
@@ -98,11 +92,15 @@ const SettingsPanel: React.FC = () => {
   const handleApiTypeChange = async (value: ApiType) => {
     if (value === apiType) return;
     updateSetting('apiType', value);
-    // Anthropic has no embeddings API at all — auto-classification simply
-    // cannot work on this connection regardless of each category's own
-    // toggle. A one-time heads-up when there's something that would actually
-    // stop working; this doesn't touch any category's stored flag.
-    if (value === 'anthropic' && useCategoryStore.getState().categories.some((c) => c.autoClassifyActive)) {
+    // Anthropic has no embeddings API at all — but that only matters when
+    // auto-classification is actually using it (API mode). Local mode has
+    // zero dependency on the chat connection, so switching to Anthropic
+    // there changes nothing worth warning about.
+    if (
+      value === 'anthropic' &&
+      embeddingsProvider === 'api' &&
+      useCategoryStore.getState().categories.some((c) => c.autoClassifyActive)
+    ) {
       useUiStore.getState().showToast({
         severity: 'warning',
         message: 'Anthropic API — automatic categorization disabled for all categories.',
@@ -114,6 +112,15 @@ const SettingsPanel: React.FC = () => {
     } catch (e) {
       console.error('Failed to reset state after API type switch:', e);
     }
+  };
+
+  const handleEmbeddingsProviderChange = (provider: EmbeddingsProvider) => {
+    updateSetting('embeddingsProvider', provider);
+  };
+
+  const handleLocalEmbeddingsModelIdChange = (modelId: string) => {
+    updateSetting('localEmbeddingsModelId', modelId);
+    void refreshLocalEmbeddingsReadiness();
   };
 
   const handleTest = async () => {
@@ -208,6 +215,7 @@ const SettingsPanel: React.FC = () => {
     setLocalContextTokens(String(DEFAULT_CONTEXT_TOKENS));
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
+    void refreshLocalEmbeddingsReadiness();
     openSnackbar('Settings reset to defaults', 'success');
   };
 
@@ -241,10 +249,6 @@ const SettingsPanel: React.FC = () => {
         isTesting={isTesting}
         onTest={() => void handleTest()}
         lastCheck={lastCheck}
-        localEmbeddingsModel={localEmbeddingsModel}
-        onEmbeddingsModelChange={setLocalEmbeddingsModel}
-        onEmbeddingsModelBlur={handleSaveOnBlur}
-        availableModelIds={availableModelIds}
       />
 
       <GenerationSettingsSection
@@ -263,6 +267,17 @@ const SettingsPanel: React.FC = () => {
       <AppearanceSettingsSection themeSkin={themeSkin} onThemeSkinChange={setThemeSkin} />
 
       <AdvancedSettingsSection />
+
+      <EmbeddingsSettingsSection
+        embeddingsProvider={embeddingsProvider ?? 'local'}
+        onEmbeddingsProviderChange={handleEmbeddingsProviderChange}
+        apiType={apiType}
+        localEmbeddingsModelId={localEmbeddingsModelId ?? DEFAULT_LOCAL_EMBEDDING_MODEL_ID}
+        onLocalEmbeddingsModelIdChange={handleLocalEmbeddingsModelIdChange}
+        localApiEmbeddingsModel={localEmbeddingsModel}
+        onApiEmbeddingsModelChange={setLocalEmbeddingsModel}
+        onApiEmbeddingsModelBlur={handleSaveOnBlur}
+      />
 
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>

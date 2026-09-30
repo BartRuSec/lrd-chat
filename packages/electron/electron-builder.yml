@@ -23,6 +23,13 @@ linux:
 files:
   - dist/**/*
   - package.json
+# onnxruntime-node's native N-API binding + its dylibs can't be dlopen'd from
+# inside an asar archive — same reason better-sqlite3's .node binary needs
+# this. Model weights themselves are never bundled (downloaded on demand into
+# userData), so no asarUnpack entry is needed for those.
+asarUnpack:
+  - "**/node_modules/onnxruntime-node/bin/**"
+  - "**/node_modules/better-sqlite3/**"
 extraResources:
   - from: "dist/renderer"
     to: "gui/dist"

@@ -27,14 +27,18 @@ const mockDb = {
   getCategory: vi.fn(() => null as Category | null),
   getSession: vi.fn(() => null as Session | null),
   getCategoriesNeedingEmbedding: vi.fn(() => [] as Category[]),
-  saveCategoryEmbeddings: vi.fn(),
+  getCategoryMemberSessionTexts: vi.fn(() => [] as Array<{ userMsg: string; aiMsg: string }>),
+  rebuildCategoryCentroid: vi.fn(),
+  foldSessionIntoCategoryCentroid: vi.fn(),
   getActiveClassifiableCategories: vi.fn(() => [] as Array<{ id: string; embedding: Float32Array }>),
   commitAutoClassification: vi.fn(() => null as string | null),
-  commitAutoClassifications: vi.fn(() => 0),
+  commitAutoClassifications: vi.fn(() => [] as string[]),
   getUnassignedSessionsForClassification: vi.fn(() => [] as Array<{ id: string; userMsg: string; aiMsg: string }>),
 };
 
-const mockEmbedTexts = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+const mockEmbedTextsApi = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+const mockIsModelDownloaded = vi.fn(() => true);
 const mockPickBestCategory = vi.fn(() => null as { categoryId: string; score: number; runnerUp?: { categoryId: string; score: number } } | null);
 
 vi.mock('electron', () => ({
@@ -54,7 +58,9 @@ vi.mock('../db/db.js', () => ({
   getCategory: mockDb.getCategory,
   getSession: mockDb.getSession,
   getCategoriesNeedingEmbedding: mockDb.getCategoriesNeedingEmbedding,
-  saveCategoryEmbeddings: mockDb.saveCategoryEmbeddings,
+  getCategoryMemberSessionTexts: mockDb.getCategoryMemberSessionTexts,
+  rebuildCategoryCentroid: mockDb.rebuildCategoryCentroid,
+  foldSessionIntoCategoryCentroid: mockDb.foldSessionIntoCategoryCentroid,
   getActiveClassifiableCategories: mockDb.getActiveClassifiableCategories,
   commitAutoClassification: mockDb.commitAutoClassification,
   commitAutoClassifications: mockDb.commitAutoClassifications,
@@ -69,12 +75,27 @@ vi.mock('../db/embeddingClassifier.js', () => ({
 }));
 
 vi.mock('./embeddings.js', () => ({
-  embedTexts: mockEmbedTexts,
+  embedTexts: mockEmbedTextsApi,
+}));
+
+vi.mock('./localEmbeddings.js', () => ({
+  embedTextsLocal: mockEmbedTextsLocal,
+  isModelDownloaded: mockIsModelDownloaded,
 }));
 
 const { registerCategoryHandlers } = await import('./categories.js');
 
-const OPENAI_CONFIG = { apiEndpoint: 'http://localhost:8000/v1', apiKey: undefined, apiType: 'openai' as const, embeddingsModel: 'text-embedding-3-small' };
+const API_CONFIG = {
+  embeddingsProvider: 'api' as const,
+  apiEndpoint: 'http://localhost:8000/v1',
+  apiKey: undefined,
+  apiType: 'openai' as const,
+  embeddingsModel: 'text-embedding-3-small',
+};
+const LOCAL_CONFIG = {
+  embeddingsProvider: 'local' as const,
+  localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+};
 
 describe('Category IPC Handlers', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -83,8 +104,11 @@ describe('Category IPC Handlers', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mockCategories.length = 0;
-    mockEmbedTexts.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+    mockEmbedTextsApi.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+    mockEmbedTextsLocal.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+    mockIsModelDownloaded.mockReturnValue(true);
     mockPickBestCategory.mockReturnValue(null);
+    mockDb.getCategoryMemberSessionTexts.mockReturnValue([]);
     const { ipcMain } = await import('electron');
     ipcHandleMock = ipcMain.handle;
     registerCategoryHandlers();
@@ -245,20 +269,29 @@ describe('Category IPC Handlers', () => {
   });
 
   describe('categor:classifySession', () => {
-    const baseParams = { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...OPENAI_CONFIG };
+    const baseParams = { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...API_CONFIG };
 
-    it('skips without any db/network work when apiType is anthropic', async () => {
+    it('skips without any db/network work when apiType is anthropic (API mode)', async () => {
       const handler = findHandler('categor:classifySession');
       const result = await handler({}, { ...baseParams, apiType: 'anthropic' as const });
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
-      expect(mockEmbedTexts).not.toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
     });
 
-    it('skips when no embeddings model is configured', async () => {
+    it('skips when no embeddings model is configured (API mode)', async () => {
       const handler = findHandler('categor:classifySession');
       const result = await handler({}, { ...baseParams, embeddingsModel: undefined });
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockDb.getSession).not.toHaveBeenCalled();
+    });
+
+    it('skips when the local model is not downloaded (Local mode)', async () => {
+      mockIsModelDownloaded.mockReturnValue(false);
+      const handler = findHandler('categor:classifySession');
+      const result = await handler({}, { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
@@ -271,7 +304,7 @@ describe('Category IPC Handlers', () => {
       const result = await handler({}, baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
-      expect(mockEmbedTexts).not.toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
     });
 
     it('skips when the session is not found', async () => {
@@ -281,9 +314,10 @@ describe('Category IPC Handlers', () => {
       expect(await handler({}, baseParams)).toEqual({ outcome: 'skipped', categoryId: null });
     });
 
-    it('embeds stale category embeddings first, then the session, and commits the best match', async () => {
+    it('embeds stale category (seed + members) first, then the session, and commits the best match', async () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockDb.getCategoriesNeedingEmbedding.mockReturnValue([makeCategory({ id: 'cat-stale' })]);
+      mockDb.getCategoryMemberSessionTexts.mockReturnValue([{ userMsg: 'a', aiMsg: 'b' }]);
       mockDb.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-stale', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-stale', score: 0.8 });
       mockDb.commitAutoClassification.mockReturnValue('cat-stale');
@@ -291,13 +325,38 @@ describe('Category IPC Handlers', () => {
       const handler = findHandler('categor:classifySession');
       const result = await handler({}, baseParams);
 
-      // Category embeddings computed (1 batch call) before the session's own embed call.
-      expect(mockEmbedTexts).toHaveBeenCalledTimes(2);
-      expect(mockDb.saveCategoryEmbeddings).toHaveBeenCalledWith([
-        { id: 'cat-stale', embedding: expect.any(Float32Array), model: 'text-embedding-3-small' },
-      ]);
+      // One rebuild call: seed + the one member's text (2 texts), then the session's own embed call.
+      expect(mockEmbedTextsApi).toHaveBeenCalledTimes(2);
+      expect(mockEmbedTextsApi).toHaveBeenNthCalledWith(1, ['Work|', 'a|b'], expect.anything());
+      expect(mockDb.rebuildCategoryCentroid).toHaveBeenCalledWith(
+        'cat-stale',
+        expect.any(Float32Array),
+        [expect.any(Float32Array)],
+        'api:text-embedding-3-small',
+      );
       expect(mockDb.commitAutoClassification).toHaveBeenCalledWith('s1', 'cat-stale');
+      expect(mockDb.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-stale', expect.any(Float32Array));
       expect(result).toEqual({ outcome: 'classified', categoryId: 'cat-stale', score: 0.8, runnerUp: undefined });
+    });
+
+    it('Local mode resolves to embedTextsLocal and the "local:<id>" key', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getCategoriesNeedingEmbedding.mockReturnValue([makeCategory({ id: 'cat-1' })]);
+      mockDb.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
+      mockDb.commitAutoClassification.mockReturnValue('cat-1');
+
+      const handler = findHandler('categor:classifySession');
+      await handler({}, { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
+
+      expect(mockEmbedTextsLocal).toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
+      expect(mockDb.rebuildCategoryCentroid).toHaveBeenCalledWith(
+        'cat-1',
+        expect.any(Float32Array),
+        [],
+        'local:Xenova/multilingual-e5-small',
+      );
     });
 
     it('no category clears the floor+margin bar → outcome "no-match"', async () => {
@@ -322,12 +381,13 @@ describe('Category IPC Handlers', () => {
       const result = await handler({}, baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null, score: 0.9, runnerUp: undefined });
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
     });
 
-    it('never throws — a bad/unreachable embeddings endpoint is caught and reported as skipped', async () => {
+    it('never throws — a bad/unreachable embeddings backend is caught and reported as skipped', async () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockDb.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
-      mockEmbedTexts.mockRejectedValueOnce(new Error('network down'));
+      mockEmbedTextsApi.mockRejectedValueOnce(new Error('network down'));
 
       const handler = findHandler('categor:classifySession');
       await expect(handler({}, baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
@@ -339,7 +399,7 @@ describe('Category IPC Handlers', () => {
       mockDb.getCategory.mockReturnValue(null);
       const handler = findHandler('categor:classifyUnassigned');
 
-      await expect(handler({}, 'ghost', undefined, OPENAI_CONFIG)).rejects.toThrow(
+      await expect(handler({}, 'ghost', undefined, API_CONFIG)).rejects.toThrow(
         "Failed to classify unassigned sessions: Error: unknown category id 'ghost'",
       );
     });
@@ -367,12 +427,14 @@ describe('Category IPC Handlers', () => {
       mockPickBestCategory
         .mockReturnValueOnce({ categoryId: 'cat-1', score: 0.9 }) // s1 → cat-1 (matches)
         .mockReturnValueOnce({ categoryId: 'cat-2', score: 0.9 }); // s2 → cat-2 (a different category wins)
-      mockDb.commitAutoClassifications.mockReturnValue(1);
+      mockDb.commitAutoClassifications.mockReturnValue(['s1']);
 
       const handler = findHandler('categor:classifyUnassigned');
-      const result = await handler({}, 'cat-1', 25, OPENAI_CONFIG);
+      const result = await handler({}, 'cat-1', 25, API_CONFIG);
 
       expect(mockDb.commitAutoClassifications).toHaveBeenCalledWith([{ sessionId: 's1', categoryId: 'cat-1' }]);
+      expect(mockDb.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', expect.any(Float32Array));
+      expect(mockDb.foldSessionIntoCategoryCentroid).toHaveBeenCalledTimes(1); // NOT s2 — it lost the race/wasn't a candidate
       expect(result).toEqual({ checked: 2, assigned: 1 });
     });
 
@@ -383,7 +445,7 @@ describe('Category IPC Handlers', () => {
       });
       const handler = findHandler('categor:classifyUnassigned');
 
-      await expect(handler({}, 'cat-1', undefined, OPENAI_CONFIG)).rejects.toThrow(
+      await expect(handler({}, 'cat-1', undefined, API_CONFIG)).rejects.toThrow(
         'Failed to classify unassigned sessions:',
       );
     });

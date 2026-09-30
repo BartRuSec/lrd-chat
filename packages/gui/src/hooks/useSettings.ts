@@ -13,6 +13,10 @@ export const useSettings = () => {
   const reasoningEnabled = useSettingsStore((s) => s.reasoningEnabled);
   const selectedModel = useSettingsStore((s) => s.selectedModel);
   const apiType = useSettingsStore((s) => s.apiType);
+  const embeddingsProvider = useSettingsStore((s) => s.embeddingsProvider);
+  const localEmbeddingsModelId = useSettingsStore((s) => s.localEmbeddingsModelId);
+  const localEmbeddingsModelReady = useSettingsStore((s) => s.localEmbeddingsModelReady);
+  const refreshLocalEmbeddingsReadiness = useSettingsStore((s) => s.refreshLocalEmbeddingsReadiness);
   const embeddingsModel = useSettingsStore((s) => s.embeddingsModel);
   const connectionStatus = useSettingsStore((s) => s.connectionStatus);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
@@ -35,6 +39,10 @@ export const useSettings = () => {
     reasoningEnabled,
     selectedModel,
     apiType,
+    embeddingsProvider,
+    localEmbeddingsModelId,
+    localEmbeddingsModelReady,
+    refreshLocalEmbeddingsReadiness,
     embeddingsModel,
     connectionStatus,
     updateSetting,
@@ -45,3 +53,19 @@ export const useSettings = () => {
     checkBackendConnection,
   };
 };
+
+/**
+ * Whether SOME embeddings backend is currently usable — drives whether
+ * `CategoryDialog`'s Auto-classify switch is shown at all (hidden, not
+ * disabled, when this is false; the user's explicit correction over a
+ * disabled-with-tooltip control).
+ */
+export const isEmbeddingsReady = (settings: {
+  embeddingsProvider?: 'local' | 'api';
+  localEmbeddingsModelReady: boolean;
+  apiType: 'openai' | 'anthropic';
+  embeddingsModel?: string;
+}): boolean =>
+  settings.embeddingsProvider === 'api'
+    ? settings.apiType === 'openai' && Boolean(settings.embeddingsModel?.trim())
+    : settings.localEmbeddingsModelReady;

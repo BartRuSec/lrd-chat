@@ -25,7 +25,7 @@ import SelectAllIcon from '@mui/icons-material/SelectAll';
 import CategoryIcon from '@mui/icons-material/Category';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
-import { useSettings } from '../../hooks/useSettings';
+import { useSettings, isEmbeddingsReady } from '../../hooks/useSettings';
 import { searchSessions as dbSearchSessions } from '../../db/client';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
@@ -125,7 +125,9 @@ const Sidebar: React.FC = () => {
     setCategoryContent,
     classifyUnassigned,
   } = useCategories();
-  const { apiEndpoint, apiKey, apiType, embeddingsModel } = useSettings();
+  const settings = useSettings();
+  const { apiEndpoint, apiKey, apiType, embeddingsProvider, localEmbeddingsModelId, embeddingsModel } = settings;
+  const embeddingsReady = isEmbeddingsReady(settings);
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
@@ -323,7 +325,7 @@ const Sidebar: React.FC = () => {
     }
   };
 
-  const embeddingsConfig = { apiEndpoint, apiKey, apiType, embeddingsModel };
+  const embeddingsConfig = { embeddingsProvider, localEmbeddingsModelId, apiEndpoint, apiKey, apiType, embeddingsModel };
 
   const runApplyFilter = async (target: Category, total: number) => {
     let checkedTotal = 0;
@@ -408,7 +410,7 @@ const Sidebar: React.FC = () => {
 
   const handleMoveToCategory = async (sessionId: string, categoryId: string | null) => {
     try {
-      await useSessionStore.getState().setSessionCategory(sessionId, categoryId);
+      await useSessionStore.getState().setSessionCategory(sessionId, categoryId, embeddingsConfig);
       showToast({
         severity: 'success',
         message: categoryId ? 'Chat moved to category' : 'Chat moved to top level',
@@ -475,7 +477,7 @@ const Sidebar: React.FC = () => {
     if (moving.length === 0 && next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) return;
     try {
       for (const sid of moving) {
-        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId);
+        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId, embeddingsConfig);
       }
       await reorderSessions(next.map((s) => s.id));
       if (moving.length === 1) {
@@ -886,6 +888,7 @@ const Sidebar: React.FC = () => {
               onEdit={handleCategoryEdit}
               onDelete={handleCategoryDelete}
               onApplyFilterToExisting={handleApplyFilterToExisting}
+              embeddingsReady={embeddingsReady}
               onDragStartCategory={handleCategoryDragStart}
               onDragOverCategory={handleCategoryDragOver}
               onDropCategory={handleCategoryDrop}

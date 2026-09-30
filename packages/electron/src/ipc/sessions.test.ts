@@ -11,7 +11,7 @@ const mockDb = {
   })),
   deleteSession: vi.fn(),
   renameSession: vi.fn(),
-  getSession: vi.fn(),
+  getSession: vi.fn(() => null as Session | null),
   getAllSessions: vi.fn(() => mockSessions),
   reorderSessions: vi.fn(),
   setSessionCategory: vi.fn((sessionId: string, categoryId: string | null) => {
@@ -20,7 +20,12 @@ const mockDb = {
     return { ...session, categoryId };
   }),
   searchSessionsByContent: vi.fn(() => [] as Array<{ sessionId: string; matchCount: number; snippet: string | null }>),
+  getSessionFirstExchangeText: vi.fn(() => null as { userMsg: string; aiMsg: string } | null),
+  foldSessionIntoCategoryCentroid: vi.fn(),
+  unfoldSessionFromCategoryCentroid: vi.fn(),
 };
+
+const mockResolveEmbeddings = vi.fn(() => null as { key: string; embed: (texts: string[]) => Promise<Float32Array[]> } | null);
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -37,6 +42,17 @@ vi.mock('../db/db', () => ({
   reorderSessions: mockDb.reorderSessions,
   setSessionCategory: mockDb.setSessionCategory,
   searchSessionsByContent: mockDb.searchSessionsByContent,
+  getSessionFirstExchangeText: mockDb.getSessionFirstExchangeText,
+  foldSessionIntoCategoryCentroid: mockDb.foldSessionIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid: mockDb.unfoldSessionFromCategoryCentroid,
+}));
+
+vi.mock('../db/embeddingClassifier.js', () => ({
+  sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
+}));
+
+vi.mock('./categories.js', () => ({
+  resolveEmbeddings: mockResolveEmbeddings,
 }));
 
 const { registerSessionHandlers } = await import('./sessions.js');
@@ -173,11 +189,141 @@ describe('Session IPC Handlers', () => {
 
     expect(handler).toBeDefined();
 
-    mockDb.setSessionCategory.mockImplementation(() => {
+    // `mockImplementationOnce`, not `mockImplementation` — the latter would
+    // leak this throwing behavior into every later test in this file (vi's
+    // `clearAllMocks()` resets call history, not a custom implementation).
+    mockDb.setSessionCategory.mockImplementationOnce(() => {
       throw new Error('boom');
     });
 
     expect(() => handler({}, 'session-123', 'cat-1')).toThrow('Failed to set session category:');
+  });
+
+  describe('session:setCategory — centroid fold/unfold on move', () => {
+    const findHandler = () =>
+      ipcHandleMock.mock.calls.find(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (call: any[]) => call[0] === 'session:setCategory',
+      )?.[1];
+
+    const seedSession = (categoryId: string | null) => {
+      mockSessions.length = 0;
+      const session = { id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1 };
+      mockSessions.push(session);
+      mockDb.getSession.mockReturnValue(session);
+    };
+
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    it('does nothing extra when no embeddingsConfig is passed', async () => {
+      seedSession(null);
+      const handler = findHandler();
+      handler({}, 's1', 'cat-1');
+      await flush();
+      expect(mockResolveEmbeddings).not.toHaveBeenCalled();
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
+
+    it('does nothing extra when the category is unchanged (same id)', async () => {
+      seedSession('cat-1');
+      const handler = findHandler();
+      handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+      expect(mockResolveEmbeddings).not.toHaveBeenCalled();
+    });
+
+    it('folds into the destination category only (moving from top level)', async () => {
+      seedSession(null);
+      const vector = new Float32Array([1, 0]);
+      mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
+      mockDb.getSessionFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+      const handler = findHandler();
+
+      handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+
+      expect(mockDb.unfoldSessionFromCategoryCentroid).not.toHaveBeenCalled();
+      expect(mockDb.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', vector);
+    });
+
+    it('unfolds from the source AND folds into the destination when moving between two categories', async () => {
+      seedSession('cat-old');
+      const vector = new Float32Array([0, 1]);
+      mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
+      mockDb.getSessionFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+      const handler = findHandler();
+
+      handler({}, 's1', 'cat-new', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+
+      expect(mockDb.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
+      expect(mockDb.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-new', vector);
+    });
+
+    it('unfolds from the source only when moving to top level (null)', async () => {
+      seedSession('cat-old');
+      const vector = new Float32Array([1, 1]);
+      mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
+      mockDb.getSessionFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+      const handler = findHandler();
+
+      handler({}, 's1', null, { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+
+      expect(mockDb.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when no embeddings backend is usable (resolveEmbeddings returns null)', async () => {
+      seedSession(null);
+      mockResolveEmbeddings.mockReturnValue(null);
+      const handler = findHandler();
+
+      handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the session has no messages yet', async () => {
+      seedSession(null);
+      mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn() });
+      mockDb.getSessionFirstExchangeText.mockReturnValue(null);
+      const handler = findHandler();
+
+      handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+      await flush();
+
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
+
+    it('the move itself is synchronous — the returned session does not wait on the fold/unfold embed call', () => {
+      seedSession(null);
+      let resolveEmbed: (v: Float32Array[]) => void = () => {};
+      mockResolveEmbeddings.mockReturnValue({
+        key: 'local:m1',
+        embed: () => new Promise((r) => { resolveEmbed = r; }),
+      });
+      mockDb.getSessionFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+      const handler = findHandler();
+
+      const result = handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+
+      expect(result).toEqual(expect.objectContaining({ id: 's1', categoryId: 'cat-1' }));
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled(); // still pending
+      resolveEmbed([new Float32Array([1, 0])]); // avoid an unhandled-rejection dangling from the test
+    });
+
+    it('a failed embed never surfaces as a move failure', async () => {
+      seedSession(null);
+      mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockRejectedValue(new Error('boom')) });
+      mockDb.getSessionFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+      const handler = findHandler();
+
+      expect(() => handler({}, 's1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' })).not.toThrow();
+      await flush();
+      expect(mockDb.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
   });
 
   it('searchSessionsByContent handler', () => {

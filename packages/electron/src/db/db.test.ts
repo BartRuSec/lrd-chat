@@ -728,7 +728,7 @@ describe('categories', () => {
   it('renameCategory nulls out the cached embedding — the Sidebar renames via this path, not setCategoryContent', () => {
     const a = db.createCategory('Maile');
     db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
-    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' }]);
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
     expect(db.getCategoriesNeedingEmbedding('m1')).toHaveLength(0);
 
     db.renameCategory(a.id, 'Faktury');
@@ -1020,7 +1020,7 @@ describe('setCategoryContent', () => {
 
   it('a name/description change nulls out the cached embedding — lazily recomputed later', () => {
     const a = db.createCategory('Work');
-    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' }]);
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
     db.setCategoryContent(a.id, { name: 'Work', description: '', active: true }); // active flips, but name/description are unchanged
 
     // Unchanged content: the cached embedding survives.
@@ -1059,7 +1059,7 @@ describe('setCategoryContent', () => {
   });
 });
 
-describe('category embeddings — getCategoriesNeedingEmbedding / saveCategoryEmbeddings / getActiveClassifiableCategories', () => {
+describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategoryCentroid / getActiveClassifiableCategories', () => {
   it('an active category with no cached embedding needs one; an inactive category never does', () => {
     const active = db.createCategory('Active');
     db.setCategoryContent(active.id, { name: active.name, description: '', active: true });
@@ -1073,21 +1073,19 @@ describe('category embeddings — getCategoriesNeedingEmbedding / saveCategoryEm
   it('a cached embedding computed with a DIFFERENT model is reported as stale', () => {
     const a = db.createCategory('Work');
     db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
-    db.saveCategoryEmbeddings([{ id: a.id, embedding: new Float32Array([1, 0]), model: 'old-model' }]);
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
 
     expect(db.getCategoriesNeedingEmbedding('old-model')).toHaveLength(0); // fresh for THIS model
     expect(db.getCategoriesNeedingEmbedding('new-model').map((c) => c.id)).toEqual([a.id]); // stale for a different one
   });
 
-  it('saveCategoryEmbeddings round-trips through getActiveClassifiableCategories, ordered sort_order ASC', () => {
+  it('rebuildCategoryCentroid round-trips through getActiveClassifiableCategories, ordered sort_order ASC', () => {
     const a = db.createCategory('A');
     const b = db.createCategory('B');
     db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     db.setCategoryContent(b.id, { name: b.name, description: '', active: true });
-    db.saveCategoryEmbeddings([
-      { id: b.id, embedding: new Float32Array([0, 1, 0]), model: 'm1' },
-      { id: a.id, embedding: new Float32Array([1, 0, 0]), model: 'm1' },
-    ]);
+    db.rebuildCategoryCentroid(b.id, new Float32Array([0, 1, 0]), [], 'm1');
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
 
     const classifiable = db.getActiveClassifiableCategories();
     expect(classifiable.map((c) => c.id)).toEqual([a.id, b.id]); // sort_order order, not save order
@@ -1141,9 +1139,131 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
       { sessionId: s2.id, categoryId: cat.id },
     ]);
 
-    expect(assigned).toBe(1);
+    expect(assigned).toEqual([s1.id]);
     expect(db.getSession(s1.id)?.categoryId).toBe(cat.id);
     expect(db.getSession(s2.id)?.categoryId).toBe(manual.id); // untouched
+  });
+});
+
+describe('centroid folding & rebuilding (embedding_count)', () => {
+  it('foldSessionIntoCategoryCentroid averages the session vector in and increments embedding_count', () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
+
+    db.foldSessionIntoCategoryCentroid(a.id, new Float32Array([0, 1]));
+
+    const [classifiable] = db.getActiveClassifiableCategories();
+    // Un-normalized mean of [1,0] and [0,1] is [0.5,0.5]; normalized is [~0.707, ~0.707].
+    expect(classifiable.embedding[0]).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(classifiable.embedding[1]).toBeCloseTo(Math.SQRT1_2, 5);
+  });
+
+  it('foldSessionIntoCategoryCentroid is a no-op when the category has no embedding yet', () => {
+    const a = db.createCategory('Work');
+    expect(() => db.foldSessionIntoCategoryCentroid(a.id, new Float32Array([1, 0]))).not.toThrow();
+    expect(db.getActiveClassifiableCategories()).toHaveLength(0);
+  });
+
+  it('rebuildCategoryCentroid averages the seed with every member, count = members.length + 1', () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+
+    db.rebuildCategoryCentroid(
+      a.id,
+      new Float32Array([1, 0, 0]),
+      [new Float32Array([0, 1, 0]), new Float32Array([0, 0, 1])],
+      'm1',
+    );
+
+    const [classifiable] = db.getActiveClassifiableCategories();
+    // Mean of [1,0,0],[0,1,0],[0,0,1] is [1/3,1/3,1/3]; direction-only after normalizing.
+    expect(classifiable.embedding[0]).toBeCloseTo(classifiable.embedding[1], 5);
+    expect(classifiable.embedding[1]).toBeCloseTo(classifiable.embedding[2], 5);
+  });
+
+  it('getCategoryMemberSessionTexts returns only the given category’s sessions with a real first exchange', () => {
+    const cat = db.createCategory('Work');
+    const other = db.createCategory('Other');
+    const member = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    db.setSessionCategory(member.id, cat.id);
+    db.addMessage({ id: 'm1', sessionId: member.id, role: 'user', content: 'hi' });
+    db.addMessage({ id: 'm2', sessionId: member.id, role: 'assistant', content: 'hello' });
+    const emptyMember = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    db.setSessionCategory(emptyMember.id, cat.id); // no messages — excluded
+    const otherMember = db.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
+    db.setSessionCategory(otherMember.id, other.id);
+    db.addMessage({ id: 'm3', sessionId: otherMember.id, role: 'user', content: 'unrelated' });
+
+    expect(db.getCategoryMemberSessionTexts(cat.id)).toEqual([{ userMsg: 'hi', aiMsg: 'hello' }]);
+  });
+
+  it('getCategoryMemberSessionTexts bounds to `limit` MOST-RECENTLY-ACTIVE members, not every member ever assigned', () => {
+    const cat = db.createCategory('Work');
+    const older = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    db.setSessionCategory(older.id, cat.id);
+    db.addMessage({ id: 'm1', sessionId: older.id, role: 'user', content: 'older' });
+    const newer = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    db.setSessionCategory(newer.id, cat.id);
+    db.addMessage({ id: 'm2', sessionId: newer.id, role: 'user', content: 'newer' });
+    // Both messages land at ~the same real timestamp in a synchronous test —
+    // force a real, controlled ordering the same way the FTS tests do.
+    db.getDb().prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(1000, 'm1');
+    db.getDb().prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(2000, 'm2');
+
+    expect(db.getCategoryMemberSessionTexts(cat.id, 1)).toEqual([{ userMsg: 'newer', aiMsg: '' }]);
+    expect(db.getCategoryMemberSessionTexts(cat.id, 2).map((t) => t.userMsg).sort()).toEqual(['newer', 'older']);
+  });
+
+  it('getCategoryMemberSessionTexts defaults to CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT when no limit is passed', () => {
+    const cat = db.createCategory('Work');
+    for (let i = 0; i < 3; i++) {
+      const s = db.createSession({ id: `s${i}`, name: `S${i}`, model: 'gpt-4', systemPrompt: '' });
+      db.setSessionCategory(s.id, cat.id);
+      db.addMessage({ id: `m${i}`, sessionId: s.id, role: 'user', content: `msg${i}` });
+    }
+    expect(db.getCategoryMemberSessionTexts(cat.id)).toHaveLength(1); // CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT === 1
+  });
+
+  it('getSessionFirstExchangeText returns null for a session with no messages, the text otherwise', () => {
+    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    expect(db.getSessionFirstExchangeText(s1.id)).toBeNull();
+
+    db.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hi' });
+    db.addMessage({ id: 'm2', sessionId: s1.id, role: 'assistant', content: 'hello' });
+    expect(db.getSessionFirstExchangeText(s1.id)).toEqual({ userMsg: 'hi', aiMsg: 'hello' });
+  });
+
+  it('unfoldSessionFromCategoryCentroid exactly reverses foldSessionIntoCategoryCentroid (raw-sum subtraction)', () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
+    const before = db.getActiveClassifiableCategories()[0].embedding.slice();
+
+    db.foldSessionIntoCategoryCentroid(a.id, new Float32Array([0, 1]));
+    db.unfoldSessionFromCategoryCentroid(a.id, new Float32Array([0, 1]));
+
+    const after = db.getActiveClassifiableCategories()[0].embedding;
+    expect(after[0]).toBeCloseTo(before[0], 5);
+    expect(after[1]).toBeCloseTo(before[1], 5);
+  });
+
+  it('unfoldSessionFromCategoryCentroid is a no-op when only the seed remains (embedding_count <= 1)', () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    db.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
+    const before = db.getActiveClassifiableCategories()[0].embedding.slice();
+
+    db.unfoldSessionFromCategoryCentroid(a.id, new Float32Array([0, 1])); // nothing real to remove
+
+    const after = db.getActiveClassifiableCategories()[0].embedding;
+    expect(Array.from(after)).toEqual(Array.from(before));
+  });
+
+  it('unfoldSessionFromCategoryCentroid is a no-op when the category has no embedding yet', () => {
+    const a = db.createCategory('Work');
+    expect(() => db.unfoldSessionFromCategoryCentroid(a.id, new Float32Array([1, 0]))).not.toThrow();
+    expect(db.getActiveClassifiableCategories()).toHaveLength(0);
   });
 });
 

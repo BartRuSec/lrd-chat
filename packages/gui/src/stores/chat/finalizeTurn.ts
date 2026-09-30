@@ -183,6 +183,8 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
     sessionId,
     userMsg,
     aiMsg,
+    embeddingsProvider: settings.embeddingsProvider,
+    localEmbeddingsModelId: settings.localEmbeddingsModelId,
     apiEndpoint: settings.apiEndpoint,
     apiKey: settings.apiKey,
     apiType: settings.apiType,

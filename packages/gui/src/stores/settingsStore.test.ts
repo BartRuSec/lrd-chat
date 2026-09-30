@@ -380,6 +380,9 @@ describe('Settings Store — partialize', () => {
     expect(persisted).toHaveProperty('selectedModel');
     expect(persisted).toHaveProperty('apiType');
     expect(persisted).toHaveProperty('reasoningControlEnabled');
+    expect(persisted).toHaveProperty('embeddingsProvider');
+    expect(persisted).toHaveProperty('localEmbeddingsModelId');
+    expect(persisted).toHaveProperty('embeddingsModel');
 
     // apiKey is NOT persisted — it is encrypted in the OS keychain (safeStorage)
     expect(persisted).not.toHaveProperty('apiKey');
@@ -387,6 +390,55 @@ describe('Settings Store — partialize', () => {
     // Transient fields excluded
     expect(persisted).not.toHaveProperty('connectionStatus');
     expect(persisted).not.toHaveProperty('models');
+    // Live on-disk-download state — deliberately not a persisted preference.
+    expect(persisted).not.toHaveProperty('localEmbeddingsModelReady');
+  });
+});
+
+describe('Settings Store — refreshLocalEmbeddingsReadiness', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    act(() => {
+      useSettingsStore.setState({ localEmbeddingsModelReady: false });
+    });
+  });
+
+  it('sets localEmbeddingsModelReady from embed:isModelReady for the currently-selected model', async () => {
+    const mockIsReady = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('electron', { isLocalEmbeddingModelReady: mockIsReady });
+    act(() => {
+      useSettingsStore.setState({ localEmbeddingsModelId: 'Xenova/multilingual-e5-small' });
+    });
+
+    await act(async () => {
+      await useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+    });
+
+    expect(mockIsReady).toHaveBeenCalledWith('Xenova/multilingual-e5-small');
+    expect(useSettingsStore.getState().localEmbeddingsModelReady).toBe(true);
+  });
+
+  it('sets false when window.electron is undefined', async () => {
+    vi.stubGlobal('electron', undefined);
+
+    await act(async () => {
+      await useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+    });
+
+    expect(useSettingsStore.getState().localEmbeddingsModelReady).toBe(false);
+  });
+
+  it('sets false when the IPC call rejects', async () => {
+    vi.stubGlobal('electron', { isLocalEmbeddingModelReady: vi.fn().mockRejectedValue(new Error('boom')) });
+    act(() => {
+      useSettingsStore.setState({ localEmbeddingsModelId: 'Xenova/multilingual-e5-small', localEmbeddingsModelReady: true });
+    });
+
+    await act(async () => {
+      await useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+    });
+
+    expect(useSettingsStore.getState().localEmbeddingsModelReady).toBe(false);
   });
 });
 

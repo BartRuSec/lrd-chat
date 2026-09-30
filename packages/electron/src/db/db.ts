@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import type { Session, Category, CategoryContentInput, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
 import type { ClassifiableCategory } from './embeddingClassifier.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CLASSIFY_CATEGORIES, CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT } from '@lrdchat/constants';
 import { serializeMcpServerConfig, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
 import { initSchema } from './migrate.js';
 
@@ -117,8 +117,10 @@ interface CategoryRow {
   auto_classify_active: number;
   /** Cached embedding vector (schema v5) — Float32Array bytes, NULL = not yet computed. */
   embedding: Buffer | null;
-  /** The embedding model `embedding` was computed with — a mismatch (model switched in Settings) invalidates it. */
+  /** The embedding source `embedding` was computed with — `"local:<modelId>"`/`"api:<modelId>"`; a mismatch (model OR provider switched in Settings) invalidates it. */
   embedding_model: string | null;
+  /** How many vectors are folded into `embedding` (the seed always counts as 1) — schema v6. Denominator for the running-mean fold. */
+  embedding_count: number;
   created_at: number;
   updated_at: number;
 }
@@ -134,6 +136,30 @@ function decodeEmbedding(blob: Buffer | null): Float32Array | null {
 /** Encodes a Float32Array for BLOB storage. */
 function encodeEmbedding(vec: Float32Array): Buffer {
   return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+}
+
+/** Unit-normalizes a vector — every stored/compared embedding is normalized so `cosineSimilarity` is a plain dot product. */
+function normalizeVector(vec: Float32Array): Float32Array {
+  let norm = 0;
+  for (const v of vec) norm += v * v;
+  norm = Math.sqrt(norm);
+  return norm === 0 ? vec : Float32Array.from(vec, (v) => v / norm);
+}
+
+/**
+ * Sum of one or more equal-length vectors — deliberately NOT divided by
+ * count or normalized. `categories.embedding` stores this raw running sum
+ * (not the normalized centroid) precisely so a session can later be
+ * subtracted back out exactly (`unfoldSessionFromCategoryCentroid`) when it
+ * leaves the category — normalizing at write time would throw away the
+ * magnitude information exact removal needs. Normalization happens once, at
+ * READ time (`getActiveClassifiableCategories`), right before comparison.
+ */
+function sumVectors(vectors: Float32Array[]): Float32Array {
+  const dim = vectors[0].length;
+  const sum = new Float32Array(dim);
+  for (const v of vectors) for (let i = 0; i < dim; i++) sum[i] += v[i];
+  return sum;
 }
 
 function rowToCategory(row: CategoryRow): Category {
@@ -438,7 +464,7 @@ export function renameCategory(id: string, name: string): Category | null {
   // Name feeds the embedding text (see categoryEmbeddingText), so a rename must
   // invalidate any cached embedding the same way setCategoryContent does.
   db.prepare(
-    'UPDATE categories SET name = ?, embedding = NULL, embedding_model = NULL, updated_at = ? WHERE id = ?'
+    'UPDATE categories SET name = ?, embedding = NULL, embedding_model = NULL, embedding_count = 0, updated_at = ? WHERE id = ?'
   ).run(trimmed, Date.now(), id);
   return getCategory(id);
 }
@@ -555,7 +581,7 @@ export function setCategoryContent(id: string, content: CategoryContentInput): C
   const contentChanged = name !== existing.name || description !== existing.description;
   if (contentChanged) {
     db.prepare(
-      'UPDATE categories SET name = ?, description = ?, auto_classify_active = ?, embedding = NULL, embedding_model = NULL, updated_at = ? WHERE id = ?',
+      'UPDATE categories SET name = ?, description = ?, auto_classify_active = ?, embedding = NULL, embedding_model = NULL, embedding_count = 0, updated_at = ? WHERE id = ?',
     ).run(name, description, content.active ? 1 : 0, Date.now(), id);
   } else {
     db.prepare('UPDATE categories SET auto_classify_active = ?, updated_at = ? WHERE id = ?').run(
@@ -569,9 +595,12 @@ export function setCategoryContent(id: string, content: CategoryContentInput): C
 
 /**
  * Active categories whose cached embedding is missing or was computed with a
- * different model than `model` (e.g. the user switched embeddings model in
- * Settings) — the set the caller must (re)embed before classifying against
- * them. Ordered `sort_order ASC, id ASC` (today's category priority order).
+ * different embedding SOURCE than `model` (a `"local:<modelId>"`/
+ * `"api:<modelId>"` string — mismatch covers both "switched local model" and
+ * "switched Local↔API provider", they're the same kind of invalidation: a
+ * different vector space) — the set the caller must (re)embed before
+ * classifying against them. Ordered `sort_order ASC, id ASC` (today's
+ * category priority order).
  */
 export function getCategoriesNeedingEmbedding(model: string): Category[] {
   const db = getDb();
@@ -585,23 +614,148 @@ export function getCategoriesNeedingEmbedding(model: string): Category[] {
   return rows.map(rowToCategory);
 }
 
-/** Persists freshly-computed category embeddings, one transaction for the whole batch. */
-export function saveCategoryEmbeddings(rows: Array<{ id: string; embedding: Float32Array; model: string }>): void {
+/**
+ * A category's currently-assigned sessions' first user/assistant message
+ * text — same shape/query pattern as `getUnassignedSessionsForClassification`,
+ * filtered by `category_id = ?` instead of `IS NULL`. Used to REBUILD a
+ * centroid from real content (see `rebuildCategoryCentroid`) rather than
+ * just re-embedding the seed — a category with real assigned sessions loses
+ * that signal if a content/model/provider change only touched the seed.
+ */
+/**
+ * `limit` (default `CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT`) caps this to
+ * the `limit` MOST-RECENTLY-ACTIVE members (by last message timestamp,
+ * falling back to `created_at` for a session with no messages), not every
+ * member ever assigned — a category can accumulate hundreds of sessions
+ * over time, and a full rebuild re-embedding all of them would make
+ * `ensureCategoryEmbeddings` scale with the category's whole history
+ * instead of being a bounded, roughly-constant-time operation. Older
+ * members already folded their contribution in once
+ * (`foldSessionIntoCategoryCentroid`, at assignment time) and don't need to
+ * be replayed just to re-anchor the centroid after a content/model edit.
+ */
+export function getCategoryMemberSessionTexts(
+  categoryId: string,
+  limit: number = CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT,
+): Array<{ userMsg: string; aiMsg: string }> {
   const db = getDb();
-  const stmt = db.prepare('UPDATE categories SET embedding = ?, embedding_model = ? WHERE id = ?');
-  db.exec('BEGIN');
-  try {
-    for (const row of rows) stmt.run(encodeEmbedding(row.embedding), row.model, row.id);
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-  db.exec('COMMIT');
+  // INNER join, deliberately not LEFT — a session with no messages yet has
+  // nothing to embed, and (before this fix) could rank ahead of a real
+  // member via a `created_at` fallback and crowd it out of the bounded
+  // window, leaving an empty result despite real content existing.
+  const sessionIds = (
+    db
+      .prepare(
+        `
+      SELECT s.id AS id
+      FROM sessions s
+      JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
+        ON m.session_id = s.id
+      WHERE s.category_id = ?
+      ORDER BY m.last_activity DESC
+      LIMIT ?
+    `,
+      )
+      .all(categoryId, limit) as Array<{ id: string }>
+  ).map((r) => r.id);
+  const userStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
+  );
+  const aiStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
+  );
+  return sessionIds
+    .map((id) => ({
+      userMsg: (userStmt.get(id) as { content: string } | undefined)?.content ?? '',
+      aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
+    }))
+    .filter((t) => t.userMsg !== '' || t.aiMsg !== '');
+}
+
+/**
+ * Rebuilds a category's centroid from scratch: the seed (name+description)
+ * embedding plus every currently-real member embedding, summed (raw, not
+ * normalized — see `sumVectors`). `embedding_count` becomes `members.length
+ * + 1` (seed always counts as one). This is the ONE recompute path for every
+ * invalidation trigger — a brand-new category (0 members, degenerates to
+ * just the seed, identical to the old single-seed behavior), an edited
+ * name/description, or a switched model/provider all funnel through this
+ * same function, so there is no separate "bare re-seed" path that would
+ * silently drop real members' contribution to the centroid.
+ */
+export function rebuildCategoryCentroid(categoryId: string, seedEmbedding: Float32Array, memberEmbeddings: Float32Array[], model: string): void {
+  const db = getDb();
+  const sum = sumVectors([seedEmbedding, ...memberEmbeddings]);
+  db.prepare('UPDATE categories SET embedding = ?, embedding_model = ?, embedding_count = ? WHERE id = ?').run(
+    encodeEmbedding(sum),
+    model,
+    memberEmbeddings.length + 1,
+    categoryId,
+  );
+}
+
+/**
+ * Folds ONE more session's embedding into a category's running sum
+ * (`sum += sessionVec`), incrementing `embedding_count`. Called right after
+ * a session is assigned to a category — auto (`commitAutoClassification(s)`)
+ * or manual (`session:setCategory`, moving IN) — so real content keeps
+ * strengthening the centroid over time. The exact inverse of
+ * `unfoldSessionFromCategoryCentroid`. A no-op if the category has no
+ * embedding yet (nothing to fold into — the next classification's
+ * `ensureCategoryEmbeddings` will seed it via `rebuildCategoryCentroid`
+ * instead).
+ */
+export function foldSessionIntoCategoryCentroid(categoryId: string, sessionVector: Float32Array): void {
+  const db = getDb();
+  const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
+    | { embedding: Buffer | null; embedding_count: number }
+    | undefined;
+  const existing = row ? decodeEmbedding(row.embedding) : null;
+  if (!row || !existing) return;
+  const summed = new Float32Array(existing.length);
+  for (let i = 0; i < existing.length; i++) summed[i] = existing[i] + sessionVector[i];
+  db.prepare('UPDATE categories SET embedding = ?, embedding_count = ? WHERE id = ?').run(
+    encodeEmbedding(summed),
+    row.embedding_count + 1,
+    categoryId,
+  );
+}
+
+/**
+ * The exact inverse of `foldSessionIntoCategoryCentroid` — subtracts a
+ * session's embedding back out of a category's running sum
+ * (`sum -= sessionVec`), decrementing `embedding_count`. Called when a
+ * session leaves a category it was previously assigned to (`session:setCategory`
+ * moving it OUT — to another category or to top level), so a category's
+ * centroid doesn't keep carrying the influence of content that's no longer
+ * actually in it. Exact (not approximate) specifically because `embedding`
+ * stores the raw sum, not a normalized centroid — subtraction undoes the
+ * earlier addition bit-for-bit (modulo float rounding). A no-op when there's
+ * nothing real to remove: no cached embedding yet, or `embedding_count <= 1`
+ * (only the seed remains — the seed itself is never removed through this
+ * path, only via `rebuildCategoryCentroid` on a content edit).
+ */
+export function unfoldSessionFromCategoryCentroid(categoryId: string, sessionVector: Float32Array): void {
+  const db = getDb();
+  const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
+    | { embedding: Buffer | null; embedding_count: number }
+    | undefined;
+  const existing = row ? decodeEmbedding(row.embedding) : null;
+  if (!row || !existing || row.embedding_count <= 1) return;
+  const subtracted = new Float32Array(existing.length);
+  for (let i = 0; i < existing.length; i++) subtracted[i] = existing[i] - sessionVector[i];
+  db.prepare('UPDATE categories SET embedding = ?, embedding_count = ? WHERE id = ?').run(
+    encodeEmbedding(subtracted),
+    row.embedding_count - 1,
+    categoryId,
+  );
 }
 
 /**
  * Active categories with a usable (non-stale) cached embedding, ready for
- * `embeddingClassifier.ts`'s `pickBestCategory`. Callers must first ensure
+ * `embeddingClassifier.ts`'s `pickBestCategory` — normalized here, at READ
+ * time, since `categories.embedding` stores the raw running sum (see
+ * `sumVectors`), not a pre-normalized centroid. Callers must first ensure
  * `getCategoriesNeedingEmbedding` is empty for the model in use, or this may
  * omit a category whose embedding hasn't been computed yet.
  */
@@ -614,7 +768,30 @@ export function getActiveClassifiableCategories(): ClassifiableCategory[] {
     .all() as Array<{ id: string; embedding: Buffer }>;
   return rows
     .map((r) => ({ id: r.id, embedding: decodeEmbedding(r.embedding) }))
-    .filter((c): c is ClassifiableCategory => c.embedding !== null);
+    .filter((c): c is ClassifiableCategory => c.embedding !== null)
+    .map((c) => ({ id: c.id, embedding: normalizeVector(c.embedding) }));
+}
+
+/**
+ * One session's first user/assistant message text — same shape as
+ * `getCategoryMemberSessionTexts`' per-session lookup, for exactly one
+ * session id. Used by `session:setCategory`'s fold/unfold-on-move logic
+ * (`ipc/sessions.ts`), which has only a session id, not a whole category's
+ * membership, to re-embed. Returns `null` when the session has no messages
+ * yet (nothing to embed — the move still happens, just doesn't touch any
+ * centroid).
+ */
+export function getSessionFirstExchangeText(sessionId: string): { userMsg: string; aiMsg: string } | null {
+  const db = getDb();
+  const userStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
+  );
+  const aiStmt = db.prepare(
+    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
+  );
+  const userMsg = (userStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
+  const aiMsg = (aiStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
+  return userMsg === '' && aiMsg === '' ? null : { userMsg, aiMsg };
 }
 
 /**
@@ -644,23 +821,25 @@ export function commitAutoClassification(sessionId: string, categoryId: string):
 
 /**
  * Bulk variant of `commitAutoClassification` — one transaction for the whole
- * batch (no `await` inside the loop). Returns the number actually assigned
- * (excludes any that lost the race to a manual move).
+ * batch (no `await` inside the loop). Returns the `sessionId`s actually
+ * assigned (excludes any that lost the race to a manual move) — the caller
+ * needs the list, not just a count, to know which sessions' embeddings to
+ * fold into their category's centroid afterward.
  */
-export function commitAutoClassifications(assignments: Array<{ sessionId: string; categoryId: string }>): number {
+export function commitAutoClassifications(assignments: Array<{ sessionId: string; categoryId: string }>): string[] {
   const db = getDb();
-  let assigned = 0;
+  const assignedIds: string[] = [];
   db.exec('BEGIN');
   try {
     for (const a of assignments) {
-      if (commitAutoClassification(a.sessionId, a.categoryId)) assigned++;
+      if (commitAutoClassification(a.sessionId, a.categoryId)) assignedIds.push(a.sessionId);
     }
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
   db.exec('COMMIT');
-  return assigned;
+  return assignedIds;
 }
 
 /**

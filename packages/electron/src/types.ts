@@ -31,6 +31,52 @@ export interface CategoryContentInput {
   active: boolean;
 }
 
+/**
+ * Which backend computes embeddings — `'local'` (default): a downloaded
+ * on-device model, no chat-connection dependency at all. `'api'`: the chat
+ * connection's own OpenAI-compatible endpoint (only viable when
+ * `apiType === 'openai'` — Anthropic has no embeddings endpoint at all).
+ */
+export type EmbeddingsProvider = 'local' | 'api';
+
+/**
+ * Everything `categor:classifySession`/`categor:classifyUnassigned` need to
+ * dispatch to the right embeddings backend — only the fields the selected
+ * `embeddingsProvider` actually uses are read; the rest are ignored (kept
+ * optional so the renderer can pass its full settings snapshot regardless
+ * of which provider is active).
+ */
+export interface EmbeddingsConfig {
+  /** Missing/undefined (e.g. settings persisted before this field existed) is treated as `'local'`, matching the Settings store's actual default. */
+  embeddingsProvider?: EmbeddingsProvider;
+  /** 'local' mode: the curated model id to use (see `LOCAL_EMBEDDING_MODELS`). */
+  localEmbeddingsModelId?: string;
+  /** 'api' mode: the manually-typed embeddings model id. */
+  embeddingsModel?: string;
+  /** 'api' mode: reused from the chat connection. */
+  apiEndpoint?: string;
+  apiKey?: string;
+  apiType?: ApiType;
+}
+
+/** One curated local embedding model's metadata plus its on-disk download state. */
+export interface LocalEmbeddingModelStatus {
+  id: string;
+  label: string;
+  approxSizeMb: number;
+  languageNote: string;
+  downloaded: boolean;
+}
+
+/** One `embed:downloadModel` progress tick, pushed over `EMBED_DOWNLOAD_PROGRESS_CHANNEL`. */
+export interface EmbedDownloadProgress {
+  modelId: string;
+  status: string;
+  file?: string;
+  loaded?: number;
+  total?: number;
+}
+
 /** Result of the bulk "classify unassigned sessions" operation. */
 export interface ClassifyUnassignedResult {
   checked: number;

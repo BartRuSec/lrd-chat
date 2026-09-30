@@ -58,6 +58,43 @@ export interface ClassifySessionResult {
   runnerUp?: { categoryId: string; score: number };
 }
 
+/**
+ * Which backend computes embeddings — `'local'` (default): a downloaded
+ * on-device model, no chat-connection dependency at all. `'api'`: the chat
+ * connection's own OpenAI-compatible endpoint (only viable when
+ * `apiType === 'openai'`). (Duplicated in electron/src/types.ts.)
+ */
+export type EmbeddingsProvider = 'local' | 'api';
+
+/** Everything `classifySession`/`classifyUnassigned` need to dispatch to the right embeddings backend. */
+export interface EmbeddingsConfig {
+  /** Missing/undefined (e.g. settings persisted before this field existed) is treated as `'local'`, matching the Settings store's actual default. */
+  embeddingsProvider?: EmbeddingsProvider;
+  localEmbeddingsModelId?: string;
+  embeddingsModel?: string;
+  apiEndpoint?: string;
+  apiKey?: string;
+  apiType?: ApiType;
+}
+
+/** One curated local embedding model's metadata plus its on-disk download state. */
+export interface LocalEmbeddingModelStatus {
+  id: string;
+  label: string;
+  approxSizeMb: number;
+  languageNote: string;
+  downloaded: boolean;
+}
+
+/** One `embed:downloadModel` progress tick. */
+export interface EmbedDownloadProgress {
+  modelId: string;
+  status: string;
+  file?: string;
+  loaded?: number;
+  total?: number;
+}
+
 /** One session whose user/assistant messages contain the search query. */
 export interface SessionSearchHit {
   sessionId: string;
@@ -168,13 +205,19 @@ export interface Settings {
   // (safeStorage) via the settings:* IPC — never persisted to localStorage.
   apiKey?: string;
   /**
-   * Embedding model id used for category auto-classification (e.g.
-   * 'text-embedding-3-small'). Reuses the chat connection's `apiEndpoint`/
-   * `apiKey` — only the model differs, since a chat model id is not an
-   * embedding model id. Empty/unset → auto-classification is a no-op.
-   * Anthropic (`apiType === 'anthropic'`) has no embeddings API at all — see
-   * `packages/electron/src/ipc/embeddings.ts` — so this field is only
-   * consulted when `apiType === 'openai'`.
+   * Which embeddings backend category auto-classification uses. Default
+   * `'local'` — a downloaded on-device model, zero chat-connection
+   * dependency. `'api'` reuses the chat connection's endpoint/key with a
+   * manually-typed model id (`embeddingsModel`) — only viable when
+   * `apiType === 'openai'` (Anthropic has no embeddings API at all — see
+   * `packages/electron/src/ipc/embeddings.ts`).
+   */
+  embeddingsProvider?: EmbeddingsProvider;
+  /** 'local' mode: the curated model id to use — see `LOCAL_EMBEDDING_MODELS` in `@lrdchat/constants`. */
+  localEmbeddingsModelId?: string;
+  /**
+   * 'api' mode: the manually-typed embedding model id (e.g.
+   * 'text-embedding-3-small'). Empty/unset → API mode is a no-op.
    */
   embeddingsModel?: string;
 }
@@ -368,31 +411,30 @@ export interface LRDChatAPI {
    * Classifies one session by embedding similarity against all active
    * categories (see `packages/electron/src/db/embeddingClassifier.ts`). A
    * no-op (`outcome: 'skipped'`) when the session is already categorized, or
-   * no embeddings provider is configured (`apiType !== 'openai'` or no
-   * `embeddingsModel`).
+   * no embeddings backend is usable (see `EmbeddingsConfig`).
    */
-  classifySession: (params: {
-    sessionId: string;
-    userMsg: string;
-    aiMsg: string;
-    apiEndpoint: string;
-    apiKey?: string;
-    apiType: ApiType;
-    embeddingsModel?: string;
-  }) => Promise<ClassifySessionResult>;
+  classifySession: (
+    params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+  ) => Promise<ClassifySessionResult>;
   /**
    * Classifies currently-unassigned sessions against ALL active categories,
    * but only assigns a session to `categoryId` when it is that session's
    * best match (optionally capped at `limit` sessions per call, for batched
    * progress — same shape as the old `applyCategoryFilterToExisting`).
    */
-  classifyUnassigned: (
-    categoryId: string,
-    limit?: number,
-    embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
-  ) => Promise<ClassifyUnassignedResult>;
+  classifyUnassigned: (categoryId: string, limit?: number, embeddingsConfig?: EmbeddingsConfig) => Promise<ClassifyUnassignedResult>;
+  /** The curated local embedding model list, each annotated with whether it's already downloaded. */
+  listLocalEmbeddingModels: () => Promise<LocalEmbeddingModelStatus[]>;
+  /** Cheap on-disk check — does NOT load the model. */
+  isLocalEmbeddingModelReady: (modelId: string) => Promise<boolean>;
+  /** Explicit, user-triggered download — resolves once the model is loaded and cached. Progress via `onEmbedDownloadProgress`. */
+  downloadLocalEmbeddingModel: (modelId: string) => Promise<void>;
+  /** Frees disk space — removes a downloaded model's cached files. Safe on a model that isn't downloaded (no-op). */
+  deleteLocalEmbeddingModel: (modelId: string) => Promise<void>;
+  /** Subscribes to `embed:downloadModel` progress ticks; returns an unsubscribe function. */
+  onEmbedDownloadProgress: (cb: (progress: EmbedDownloadProgress) => void) => () => void;
   /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
-  setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<Session>;
+  setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   streamMessage: (

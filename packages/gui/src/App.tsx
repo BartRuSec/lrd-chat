@@ -43,6 +43,13 @@ const App: React.FC = () => {
     void useSettingsStore.getState().loadStoredApiKey();
   }, []);
 
+  // A model downloaded in a previous session is still on disk — re-check on
+  // every launch rather than trusting stale persisted state (there is none;
+  // this is live device state, deliberately not persisted).
+  useEffect(() => {
+    void useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+  }, []);
+
   // Auto-attempt connection check on mount and whenever the saved
   // endpoint/apiKey/apiType changes (covers startup, post-save, endpoint
   // switch, and API-type switch). Gated on apiKeyLoaded so this doesn't fire

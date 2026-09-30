@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit } from './types.js';
+import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
+import { EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrdchat/constants';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
 
 const lrdChatApi = {
@@ -36,24 +37,31 @@ const lrdChatApi = {
     ipcRenderer.invoke('categor:setCollapsed', id, collapsed),
   setCategoryContent: (id: string, content: CategoryContentInput): Promise<Category> =>
     ipcRenderer.invoke('categor:setContent', id, content),
-  classifySession: (params: {
-    sessionId: string;
-    userMsg: string;
-    aiMsg: string;
-    apiEndpoint: string;
-    apiKey?: string;
-    apiType: ApiType;
-    embeddingsModel?: string;
-  }): Promise<ClassifySessionResult> =>
+  classifySession: (
+    params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+  ): Promise<ClassifySessionResult> =>
     ipcRenderer.invoke('categor:classifySession', params),
   classifyUnassigned: (
     categoryId: string,
     limit?: number,
-    embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+    embeddingsConfig?: EmbeddingsConfig,
   ): Promise<ClassifyUnassignedResult> =>
     ipcRenderer.invoke('categor:classifyUnassigned', categoryId, limit, embeddingsConfig),
-  setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
-    ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
+  listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
+    ipcRenderer.invoke('embed:listModels'),
+  isLocalEmbeddingModelReady: (modelId: string): Promise<boolean> =>
+    ipcRenderer.invoke('embed:isModelReady', modelId),
+  downloadLocalEmbeddingModel: (modelId: string): Promise<void> =>
+    ipcRenderer.invoke('embed:downloadModel', modelId),
+  deleteLocalEmbeddingModel: (modelId: string): Promise<void> =>
+    ipcRenderer.invoke('embed:deleteModel', modelId),
+  onEmbedDownloadProgress: (cb: (progress: EmbedDownloadProgress) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: EmbedDownloadProgress) => cb(progress);
+    ipcRenderer.on(EMBED_DOWNLOAD_PROGRESS_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(EMBED_DOWNLOAD_PROGRESS_CHANNEL, handler);
+  },
+  setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig): Promise<Session> =>
+    ipcRenderer.invoke('session:setCategory', sessionId, categoryId, embeddingsConfig),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>

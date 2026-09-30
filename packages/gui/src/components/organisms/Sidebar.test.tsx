@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
 import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
+import { useSettingsStore } from '../../stores/settingsStore';
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -1369,6 +1370,10 @@ describe('Sidebar — categories', () => {
     vi.clearAllMocks();
     mockCategories.list = [];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
+    // "Execute filter" needs SOME embeddings backend usable, same gate as
+    // CategoryDialog's Auto-classify switch — default this suite to "ready"
+    // (Local mode, model downloaded) so it isn't hidden in every test here.
+    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).electron = {
       createSession: vi.fn(),
@@ -1574,9 +1579,9 @@ describe('Sidebar — categories', () => {
     fireEvent.drop(targetHeader, { dataTransfer: { setData: vi.fn() } });
 
     await waitFor(() => {
-      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c2');
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c2', expect.anything());
     });
-    expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2');
+    expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2', expect.anything());
     expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s2', 's4', 's1', 's3']);
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '2 chats moved' });
     // A move relocates the selection, it doesn't clear it — select mode
@@ -1611,7 +1616,7 @@ describe('Sidebar — categories', () => {
     fireEvent.drop(dropZone, { dataTransfer: { setData: vi.fn() } });
 
     await waitFor(() => {
-      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null);
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null, expect.anything());
     });
     expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s1', 's2']);
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
@@ -1623,14 +1628,14 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('Work'));
-    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c1'));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c1', expect.anything()));
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to category' });
 
     await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0));
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('No category'));
-    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null, expect.anything()));
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
   });
 

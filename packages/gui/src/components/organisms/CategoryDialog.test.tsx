@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import CategoryDialog from './CategoryDialog';
 import type { Category } from '../../types';
@@ -27,8 +27,15 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
 };
 
 describe('CategoryDialog', () => {
+  beforeEach(() => {
+    // Most tests here exercise the dialog's OTHER fields and only
+    // incidentally touch the Auto-classify switch — default to a "ready"
+    // embeddings baseline (Local mode, model downloaded) so the switch is
+    // visible; the hide-when-not-ready behavior gets its own describe block.
+    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true });
+  });
   afterEach(() => {
-    useSettingsStore.setState({ apiType: 'openai' });
+    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true });
   });
 
   it('create mode: title "New Category", empty field, Save disabled until non-empty', () => {
@@ -130,11 +137,34 @@ describe('CategoryDialog', () => {
     });
   });
 
-  describe('no embeddings provider (Anthropic connection)', () => {
-    it('disables the Auto-classify switch outright, regardless of the cap', () => {
-      useSettingsStore.setState({ apiType: 'anthropic' });
+  describe('no embeddings backend usable — hidden, not disabled', () => {
+    it('hides the Auto-classify switch (Local mode, no model downloaded) and shows a hint instead', () => {
+      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
       renderDialog();
-      expect(screen.getByLabelText('Auto-classify')).toBeDisabled();
+      expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
+      expect(screen.getByTestId('category-dialog-no-embeddings-hint')).toBeInTheDocument();
+    });
+
+    it('hides the Auto-classify switch (API mode, Anthropic connection)', () => {
+      useSettingsStore.setState({ embeddingsProvider: 'api', apiType: 'anthropic', embeddingsModel: 'text-embedding-3-small' });
+      renderDialog();
+      expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
+    });
+
+    it('hides the Auto-classify switch (API mode, no model typed)', () => {
+      useSettingsStore.setState({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: '' });
+      renderDialog();
+      expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
+    });
+
+    it('shows the switch again once a local model is ready', () => {
+      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
+      const { utils } = renderDialog();
+      expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
+
+      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      utils.rerender(<CategoryDialog open onClose={vi.fn()} category={null} onSubmit={vi.fn()} />);
+      expect(screen.getByLabelText('Auto-classify')).toBeInTheDocument();
     });
   });
 });

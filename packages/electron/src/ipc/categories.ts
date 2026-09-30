@@ -1,31 +1,60 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
 import { categoryEmbeddingText, sessionEmbeddingText, pickBestCategory, scoreCategories } from '../db/embeddingClassifier.js';
-import { embedTexts } from './embeddings.js';
-import type { Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, ApiType } from '../types.js';
+import { embedTexts as embedTextsApi } from './embeddings.js';
+import { embedTextsLocal, isModelDownloaded } from './localEmbeddings.js';
+import type { Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, EmbeddingsConfig } from '../types.js';
 
-interface EmbeddingsConfig {
-  apiEndpoint: string;
-  apiKey?: string;
-  apiType: ApiType;
-  embeddingsModel?: string;
+export interface ResolvedEmbeddings {
+  /** Becomes the stored `embedding_model` — encodes BOTH model id and provider, since switching either invalidates every cached centroid identically (see `getCategoriesNeedingEmbedding`). */
+  key: string;
+  embed: (texts: string[]) => Promise<Float32Array[]>;
 }
 
-/** `true` only when there's an embeddings-capable connection configured — Anthropic has no embeddings API at all (see `ipc/embeddings.ts`). */
-const canEmbed = (config: EmbeddingsConfig): config is EmbeddingsConfig & { embeddingsModel: string } =>
-  config.apiType === 'openai' && Boolean(config.embeddingsModel);
+/**
+ * Resolves which embeddings backend a call should use, or `null` if nothing
+ * is usable — the renderer should already be hiding Auto-classify in that
+ * case (see `CategoryDialog.tsx`); this is the belt-and-suspenders re-check,
+ * mirroring `commitAutoClassification`'s synchronous re-validate pattern.
+ * `'local'` needs a downloaded model (`isModelDownloaded`, no chat-connection
+ * dependency); `'api'` needs `apiType === 'openai'` (Anthropic has no
+ * embeddings endpoint at all) plus a non-empty manually-typed model id.
+ */
+export function resolveEmbeddings(config: EmbeddingsConfig): ResolvedEmbeddings | null {
+  const provider = config.embeddingsProvider ?? 'local';
+  if (provider === 'local') {
+    const modelId = config.localEmbeddingsModelId;
+    if (!modelId || !isModelDownloaded(modelId)) return null;
+    return { key: `local:${modelId}`, embed: (texts) => embedTextsLocal(texts, modelId) };
+  }
+  const model = config.embeddingsModel?.trim();
+  if (config.apiType !== 'openai' || !model || !config.apiEndpoint) return null;
+  const { apiEndpoint, apiKey } = config;
+  return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
+}
 
 /**
- * Ensures every active category has a fresh cached embedding for the given
- * model, computing (and persisting) whichever ones are missing/stale. Shared
- * by `classifySession` and `classifyUnassigned` — both need the SAME
- * up-to-date category vector set before comparing a session against them.
+ * Ensures every active category has a fresh, MEMBER-AWARE centroid for the
+ * resolved embeddings source — not a bare re-embedded seed. Rebuilds from
+ * scratch (seed + every currently-assigned session's first exchange,
+ * re-embedded) whenever a category is stale, so the same recompute covers
+ * all three invalidation triggers identically: a brand-new category (0
+ * members, degenerates to just the seed), an edited name/description, or a
+ * switched local model / Local↔API provider. Shared by `classifySession` and
+ * `classifyUnassigned` — both need the SAME up-to-date category vectors
+ * before comparing a session against them.
  */
-async function ensureCategoryEmbeddings(embeddingConfig: { apiEndpoint: string; apiKey?: string; model: string }): Promise<void> {
-  const stale = db.getCategoriesNeedingEmbedding(embeddingConfig.model);
-  if (stale.length === 0) return;
-  const vectors = await embedTexts(stale.map((c) => categoryEmbeddingText(c.name, c.description)), embeddingConfig);
-  db.saveCategoryEmbeddings(stale.map((c, i) => ({ id: c.id, embedding: vectors[i], model: embeddingConfig.model })));
+async function ensureCategoryEmbeddings(resolved: ResolvedEmbeddings): Promise<void> {
+  const stale = db.getCategoriesNeedingEmbedding(resolved.key);
+  for (const category of stale) {
+    const members = db.getCategoryMemberSessionTexts(category.id);
+    const texts = [
+      categoryEmbeddingText(category.name, category.description),
+      ...members.map((m) => sessionEmbeddingText(m.userMsg, m.aiMsg)),
+    ];
+    const vectors = await resolved.embed(texts);
+    db.rebuildCategoryCentroid(category.id, vectors[0], vectors.slice(1), resolved.key);
+  }
 }
 
 export function registerCategoryHandlers(): void {
@@ -90,7 +119,7 @@ export function registerCategoryHandlers(): void {
 
   /**
    * Classifies ONE session by embedding similarity against all active
-   * categories. Never throws — a bad/unreachable embeddings endpoint must
+   * categories. Never throws — a bad/unreachable embeddings backend must
    * never surface as a chat-breaking error, since this runs well after the
    * triggering message/turn was already persisted (see `finalizeTurn.ts`).
    */
@@ -101,18 +130,18 @@ export function registerCategoryHandlers(): void {
       params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
     ): Promise<ClassifySessionResult> => {
       try {
-        if (!canEmbed(params)) return { outcome: 'skipped', categoryId: null };
+        const resolved = resolveEmbeddings(params);
+        if (!resolved) return { outcome: 'skipped', categoryId: null };
 
         const session = db.getSession(params.sessionId);
         if (!session || session.categoryId !== null) return { outcome: 'skipped', categoryId: null };
 
-        const embeddingConfig = { apiEndpoint: params.apiEndpoint, apiKey: params.apiKey, model: params.embeddingsModel };
-        await ensureCategoryEmbeddings(embeddingConfig);
+        await ensureCategoryEmbeddings(resolved);
 
         const classifiable = db.getActiveClassifiableCategories();
         if (classifiable.length === 0) return { outcome: 'skipped', categoryId: null };
 
-        const [sessionVector] = await embedTexts([sessionEmbeddingText(params.userMsg, params.aiMsg)], embeddingConfig);
+        const [sessionVector] = await resolved.embed([sessionEmbeddingText(params.userMsg, params.aiMsg)]);
         const ranked = scoreCategories(sessionVector, classifiable);
         // Calibration signal for EMBEDDING_MATCH_FLOOR/_MARGIN (see constants.ts) —
         // pickBestCategory below discards the scores on a reject, so log the full
@@ -122,6 +151,9 @@ export function registerCategoryHandlers(): void {
         if (!match) return { outcome: 'no-match', categoryId: null };
 
         const assignedId = db.commitAutoClassification(params.sessionId, match.categoryId);
+        // Strengthens the centroid with real content — only when the commit
+        // actually landed (a manual move may have won the race instead).
+        if (assignedId) db.foldSessionIntoCategoryCentroid(assignedId, sessionVector);
         return {
           outcome: assignedId ? 'classified' : 'skipped',
           categoryId: assignedId,
@@ -153,14 +185,10 @@ export function registerCategoryHandlers(): void {
       try {
         const category = db.getCategory(categoryId);
         if (!category) throw new Error(`unknown category id '${categoryId}'`);
-        if (!embeddingsConfig || !canEmbed(embeddingsConfig)) return { checked: 0, assigned: 0 };
+        const resolved = embeddingsConfig ? resolveEmbeddings(embeddingsConfig) : null;
+        if (!resolved) return { checked: 0, assigned: 0 };
 
-        const embeddingConfig = {
-          apiEndpoint: embeddingsConfig.apiEndpoint,
-          apiKey: embeddingsConfig.apiKey,
-          model: embeddingsConfig.embeddingsModel,
-        };
-        await ensureCategoryEmbeddings(embeddingConfig);
+        await ensureCategoryEmbeddings(resolved);
 
         const classifiable = db.getActiveClassifiableCategories();
         if (classifiable.length === 0) return { checked: 0, assigned: 0 };
@@ -172,13 +200,11 @@ export function registerCategoryHandlers(): void {
         const embeddable = sessions.filter((s) => s.userMsg !== '' || s.aiMsg !== '');
         if (embeddable.length === 0) return { checked: sessions.length, assigned: 0 };
 
-        const vectors = await embedTexts(
-          embeddable.map((s) => sessionEmbeddingText(s.userMsg, s.aiMsg)),
-          embeddingConfig,
-        );
+        const vectors = await resolved.embed(embeddable.map((s) => sessionEmbeddingText(s.userMsg, s.aiMsg)));
 
         const scored = embeddable.map((s, i) => ({
           sessionId: s.id,
+          vector: vectors[i],
           ranked: scoreCategories(vectors[i], classifiable),
           match: pickBestCategory(vectors[i], classifiable),
         }));
@@ -189,12 +215,14 @@ export function registerCategoryHandlers(): void {
           scored.map(({ sessionId, ranked }) => ({ sessionId, ranked })),
         );
 
-        const assignments = scored
-          .filter((r) => r.match?.categoryId === categoryId)
-          .map((r) => ({ sessionId: r.sessionId, categoryId }));
+        const candidates = scored.filter((r) => r.match?.categoryId === categoryId);
+        const assignedIds = db.commitAutoClassifications(candidates.map((r) => ({ sessionId: r.sessionId, categoryId })));
+        const assignedSet = new Set(assignedIds);
+        for (const c of candidates) {
+          if (assignedSet.has(c.sessionId)) db.foldSessionIntoCategoryCentroid(categoryId, c.vector);
+        }
 
-        const assigned = db.commitAutoClassifications(assignments);
-        return { checked: sessions.length, assigned };
+        return { checked: sessions.length, assigned: assignedIds.length };
       } catch (error) {
         throw new Error(`Failed to classify unassigned sessions: ${error}`);
       }

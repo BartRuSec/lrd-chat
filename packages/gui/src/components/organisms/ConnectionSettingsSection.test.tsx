@@ -16,10 +16,6 @@ const makeProps = () => ({
   isTesting: false,
   onTest: vi.fn(),
   lastCheck: null as EndpointCheckResult | null,
-  localEmbeddingsModel: '',
-  onEmbeddingsModelChange: vi.fn(),
-  onEmbeddingsModelBlur: vi.fn(),
-  availableModelIds: [] as string[],
 });
 
 describe('ConnectionSettingsSection', () => {
@@ -71,47 +67,5 @@ describe('ConnectionSettingsSection', () => {
       />,
     );
     expect(screen.getByRole('alert')).toBeInTheDocument();
-  });
-
-  it('the embeddings model field is editable for an openai connection', () => {
-    const props = makeProps();
-    render(<ConnectionSettingsSection {...props} localEmbeddingsModel="text-embedding-3-small" />);
-    const field = screen.getByLabelText('Embeddings model') as HTMLInputElement;
-    expect(field).not.toBeDisabled();
-    expect(field.value).toBe('text-embedding-3-small');
-    fireEvent.change(field, { target: { value: 'other-model' } });
-    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('other-model');
-  });
-
-  it('the embeddings model field is disabled for an anthropic connection — Anthropic has no embeddings API', () => {
-    render(<ConnectionSettingsSection {...makeProps()} apiType="anthropic" localEmbeddingsModel="text-embedding-3-small" />);
-    expect(screen.getByLabelText('Embeddings model')).toBeDisabled();
-  });
-
-  it('offers this connection’s fetched model ids as pickable options, without restricting typed input to them', () => {
-    const props = makeProps();
-    render(
-      <ConnectionSettingsSection
-        {...props}
-        availableModelIds={['gpt-4o', 'bge-small-en']}
-      />,
-    );
-    const field = screen.getByLabelText('Embeddings model') as HTMLInputElement;
-    fireEvent.focus(field);
-    fireEvent.change(field, { target: { value: 'bge' } });
-    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('bge');
-    expect(screen.getByRole('option', { name: 'bge-small-en' })).toBeInTheDocument();
-
-    // freeSolo: a value absent from the list is still accepted, not rejected.
-    fireEvent.change(field, { target: { value: 'a-model-the-endpoint-does-not-list' } });
-    expect(props.onEmbeddingsModelChange).toHaveBeenCalledWith('a-model-the-endpoint-does-not-list');
-  });
-
-  it('still calls the blur handler through the Autocomplete wrapper', () => {
-    const props = makeProps();
-    render(<ConnectionSettingsSection {...props} availableModelIds={['gpt-4o']} />);
-    const field = screen.getByLabelText('Embeddings model');
-    fireEvent.blur(field);
-    expect(props.onEmbeddingsModelBlur).toHaveBeenCalled();
   });
 });

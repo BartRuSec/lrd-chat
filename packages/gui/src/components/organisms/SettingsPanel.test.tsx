@@ -24,6 +24,11 @@ const mockSettings = {
   contextTokens: 32768,
   selectedModel: '',
   apiType: 'openai' as const,
+  embeddingsProvider: 'local' as 'local' | 'api',
+  localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+  localEmbeddingsModelReady: false,
+  refreshLocalEmbeddingsReadiness: vi.fn().mockResolvedValue(undefined),
+  embeddingsModel: '',
   connectionStatus: 'disconnected' as const,
   updateSetting: mockUpdateSetting,
   resetSettings: mockResetSettings,
@@ -49,6 +54,10 @@ vi.stubGlobal('electron', {
   loadApiKey: vi.fn().mockResolvedValue(null),
   mcpList: vi.fn().mockResolvedValue([]),
   mcpStatus: vi.fn().mockResolvedValue([]),
+  listLocalEmbeddingModels: vi.fn().mockResolvedValue([]),
+  isLocalEmbeddingModelReady: vi.fn().mockResolvedValue(false),
+  downloadLocalEmbeddingModel: vi.fn().mockResolvedValue(undefined),
+  onEmbedDownloadProgress: vi.fn(() => () => {}),
 });
 
 const getEndpointInput = () => document.getElementById('api-endpoint') as HTMLInputElement;
@@ -114,24 +123,43 @@ describe('SettingsPanel', () => {
     expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
   });
 
-  it('switching to Anthropic while a category has auto-classify active warns that categorization is now disabled', () => {
+  it('switching to Anthropic while on API embeddings mode with a category active warns that categorization is now disabled', () => {
+    mockSettings.embeddingsProvider = 'api';
     useCategoryStore.setState({
       categories: [
         { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
       ],
     });
+    try {
+      render(<SettingsPanel />);
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
+      fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
+
+      expect(useUiStore.getState().toasts[0]).toMatchObject({
+        severity: 'warning',
+        message: 'Anthropic API — automatic categorization disabled for all categories.',
+      });
+    } finally {
+      mockSettings.embeddingsProvider = 'local';
+    }
+  });
+
+  it('switching to Anthropic with no auto-classify categories active shows no warning', () => {
     render(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
 
-    expect(useUiStore.getState().toasts[0]).toMatchObject({
-      severity: 'warning',
-      message: 'Anthropic API — automatic categorization disabled for all categories.',
-    });
+    expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
-  it('switching to Anthropic with no auto-classify categories active shows no warning', () => {
+  it('switching to Anthropic while on LOCAL embeddings mode shows no warning, even with a category active', () => {
+    useCategoryStore.setState({
+      categories: [
+        { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
+      ],
+    });
     render(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));

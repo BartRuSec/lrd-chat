@@ -13,9 +13,13 @@ export interface BestCategoryMatch {
 }
 
 /**
- * Plain dot product — both vectors are normalized to unit length at write
- * time (`embedTexts` in `../ipc/embeddings.ts`), so this IS cosine
- * similarity, without redoing the normalization on every comparison.
+ * Plain dot product — both operands are already unit-normalized by the time
+ * they get here, so this IS cosine similarity without redoing the
+ * normalization on every comparison. The session side is normalized at
+ * embed time (`embedTexts`/`embedTextsLocal`); the category side stores a
+ * raw running SUM, not a pre-normalized centroid (so a session leaving a
+ * category can be subtracted back out exactly), and is normalized once, at
+ * READ time, in `db.getActiveClassifiableCategories`.
  */
 export const cosineSimilarity = (a: Float32Array, b: Float32Array): number => {
   let sum = 0;

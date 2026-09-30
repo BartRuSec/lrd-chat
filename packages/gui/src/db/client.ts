@@ -1,4 +1,4 @@
-import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, ApiType, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -105,15 +105,9 @@ export async function setCategoryContent(id: string, content: CategoryContentInp
   return electron.setCategoryContent(id, content);
 }
 
-export async function classifySession(params: {
-  sessionId: string;
-  userMsg: string;
-  aiMsg: string;
-  apiEndpoint: string;
-  apiKey?: string;
-  apiType: ApiType;
-  embeddingsModel?: string;
-}): Promise<ClassifySessionResult> {
+export async function classifySession(
+  params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+): Promise<ClassifySessionResult> {
   const electron = checkElectron();
   return electron.classifySession(params);
 }
@@ -121,15 +115,44 @@ export async function classifySession(params: {
 export async function classifyUnassigned(
   categoryId: string,
   limit?: number,
-  embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+  embeddingsConfig?: EmbeddingsConfig,
 ): Promise<ClassifyUnassignedResult> {
   const electron = checkElectron();
   return electron.classifyUnassigned(categoryId, limit, embeddingsConfig);
 }
 
-export async function setSessionCategory(sessionId: string, categoryId: string | null): Promise<Session> {
+export async function listLocalEmbeddingModels(): Promise<LocalEmbeddingModelStatus[]> {
   const electron = checkElectron();
-  return electron.setSessionCategory(sessionId, categoryId);
+  return electron.listLocalEmbeddingModels();
+}
+
+export async function isLocalEmbeddingModelReady(modelId: string): Promise<boolean> {
+  const electron = checkElectron();
+  return electron.isLocalEmbeddingModelReady(modelId);
+}
+
+export async function downloadLocalEmbeddingModel(modelId: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.downloadLocalEmbeddingModel(modelId);
+}
+
+export async function deleteLocalEmbeddingModel(modelId: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.deleteLocalEmbeddingModel(modelId);
+}
+
+export function onEmbedDownloadProgress(cb: (progress: EmbedDownloadProgress) => void): () => void {
+  const electron = checkElectron();
+  return electron.onEmbedDownloadProgress(cb);
+}
+
+export async function setSessionCategory(
+  sessionId: string,
+  categoryId: string | null,
+  embeddingsConfig?: EmbeddingsConfig,
+): Promise<Session> {
+  const electron = checkElectron();
+  return electron.setSessionCategory(sessionId, categoryId, embeddingsConfig);
 }
 
 export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<Message> {

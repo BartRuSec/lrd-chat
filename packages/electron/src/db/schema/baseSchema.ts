@@ -14,7 +14,7 @@
  * already current), and `docs/CONVENTIONS.md` → Schema Migrations for the
  * full rule.
  */
-export const BASE_VERSION = 5;
+export const BASE_VERSION = 6;
 
 export const BASE_SCHEMA_SQL = `
   CREATE TABLE categories (
@@ -26,6 +26,7 @@ export const BASE_SCHEMA_SQL = `
     auto_classify_active INTEGER NOT NULL DEFAULT 0,
     embedding BLOB,
     embedding_model TEXT,
+    embedding_count INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER,
     updated_at INTEGER
   );

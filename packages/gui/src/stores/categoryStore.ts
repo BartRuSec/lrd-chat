@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Category, CategoryContentInput, ClassifyUnassignedResult, ApiType } from '../types';
+import type { Category, CategoryContentInput, ClassifyUnassignedResult, EmbeddingsConfig } from '../types';
 import * as db from '../db/client';
 import { useSessionStore } from './sessionStore';
 import { useChatStore } from './chatStore';
@@ -45,7 +45,7 @@ interface CategoryState {
   classifyUnassigned: (
     categoryId: string,
     limit?: number,
-    embeddingsConfig?: { apiEndpoint: string; apiKey?: string; apiType: ApiType; embeddingsModel?: string },
+    embeddingsConfig?: EmbeddingsConfig,
     reload?: boolean,
   ) => Promise<ClassifyUnassignedResult>;
 }

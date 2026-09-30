@@ -47,6 +47,7 @@ const mockSettingsState = {
   connectionStatus: 'disconnected' as const,
   checkBackendConnection: mockCheckBackendConnection,
   loadStoredApiKey: vi.fn().mockResolvedValue(undefined),
+  refreshLocalEmbeddingsReadiness: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock('./stores/uiStore', () => ({

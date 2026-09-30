@@ -15,6 +15,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.62",
     "@ai-sdk/openai-compatible": "3.0.55",
+    "@huggingface/transformers": "^4.3.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "ai": "7.0.113",
     "better-sqlite3": "^12.11.1"
