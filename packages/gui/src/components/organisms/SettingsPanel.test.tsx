@@ -38,7 +38,8 @@ const mockSettings = {
   checkBackendConnection: mockCheckBackendConnection,
 };
 
-vi.mock('../../hooks/useSettings', () => ({
+vi.mock('../../hooks/useSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useSettings')>()),
   useSettings: () => mockSettings,
 }));
 

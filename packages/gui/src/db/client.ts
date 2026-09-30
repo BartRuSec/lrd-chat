@@ -1,4 +1,4 @@
-import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -112,13 +112,12 @@ export async function classifySession(
   return electron.classifySession(params);
 }
 
-export async function classifyUnassigned(
-  categoryId: string,
+export async function classifyAll(
   limit?: number,
   embeddingsConfig?: EmbeddingsConfig,
-): Promise<ClassifyUnassignedResult> {
+): Promise<ClassifyAllResult> {
   const electron = checkElectron();
-  return electron.classifyUnassigned(categoryId, limit, embeddingsConfig);
+  return electron.classifyAll(limit, embeddingsConfig);
 }
 
 export async function listLocalEmbeddingModels(): Promise<LocalEmbeddingModelStatus[]> {

@@ -1,7 +1,15 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
 import type { Session, SessionSearchHit, EmbeddingsConfig } from '../types.js';
-import { sessionEmbeddingText } from '../db/embeddingClassifier.js';
+import { sessionEmbeddingText, withE5Prefix } from '../db/embeddingClassifier.js';
+import {
+  getCategoryMemberCount,
+  getSessionFirstExchangeText,
+  foldSessionIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid,
+  centroidRebuildScheduler,
+} from '../db/categoryCentroid.js';
+import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 import { resolveEmbeddings } from './categories.js';
 
 export function registerSessionHandlers(): void {
@@ -85,14 +93,14 @@ export function registerSessionHandlers(): void {
   });
 
   /**
-   * Manual assignment — menu "Move to category" and drag & drop. The move
-   * itself stays fully synchronous (unchanged UX). If an embeddings backend
-   * is usable, this ALSO strengthens the destination category's centroid
-   * and weakens the one the session left (`foldSessionIntoCategoryCentroid`/
-   * `unfoldSessionFromCategoryCentroid`) — fire-and-forget, after the
-   * response is already sent, so a slow/unreachable embeddings backend
-   * never makes a move feel slow, and a failure here never surfaces as a
-   * move failure.
+   * Manual assignment — menu "Move to category" and drag & drop. The move itself stays fully
+   * synchronous (unchanged UX). If an embeddings backend is usable, this ALSO updates the
+   * affected categories' centroids — fire-and-forget, after the response is already sent, so a
+   * slow/unreachable embeddings backend never makes a move feel slow. A category still within
+   * `CATEGORY_CENTROID_MAX_MEMBERS` gets an exact incremental fold/unfold; a larger one (whose
+   * centroid is a bounded sample, not every member) gets a debounced background rebuild instead
+   * — cheap membership churn (rapid drags) coalesces into one rebuild of the final state rather
+   * than folding/unfolding sessions that may not even be part of the sample.
    */
   ipcMain.handle(
     'session:setCategory',
@@ -104,15 +112,25 @@ export function registerSessionHandlers(): void {
 
         if (embeddingsConfig && fromCategoryId !== categoryId) {
           const resolved = resolveEmbeddings(embeddingsConfig);
-          const text = db.getSessionFirstExchangeText(sessionId);
-          if (resolved && text) {
-            resolved
-              .embed([sessionEmbeddingText(text.userMsg, text.aiMsg)])
-              .then(([vector]) => {
-                if (fromCategoryId) db.unfoldSessionFromCategoryCentroid(fromCategoryId, vector);
-                if (categoryId) db.foldSessionIntoCategoryCentroid(categoryId, vector);
-              })
-              .catch((e: unknown) => console.error('Failed to update category centroids after move:', e));
+          if (resolved) {
+            const fromNeedsRebuild = fromCategoryId !== null && getCategoryMemberCount(fromCategoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+            const toNeedsRebuild = categoryId !== null && getCategoryMemberCount(categoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+            if (fromCategoryId && fromNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(fromCategoryId, resolved);
+            if (categoryId && toNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(categoryId, resolved);
+
+            const needsFold = (fromCategoryId && !fromNeedsRebuild) || (categoryId && !toNeedsRebuild);
+            if (needsFold) {
+              const text = getSessionFirstExchangeText(sessionId);
+              if (text) {
+                resolved
+                  .embed(withE5Prefix(resolved.key, 'query', [sessionEmbeddingText(text.userMsg, text.aiMsg)]))
+                  .then(([vector]) => {
+                    if (fromCategoryId && !fromNeedsRebuild) unfoldSessionFromCategoryCentroid(fromCategoryId, vector);
+                    if (categoryId && !toNeedsRebuild) foldSessionIntoCategoryCentroid(categoryId, vector);
+                  })
+                  .catch((e: unknown) => console.error('Failed to update category centroids after move:', e));
+              }
+            }
           }
         }
 

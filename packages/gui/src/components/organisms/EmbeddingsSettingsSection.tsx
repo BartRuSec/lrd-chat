@@ -5,20 +5,25 @@ import {
   Chip,
   CircularProgress,
   FormControl,
+  FormControlLabel,
   InputLabel,
   LinearProgress,
   MenuItem,
   Select,
+  Switch,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/material';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
 import type { ApiType, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
 import * as db from '../../db/client';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
+import InfoTooltip from '../atoms/InfoTooltip';
 
 interface EmbeddingsSettingsSectionProps {
   embeddingsProvider: EmbeddingsProvider;
@@ -29,6 +34,12 @@ interface EmbeddingsSettingsSectionProps {
   localApiEmbeddingsModel: string;
   onApiEmbeddingsModelChange: (value: string) => void;
   onApiEmbeddingsModelBlur: () => void;
+  matchThreshold: number;
+  onMatchThresholdChange: (value: number) => void;
+  matchMargin: number;
+  onMatchMarginChange: (value: number) => void;
+  autoClassifyEnabled: boolean;
+  onAutoClassifyEnabledChange: (value: boolean) => void;
 }
 
 /**
@@ -46,11 +57,22 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   localApiEmbeddingsModel,
   onApiEmbeddingsModelChange,
   onApiEmbeddingsModelBlur,
+  matchThreshold,
+  onMatchThresholdChange,
+  matchMargin,
+  onMatchMarginChange,
+  autoClassifyEnabled,
+  onAutoClassifyEnabledChange,
 }) => {
   const [models, setModels] = useState<LocalEmbeddingModelStatus[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
+
+  const localEmbeddingsModelReady = useSettingsStore((s) => s.localEmbeddingsModelReady);
+  const storedEmbeddingsModel = useSettingsStore((s) => s.embeddingsModel);
+  const embeddingsReady = isEmbeddingsReady({ embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
+  const autoClassifyChecked = isAutoClassifyEnabled({ autoClassifyEnabled, embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
 
   const refreshModels = () => {
     db.listLocalEmbeddingModels()
@@ -103,24 +125,43 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
 
   return (
     <SettingsSection title="Category auto-classification">
-      <ToggleButtonGroup
-        value={embeddingsProvider}
-        exclusive
-        size="small"
-        onChange={(_e, value: EmbeddingsProvider | null) => {
-          if (value) onEmbeddingsProviderChange(value);
-        }}
-        sx={{ mb: 2 }}
-      >
-        <ToggleButton value="local">Local</ToggleButton>
-        <Tooltip title={apiDisabledReason}>
-          <span>
-            <ToggleButton value="api" disabled={apiType === 'anthropic'}>
-              API
-            </ToggleButton>
-          </span>
-        </Tooltip>
-      </ToggleButtonGroup>
+      <Tooltip title={embeddingsReady ? '' : 'Set up an embeddings model below first.'}>
+        <span>
+          <FormControlLabel
+            sx={{ display: 'block', mb: 1.5 }}
+            control={
+              <Switch
+                checked={autoClassifyChecked}
+                disabled={!embeddingsReady}
+                onChange={(e) => onAutoClassifyEnabledChange(e.target.checked)}
+                inputProps={{ 'aria-label': 'Enable auto-classification' }}
+              />
+            }
+            label="Auto-classify chats into categories"
+          />
+        </span>
+      </Tooltip>
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 2 }}>
+        <ToggleButtonGroup
+          value={embeddingsProvider}
+          exclusive
+          size="small"
+          onChange={(_e, value: EmbeddingsProvider | null) => {
+            if (value) onEmbeddingsProviderChange(value);
+          }}
+        >
+          <ToggleButton value="local">Local</ToggleButton>
+          <Tooltip title={apiDisabledReason}>
+            <span>
+              <ToggleButton value="api" disabled={apiType === 'anthropic'}>
+                API
+              </ToggleButton>
+            </span>
+          </Tooltip>
+        </ToggleButtonGroup>
+        <InfoTooltip title="Local: runs entirely on this device, no chat connection needed — works the same regardless of API type. API: reuses this connection's endpoint/key — requires the server to actually expose an embeddings-capable model." />
+      </Box>
 
       {embeddingsProvider === 'local' ? (
         <Box>
@@ -177,9 +218,6 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
               </Typography>
             </Box>
           )}
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-            Runs entirely on this device — no chat connection needed, works the same regardless of API type.
-          </Typography>
         </Box>
       ) : (
         <TextField
@@ -192,9 +230,40 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
           onBlur={onApiEmbeddingsModelBlur}
           variant="outlined"
           size="small"
-          helperText="Reuses this connection's endpoint/key — requires the server to actually expose an embeddings-capable model."
         />
       )}
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 2 }}>
+        <TextField
+          fullWidth
+          type="number"
+          label="Match confidence threshold"
+          value={matchThreshold}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            if (!Number.isNaN(value)) onMatchThresholdChange(Math.min(1, Math.max(0, value)));
+          }}
+          inputProps={{ min: 0, max: 1, step: 0.01, 'aria-label': 'Match confidence threshold' }}
+          size="small"
+        />
+        <InfoTooltip title={`0–1, higher = stricter matching. Default ${EMBEDDING_MATCH_FLOOR}.`} />
+      </Box>
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 2 }}>
+        <TextField
+          fullWidth
+          type="number"
+          label="Auto-classify match margin"
+          value={matchMargin}
+          onChange={(e) => {
+            const value = Number(e.target.value);
+            if (!Number.isNaN(value)) onMatchMarginChange(Math.min(1, Math.max(0, value)));
+          }}
+          inputProps={{ min: 0, max: 1, step: 0.001, 'aria-label': 'Auto-classify match margin' }}
+          size="small"
+        />
+        <InfoTooltip title={`How much better the best-matching category must score than the runner-up before a session is auto-assigned. Lower = more sessions get classified, at higher risk of a wrong pick between two similar categories. Default ${EMBEDDING_MATCH_MARGIN}.`} />
+      </Box>
     </SettingsSection>
   );
 };

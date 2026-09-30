@@ -189,16 +189,15 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
     apiKey: settings.apiKey,
     apiType: settings.apiType,
     embeddingsModel: settings.embeddingsModel,
+    matchThreshold: settings.embeddingsMatchThreshold,
+    matchMargin: settings.embeddingsMatchMargin,
+    autoClassifyEnabled: settings.autoClassifyEnabled,
   })
     .then((result) => {
       if (result.outcome === 'classified' && result.categoryId) {
         useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.categoryId);
         ctx.expandCategoryIfCollapsed(result.categoryId);
       }
-      // Calibration signal for EMBEDDING_MATCH_FLOOR/EMBEDDING_MATCH_MARGIN
-      // (@lrdchat/constants) — both are starting placeholders, tuned from
-      // real scores once there's real usage.
-      console.debug('[classify]', sessionId, result);
     })
     .catch((e) => console.error('Auto-classification failed:', e));
 

@@ -300,7 +300,7 @@ window.electron = {
     return Promise.resolve({ outcome: 'skipped', categoryId: null });
   },
 
-  classifyUnassigned(_categoryId, _limit, _embeddingsConfig) {
+  classifyAll(_limit, _embeddingsConfig) {
     return Promise.resolve({ checked: 0, assigned: 0 });
   },
 

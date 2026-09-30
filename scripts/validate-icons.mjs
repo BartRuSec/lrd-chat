@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const icons = path.join(root, 'packages/electron/build/icons');
+const icons = path.join(root, 'packages/electron/assets/icons');
 const expectedPngs = ['icon.png', 'icon-transparent.png', 'icon-background.png', 'favicon.png', ...[16, 24, 32, 48, 64, 128, 256, 512].map((size) => `${size}x${size}.png`)];
 const required = [...expectedPngs, 'windows.ico', 'macos.icns', 'source.svg'];
 

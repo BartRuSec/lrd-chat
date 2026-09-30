@@ -106,7 +106,7 @@ const mockCategoryActions = {
   reorderCategories: vi.fn(() => Promise.resolve()),
   setCategoryCollapsed: vi.fn(() => Promise.resolve()),
   setCategoryContent: vi.fn(() => Promise.resolve()),
-  classifyUnassigned: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
+  classifyAll: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
 };
 vi.mock('../../hooks/useCategories', () => ({
   useCategories: () => ({
@@ -1370,10 +1370,10 @@ describe('Sidebar — categories', () => {
     vi.clearAllMocks();
     mockCategories.list = [];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
-    // "Execute filter" needs SOME embeddings backend usable, same gate as
+    // "Autoclassify" needs SOME embeddings backend usable, same gate as
     // CategoryDialog's Auto-classify switch — default this suite to "ready"
     // (Local mode, model downloaded) so it isn't hidden in every test here.
-    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true });
+    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).electron = {
       createSession: vi.fn(),
@@ -1727,48 +1727,49 @@ describe('Sidebar — categories', () => {
     );
   });
 
-  it('"Execute filter" is offered only for an active category; below the confirm threshold it applies directly with no dialog', async () => {
+  it('the "Autoclassify" button is offered only when some category has auto-classify active; below the confirm threshold it applies directly with no dialog', async () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
-    mockCategoryActions.classifyUnassigned.mockResolvedValueOnce({ checked: 2, assigned: 1 });
+    mockCategoryActions.classifyAll.mockResolvedValueOnce({ checked: 2, assigned: 1 });
     render(<Sidebar />);
 
-    fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Execute filter'));
-    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument(); // no confirmation dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
+    expect(screen.queryByText('Autoclassify')).not.toBeInTheDocument(); // no confirmation dialog title shown
 
-    await waitFor(() =>
-      expect(mockCategoryActions.classifyUnassigned).toHaveBeenCalledWith('c1', undefined, expect.anything()),
-    );
-    expect(mockShowToast).toHaveBeenCalledWith({
-      severity: 'success',
-      message: '1 of 2 chats assigned to "Work"',
-    });
+    await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledWith(undefined, expect.anything()));
+    expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '1 of 2 chats classified' });
   });
 
-  it('a category with auto-classify off never shows "Execute filter"', () => {
+  it('no category with auto-classify active — no "Autoclassify" button', () => {
     mockCategories.list = [makeCategory('c1', 'Work')]; // default is auto-classify off
     render(<Sidebar />);
-    fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    expect(screen.queryByText('Execute filter')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });
 
-  it('a failed classify-unassigned toasts "Failed to classify chats"', async () => {
+  it('the global auto-classify switch (Settings → Advanced) off — no "Autoclassify" button, even with an active category', () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
-    mockCategoryActions.classifyUnassigned.mockRejectedValueOnce(new Error('boom'));
+    useSettingsStore.setState({ autoClassifyEnabled: false });
     render(<Sidebar />);
-    fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Execute filter'));
+    expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
+  });
+
+  it('a failed classifyAll toasts "Failed to classify chats"', async () => {
+    mockCategories.list = [
+      { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
+    ];
+    mockCategoryActions.classifyAll.mockRejectedValueOnce(new Error('boom'));
+    render(<Sidebar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to classify chats' });
     });
   });
 
-  it('above the confirm threshold, "Execute filter" shows a confirmation dialog and reports progress in batches', async () => {
+  it('above the confirm threshold, "Autoclassify" shows a confirmation dialog and reports progress in batches', async () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
@@ -1776,30 +1777,28 @@ describe('Sidebar — categories', () => {
     mockStore.sessions = Array.from({ length: total }, (_, i) => makeCatSession(`s${i}`, `Chat ${i}`, null));
 
     // Two full batches then a short final batch to end the loop.
-    mockCategoryActions.classifyUnassigned
+    mockCategoryActions.classifyAll
       .mockResolvedValueOnce({ checked: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE })
       .mockResolvedValueOnce({ checked: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE })
       .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: 0 });
 
     render(<Sidebar />);
-    fireEvent.click(screen.getByLabelText('Menu for category Work'));
-    fireEvent.click(screen.getByText('Execute filter'));
-    expect(screen.getByText('Execute Filter')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
+    expect(screen.getByText('Autoclassify')).toBeInTheDocument(); // dialog title
 
     fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
 
-    await waitFor(() => expect(mockCategoryActions.classifyUnassigned).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledTimes(3));
     // `reload: false` on every batch — the sidebar reloads once itself after the loop, not per batch.
-    expect(mockCategoryActions.classifyUnassigned).toHaveBeenNthCalledWith(1, 'c1', CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
-    expect(mockCategoryActions.classifyUnassigned).toHaveBeenNthCalledWith(3, 'c1', CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(1, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(3, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({
         severity: 'success',
-        message: `${2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE} of ${total} chats assigned to "Work"`,
+        message: `${2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE} of ${total} chats classified`,
       }),
     );
-    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument();
   });
 });
 
@@ -1867,7 +1866,7 @@ describe('Sidebar — category drag & drop', () => {
         reorderCategories: mockReorderCategories,
         setCategoryCollapsed: vi.fn(() => Promise.resolve()),
         setCategoryContent: vi.fn(() => Promise.resolve()),
-        classifyUnassigned: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
+        classifyAll: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
       }),
     }));
     vi.doMock('../../stores/uiStore', () => ({

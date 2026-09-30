@@ -32,10 +32,10 @@ describe('CategoryDialog', () => {
     // incidentally touch the Auto-classify switch — default to a "ready"
     // embeddings baseline (Local mode, model downloaded) so the switch is
     // visible; the hide-when-not-ready behavior gets its own describe block.
-    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true });
+    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
   });
   afterEach(() => {
-    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true });
+    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
   });
 
   it('create mode: title "New Category", empty field, Save disabled until non-empty', () => {
@@ -51,11 +51,11 @@ describe('CategoryDialog', () => {
     expect(screen.getByTestId('category-dialog-save')).not.toBeDisabled();
   });
 
-  it('Save submits the trimmed name with an empty description and auto-classify off by default', () => {
+  it('Save submits the trimmed name with an empty description, auto-classify ON by default (embeddings ready)', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: '  Work  ' } });
     fireEvent.click(screen.getByTestId('category-dialog-save'));
-    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: true });
   });
 
   it('trims the description field', () => {
@@ -68,16 +68,30 @@ describe('CategoryDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith('Work', {
       name: 'Work',
       description: 'client emails, inbox triage',
-      active: false,
+      active: true,
     });
   });
 
-  it('auto-classify switch toggles on', () => {
+  it('auto-classify switch toggles off', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
     fireEvent.click(screen.getByLabelText('Auto-classify'));
     fireEvent.click(screen.getByTestId('category-dialog-save'));
-    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: true });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
+  });
+
+  it('does not default a NEW category to Auto-classify ON when embeddings are not ready', () => {
+    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
+    const { onSubmit } = renderDialog();
+    fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
+    fireEvent.click(screen.getByTestId('category-dialog-save'));
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
+  });
+
+  it('an EXISTING category keeps its saved auto-classify value, ignoring the new-category default', () => {
+    const { onSubmit } = renderDialog({ category: makeCategory({ autoClassifyActive: false }) });
+    fireEvent.click(screen.getByTestId('category-dialog-save'));
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
   });
 
   it('edit mode: title "Edit Category", fields prefilled from the category', () => {
@@ -102,7 +116,7 @@ describe('CategoryDialog', () => {
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
     fireEvent.keyDown(screen.getByTestId('category-dialog-name'), { key: 'Enter' });
-    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: false });
+    expect(onSubmit).toHaveBeenCalledWith('Work', { name: 'Work', description: '', active: true });
   });
 
   it('does not render when closed', () => {
@@ -165,6 +179,15 @@ describe('CategoryDialog', () => {
       useSettingsStore.setState({ localEmbeddingsModelReady: true });
       utils.rerender(<CategoryDialog open onClose={vi.fn()} category={null} onSubmit={vi.fn()} />);
       expect(screen.getByLabelText('Auto-classify')).toBeInTheDocument();
+    });
+  });
+
+  describe('global auto-classify switch (Settings → Advanced) off', () => {
+    it('hides the per-category switch and shows a distinct hint, even though embeddings are ready', () => {
+      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: false });
+      renderDialog();
+      expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
+      expect(screen.getByText('Auto-classify is turned off in Settings.')).toBeInTheDocument();
     });
   });
 });

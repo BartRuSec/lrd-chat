@@ -12,15 +12,7 @@ export interface BestCategoryMatch {
   runnerUp?: { categoryId: string; score: number };
 }
 
-/**
- * Plain dot product — both operands are already unit-normalized by the time
- * they get here, so this IS cosine similarity without redoing the
- * normalization on every comparison. The session side is normalized at
- * embed time (`embedTexts`/`embedTextsLocal`); the category side stores a
- * raw running SUM, not a pre-normalized centroid (so a session leaving a
- * category can be subtracted back out exactly), and is normalized once, at
- * READ time, in `db.getActiveClassifiableCategories`.
- */
+/** Plain dot product — both operands are already unit-normalized, so this IS cosine similarity. */
 export const cosineSimilarity = (a: Float32Array, b: Float32Array): number => {
   let sum = 0;
   const len = Math.min(a.length, b.length);
@@ -28,13 +20,7 @@ export const cosineSimilarity = (a: Float32Array, b: Float32Array): number => {
   return sum;
 };
 
-/**
- * The text embedded for a CATEGORY — name is always present; description is
- * an optional extra signal appended when the user provided one. A specific
- * description (e.g. "client emails, inbox triage — not Slack or chat app
- * questions") is what lets a category with a broad-sounding name still stay
- * distinct from unrelated ones (see the floor+margin rule below).
- */
+/** The text embedded for a CATEGORY — name plus an optional description for extra discriminating signal. */
 export const categoryEmbeddingText = (name: string, description: string): string =>
   `Chats about: ${name}.${description.trim() ? ` ${description.trim()}` : ''}`;
 
@@ -45,14 +31,18 @@ const SESSION_TEXT_CHAR_CAP = 1500;
 export const sessionEmbeddingText = (userMsg: string, assistantMsg: string): string =>
   `User: ${userMsg}\nAssistant: ${assistantMsg}`.slice(0, SESSION_TEXT_CHAR_CAP);
 
+/** Local E5 models (`multilingual-e5-*`) score meaningfully better with the `"query: "`/`"passage: "` prefix convention; other models don't use it. */
+export const isE5Model = (resolvedKey: string): boolean => /^local:Xenova\/multilingual-e5-/.test(resolvedKey);
+
+/** Applies the E5 `"query: "`/`"passage: "` prefix when `resolvedKey` is an E5 model; passes texts through unchanged otherwise. */
+export const withE5Prefix = (resolvedKey: string, kind: 'query' | 'passage', texts: string[]): string[] =>
+  isE5Model(resolvedKey) ? texts.map((t) => `${kind}: ${t}`) : texts;
+
 /**
  * Every category's raw similarity score against a session, best first. Ties
- * (equal score) keep `categories`' input order — callers must pass it
- * pre-sorted `sort_order ASC, id ASC` (today's category display/priority
- * order). Exposed separately from `pickBestCategory` so callers can log the
- * full ranking (e.g. to see WHY a session didn't clear the floor/margin bar —
- * `pickBestCategory` itself only ever returns a match or `null`, discarding
- * the scores on a reject).
+ * keep `categories`' input order — callers must pass it pre-sorted
+ * `sort_order ASC, id ASC`. Exposed separately from `pickBestCategory` so
+ * callers can log the full ranking, not just the winner.
  */
 export const scoreCategories = (
   sessionVector: Float32Array,
@@ -63,28 +53,28 @@ export const scoreCategories = (
     .sort((a, b) => b.score - a.score);
 
 /**
- * Picks the best-matching category for a session's embedding, or `null` if
- * none clears the bar.
- *
- * Deliberately a FLOOR + MARGIN rule, not a single absolute threshold: an
- * absolute floor alone reintroduces the exact failure the embedding
- * classifier replaced the keyword filter to fix — an overly-broad category
- * sits moderately close to everything, so an absolute threshold lets it win
- * everything again. The margin requirement specifically defeats that: a
- * too-broad category drags its runner-up's score up with it, collapsing the
- * margin, so the session correctly stays uncategorized instead of being
- * force-assigned to a poor fit.
+ * Picks the highest-scoring category for a session, or `null` if none clears
+ * the bar. A FLOOR + MARGIN rule, not a single absolute threshold: a floor
+ * alone lets an overly-broad category sit moderately close to everything and
+ * win by default; the margin requirement catches that (a too-broad category
+ * drags its runner-up's score up with it, collapsing the margin). With only
+ * one active category there's no runner-up, so `margin` is `Infinity` and
+ * only `floor` applies. Both default to the shared constants but can be
+ * overridden per user (`EmbeddingsConfig.matchThreshold`/`matchMargin`, set
+ * in Settings).
  */
 export const pickBestCategory = (
   sessionVector: Float32Array,
   categories: ClassifiableCategory[],
+  floor: number = EMBEDDING_MATCH_FLOOR,
+  margin: number = EMBEDDING_MATCH_MARGIN,
 ): BestCategoryMatch | null => {
   const ranked = scoreCategories(sessionVector, categories);
   const [best, second] = ranked;
   if (!best) return null;
 
-  const margin = second ? best.score - second.score : Infinity;
-  if (best.score < EMBEDDING_MATCH_FLOOR || margin < EMBEDDING_MATCH_MARGIN) {
+  const actualMargin = second ? best.score - second.score : Infinity;
+  if (best.score < floor || actualMargin < margin) {
     return null;
   }
   return { categoryId: best.categoryId, score: best.score, runnerUp: second };

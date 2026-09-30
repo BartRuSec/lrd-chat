@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Settings, EndpointCheckResult, Model, ConnectionStatus, ApiType } from '../types';
-import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, DEFAULT_LOCAL_EMBEDDING_MODEL_ID } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
 import { isValidUrlFormat } from '../utils/endpoint';
 
 const defaultSettings: Settings = {
@@ -23,6 +23,9 @@ const defaultSettings: Settings = {
   embeddingsProvider: 'local',
   localEmbeddingsModelId: DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
   embeddingsModel: '',
+  embeddingsMatchThreshold: EMBEDDING_MATCH_FLOOR,
+  embeddingsMatchMargin: EMBEDDING_MATCH_MARGIN,
+  autoClassifyEnabled: true,
 };
 
 interface SettingsState extends Settings {
@@ -220,6 +223,9 @@ export const useSettingsStore = create<SettingsState>()(
         embeddingsProvider: s.embeddingsProvider,
         localEmbeddingsModelId: s.localEmbeddingsModelId,
         embeddingsModel: s.embeddingsModel,
+        embeddingsMatchThreshold: s.embeddingsMatchThreshold,
+        embeddingsMatchMargin: s.embeddingsMatchMargin,
+        autoClassifyEnabled: s.autoClassifyEnabled,
       }),
     }
   )

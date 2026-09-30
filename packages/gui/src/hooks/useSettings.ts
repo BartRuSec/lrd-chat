@@ -18,6 +18,9 @@ export const useSettings = () => {
   const localEmbeddingsModelReady = useSettingsStore((s) => s.localEmbeddingsModelReady);
   const refreshLocalEmbeddingsReadiness = useSettingsStore((s) => s.refreshLocalEmbeddingsReadiness);
   const embeddingsModel = useSettingsStore((s) => s.embeddingsModel);
+  const embeddingsMatchThreshold = useSettingsStore((s) => s.embeddingsMatchThreshold);
+  const embeddingsMatchMargin = useSettingsStore((s) => s.embeddingsMatchMargin);
+  const autoClassifyEnabled = useSettingsStore((s) => s.autoClassifyEnabled);
   const connectionStatus = useSettingsStore((s) => s.connectionStatus);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
   const resetSettings = useSettingsStore((s) => s.resetSettings);
@@ -44,6 +47,9 @@ export const useSettings = () => {
     localEmbeddingsModelReady,
     refreshLocalEmbeddingsReadiness,
     embeddingsModel,
+    embeddingsMatchThreshold,
+    embeddingsMatchMargin,
+    autoClassifyEnabled,
     connectionStatus,
     updateSetting,
     resetSettings,
@@ -69,3 +75,19 @@ export const isEmbeddingsReady = (settings: {
   settings.embeddingsProvider === 'api'
     ? settings.apiType === 'openai' && Boolean(settings.embeddingsModel?.trim())
     : settings.localEmbeddingsModelReady;
+
+/**
+ * Whether auto-classification is actually usable RIGHT NOW — the master switch is on (or
+ * unset, default-on) AND some embeddings backend is ready. Drives whether the Sidebar's
+ * "Autoclassify" button and `CategoryDialog`'s per-category switch show at all. A stored
+ * `autoClassifyEnabled: true` with no embeddings configured still reads as off here — the
+ * master switch itself is shown disabled (not hidden) in that case, since it lives inside
+ * the embeddings settings section where the fix is right there.
+ */
+export const isAutoClassifyEnabled = (settings: {
+  autoClassifyEnabled?: boolean;
+  embeddingsProvider?: 'local' | 'api';
+  localEmbeddingsModelReady: boolean;
+  apiType: 'openai' | 'anthropic';
+  embeddingsModel?: string;
+}): boolean => settings.autoClassifyEnabled !== false && isEmbeddingsReady(settings);

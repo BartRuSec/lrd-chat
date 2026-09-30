@@ -42,7 +42,7 @@ export default defineConfig({
   renderer: {
     root: 'packages/gui',
     base: './',
-    publicDir: resolve(__dirname, 'packages/electron/build/icons'),
+    publicDir: resolve(__dirname, 'packages/electron/assets/icons'),
     build: {
       outDir: 'dist/renderer',
       emptyOutDir: true,

@@ -14,6 +14,7 @@
     "clean:deep": "pnpm clean && pnpm -r --filter \"./packages/*\" run clean:deep && rimraf node_modules",
     "icons:generate": "node scripts/generate-icons.mjs",
     "icons:validate": "node scripts/validate-icons.mjs",
+    "emb:test": "node packages/electron/scripts/emb-test.mjs",
     "build:release": "pnpm icons:generate && pnpm icons:validate && pnpm build",
     "package:platform": "pnpm build:release && electron-builder --config packages/electron/electron-builder.yml",
     "release:verify": "pnpm icons:validate && pnpm typecheck && pnpm lint && pnpm test && pnpm build",

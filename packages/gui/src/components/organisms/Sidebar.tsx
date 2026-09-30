@@ -23,9 +23,10 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import SelectAllIcon from '@mui/icons-material/SelectAll';
 import CategoryIcon from '@mui/icons-material/Category';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
-import { useSettings, isEmbeddingsReady } from '../../hooks/useSettings';
+import { useSettings, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import { searchSessions as dbSearchSessions } from '../../db/client';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
@@ -123,11 +124,11 @@ const Sidebar: React.FC = () => {
     reorderCategories,
     setCategoryCollapsed,
     setCategoryContent,
-    classifyUnassigned,
+    classifyAll,
   } = useCategories();
   const settings = useSettings();
-  const { apiEndpoint, apiKey, apiType, embeddingsProvider, localEmbeddingsModelId, embeddingsModel } = settings;
-  const embeddingsReady = isEmbeddingsReady(settings);
+  const { apiEndpoint, apiKey, apiType, embeddingsProvider, localEmbeddingsModelId, embeddingsModel, embeddingsMatchThreshold, embeddingsMatchMargin, autoClassifyEnabled } = settings;
+  const autoClassifyReady = isAutoClassifyEnabled(settings);
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
@@ -146,8 +147,8 @@ const Sidebar: React.FC = () => {
   });
   // Category delete target + its (unfiltered) session count for the dialog text.
   const [deleteTarget, setDeleteTarget] = useState<{ category: Category; sessionCount: number } | null>(null);
-  // "Execute filter" confirmation target — null = dialog closed.
-  const [applyFilterTarget, setApplyFilterTarget] = useState<Category | null>(null);
+  // "Autoclassify" confirmation dialog — open above CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD.
+  const [autoclassifyDialogOpen, setAutoclassifyDialogOpen] = useState(false);
   // Non-null while a confirmed bulk-apply is running its batches — drives the dialog's progress bar.
   const [applyFilterProgress, setApplyFilterProgress] = useState<{ processed: number; total: number } | null>(null);
   // Transient drag view state (same rule as selectMode — NOT a store). The
@@ -325,14 +326,24 @@ const Sidebar: React.FC = () => {
     }
   };
 
-  const embeddingsConfig = { embeddingsProvider, localEmbeddingsModelId, apiEndpoint, apiKey, apiType, embeddingsModel };
+  const embeddingsConfig = {
+    embeddingsProvider,
+    localEmbeddingsModelId,
+    apiEndpoint,
+    apiKey,
+    apiType,
+    embeddingsModel,
+    matchThreshold: embeddingsMatchThreshold,
+    matchMargin: embeddingsMatchMargin,
+    autoClassifyEnabled,
+  };
 
-  const runApplyFilter = async (target: Category, total: number) => {
+  const runAutoclassify = async (total: number) => {
     let checkedTotal = 0;
     let assignedTotal = 0;
     try {
       if (total <= CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD) {
-        const result = await classifyUnassigned(target.id, undefined, embeddingsConfig);
+        const result = await classifyAll(undefined, embeddingsConfig);
         checkedTotal = result.checked;
         assignedTotal = result.assigned;
       } else {
@@ -345,7 +356,7 @@ const Sidebar: React.FC = () => {
         // multiply the reload cost the batching was meant to keep cheap. One
         // reload after the loop (below) picks up everything at once.
         while (true) {
-          const result = await classifyUnassigned(target.id, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, embeddingsConfig, false);
+          const result = await classifyAll(CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, embeddingsConfig, false);
           checkedTotal += result.checked;
           assignedTotal += result.assigned;
           setApplyFilterProgress({ processed: checkedTotal, total });
@@ -353,31 +364,26 @@ const Sidebar: React.FC = () => {
         }
         if (assignedTotal > 0) await useSessionStore.getState().loadSessions();
       }
-      showToast({
-        severity: 'success',
-        message: `${assignedTotal} of ${checkedTotal} chats assigned to "${target.name}"`,
-      });
+      showToast({ severity: 'success', message: `${assignedTotal} of ${checkedTotal} chats classified` });
     } catch {
       showToast({ severity: 'error', message: 'Failed to classify chats' });
     } finally {
       setApplyFilterProgress(null);
-      setApplyFilterTarget(null);
+      setAutoclassifyDialogOpen(false);
     }
   };
 
-  const handleApplyFilterToExisting = (category: Category) => {
+  const handleAutoclassify = () => {
     const unassignedCount = sessions.filter((s) => s.categoryId === null).length;
     if (unassignedCount <= CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD) {
-      void runApplyFilter(category, unassignedCount);
+      void runAutoclassify(unassignedCount);
       return;
     }
-    setApplyFilterTarget(category);
+    setAutoclassifyDialogOpen(true);
   };
 
-  const handleApplyFilterConfirm = () => {
-    const target = applyFilterTarget;
-    if (!target) return;
-    void runApplyFilter(target, sessions.filter((s) => s.categoryId === null).length);
+  const handleAutoclassifyConfirm = () => {
+    void runAutoclassify(sessions.filter((s) => s.categoryId === null).length);
   };
 
   const handleCategoryEdit = (category: Category) => {
@@ -830,6 +836,17 @@ const Sidebar: React.FC = () => {
           <CategoryIcon fontSize="small" />
         </IconButton>
 
+        {autoClassifyReady && categories.some((c) => c.autoClassifyActive) && (
+          <IconButton
+            size="small"
+            onClick={handleAutoclassify}
+            aria-label="Autoclassify"
+            data-testid="autoclassify-button"
+          >
+            <AutoAwesomeIcon fontSize="small" />
+          </IconButton>
+        )}
+
         <IconButton size="small" onClick={toggleSidebar} aria-label="Collapse chats">
           <ChevronLeftIcon fontSize="small" />
         </IconButton>
@@ -887,8 +904,6 @@ const Sidebar: React.FC = () => {
               dragIndicator={drag && drag.kind === 'category' && drag.overId === category.id ? drag.edge : null}
               onEdit={handleCategoryEdit}
               onDelete={handleCategoryDelete}
-              onApplyFilterToExisting={handleApplyFilterToExisting}
-              embeddingsReady={embeddingsReady}
               onDragStartCategory={handleCategoryDragStart}
               onDragOverCategory={handleCategoryDragOver}
               onDropCategory={handleCategoryDrop}
@@ -946,12 +961,11 @@ const Sidebar: React.FC = () => {
       />
 
       <ApplyCategoryFilterDialog
-        open={applyFilterTarget !== null}
-        onClose={() => setApplyFilterTarget(null)}
-        category={applyFilterTarget}
+        open={autoclassifyDialogOpen}
+        onClose={() => setAutoclassifyDialogOpen(false)}
         unassignedCount={sessions.filter((s) => s.categoryId === null).length}
         progress={applyFilterProgress}
-        onConfirm={handleApplyFilterConfirm}
+        onConfirm={handleAutoclassifyConfirm}
       />
     </Box>
   );

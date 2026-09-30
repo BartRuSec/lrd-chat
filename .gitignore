@@ -4,11 +4,7 @@ dist
 *.db
 *.db-journal
 *.log
-build/
 release/
-!packages/electron/build/
-!packages/electron/build/icons/
-!packages/electron/build/icons/*
 test-results
 coverage/
 ctx/**

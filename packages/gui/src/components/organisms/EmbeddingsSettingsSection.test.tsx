@@ -30,6 +30,12 @@ const makeProps = () => ({
   localApiEmbeddingsModel: '',
   onApiEmbeddingsModelChange: vi.fn(),
   onApiEmbeddingsModelBlur: vi.fn(),
+  matchThreshold: 0.4,
+  onMatchThresholdChange: vi.fn(),
+  matchMargin: 0.005,
+  onMatchMarginChange: vi.fn(),
+  autoClassifyEnabled: true,
+  onAutoClassifyEnabledChange: vi.fn(),
 });
 
 describe('EmbeddingsSettingsSection', () => {
@@ -93,5 +99,51 @@ describe('EmbeddingsSettingsSection', () => {
     render(<EmbeddingsSettingsSection {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'API' }));
     expect(props.onEmbeddingsProviderChange).toHaveBeenCalledWith('api');
+  });
+
+  it('editing the match threshold field forwards a clamped value to the parent', () => {
+    const props = makeProps();
+    render(<EmbeddingsSettingsSection {...props} />);
+    const field = screen.getByLabelText('Match confidence threshold');
+    fireEvent.change(field, { target: { value: '0.6' } });
+    expect(props.onMatchThresholdChange).toHaveBeenCalledWith(0.6);
+    fireEvent.change(field, { target: { value: '1.5' } });
+    expect(props.onMatchThresholdChange).toHaveBeenCalledWith(1);
+  });
+
+  it('editing the match margin field forwards a clamped value to the parent', () => {
+    const props = makeProps();
+    render(<EmbeddingsSettingsSection {...props} />);
+    const field = screen.getByLabelText('Auto-classify match margin');
+    fireEvent.change(field, { target: { value: '0.02' } });
+    expect(props.onMatchMarginChange).toHaveBeenCalledWith(0.02);
+    fireEvent.change(field, { target: { value: '-1' } });
+    expect(props.onMatchMarginChange).toHaveBeenCalledWith(0);
+  });
+
+  describe('master auto-classify switch', () => {
+    it('is disabled and unchecked when no embeddings backend is ready, even if the setting is on', () => {
+      // beforeEach already sets localEmbeddingsModelReady: false.
+      render(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
+      const toggle = screen.getByLabelText('Enable auto-classification');
+      expect(toggle).toBeDisabled();
+      expect(toggle).not.toBeChecked();
+    });
+
+    it('is enabled and reflects the setting once an embeddings backend is ready', () => {
+      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      render(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
+      const toggle = screen.getByLabelText('Enable auto-classification');
+      expect(toggle).not.toBeDisabled();
+      expect(toggle).toBeChecked();
+    });
+
+    it('clicking it forwards the new value to the parent', () => {
+      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      const props = makeProps();
+      render(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
+      fireEvent.click(screen.getByLabelText('Enable auto-classification'));
+      expect(props.onAutoClassifyEnabledChange).toHaveBeenCalledWith(false);
+    });
   });
 });

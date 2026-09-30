@@ -14,7 +14,7 @@ import {
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import type { Category, CategoryContentInput } from '../../types';
 import { useCategories } from '../../hooks/useCategories';
-import { useSettings, isEmbeddingsReady } from '../../hooks/useSettings';
+import { useSettings, isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
 
 export interface CategoryDialogProps {
   open: boolean;
@@ -49,21 +49,24 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
   const settings = useSettings();
   const [name, setName] = useState(category?.name ?? '');
   const [description, setDescription] = useState(category?.description ?? '');
-  const [active, setActive] = useState(category?.autoClassifyActive ?? false);
 
   // Other categories' active auto-classify — this category's own (if
   // editing) is excluded so re-saving it never counts against its own cap
   // slot.
   const otherActiveCount = categories.filter((c) => c.autoClassifyActive && c.id !== category?.id).length;
   const atCap = otherActiveCount >= MAX_ACTIVE_CLASSIFY_CATEGORIES;
+  // No embeddings backend usable, OR the global auto-classify switch (Settings → Advanced)
+  // is off — the switch is HIDDEN outright rather than shown disabled-with-tooltip, since
+  // the user categorically cannot use it right now (this was an explicit correction: a
+  // disabled control the user can never enable belongs off the screen, not greyed out on it).
+  const embeddingsReady = isEmbeddingsReady(settings);
+  const autoClassifyReady = isAutoClassifyEnabled(settings);
+  // A brand-new category defaults to Auto-classify ON whenever it's actually usable — an
+  // existing category always keeps its saved value. Never defaults ON past the cap, since
+  // that would propose a state the save is guaranteed to reject.
+  const [active, setActive] = useState(category ? category.autoClassifyActive : autoClassifyReady && !atCap);
   const activeSwitchDisabled = !active && atCap;
   const activeSwitchTooltip = activeSwitchDisabled ? `Maximum of ${MAX_ACTIVE_CLASSIFY_CATEGORIES} auto-classify categories reached` : '';
-  // No embeddings backend usable at all (no local model downloaded, and no
-  // API model configured) — the switch is HIDDEN outright rather than shown
-  // disabled-with-tooltip, since the user categorically cannot use it right
-  // now (this was an explicit correction: a disabled control the user can
-  // never enable belongs off the screen, not greyed out on it).
-  const embeddingsReady = isEmbeddingsReady(settings);
 
   const submit = () => {
     if (!name.trim()) return;
@@ -107,7 +110,7 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
             sx={{ mt: 2.5 }}
           />
 
-          {embeddingsReady ? (
+          {autoClassifyReady ? (
             <Tooltip title={activeSwitchTooltip}>
               <FormControlLabel
                 sx={{ display: 'block', mt: 2 }}
@@ -124,7 +127,9 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
             </Tooltip>
           ) : (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }} data-testid="category-dialog-no-embeddings-hint">
-              Auto-classify needs an embeddings model set up in Settings first.
+              {embeddingsReady
+                ? 'Auto-classify is turned off in Settings.'
+                : 'Auto-classify needs an embeddings model set up in Settings first.'}
             </Typography>
           )}
         </DialogContent>

@@ -21,7 +21,7 @@ import { sweepWorkspace, sweepStaleWorkspaces } from './mcp/workspace.js';
 const iconPath = (name: string): string =>
   app.isPackaged
     ? path.join(process.resourcesPath, 'icons', name)
-    : path.join(__dirname, '..', '..', 'packages', 'electron', 'build', 'icons', name);
+    : path.join(__dirname, '..', '..', 'packages', 'electron', 'assets', 'icons', name);
 
 const VITE_DEV_SERVER_URL = 'http://localhost:5173';
 

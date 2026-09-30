@@ -8,7 +8,7 @@ import type { EndpointCheckResult, ApiType, EmbeddingsProvider } from '../../typ
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
-import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
 import McpServersSection from './McpServersSection';
 import AdvancedSettingsSection from './AdvancedSettingsSection';
@@ -43,6 +43,9 @@ const SettingsPanel: React.FC = () => {
     embeddingsProvider,
     localEmbeddingsModelId,
     embeddingsModel,
+    embeddingsMatchThreshold,
+    embeddingsMatchMargin,
+    autoClassifyEnabled,
     refreshLocalEmbeddingsReadiness,
     updateSetting,
     resetSettings,
@@ -277,6 +280,12 @@ const SettingsPanel: React.FC = () => {
         localApiEmbeddingsModel={localEmbeddingsModel}
         onApiEmbeddingsModelChange={setLocalEmbeddingsModel}
         onApiEmbeddingsModelBlur={handleSaveOnBlur}
+        matchThreshold={embeddingsMatchThreshold ?? EMBEDDING_MATCH_FLOOR}
+        onMatchThresholdChange={(value) => updateSetting('embeddingsMatchThreshold', value)}
+        matchMargin={embeddingsMatchMargin ?? EMBEDDING_MATCH_MARGIN}
+        onMatchMarginChange={(value) => updateSetting('embeddingsMatchMargin', value)}
+        autoClassifyEnabled={autoClassifyEnabled ?? true}
+        onAutoClassifyEnabledChange={(value) => updateSetting('autoClassifyEnabled', value)}
       />
 
       <Box sx={{ display: 'flex', gap: 1 }}>

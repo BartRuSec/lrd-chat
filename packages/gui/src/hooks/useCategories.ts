@@ -16,7 +16,7 @@ export const useCategories = () => {
   const reorderCategories = useCategoryStore((s) => s.reorderCategories);
   const setCategoryCollapsed = useCategoryStore((s) => s.setCategoryCollapsed);
   const setCategoryContent = useCategoryStore((s) => s.setCategoryContent);
-  const classifyUnassigned = useCategoryStore((s) => s.classifyUnassigned);
+  const classifyAll = useCategoryStore((s) => s.classifyAll);
 
   return {
     categories,
@@ -28,6 +28,6 @@ export const useCategories = () => {
     reorderCategories,
     setCategoryCollapsed,
     setCategoryContent,
-    classifyUnassigned,
+    classifyAll,
   };
 };

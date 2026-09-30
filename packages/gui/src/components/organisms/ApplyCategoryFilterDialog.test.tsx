@@ -1,18 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ApplyCategoryFilterDialog from './ApplyCategoryFilterDialog';
-import type { Category } from '../../types';
-
-const makeCategory = (over: Partial<Category> = {}): Category => ({
-  id: 'c1',
-  name: 'Work',
-  description: '',
-  collapsed: false,
-  autoClassifyActive: true,
-  createdAt: 1,
-  updatedAt: 1,
-  ...over,
-});
 
 const renderDialog = (props: Record<string, unknown> = {}) => {
   const onClose = vi.fn();
@@ -21,7 +9,6 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
     <ApplyCategoryFilterDialog
       open
       onClose={onClose}
-      category={makeCategory()}
       unassignedCount={10}
       progress={null}
       onConfirm={onConfirm}
@@ -32,17 +19,9 @@ const renderDialog = (props: Record<string, unknown> = {}) => {
 };
 
 describe('ApplyCategoryFilterDialog', () => {
-  it('does not render when category is null', () => {
-    render(
-      <ApplyCategoryFilterDialog open onClose={vi.fn()} category={null} unassignedCount={0} progress={null} onConfirm={vi.fn()} />,
-    );
-    expect(screen.queryByText('Execute Filter')).not.toBeInTheDocument();
-  });
-
-  it('shows the unassigned count and the category name in the warning', () => {
+  it('shows the unassigned count in the confirmation text', () => {
     renderDialog({ unassignedCount: 42 });
     expect(screen.getByText(/Check 42 unassigned chats/)).toBeInTheDocument();
-    expect(screen.getByText(/"Work"/)).toBeInTheDocument();
   });
 
   it('Confirm fires onConfirm', () => {

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyUnassignedResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress } from './types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -41,12 +41,11 @@ const lrdChatApi = {
     params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
   ): Promise<ClassifySessionResult> =>
     ipcRenderer.invoke('categor:classifySession', params),
-  classifyUnassigned: (
-    categoryId: string,
+  classifyAll: (
     limit?: number,
     embeddingsConfig?: EmbeddingsConfig,
-  ): Promise<ClassifyUnassignedResult> =>
-    ipcRenderer.invoke('categor:classifyUnassigned', categoryId, limit, embeddingsConfig),
+  ): Promise<ClassifyAllResult> =>
+    ipcRenderer.invoke('categor:classifyAll', limit, embeddingsConfig),
   listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
     ipcRenderer.invoke('embed:listModels'),
   isLocalEmbeddingModelReady: (modelId: string): Promise<boolean> =>

@@ -7,7 +7,7 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
  * unconditionally (Anthropic's own API has no embeddings endpoint) — see
  * `node_modules/@ai-sdk/anthropic/dist/index.js`. Callers must never invoke
  * this with an Anthropic connection; `categor:classifySession` /
- * `categor:classifyUnassigned` gate on `apiType === 'openai'` before ever
+ * `categor:classifyAll` gate on `apiType === 'openai'` before ever
  * reaching here.
  */
 export const buildEmbeddingModel = (apiEndpoint: string, apiKey: string | undefined, model: string): EmbeddingModel => {

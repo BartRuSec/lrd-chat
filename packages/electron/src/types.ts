@@ -40,7 +40,7 @@ export interface CategoryContentInput {
 export type EmbeddingsProvider = 'local' | 'api';
 
 /**
- * Everything `categor:classifySession`/`categor:classifyUnassigned` need to
+ * Everything `categor:classifySession`/`categor:classifyAll` need to
  * dispatch to the right embeddings backend — only the fields the selected
  * `embeddingsProvider` actually uses are read; the rest are ignored (kept
  * optional so the renderer can pass its full settings snapshot regardless
@@ -57,6 +57,12 @@ export interface EmbeddingsConfig {
   apiEndpoint?: string;
   apiKey?: string;
   apiType?: ApiType;
+  /** Overrides `EMBEDDING_MATCH_FLOOR` for `pickBestCategory` — unset uses the default. */
+  matchThreshold?: number;
+  /** Overrides `EMBEDDING_MATCH_MARGIN` for `pickBestCategory` — unset uses the default. */
+  matchMargin?: number;
+  /** Master on/off for auto-classification. `false` skips classifySession/classifyAll entirely, before touching any embeddings backend. Unset/true = enabled. */
+  autoClassifyEnabled?: boolean;
 }
 
 /** One curated local embedding model's metadata plus its on-disk download state. */
@@ -77,8 +83,8 @@ export interface EmbedDownloadProgress {
   total?: number;
 }
 
-/** Result of the bulk "classify unassigned sessions" operation. */
-export interface ClassifyUnassignedResult {
+/** Result of "Autoclassify" — classifying every unassigned session against every active category. */
+export interface ClassifyAllResult {
   checked: number;
   assigned: number;
 }

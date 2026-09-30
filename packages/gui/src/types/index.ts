@@ -39,8 +39,8 @@ export interface CategoryContentInput {
   active: boolean;
 }
 
-/** Result of the bulk "classify unassigned sessions" operation. */
-export interface ClassifyUnassignedResult {
+/** Result of "Autoclassify" — classifying every unassigned session against every active category. */
+export interface ClassifyAllResult {
   checked: number;
   assigned: number;
 }
@@ -66,7 +66,7 @@ export interface ClassifySessionResult {
  */
 export type EmbeddingsProvider = 'local' | 'api';
 
-/** Everything `classifySession`/`classifyUnassigned` need to dispatch to the right embeddings backend. */
+/** Everything `classifySession`/`classifyAll` need to dispatch to the right embeddings backend. */
 export interface EmbeddingsConfig {
   /** Missing/undefined (e.g. settings persisted before this field existed) is treated as `'local'`, matching the Settings store's actual default. */
   embeddingsProvider?: EmbeddingsProvider;
@@ -75,6 +75,12 @@ export interface EmbeddingsConfig {
   apiEndpoint?: string;
   apiKey?: string;
   apiType?: ApiType;
+  /** Overrides `EMBEDDING_MATCH_FLOOR` for `pickBestCategory` — unset uses the default. */
+  matchThreshold?: number;
+  /** Overrides `EMBEDDING_MATCH_MARGIN` for `pickBestCategory` — unset uses the default. */
+  matchMargin?: number;
+  /** Master on/off for auto-classification. `false` skips classifySession/classifyAll entirely. Unset/true = enabled. */
+  autoClassifyEnabled?: boolean;
 }
 
 /** One curated local embedding model's metadata plus its on-disk download state. */
@@ -220,6 +226,16 @@ export interface Settings {
    * 'text-embedding-3-small'). Empty/unset → API mode is a no-op.
    */
   embeddingsModel?: string;
+  /** Overrides `EMBEDDING_MATCH_FLOOR` for auto-classification. Unset → the built-in default. */
+  embeddingsMatchThreshold?: number;
+  /** Overrides `EMBEDDING_MATCH_MARGIN` for auto-classification. Unset → the built-in default. */
+  embeddingsMatchMargin?: number;
+  /**
+   * Master on/off for embedding-based auto-classification — both the automatic per-turn
+   * classify and the "Autoclassify" button. Default `true`. Independent of, and layered on
+   * top of, `isEmbeddingsReady()` — see `isAutoClassifyEnabled()` in `hooks/useSettings.ts`.
+   */
+  autoClassifyEnabled?: boolean;
 }
 
 /**
@@ -417,12 +433,11 @@ export interface LRDChatAPI {
     params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
   ) => Promise<ClassifySessionResult>;
   /**
-   * Classifies currently-unassigned sessions against ALL active categories,
-   * but only assigns a session to `categoryId` when it is that session's
-   * best match (optionally capped at `limit` sessions per call, for batched
-   * progress — same shape as the old `applyCategoryFilterToExisting`).
+   * "Autoclassify": classifies every currently-unassigned session against ALL active
+   * categories, assigning each to its single best match (optionally capped at `limit`
+   * sessions per call, for batched progress).
    */
-  classifyUnassigned: (categoryId: string, limit?: number, embeddingsConfig?: EmbeddingsConfig) => Promise<ClassifyUnassignedResult>;
+  classifyAll: (limit?: number, embeddingsConfig?: EmbeddingsConfig) => Promise<ClassifyAllResult>;
   /** The curated local embedding model list, each annotated with whether it's already downloaded. */
   listLocalEmbeddingModels: () => Promise<LocalEmbeddingModelStatus[]>;
   /** Cheap on-disk check — does NOT load the model. */

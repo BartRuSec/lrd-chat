@@ -25,10 +25,6 @@ export interface CategoryHeaderProps {
   onDragEndCategory?: () => void;
   onEdit: (category: Category) => void;
   onDelete: (category: Category) => void;
-  /** Bulk-apply the category's active filter to currently-unassigned sessions. */
-  onApplyFilterToExisting: (category: Category) => void;
-  /** Whether SOME embeddings backend is usable right now — "Execute filter" needs it just as much as Auto-classify does, so it's hidden (not shown disabled) when this is false. */
-  embeddingsReady: boolean;
 }
 
 /**
@@ -58,8 +54,6 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
   onDragEndCategory,
   onEdit,
   onDelete,
-  onApplyFilterToExisting,
-  embeddingsReady,
 }) => {
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -164,17 +158,6 @@ const CategoryHeader: React.FC<CategoryHeaderProps> = ({
         >
           Edit
         </MenuItem>
-        {category.autoClassifyActive && embeddingsReady && (
-          <MenuItem
-            onClick={() => {
-              closeMenu();
-              onApplyFilterToExisting(category);
-            }}
-            data-testid={`category-apply-filter-${category.id}`}
-          >
-            Execute filter
-          </MenuItem>
-        )}
         <MenuItem
           onClick={() => {
             closeMenu();

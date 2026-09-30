@@ -6,7 +6,7 @@ Install Node 22 and pnpm, then run `pnpm install` and `pnpm dev`. `pnpm build` c
 
 ## Icons
 
-The source of truth is `packages/electron/build/icons/source.svg`. Run `pnpm icons:generate` after changing it, then `pnpm icons:validate`. Generated PNG, ICO, and ICNS files are tracked so a fresh checkout can package on any supported runner.
+The source of truth is `packages/electron/assets/icons/source.svg`. Run `pnpm icons:generate` after changing it, then `pnpm icons:validate`. Generated PNG, ICO, and ICNS files are tracked so a fresh checkout can package on any supported runner.
 
 ## Local Packaging
 

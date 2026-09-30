@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Category, CategoryContentInput, ClassifyUnassignedResult, EmbeddingsConfig } from '../types';
+import type { Category, CategoryContentInput, ClassifyAllResult, EmbeddingsConfig } from '../types';
 import * as db from '../db/client';
 import { useSessionStore } from './sessionStore';
 import { useChatStore } from './chatStore';
@@ -33,21 +33,16 @@ interface CategoryState {
   /** Replaces a category's name/description/auto-classify flag wholesale. Throws (incl. past the active-classify cap) — the caller toasts. */
   setCategoryContent: (id: string, content: CategoryContentInput) => Promise<void>;
   /**
-   * Classifies currently-unassigned sessions by embedding similarity against
-   * ALL active categories, but only assigns a session to `categoryId` when
-   * it is that session's best match. Throws — the caller toasts. `reload`
-   * (default true) can be set false to skip the post-assign session refresh
-   * — for a renderer-driven multi-batch run (see `Sidebar.runApplyFilter`),
-   * reloading after every batch would multiply the cost the batching was
-   * meant to keep visible-but-cheap; the caller reloads once after the whole
-   * run instead.
+   * "Autoclassify": classifies every currently-unassigned session by embedding similarity
+   * against ALL active categories, assigning each to its single best match. Throws — the
+   * caller toasts. `reload` (default true) can be set false to skip the post-assign session
+   * refresh for a renderer-driven multi-batch run — the caller reloads once after the whole run.
    */
-  classifyUnassigned: (
-    categoryId: string,
+  classifyAll: (
     limit?: number,
     embeddingsConfig?: EmbeddingsConfig,
     reload?: boolean,
-  ) => Promise<ClassifyUnassignedResult>;
+  ) => Promise<ClassifyAllResult>;
 }
 
 export const useCategoryStore = create<CategoryState>()((set, get) => ({
@@ -148,12 +143,11 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
     set((state) => ({ categories: state.categories.map((c) => (c.id === id ? updated : c)) }));
   },
 
-  classifyUnassigned: async (categoryId, limit, embeddingsConfig, reload = true) => {
-    const result = await db.classifyUnassigned(categoryId, limit, embeddingsConfig); // throws on failure — the caller toasts
+  classifyAll: async (limit, embeddingsConfig, reload = true) => {
+    const result = await db.classifyAll(limit, embeddingsConfig); // throws on failure — the caller toasts
     // A bulk op can change many rows at once — unlike the single-session
     // per-turn path (sessionStore.applyAutoAssignedCategory), a full refresh
-    // here is the appropriate tradeoff. Skipped when `reload` is false (see
-    // the interface doc comment).
+    // here is the appropriate tradeoff. Skipped when `reload` is false.
     if (reload && result.assigned > 0) await useSessionStore.getState().loadSessions();
     return result;
   },

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AdvancedSettingsSection from './AdvancedSettingsSection';
 
 const updateSetting = vi.fn();
@@ -25,9 +25,12 @@ describe('AdvancedSettingsSection', () => {
     expect(updateSetting).toHaveBeenCalledWith('exposeAttachmentPaths', false);
   });
 
-  it('says plainly that the path leaves the machine', () => {
+  it('says on hover that the path leaves the machine', async () => {
     render(<AdvancedSettingsSection />);
-    expect(screen.getByText(/home directory — is sent to your configured backend/)).toBeTruthy();
+    fireEvent.mouseOver(screen.getAllByLabelText('More info')[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/home directory — is sent to your configured backend/);
+    });
   });
 
   it('toggles the reasoning-control master switch', () => {

@@ -1,7 +1,8 @@
 import React from 'react';
-import { FormControlLabel, Switch, Typography } from '@mui/material';
+import { FormControlLabel, Switch } from '@mui/material';
 import { useSettings } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
+import InfoTooltip from '../atoms/InfoTooltip';
 
 /**
  * Settings worth surfacing but not part of the everyday generation
@@ -25,14 +26,16 @@ const AdvancedSettingsSection: React.FC = () => {
             inputProps={{ 'aria-label': 'Tell the model where files are' }}
           />
         }
-        label="Tell the model where files are"
+        label={
+          <>
+            Tell the model where files are
+            <InfoTooltip title="Lets you ask the model to run a tool on an attached file. Its path — including your home directory — is sent to your configured backend." />
+          </>
+        }
       />
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-        Lets you ask the model to run a tool on an attached file. Its path — including your home
-        directory — is sent to your configured backend.
-      </Typography>
 
       <FormControlLabel
+        sx={{ display: 'block' }}
         control={
           <Switch
             checked={reasoningControlEnabled ?? false}
@@ -40,12 +43,13 @@ const AdvancedSettingsSection: React.FC = () => {
             inputProps={{ 'aria-label': 'Allow toggling reasoning per message' }}
           />
         }
-        label="Allow reasoning on/off per message"
+        label={
+          <>
+            Allow reasoning on/off per message
+            <InfoTooltip title="Adds a toggle next to the message box to turn the model's reasoning on or off for that message. Not every model supports this — unsupported models simply ignore it." />
+          </>
+        }
       />
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-        Adds a toggle next to the message box to turn the model's reasoning on or off for that
-        message. Not every model supports this — unsupported models simply ignore it.
-      </Typography>
     </SettingsSection>
   );
 };

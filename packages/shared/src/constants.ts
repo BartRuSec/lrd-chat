@@ -142,72 +142,55 @@ export const ATTACHMENT_MAX_INLINE_IMAGES = 4;
 export const MAX_ACTIVE_CLASSIFY_CATEGORIES = 100;
 
 /**
- * Decision rule for `pickBestCategory` (see
- * `packages/electron/src/db/embeddingClassifier.ts`): the top-scoring
- * category is assigned only when its cosine similarity clears this floor AND
- * beats the runner-up by at least `EMBEDDING_MATCH_MARGIN`. A floor alone
- * would reintroduce the exact failure this replaced the keyword filter to
- * fix — an overly-broad category sits moderately close to everything, so an
- * absolute threshold lets it win everything again. The margin requirement
- * specifically defeats that: a too-broad category drags its runner-up scores
- * up with it, collapsing the margin, so the session correctly stays
- * uncategorized instead of being force-assigned to a poor fit.
+ * Decision rule for `pickBestCategory`: the top-scoring category is assigned
+ * only when its cosine similarity clears the floor AND beats the runner-up by
+ * at least `EMBEDDING_MATCH_MARGIN`. A floor alone would let an overly-broad
+ * category sit moderately close to everything and win by default; the margin
+ * catches that, since a too-broad category drags its runner-up's score up
+ * with it. `EMBEDDING_MATCH_FLOOR` is the default floor — Settings can
+ * override it per user (`EmbeddingsConfig.matchThreshold`).
  *
- * Both constants are STILL PLACEHOLDERS, now informed by one real data point
- * rather than a guess: a Phase-0 spike with `Xenova/multilingual-e5-small`
- * (fp32, `packages/electron/scripts/spike-embeddings.mjs`) measured a
- * Gmail-category-description vs. a real matching email session at **0.9124**,
- * vs. its best mismatch (a crypto session) at **0.8638** — a margin of only
- * **0.0486**, which the OLD `MARGIN = 0.05` would have rejected. E5 scores
- * for short-text comparisons sit in a narrow high band (mismatches commonly
- * 0.85+), so `FLOOR` does little discriminative work on its own — `MARGIN` is
- * the real gate. Lowered `MARGIN` to comfortably clear that one measured
- * case; `FLOOR` lowered to stay well clear of the whole observed band without
- * being the binding constraint. Both still need a REAL rerun once
- * category-centroid embeddings (seed + real assigned sessions, not just a
- * bare description) are in use — a centroid should measurably widen this
- * margin, since real content is a stronger signal than a hand-written
- * description; `[classify:session]`/`[classify:bulk]` (`ipc/categories.ts`)
- * keep logging `{ top1, top2, margin, outcome }` on every attempt for
- * exactly that recalibration.
+ * `MARGIN` was recalibrated against a real multilingual-e5-small production
+ * DB (Polish short-form chat text): every category — related or not — scored
+ * within a tight ~0.83–0.90 band, and a genuinely correct top match beat its
+ * runner-up by only ~0.006. The old 0.03 (from a single Gmail-vs-crypto
+ * spike measurement) never cleared in practice, so real matches were
+ * silently rejected and sessions stayed uncategorized. `FLOOR` raised to 0.8
+ * as an explicit safety floor against a random/unrelated assignment — on
+ * that same real DB every observed score already sat at 0.83+, so `MARGIN`
+ * remains the actual discriminator day to day; `FLOOR` is the backstop for
+ * a source (a different model, a near-empty category) whose scores don't
+ * cluster that high.
  */
-export const EMBEDDING_MATCH_FLOOR = 0.4;
-export const EMBEDDING_MATCH_MARGIN = 0.03;
+export const EMBEDDING_MATCH_FLOOR = 0.8;
+export const EMBEDDING_MATCH_MARGIN = 0.005;
 
 /**
- * Below this many unassigned sessions, "Execute filter" applies immediately
- * with no confirmation step — a single bulk-classify run over this many rows
- * finishes fast enough not to need a heads-up. Above it, we confirm first and
- * show progress, since embedding that many sessions takes a noticeable
- * moment. Purely a performance threshold — the operation itself is
- * non-destructive (only assigns currently-uncategorized sessions).
+ * Below this many unassigned sessions, "Autoclassify" applies immediately
+ * with no confirmation step. Above it, we confirm first and show progress,
+ * since embedding that many sessions takes a noticeable moment. Purely a
+ * performance threshold — the operation itself is non-destructive (only
+ * assigns currently-uncategorized sessions).
  */
 export const CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD = 50;
 
 /**
  * Chunk size the renderer uses when driving a confirmed bulk-classify through
- * repeated `classifyUnassigned(categoryId, limit)` calls so it can show real
- * per-batch progress, and the batch size passed to `embedMany` per call — a
- * single huge batch risks a provider's per-request input/token cap. Each
- * batch is its own complete DB transaction (never held open across an
- * `await`), so batches run sequentially with no concurrency risk.
+ * repeated `classifyAll(limit)` calls so it can show real per-batch progress,
+ * and the batch size passed to `embedMany` per call — a single huge batch
+ * risks a provider's per-request input/token cap.
  */
 export const CATEGORY_CLASSIFY_APPLY_BATCH_SIZE = 25;
 
 /**
- * The curated list of local embedding models offered in Settings (Local
- * mode) — deliberately small and hand-picked, NOT the chat connection's own
- * `/models` list (that was tried and rejected: a typical local server's
- * `/models` lists chat models only, none of them embedding-capable, so
- * offering that list as "pick your embeddings model" is actively
- * misleading). Every entry must be loadable by `@huggingface/transformers`'s
- * `pipeline('feature-extraction', id, { device: 'cpu' })` — see the Phase 0
- * spike findings in the plan for why `device: 'cpu'` (native
- * `onnxruntime-node`), not `'wasm'`. `id` doubles as the HuggingFace repo id
- * Transformers.js downloads from. The E5 family (multilingual-e5-small)
- * needs the `"query: "` text prefix applied in `embeddingClassifier.ts` —
- * if a non-E5 model is ever added here, that prefixing logic must become
- * model-aware.
+ * Curated local embedding models offered in Settings — not the chat
+ * connection's own `/models` list (a typical local server's `/models` lists
+ * only non-embedding-capable chat models). Every entry must be loadable via
+ * `pipeline('feature-extraction', id, { device: 'cpu' })`; `id` doubles as
+ * the HuggingFace repo id. Sizes are the actual `model_quantized.onnx`
+ * download size (the variant `localEmbeddings.ts` fetches). The
+ * `multilingual-e5-*` models need the `"query: "`/`"passage: "` prefix
+ * convention — see `isE5Model` in `embeddingClassifier.ts`.
  */
 export interface LocalEmbeddingModelOption {
   id: string;
@@ -219,13 +202,19 @@ export interface LocalEmbeddingModelOption {
 export const LOCAL_EMBEDDING_MODELS: LocalEmbeddingModelOption[] = [
   {
     id: 'Xenova/multilingual-e5-small',
-    label: 'Multilingual (recommended)',
+    label: 'Multilingual — balanced (recommended)',
     approxSizeMb: 118,
     languageNote: '~100 languages',
   },
   {
+    id: 'Xenova/multilingual-e5-base',
+    label: 'Multilingual — higher quality',
+    approxSizeMb: 266,
+    languageNote: '~100 languages',
+  },
+  {
     id: 'Xenova/all-MiniLM-L6-v2',
-    label: 'English (smallest, fastest)',
+    label: 'English only — fastest',
     approxSizeMb: 23,
     languageNote: 'English-optimized',
   },
@@ -234,19 +223,12 @@ export const LOCAL_EMBEDDING_MODELS: LocalEmbeddingModelOption[] = [
 export const DEFAULT_LOCAL_EMBEDDING_MODEL_ID = 'Xenova/multilingual-e5-small';
 
 /**
- * How many of a category's most-recently-active sessions get re-embedded
- * when its centroid needs a full rebuild (`ensureCategoryEmbeddings` in
- * `ipc/categories.ts`) — a category can accumulate hundreds of sessions
- * over time, and re-embedding every single one on every rebuild (a content
- * edit, or a switched embeddings model/provider) would make that action
- * scale with the category's whole history instead of being a bounded,
- * roughly-constant-time operation. Deliberately small: the rebuild is meant
- * to re-anchor the centroid quickly from *current* signal, not preserve
- * every session that ever passed through — older members' contribution was
- * already folded in once (`foldSessionIntoCategoryCentroid`) and doesn't
- * need to be replayed.
+ * Caps how many of a category's most-recently-active member sessions feed
+ * its centroid (full rebuild, or before folding/unfolding incrementally
+ * stops being exact) — bounds re-embedding cost for a category that
+ * accumulates hundreds of sessions. See `categoryCentroid.ts`.
  */
-export const CATEGORY_CENTROID_REBUILD_MEMBER_LIMIT = 1;
+export const CATEGORY_CENTROID_MAX_MEMBERS = 50;
 
 /** Main→renderer push channel for `embed:downloadModel` progress (mirrors `STREAM_EVENT_CHANNEL`'s pattern — see `@lrdchat/stream`). */
 export const EMBED_DOWNLOAD_PROGRESS_CHANNEL = 'embed:download-progress';
