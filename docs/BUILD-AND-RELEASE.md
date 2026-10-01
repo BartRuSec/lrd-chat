@@ -10,15 +10,17 @@ The source of truth is `packages/electron/assets/icons/source.svg`. Run `pnpm ic
 
 ## Local Packaging
 
-Run `pnpm package:platform` for the current platform. To select a target explicitly, run `pnpm build:release` followed by `pnpm exec electron-builder --config packages/electron/electron-builder.yml --mac`, `--win`, or `--linux`. Output is written to `release/`.
+Run `pnpm package:platform` for the current platform, or `pnpm package` to build all three targets (macOS, Windows, Linux) in one pass. To build a single target explicitly, run `pnpm package:mac`, `pnpm package:win`, or `pnpm package:linux`. Output is written to `release/`.
+
+Note: electron-builder can cross-build Windows and Linux targets from any host, but the macOS target (`--mac`) generally requires running on an actual Mac. `release.yml`'s per-OS CI matrix is what reliably produces all three.
 
 ## Versioning And Tags
 
-Update the root `package.json` version, run the validation suite, commit the change, and create a tag such as `v0.2.0`. Pushing a `v*` tag starts native macOS, Windows, and Linux packaging and attaches the artifacts to the GitHub release.
+Run `pnpm version:bump <patch|minor|major>`. It refuses to run on a dirty working tree, bumps the version in the root, `packages/electron`, and `packages/gui` `package.json` files, runs the `release:verify` gate, then commits (`chore: bump version to X.Y.Z`) and tags (`vX.Y.Z`) locally. Push the branch and the tag yourself (`git push && git push origin vX.Y.Z`) to start the release build — pushing a `v*` tag starts native macOS, Windows, and Linux packaging and attaches the artifacts to the GitHub release.
 
 ## CI Secrets
 
-Unsigned builds work without secrets. Release signing can use `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Keep these secrets in GitHub Actions secrets and omit them for local unsigned builds.
+Unsigned builds work without secrets. Release signing can use `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Keep these secrets in GitHub Actions secrets and omit them for local unsigned builds. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
 
 ## Artifacts And Smoke Tests
 

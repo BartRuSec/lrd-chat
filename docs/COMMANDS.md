@@ -34,6 +34,17 @@ pnpm install
 | `pnpm typecheck:electron` | TypeScript check Electron |
 | `pnpm lint` | Linting all packages |
 
+## Versioning & Packaging
+
+| Command | Description |
+|---------|-------------|
+| `pnpm version:bump <patch\|minor\|major>` | Bump version in all package.jsons, run the release gate, commit, and tag locally (see [BUILD-AND-RELEASE.md](BUILD-AND-RELEASE.md#versioning-and-tags)) |
+| `pnpm package` | Package all targets (macOS, Windows, Linux) |
+| `pnpm package:mac` | Package macOS only (`.dmg`, `.zip`) |
+| `pnpm package:win` | Package Windows only (`.exe` nsis + portable) |
+| `pnpm package:linux` | Package Linux only (`.AppImage`, `.deb`) |
+| `pnpm package:platform` | Package the current host platform only |
+
 ## Sub-packages
 
 ```bash

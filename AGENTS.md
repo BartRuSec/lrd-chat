@@ -25,6 +25,8 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 | `pnpm test` | Unit tests (Vitest); `pnpm test:gui` / `pnpm test:electron` per package |
 | `pnpm e2e` | Playwright specs in `packages/gui/e2e/` |
 | `pnpm release:verify` | Full gate: icons:validate + typecheck + lint + test + build |
+| `pnpm version:bump <patch\|minor\|major>` | Bump version everywhere, run the gate, commit + tag locally |
+| `pnpm package[:mac\|:win\|:linux\|:platform]` | Package for all targets, one target, or the current host |
 
 **Green gate = `pnpm lint` + `pnpm typecheck` + `pnpm test` + `pnpm build` all pass.** Full reference and troubleshooting: `docs/COMMANDS.md`.
 
