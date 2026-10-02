@@ -19,8 +19,7 @@ const mockChatStore = {
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
   revertToMessage: vi.fn(),
-  draftComposerText: null as string | null,
-  setDraftComposerText: vi.fn(),
+  composerDraft: null as { text: string; id: number } | null,
 };
 
 const mockSessionStore = {

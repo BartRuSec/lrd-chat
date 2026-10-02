@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, createEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent, waitFor, act } from '@testing-library/react';
 import ChatInput from './ChatInput';
 import { useChatStore } from '../../stores/chatStore';
 
@@ -47,6 +47,7 @@ describe('ChatInput', () => {
     // tests never click Send, so `clearPendingFiles` never fires) must not
     // leak into a later test's send assertion.
     useChatStore.getState().clearPendingFiles();
+    useChatStore.setState({ composerDraft: null });
   });
 
   it('submit on button click', async () => {
@@ -464,6 +465,36 @@ describe('ChatInput', () => {
     await waitFor(() => {
       expect(mockSendMessage).toHaveBeenCalledWith('Hello', undefined, false);
     });
+  });
+
+  it('applies chatStore.composerDraft to the textarea and focuses it', () => {
+    render(<ChatInput />);
+    const textarea = screen.getByPlaceholderText('Type a message...');
+
+    act(() => {
+      useChatStore.setState({ composerDraft: { text: 'reverted text', id: 1 } });
+    });
+
+    expect((textarea as HTMLTextAreaElement).value).toBe('reverted text');
+    expect(textarea).toHaveFocus();
+  });
+
+  it('re-applies a draft with the SAME text as long as its id is new (second revert of an unchanged message)', () => {
+    render(<ChatInput />);
+    const textarea = screen.getByPlaceholderText('Type a message...');
+
+    act(() => {
+      useChatStore.setState({ composerDraft: { text: 'repeat', id: 1 } });
+    });
+    expect((textarea as HTMLTextAreaElement).value).toBe('repeat');
+
+    fireEvent.change(textarea, { target: { value: '' } });
+    expect((textarea as HTMLTextAreaElement).value).toBe('');
+
+    act(() => {
+      useChatStore.setState({ composerDraft: { text: 'repeat', id: 2 } });
+    });
+    expect((textarea as HTMLTextAreaElement).value).toBe('repeat');
   });
 
 });

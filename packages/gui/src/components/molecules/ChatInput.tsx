@@ -44,22 +44,30 @@ const ChatInput: React.FC<ChatInputProps> = ({
   // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes),
   // not in a `useEffect`, to avoid `react-hooks/set-state-in-effect` (same
   // reason `CategoryDialog` uses a keyed remount instead of an effect to
-  // seed its form). `appliedDraft` tracks what was last applied so the
-  // adjustment only fires once per revert, not on every render — a ref
-  // can't hold that flag (`react-hooks/refs` forbids mutating refs during
-  // render), so it is state instead. Only the focus (a DOM side effect,
-  // not state) still needs an effect, and it only reads the ref.
-  const draftComposerText = useChatStore((s) => s.draftComposerText);
-  const setDraftComposerText = useChatStore((s) => s.setDraftComposerText);
-  const [appliedDraft, setAppliedDraft] = useState<string | null>(null);
-  if (draftComposerText !== null && draftComposerText !== appliedDraft) {
-    setInputValue(draftComposerText);
-    setAppliedDraft(draftComposerText);
-    setDraftComposerText(null);
+  // seed its form) — and only LOCAL state is ever set from render; this
+  // component never writes back to the store itself, which would risk
+  // "update a component while rendering a different component".
+  //
+  // `composerDraft.id` (not the text) is what drives the comparison:
+  // reverting the SAME message twice in a row (revert → resend unchanged →
+  // revert again) produces two drafts with identical text, and a
+  // content-equality check would wrongly treat the second as
+  // already-applied and silently drop it. The initializer reads the
+  // CURRENT id (not null) so a fresh mount never re-applies a draft from
+  // before it existed. Only the focus (a DOM side effect, not state) still
+  // needs an effect, and it only reads the ref (`react-hooks/refs` forbids
+  // mutating a ref during render).
+  const composerDraft = useChatStore((s) => s.composerDraft);
+  const [appliedDraftId, setAppliedDraftId] = useState<number | null>(
+    () => useChatStore.getState().composerDraft?.id ?? null,
+  );
+  if (composerDraft !== null && composerDraft.id !== appliedDraftId) {
+    setInputValue(composerDraft.text);
+    setAppliedDraftId(composerDraft.id);
   }
   useEffect(() => {
-    if (appliedDraft !== null) textFieldRef.current?.focus();
-  }, [appliedDraft]);
+    if (appliedDraftId !== null) textFieldRef.current?.focus();
+  }, [appliedDraftId]);
 
   // FileReader keeps this working in both Chromium (Electron) and jsdom,
   // where Blob.arrayBuffer() may be missing.

@@ -22,6 +22,13 @@ LRD Chat is a desktop AI chat client that connects to a local AI backend using a
 - You can send a file on its own, without typing a message
 - Previously sent attachments are re-sent with later messages so the model keeps full context
 
+### Revising a Message
+
+- Hover a message you sent to reveal two small icons in its header: **Revert** and **Split**
+- **Revert** deletes that message and everything after it from the current chat, then puts its text back in the input field so you can edit and resend it — use this to fix a typo or rephrase a question without leaving a dead-end reply in the transcript
+- **Split** instead starts a brand-new chat containing that message onward, leaving the current chat untouched — use this to branch the conversation rather than rewrite it
+- Both are disabled while the AI is generating a response in that chat
+
 ### Conversation Context
 
 - The AI sees your whole conversation, not just the last message — you can refer back to earlier turns

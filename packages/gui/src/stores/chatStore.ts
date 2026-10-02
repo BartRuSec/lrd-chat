@@ -92,11 +92,17 @@ interface ChatState {
    * Text `revertToMessage` hands back to the composer. Held here rather
    * than in `ChatInput`'s local state for the same reason as `pendingFiles`
    * — `MessageBubble` is a sibling of `ChatInput`, not an ancestor, so it
-   * cannot set the other component's state directly. `ChatInput` consumes
-   * this once (sync-and-clear), so it is `null` the rest of the time.
+   * cannot set the other component's state directly.
+   *
+   * `id` is a monotonically increasing token, not just the text: reverting
+   * the SAME message twice in a row (revert → resend unchanged → revert
+   * again) would otherwise produce two drafts with identical text, and a
+   * content-equality check in `ChatInput` would treat the second as
+   * already-applied and silently drop it. `ChatInput` never writes back to
+   * this field — it only compares the id locally — so there is no
+   * "clear after consuming" step and nothing here is ever reset.
    */
-  draftComposerText: string | null;
-  setDraftComposerText: (text: string | null) => void;
+  composerDraft: { text: string; id: number } | null;
 
   // ── Actions ──
   loadMessages: (sessionId: string) => Promise<void>;
@@ -111,7 +117,7 @@ interface ChatState {
   /**
    * Deletes `message` and everything after it in its session (in place —
    * unlike `forkSession`'s non-destructive copy), and hands its text back to
-   * the composer via `draftComposerText`. No-op while that session has an
+   * the composer via `composerDraft`. No-op while that session has an
    * active turn (the caller also disables the triggering button).
    */
   revertToMessage: (message: Message) => Promise<void>;
@@ -171,8 +177,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     turns: new Map(),
     pendingResponses: new Map(),
     pendingFiles: [],
-    draftComposerText: null,
-    setDraftComposerText: (text: string | null) => set({ draftComposerText: text }),
+    composerDraft: null,
 
     loadMessages: async (sessionId: string) => {
       const seq = bumpSeq(sessionId);
@@ -392,7 +397,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         // Invalidate any `loadMessages` still in flight for this session,
         // same reasoning as `addMessage`'s optimistic-append guard.
         bumpSeq(message.sessionId);
-        set({ draftComposerText: message.content });
+        set((state) => ({
+          composerDraft: { text: message.content, id: (state.composerDraft?.id ?? 0) + 1 },
+        }));
       } catch (e) {
         console.error('Failed to revert:', e);
         useUiStore.getState().showToast({ severity: 'error', message: 'Failed to revert' });

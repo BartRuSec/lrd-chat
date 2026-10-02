@@ -690,6 +690,14 @@ describe('deleteMessagesFrom', () => {
     expect(ftsMessageIds('s').sort()).toEqual(['m1', 'm2']);
   });
 
+  it('cascades to delete attachments on the deleted range (FK ON DELETE CASCADE, no orphaned blobs)', () => {
+    seed();
+    db.addAttachment({ id: 'a1', messageId: 'm3', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
+    db.deleteMessagesFrom('s', 'm3');
+    const remaining = db.getDb().prepare('SELECT id FROM attachments WHERE id = ?').get('a1');
+    expect(remaining).toBeUndefined();
+  });
+
   it('leaves another session entirely untouched', () => {
     seed();
     db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });

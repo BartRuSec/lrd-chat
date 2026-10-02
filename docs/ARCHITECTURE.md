@@ -265,6 +265,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `session:reorder` | renderer→main | handle | Reorder saved sessions — payload is the **full session-id list, top-first**; the handler returns `void` or throws a real `Error` (`Failed to reorder sessions: …`) |
 | `messages:get` | renderer→main | handle | Session messages |
 | `messages:add` | renderer→main | handle | Add message — a pure persistence primitive, returns the persisted `Message`. No categorization policy here (see `categor:classifySession`) |
+| `messages:deleteFrom` | renderer→main | handle | Delete a message and every message after it in the same session (by `rowid`) — backs the "Revert" action on a user message bubble |
 | `settings:loadApiKey` | renderer→main | handle | Read the encrypted API key from disk |
 | `settings:saveApiKey` | renderer→main | handle | Persist the API key, encrypted |
 | `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, turnId, messages: ChatMessage[], apiEndpoint, … }` (GUI builds the windowed messages array and mints the turnId) |

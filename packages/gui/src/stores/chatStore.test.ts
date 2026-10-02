@@ -243,7 +243,7 @@ beforeEach(() => {
     messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
-    draftComposerText: null,
+    composerDraft: null,
   });
   useUiStore.setState({ toasts: [] });
 });
@@ -1134,7 +1134,24 @@ describe('Chat Store — revertToMessage', () => {
 
     expect(vi.mocked(db.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'm3');
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['m1', 'm2']);
-    expect(useChatStore.getState().draftComposerText).toBe('second');
+    expect(useChatStore.getState().composerDraft?.text).toBe('second');
+  });
+
+  it('a second revert with the SAME message text still produces a fresh draft (distinct id)', async () => {
+    const msg = { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'repeat', createdAt: 1 };
+    vi.mocked(db.getMessages).mockResolvedValueOnce([msg]);
+    await useChatStore.getState().loadMessages('test-session');
+
+    await useChatStore.getState().revertToMessage(msg);
+    const firstId = useChatStore.getState().composerDraft?.id;
+
+    // Resend unchanged, then revert the same message again.
+    await useChatStore.getState().addMessage(msg);
+    await useChatStore.getState().revertToMessage(msg);
+    const secondId = useChatStore.getState().composerDraft?.id;
+
+    expect(useChatStore.getState().composerDraft?.text).toBe('repeat');
+    expect(secondId).not.toBe(firstId);
   });
 
   it('is a no-op while the session has an active turn', async () => {
@@ -1150,7 +1167,7 @@ describe('Chat Store — revertToMessage', () => {
 
     expect(vi.mocked(db.deleteMessagesFrom)).not.toHaveBeenCalled();
     expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().draftComposerText).toBeNull();
+    expect(useChatStore.getState().composerDraft).toBeNull();
   });
 
   it('on a DB failure, shows an error toast and leaves displayed messages untouched', async () => {
