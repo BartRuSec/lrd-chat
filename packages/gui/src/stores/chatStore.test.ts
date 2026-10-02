@@ -38,6 +38,12 @@ vi.mock('../db/client', () => {
     getFile: vi.fn(() => Promise.resolve(null)),
     renameSession: vi.fn(() => Promise.resolve()),
     classifySession: vi.fn(() => Promise.resolve({ outcome: 'skipped', categoryId: null })),
+    deleteMessagesFrom: vi.fn((sessionId: string, anchorMessageId: string) => {
+      const arr = store.get(sessionId) || [];
+      const index = arr.findIndex((m) => m.id === anchorMessageId);
+      if (index !== -1) store.set(sessionId, arr.slice(0, index));
+      return Promise.resolve();
+    }),
     __reset: () => { store.clear(); },
   };
 });
@@ -237,6 +243,7 @@ beforeEach(() => {
     messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
+    draftComposerText: null,
   });
   useUiStore.setState({ toasts: [] });
 });
@@ -1110,6 +1117,57 @@ describe('Chat Store — messages', () => {
     expect(msg.content).toBe('Hello');
   });
 
+});
+
+describe('Chat Store — revertToMessage', () => {
+  it('deletes the message and everything after it from the DB and from displayed messages, then stages the text for the composer', async () => {
+    vi.mocked(db.getMessages).mockResolvedValueOnce([
+      { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
+      { id: 'm2', sessionId: 'test-session', role: 'assistant', content: 'reply', createdAt: 2 },
+      { id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3 },
+    ]);
+    await useChatStore.getState().loadMessages('test-session');
+
+    await useChatStore.getState().revertToMessage({
+      id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3,
+    });
+
+    expect(vi.mocked(db.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'm3');
+    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(useChatStore.getState().draftComposerText).toBe('second');
+  });
+
+  it('is a no-op while the session has an active turn', async () => {
+    useChatStore.setState({ turns: new Map([['test-session', createTurn('test-session', 't1', 'streaming', Date.now())]]) });
+    vi.mocked(db.getMessages).mockResolvedValueOnce([
+      { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
+    ]);
+    await useChatStore.getState().loadMessages('test-session');
+
+    await useChatStore.getState().revertToMessage({
+      id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
+    });
+
+    expect(vi.mocked(db.deleteMessagesFrom)).not.toHaveBeenCalled();
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(useChatStore.getState().draftComposerText).toBeNull();
+  });
+
+  it('on a DB failure, shows an error toast and leaves displayed messages untouched', async () => {
+    vi.mocked(db.getMessages).mockResolvedValueOnce([
+      { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
+    ]);
+    await useChatStore.getState().loadMessages('test-session');
+    vi.mocked(db.deleteMessagesFrom).mockRejectedValueOnce(new Error('boom'));
+
+    await useChatStore.getState().revertToMessage({
+      id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
+    });
+
+    expect(useChatStore.getState().messages).toHaveLength(1);
+    const toast = useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1];
+    expect(toast).toMatchObject({ severity: 'error', message: 'Failed to revert' });
+  });
 });
 
 describe('Chat Store — messages (sequence guard against loadMessages races)', () => {

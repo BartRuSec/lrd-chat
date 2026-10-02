@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Box, TextField, IconButton, Paper } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
@@ -35,6 +35,31 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const removePendingFile = useChatStore((s) => s.removePendingFile);
   const clearPendingFiles = useChatStore((s) => s.clearPendingFiles);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textFieldRef = useRef<HTMLTextAreaElement>(null);
+
+  // `revertToMessage` (triggered from a message bubble, a sibling of this
+  // component) hands its text back here through the store rather than a
+  // prop — same lifting reason as `pendingFiles`. Applying it is done
+  // during render (React's "adjust state on a store change" idiom — see
+  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes),
+  // not in a `useEffect`, to avoid `react-hooks/set-state-in-effect` (same
+  // reason `CategoryDialog` uses a keyed remount instead of an effect to
+  // seed its form). `appliedDraft` tracks what was last applied so the
+  // adjustment only fires once per revert, not on every render — a ref
+  // can't hold that flag (`react-hooks/refs` forbids mutating refs during
+  // render), so it is state instead. Only the focus (a DOM side effect,
+  // not state) still needs an effect, and it only reads the ref.
+  const draftComposerText = useChatStore((s) => s.draftComposerText);
+  const setDraftComposerText = useChatStore((s) => s.setDraftComposerText);
+  const [appliedDraft, setAppliedDraft] = useState<string | null>(null);
+  if (draftComposerText !== null && draftComposerText !== appliedDraft) {
+    setInputValue(draftComposerText);
+    setAppliedDraft(draftComposerText);
+    setDraftComposerText(null);
+  }
+  useEffect(() => {
+    if (appliedDraft !== null) textFieldRef.current?.focus();
+  }, [appliedDraft]);
 
   // FileReader keeps this working in both Chromium (Electron) and jsdom,
   // where Blob.arrayBuffer() may be missing.
@@ -203,6 +228,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
          minRows={1}
          maxRows={4}
          size="small"
+        inputRef={textFieldRef}
         value={inputValue}
         onChange={(e) => setInputValue(e.target.value)}
         onKeyDown={(e) => {

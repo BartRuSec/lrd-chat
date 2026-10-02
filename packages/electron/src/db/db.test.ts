@@ -660,6 +660,56 @@ describe('forkSession', () => {
   });
 });
 
+describe('deleteMessagesFrom', () => {
+  const seed = () => {
+    db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
+    db.addMessage({ id: 'm2', sessionId: 's', role: 'assistant', content: 'hello' });
+    db.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
+    db.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back' });
+  };
+
+  const ftsMessageIds = (sessionId: string): string[] =>
+    (db.getDb().prepare('SELECT message_id FROM messages_fts WHERE session_id = ?').all(sessionId) as Array<{ message_id: string }>).map((r) => r.message_id);
+
+  it('deletes the anchor message and everything after it, leaving earlier rows untouched', () => {
+    seed();
+    db.deleteMessagesFrom('s', 'm3');
+    expect(db.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2']);
+  });
+
+  it('deleting the very first message empties the session', () => {
+    seed();
+    db.deleteMessagesFrom('s', 'm1');
+    expect(db.getMessages('s')).toEqual([]);
+  });
+
+  it('removes the deleted range from messages_fts too', () => {
+    seed();
+    db.deleteMessagesFrom('s', 'm3');
+    expect(ftsMessageIds('s').sort()).toEqual(['m1', 'm2']);
+  });
+
+  it('leaves another session entirely untouched', () => {
+    seed();
+    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
+    db.addMessage({ id: 'o1', sessionId: 'other', role: 'user', content: 'hi there' });
+    db.deleteMessagesFrom('s', 'm3');
+    expect(db.getMessages('other').map((m) => m.id)).toEqual(['o1']);
+  });
+
+  it('throws on an anchor message that does not belong to the given session, deleting nothing', () => {
+    seed();
+    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
+    const om = db.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
+
+    expect(() => db.deleteMessagesFrom('s', om.id)).toThrow(/anchor message/);
+
+    expect(db.getMessages('s').length).toBe(4);
+    expect(db.getMessages('other').length).toBe(1);
+  });
+});
+
 describe('categories', () => {
   // ── schema lines — RAW handle (DDL shape only; no FK/CRUD assertions) ───
 

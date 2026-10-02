@@ -160,6 +160,11 @@ export async function addMessage(message: Omit<Message, 'createdAt'>): Promise<M
   return { ...message, createdAt: persisted.createdAt || Date.now() };
 }
 
+export async function deleteMessagesFrom(sessionId: string, anchorMessageId: string): Promise<void> {
+  const electron = checkElectron();
+  return electron.deleteMessagesFrom(sessionId, anchorMessageId);
+}
+
 export async function addAttachment(messageId: string, file: FileData): Promise<AttachmentMeta> {
   const electron = checkElectron();
   return electron.addAttachment(messageId, file);

@@ -2,6 +2,7 @@ import React, { useCallback } from 'react';
 import { Box, IconButton, Tooltip, Typography } from '@mui/material';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
 import SplitIcon from '@mui/icons-material/Splitscreen';
+import UndoIcon from '@mui/icons-material/Undo';
 import AttachmentChip from '../atoms/AttachmentChip';
 import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
@@ -9,7 +10,9 @@ import ToolCallList from './ToolCallList';
 import type { Message } from '../../types';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSessionStore } from '../../stores/sessionStore';
+import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
+import { isTurnActive } from '../../utils/turnReducer';
 
 interface MessageBubbleProps {
   message: Message;
@@ -37,6 +40,11 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
   const selectedModel = useSettingsStore((s) => s.selectedModel);
   const forkSession = useSessionStore((s) => s.forkSession);
   const showToast = useUiStore((s) => s.showToast);
+  const revertToMessage = useChatStore((s) => s.revertToMessage);
+  // Revert mutates this session's messages in place (unlike fork/split's
+  // non-destructive copy) — blocked while a turn is in flight to avoid
+  // racing the generation lifecycle's own writes to the same rows.
+  const isSessionStreaming = useChatStore((s) => isTurnActive(s.turns.get(message.sessionId)));
 
   const handleFork = useCallback(async () => {
     try {
@@ -53,6 +61,13 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
       showToast({ severity: 'error', message: 'Failed to split chat' });
     }
   }, [forkSession, showToast, message.sessionId, message.id]);
+
+  // Error toast lives inside `revertToMessage` itself (it also needs to
+  // succeed-with-no-thrown-error on the no-op streaming guard), so this is
+  // a thin wrapper rather than a duplicate try/catch.
+  const handleRevert = useCallback(() => {
+    void revertToMessage(message);
+  }, [revertToMessage, message]);
 
   // System messages (the "⏹ Generation stopped" / "⚠ Generation failed"
   // markers) render as a centered, muted caption — no bubble, no role chip.
@@ -74,16 +89,37 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
       time={timeString}
       action={
         isUser ? (
-          <Tooltip title="Split to new chat — start a new chat with this message onward">
-            <IconButton
-              size="small"
-              aria-label="Split to new chat"
-              onClick={handleSplit}
-              sx={{ color: 'inherit', p: 0.25, opacity: 0.7, '&:hover': { opacity: 1 } }}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+            <Tooltip
+              title={
+                isSessionStreaming
+                  ? 'Revert — wait for the current response to finish'
+                  : 'Revert to here — delete this message onward and restore it to the composer'
+              }
             >
-              <SplitIcon sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Tooltip>
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="Revert to here"
+                  onClick={handleRevert}
+                  disabled={isSessionStreaming}
+                  sx={{ color: 'inherit', p: 0.25, opacity: 0.7, '&:hover': { opacity: 1 } }}
+                >
+                  <UndoIcon sx={{ fontSize: 14 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+            <Tooltip title="Split to new chat — start a new chat with this message onward">
+              <IconButton
+                size="small"
+                aria-label="Split to new chat"
+                onClick={handleSplit}
+                sx={{ color: 'inherit', p: 0.25, opacity: 0.7, '&:hover': { opacity: 1 } }}
+              >
+                <SplitIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
         ) : (
           <Tooltip title="Fork from here — start a new chat with everything up to this point">
             <IconButton

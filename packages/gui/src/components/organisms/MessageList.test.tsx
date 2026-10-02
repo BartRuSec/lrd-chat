@@ -9,7 +9,7 @@ const mockMessages: Message[] = [
   { id: 'm2', sessionId: 's1', role: 'assistant', content: 'Hi there!', createdAt: 2 },
 ];
 
-const mockChatStore = { addPendingFiles: vi.fn() };
+const mockChatStore = { addPendingFiles: vi.fn(), turns: new Map(), revertToMessage: vi.fn() };
 
 vi.mock('../../stores/chatStore', () => ({
   useChatStore: vi.fn((selector) => {

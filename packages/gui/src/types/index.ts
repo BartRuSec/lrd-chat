@@ -452,6 +452,8 @@ export interface LRDChatAPI {
   setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
+  /** Deletes `anchorMessageId` and every message after it in the same session (revert). */
+  deleteMessagesFrom: (sessionId: string, anchorMessageId: string) => Promise<void>;
   streamMessage: (
     sessionId: string,
     turnId: string,

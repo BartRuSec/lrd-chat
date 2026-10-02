@@ -22,6 +22,7 @@ import {
 import { finalizeTurn } from './chat/finalizeTurn';
 import { buildTurnContext, persistAttachments } from './chat/turnContext';
 import { nextNewChatNumber } from '../utils/naming';
+import { useUiStore } from './uiStore';
 
 export { generateSessionTitle, generateTitleWithAI, isTooShortOrGeneric } from './chat/title';
 
@@ -87,6 +88,16 @@ interface ChatState {
   removePendingFile: (index: number) => void;
   clearPendingFiles: () => void;
 
+  /**
+   * Text `revertToMessage` hands back to the composer. Held here rather
+   * than in `ChatInput`'s local state for the same reason as `pendingFiles`
+   * — `MessageBubble` is a sibling of `ChatInput`, not an ancestor, so it
+   * cannot set the other component's state directly. `ChatInput` consumes
+   * this once (sync-and-clear), so it is `null` the rest of the time.
+   */
+  draftComposerText: string | null;
+  setDraftComposerText: (text: string | null) => void;
+
   // ── Actions ──
   loadMessages: (sessionId: string) => Promise<void>;
   addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
@@ -97,6 +108,13 @@ interface ChatState {
   clearChat: (sessionId?: string) => void;
   stopGeneration: (sessionId?: string) => void;
   abortSession: (sessionId: string) => void;
+  /**
+   * Deletes `message` and everything after it in its session (in place —
+   * unlike `forkSession`'s non-destructive copy), and hands its text back to
+   * the composer via `draftComposerText`. No-op while that session has an
+   * active turn (the caller also disables the triggering button).
+   */
+  revertToMessage: (message: Message) => Promise<void>;
 }
 
 export const useChatStore = create<ChatState>((set, get) => {
@@ -153,6 +171,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     turns: new Map(),
     pendingResponses: new Map(),
     pendingFiles: [],
+    draftComposerText: null,
+    setDraftComposerText: (text: string | null) => set({ draftComposerText: text }),
 
     loadMessages: async (sessionId: string) => {
       const seq = bumpSeq(sessionId);
@@ -358,5 +378,25 @@ export const useChatStore = create<ChatState>((set, get) => {
       set((state) => ({ pendingFiles: state.pendingFiles.filter((_, i) => i !== index) })),
 
     clearPendingFiles: () => set({ pendingFiles: [] }),
+
+    revertToMessage: async (message: Message) => {
+      if (isTurnActive(get().turns.get(message.sessionId))) return;
+      try {
+        await db.deleteMessagesFrom(message.sessionId, message.id);
+        if (messagesSessionId === message.sessionId) {
+          set((state) => {
+            const index = state.messages.findIndex((m) => m.id === message.id);
+            return index === -1 ? {} : { messages: state.messages.slice(0, index) };
+          });
+        }
+        // Invalidate any `loadMessages` still in flight for this session,
+        // same reasoning as `addMessage`'s optimistic-append guard.
+        bumpSeq(message.sessionId);
+        set({ draftComposerText: message.content });
+      } catch (e) {
+        console.error('Failed to revert:', e);
+        useUiStore.getState().showToast({ severity: 'error', message: 'Failed to revert' });
+      }
+    },
   };
 });

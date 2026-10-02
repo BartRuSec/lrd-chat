@@ -672,6 +672,38 @@ export function getMessages(sessionId: string): Message[] {
   });
 }
 
+/**
+ * Deletes one message and every message after it in the same session
+ * (by `rowid`, the stable insertion order — same anchor convention as
+ * `forkSession`'s `'suffix'` mode), in place. Backs the "revert" action:
+ * unlike `forkSession`, this mutates the session instead of copying it.
+ *
+ * `messages_fts` has no FK to `messages` (same reason `deleteSession`
+ * clears it explicitly), so it is deleted first, within the same
+ * explicit BEGIN/COMMIT used elsewhere in this file for the node:sqlite
+ * test shim (no `.transaction()` method).
+ */
+export function deleteMessagesFrom(sessionId: string, anchorMessageId: string): void {
+  const db = getDb();
+  const anchorRow = db
+    .prepare('SELECT rowid AS rid FROM messages WHERE id = ? AND session_id = ?')
+    .get(anchorMessageId, sessionId) as { rid: number } | undefined;
+  if (!anchorRow) {
+    throw new Error(`deleteMessagesFrom: anchor message '${anchorMessageId}' not in session '${sessionId}'`);
+  }
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      'DELETE FROM messages_fts WHERE session_id = ? AND message_id IN (SELECT id FROM messages WHERE session_id = ? AND rowid >= ?)',
+    ).run(sessionId, sessionId, anchorRow.rid);
+    db.prepare('DELETE FROM messages WHERE session_id = ? AND rowid >= ?').run(sessionId, anchorRow.rid);
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  db.exec('COMMIT');
+}
+
 export function addAttachment(attachment: Omit<Attachment, 'size'>): Attachment {
   const db = getDb();
   const stmt = db.prepare(`

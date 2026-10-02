@@ -26,4 +26,12 @@ export function registerMessageHandlers(): void {
       throw new Error(`Failed to add message: ${error}`);
     }
   });
+
+  ipcMain.handle('messages:deleteFrom', (_event, sessionId: string, anchorMessageId: string): void => {
+    try {
+      db.deleteMessagesFrom(sessionId, anchorMessageId);
+    } catch (error) {
+      throw new Error(`Failed to delete messages: ${error}`);
+    }
+  });
 }
