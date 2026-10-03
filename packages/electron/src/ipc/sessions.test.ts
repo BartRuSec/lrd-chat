@@ -49,7 +49,7 @@ vi.mock('../db/db', () => ({
   searchSessionsByContent: mockDb.searchSessionsByContent,
 }));
 
-vi.mock('../db/categoryCentroid.js', () => ({
+vi.mock('../classification/categoryCentroid.js', () => ({
   getCategoryMemberCount: mockCentroid.getCategoryMemberCount,
   getSessionFirstExchangeText: mockCentroid.getSessionFirstExchangeText,
   foldSessionIntoCategoryCentroid: mockCentroid.foldSessionIntoCategoryCentroid,
@@ -57,7 +57,7 @@ vi.mock('../db/categoryCentroid.js', () => ({
   centroidRebuildScheduler: mockCentroid.centroidRebuildScheduler,
 }));
 
-vi.mock('../db/embeddingClassifier.js', () => ({
+vi.mock('../classification/embeddingClassifier.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
 }));

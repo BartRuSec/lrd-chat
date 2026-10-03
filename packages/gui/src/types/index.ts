@@ -47,7 +47,7 @@ export interface ClassifyAllResult {
 
 /**
  * Result of classifying one session (`categor:classifySession`) — see
- * `packages/electron/src/db/embeddingClassifier.ts` for the decision rule.
+ * `packages/electron/src/classification/embeddingClassifier.ts` for the decision rule.
  * `score`/`runnerUp` are included even on `'no-match'` so the caller can log
  * them for threshold calibration.
  */
@@ -57,6 +57,25 @@ export interface ClassifySessionResult {
   score?: number;
   runnerUp?: { categoryId: string; score: number };
 }
+
+/** Result of `checkCalibrationEligibility` — whether enough labeled data exists for the calibration test to be meaningful. (Duplicated in electron/src/types.ts.) */
+export interface CalibrationEligibility {
+  eligible: boolean;
+  qualifyingCategoryCount: number;
+  totalLabeledSessions: number;
+  perCategory: Array<{ categoryId: string; count: number }>;
+}
+
+/** Result of `calibrateMatching` — see `packages/electron/src/classification/matchCalibration.ts` for the methodology. */
+export interface CalibrationResult {
+  proposedThreshold: number;
+  proposedMargin: number;
+  sampleSize: number;
+  current: { correct: number; wrong: number; skipped: number };
+  proposed: { correct: number; wrong: number; skipped: number };
+}
+
+export type CalibrationOutcome = { eligible: true; result: CalibrationResult } | { eligible: false };
 
 /**
  * Which backend computes embeddings — `'local'` (default): a downloaded
@@ -425,7 +444,7 @@ export interface LRDChatAPI {
   setCategoryContent: (id: string, content: CategoryContentInput) => Promise<Category>;
   /**
    * Classifies one session by embedding similarity against all active
-   * categories (see `packages/electron/src/db/embeddingClassifier.ts`). A
+   * categories (see `packages/electron/src/classification/embeddingClassifier.ts`). A
    * no-op (`outcome: 'skipped'`) when the session is already categorized, or
    * no embeddings backend is usable (see `EmbeddingsConfig`).
    */
@@ -438,6 +457,12 @@ export interface LRDChatAPI {
    * sessions per call, for batched progress).
    */
   classifyAll: (limit?: number, embeddingsConfig?: EmbeddingsConfig) => Promise<ClassifyAllResult>;
+  /** Cheap, read-only — whether enough categorized data exists for the calibration test to be meaningful. No embedding model touched. */
+  checkCalibrationEligibility: () => Promise<CalibrationEligibility>;
+  /** "Suggest threshold/margin from my data" — read-only leave-one-out calibration test over already-categorized sessions. */
+  calibrateMatching: (embeddingsConfig: EmbeddingsConfig) => Promise<CalibrationOutcome>;
+  /** Eagerly starts background centroid re-indexing for the given config — call right after a model/provider switch instead of waiting for the next chat/Autoclassify to lazily trigger it. */
+  refreshCentroids: (embeddingsConfig: EmbeddingsConfig) => Promise<void>;
   /** The curated local embedding model list, each annotated with whether it's already downloaded. */
   listLocalEmbeddingModels: () => Promise<LocalEmbeddingModelStatus[]>;
   /** Cheap on-disk check — does NOT load the model. */
@@ -448,6 +473,8 @@ export interface LRDChatAPI {
   deleteLocalEmbeddingModel: (modelId: string) => Promise<void>;
   /** Subscribes to `embed:downloadModel` progress ticks; returns an unsubscribe function. */
   onEmbedDownloadProgress: (cb: (progress: EmbedDownloadProgress) => void) => () => void;
+  /** Subscribes to the background category-centroid rebuild queue's pending count (0 = idle); returns an unsubscribe function. */
+  onCentroidRebuildStatus: (cb: (status: { pendingCount: number }) => void) => () => void;
   /** Reassigns a session to a category (`null` = top level); returns the refreshed session. */
   setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => Promise<Session>;
   getMessages: (sessionId: string) => Promise<Message[]>;

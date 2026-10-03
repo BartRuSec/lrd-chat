@@ -38,15 +38,20 @@ const mockCentroid = {
   getUnassignedSessionsForClassification: vi.fn(() => [] as Array<{ id: string; userMsg: string; aiMsg: string }>),
 };
 
+const mockCentroidRebuildScheduler = { onStatusChange: vi.fn((_listener: (pendingCount: number) => void) => () => {}) };
+
 const mockEmbedTextsApi = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockIsModelDownloaded = vi.fn(() => true);
 const mockPickBestCategory = vi.fn(() => null as { categoryId: string; score: number; runnerUp?: { categoryId: string; score: number } } | null);
 
+const mockGetAllWindows = vi.fn(() => [] as Array<{ webContents: { send: ReturnType<typeof vi.fn> } }>);
+
 vi.mock('electron', () => ({
   ipcMain: {
     handle: vi.fn(),
   },
+  BrowserWindow: { getAllWindows: mockGetAllWindows },
 }));
 
 vi.mock('../db/db.js', () => ({
@@ -61,7 +66,7 @@ vi.mock('../db/db.js', () => ({
   getSession: mockDb.getSession,
 }));
 
-vi.mock('../db/categoryCentroid.js', () => ({
+vi.mock('../classification/categoryCentroid.js', () => ({
   ensureCategoryEmbeddings: mockCentroid.ensureCategoryEmbeddings,
   getActiveClassifiableCategories: mockCentroid.getActiveClassifiableCategories,
   commitAutoClassification: mockCentroid.commitAutoClassification,
@@ -69,9 +74,10 @@ vi.mock('../db/categoryCentroid.js', () => ({
   foldSessionIntoCategoryCentroid: mockCentroid.foldSessionIntoCategoryCentroid,
   foldSessionsIntoCategoryCentroid: mockCentroid.foldSessionsIntoCategoryCentroid,
   getUnassignedSessionsForClassification: mockCentroid.getUnassignedSessionsForClassification,
+  centroidRebuildScheduler: mockCentroidRebuildScheduler,
 }));
 
-vi.mock('../db/embeddingClassifier.js', () => ({
+vi.mock('../classification/embeddingClassifier.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   pickBestCategory: mockPickBestCategory,
   scoreCategories: () => [],
@@ -126,6 +132,20 @@ describe('Category IPC Handlers', () => {
     expect(handler).toBeDefined();
     return handler;
   };
+
+  it('broadcasts the centroid rebuild scheduler status to every open window', () => {
+    expect(mockCentroidRebuildScheduler.onStatusChange).toHaveBeenCalledTimes(1);
+    const statusListener = mockCentroidRebuildScheduler.onStatusChange.mock.calls[0][0] as (n: number) => void;
+
+    const sendA = vi.fn();
+    const sendB = vi.fn();
+    mockGetAllWindows.mockReturnValue([{ webContents: { send: sendA } }, { webContents: { send: sendB } }]);
+
+    statusListener(2);
+
+    expect(sendA).toHaveBeenCalledWith('categor:centroid-rebuild-status', { pendingCount: 2 });
+    expect(sendB).toHaveBeenCalledWith('categor:centroid-rebuild-status', { pendingCount: 2 });
+  });
 
   it('categor:list returns db categories', () => {
     mockCategories.push(makeCategory());
@@ -346,7 +366,7 @@ describe('Category IPC Handlers', () => {
       expect(result).toEqual({ outcome: 'classified', categoryId: 'cat-1', score: 0.8, runnerUp: undefined });
     });
 
-    it('Local mode resolves to embedTextsLocal and the "local:<id>" key', async () => {
+    it('Local mode resolves to embedTextsLocal and the "local:<id>:<dtype>" key', async () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
@@ -357,7 +377,7 @@ describe('Category IPC Handlers', () => {
 
       expect(mockEmbedTextsLocal).toHaveBeenCalled();
       expect(mockEmbedTextsApi).not.toHaveBeenCalled();
-      expect(mockCentroid.getActiveClassifiableCategories).toHaveBeenCalledWith('local:Xenova/multilingual-e5-small');
+      expect(mockCentroid.getActiveClassifiableCategories).toHaveBeenCalledWith('local:Xenova/multilingual-e5-small:q8');
     });
 
     it('forwards matchThreshold to pickBestCategory', async () => {
@@ -474,6 +494,32 @@ describe('Category IPC Handlers', () => {
       const handler = findHandler('categor:classifyAll');
 
       await expect(handler({}, undefined, API_CONFIG)).rejects.toThrow('Failed to classify sessions:');
+    });
+  });
+
+  describe('categor:refreshCentroids', () => {
+    it('resolves the embeddings backend and ensures every stale category is refreshed', async () => {
+      const handler = findHandler('categor:refreshCentroids');
+
+      await handler({}, LOCAL_CONFIG);
+
+      expect(mockCentroid.ensureCategoryEmbeddings).toHaveBeenCalledWith(expect.objectContaining({ key: 'local:Xenova/multilingual-e5-small:q8' }));
+    });
+
+    it('no-ops when the embeddings backend cannot be resolved (e.g. the model is not downloaded)', async () => {
+      mockIsModelDownloaded.mockReturnValue(false);
+      const handler = findHandler('categor:refreshCentroids');
+
+      await handler({}, LOCAL_CONFIG);
+
+      expect(mockCentroid.ensureCategoryEmbeddings).not.toHaveBeenCalled();
+    });
+
+    it('swallows an unexpected error instead of rejecting — this is a fire-and-forget call from the renderer', async () => {
+      mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
+      const handler = findHandler('categor:refreshCentroids');
+
+      await expect(handler({}, LOCAL_CONFIG)).resolves.toBeUndefined();
     });
   });
 });

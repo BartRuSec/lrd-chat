@@ -91,7 +91,7 @@ export interface ClassifyAllResult {
 
 /**
  * Result of classifying one session (`categor:classifySession`) — see
- * `packages/electron/src/db/embeddingClassifier.ts` for the decision rule.
+ * `packages/electron/src/classification/embeddingClassifier.ts` for the decision rule.
  * `score`/`runnerUp` are included even on `'no-match'` so the caller can log
  * them for threshold calibration.
  */
@@ -101,6 +101,25 @@ export interface ClassifySessionResult {
   score?: number;
   runnerUp?: { categoryId: string; score: number };
 }
+
+/** Result of `categor:checkCalibrationEligibility` — whether enough labeled data exists for the calibration test to be meaningful. */
+export interface CalibrationEligibility {
+  eligible: boolean;
+  qualifyingCategoryCount: number;
+  totalLabeledSessions: number;
+  perCategory: Array<{ categoryId: string; count: number }>;
+}
+
+/** Result of `categor:calibrateMatching` — see `classification/matchCalibration.ts` for the methodology. */
+export interface CalibrationResult {
+  proposedThreshold: number;
+  proposedMargin: number;
+  sampleSize: number;
+  current: { correct: number; wrong: number; skipped: number };
+  proposed: { correct: number; wrong: number; skipped: number };
+}
+
+export type CalibrationOutcome = { eligible: true; result: CalibrationResult } | { eligible: false };
 
 /** One session whose user/assistant messages contain the search query. */
 export interface SessionSearchHit {

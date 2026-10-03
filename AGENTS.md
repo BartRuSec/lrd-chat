@@ -8,7 +8,7 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- o
 
 | Path | Package | Purpose |
 |---|---|---|
-| `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (exposes `window.electron`), `src/ipc/*` channel handlers, `src/mcp/*`, SQLite layer `src/db/db.ts`, shared types `src/types.ts` |
+| `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (exposes `window.electron`), `src/ipc/*` channel handlers, `src/mcp/*`, `src/classification/*` (embedding-based category classification/calibration — domain logic, not data access), SQLite layer `src/db/db.ts`, shared types `src/types.ts` |
 | `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
 | `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrdchat` alias |
 

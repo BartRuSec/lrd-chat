@@ -1,6 +1,13 @@
 import type { Category } from '../types.js';
-import { getDb, getCategory, setSessionCategory, rowToCategory, type CategoryRow } from './db.js';
-import { categoryEmbeddingText, sessionEmbeddingText, withE5Prefix, type ClassifiableCategory } from './embeddingClassifier.js';
+import { getDb, getCategory, setSessionCategory, rowToCategory, type CategoryRow } from '../db/db.js';
+import {
+  categoryEmbeddingText,
+  sessionEmbeddingText,
+  withE5Prefix,
+  normalizeVector,
+  sumVectors,
+  type ClassifiableCategory,
+} from './embeddingClassifier.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
 /** Shape `ipc/categories.ts`'s `resolveEmbeddings()` returns — declared locally so this module never imports from `ipc/`. */
@@ -16,21 +23,6 @@ function decodeEmbedding(blob: Buffer | null): Float32Array | null {
 
 function encodeEmbedding(vec: Float32Array): Buffer {
   return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
-}
-
-function normalizeVector(vec: Float32Array): Float32Array {
-  let norm = 0;
-  for (const v of vec) norm += v * v;
-  norm = Math.sqrt(norm);
-  return norm === 0 ? vec : Float32Array.from(vec, (v) => v / norm);
-}
-
-/** Raw sum, not normalized/averaged — `categories.embedding` stores this so a member can be subtracted back out exactly. */
-function sumVectors(vectors: Float32Array[]): Float32Array {
-  const dim = vectors[0].length;
-  const sum = new Float32Array(dim);
-  for (const v of vectors) for (let i = 0; i < dim; i++) sum[i] += v[i];
-  return sum;
 }
 
 /** Active categories whose embedding is missing, or was computed with a different embedding source than `model`. */
@@ -276,6 +268,9 @@ interface PendingRebuild {
   controller: AbortController | null;
 }
 
+/** Notified with the current pending-rebuild count every time it changes. No Electron dependency here — `ipc/categories.ts` wires this to a renderer broadcast. */
+export type CentroidRebuildListener = (pendingCount: number) => void;
+
 /**
  * Debounced, cancel-and-restart background centroid rebuild — one pending/in-flight job per
  * category. A new call for the same category cancels whatever was pending or running and starts
@@ -284,6 +279,19 @@ interface PendingRebuild {
  */
 class CentroidRebuildScheduler {
   private pending = new Map<string, PendingRebuild>();
+  private listeners = new Set<CentroidRebuildListener>();
+
+  /** Returns an unsubscribe function. */
+  onStatusChange(listener: CentroidRebuildListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener(this.pending.size);
+  }
 
   scheduleRebuild(categoryId: string, resolved: EmbeddingsSource, debounceMs = REBUILD_DEBOUNCE_MS): void {
     this.cancel(categoryId);
@@ -291,6 +299,7 @@ class CentroidRebuildScheduler {
       void this.run(categoryId, resolved);
     }, debounceMs);
     this.pending.set(categoryId, { timer, controller: null });
+    this.notify();
   }
 
   private cancel(categoryId: string): void {
@@ -311,6 +320,7 @@ class CentroidRebuildScheduler {
       console.error(`Background centroid rebuild failed for category ${categoryId}:`, error);
     } finally {
       if (this.pending.get(categoryId)?.controller === controller) this.pending.delete(categoryId);
+      this.notify();
     }
   }
 }

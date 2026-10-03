@@ -1,9 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress } from './types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome } from './types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from './types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrdchat/constants';
+import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from './types.js';
 
 const lrdChatApi = {
@@ -46,6 +46,12 @@ const lrdChatApi = {
     embeddingsConfig?: EmbeddingsConfig,
   ): Promise<ClassifyAllResult> =>
     ipcRenderer.invoke('categor:classifyAll', limit, embeddingsConfig),
+  checkCalibrationEligibility: (): Promise<CalibrationEligibility> =>
+    ipcRenderer.invoke('categor:checkCalibrationEligibility'),
+  calibrateMatching: (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> =>
+    ipcRenderer.invoke('categor:calibrateMatching', embeddingsConfig),
+  refreshCentroids: (embeddingsConfig: EmbeddingsConfig): Promise<void> =>
+    ipcRenderer.invoke('categor:refreshCentroids', embeddingsConfig),
   listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
     ipcRenderer.invoke('embed:listModels'),
   isLocalEmbeddingModelReady: (modelId: string): Promise<boolean> =>
@@ -58,6 +64,11 @@ const lrdChatApi = {
     const handler = (_event: Electron.IpcRendererEvent, progress: EmbedDownloadProgress) => cb(progress);
     ipcRenderer.on(EMBED_DOWNLOAD_PROGRESS_CHANNEL, handler);
     return () => ipcRenderer.removeListener(EMBED_DOWNLOAD_PROGRESS_CHANNEL, handler);
+  },
+  onCentroidRebuildStatus: (cb: (status: { pendingCount: number }) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, status: { pendingCount: number }) => cb(status);
+    ipcRenderer.on(CENTROID_REBUILD_STATUS_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(CENTROID_REBUILD_STATUS_CHANNEL, handler);
   },
   setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId, embeddingsConfig),

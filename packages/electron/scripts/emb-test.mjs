@@ -8,20 +8,29 @@
 //   pnpm emb:test "Nocne ataki" Xenova/multilingual-e5-base
 //
 // Reads the REAL app database read-only — never writes to it. Local mode
-// only (the model must already be downloaded via Settings); scoring math
-// mirrors `packages/electron/src/db/embeddingClassifier.ts` — keep in sync
-// if that decision rule ever changes.
+// only (the model must already be downloaded via Settings). Scoring/decision
+// logic is imported straight from `classification/embeddingClassifier.ts`
+// (pure functions, no Electron/DB dependency) instead of being duplicated
+// here, so this script can never drift from the production decision rule.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { register } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
+// `embeddingClassifier.ts` imports `@lrdchat/constants` — a tsconfig-only alias plain Node
+// can't resolve on its own. See `emb-test-loader.mjs`.
+register(new URL('./emb-test-loader.mjs', import.meta.url));
+
 const { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN, DEFAULT_LOCAL_EMBEDDING_MODEL_ID } = await import(
   path.join(repoRoot, 'packages/shared/src/constants.ts')
+);
+const { normalizeVector, scoreCategories, pickBestCategory, sessionEmbeddingText, withE5Prefix } = await import(
+  path.join(repoRoot, 'packages/electron/src/classification/embeddingClassifier.ts')
 );
 
 const query = process.argv[2];
@@ -51,28 +60,19 @@ if (!fs.existsSync(dbPath)) {
 }
 const db = new DatabaseSync(dbPath, { readOnly: true });
 
+// Kept local — pulling in `classification/categoryCentroid.ts` just for this 4-line BLOB codec
+// would drag in `db.ts`, which imports `electron` and fails to load under plain Node.
 function decodeEmbedding(blob) {
   if (!blob) return null;
   return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / Float32Array.BYTES_PER_ELEMENT);
 }
-function normalize(vec) {
-  let norm = 0;
-  for (const v of vec) norm += v * v;
-  norm = Math.sqrt(norm);
-  return norm === 0 ? vec : Float32Array.from(vec, (v) => v / norm);
-}
-function cosineSimilarity(a, b) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
-}
-function firstExchangeText(sessionId) {
+function firstExchange(sessionId) {
   const userMsg = db.prepare("SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1").get(sessionId)?.content ?? '';
   const aiMsg = db.prepare("SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1").get(sessionId)?.content ?? '';
-  return `User: ${userMsg}\nAssistant: ${aiMsg}`.slice(0, 1500);
+  return { userMsg, aiMsg };
 }
-const isE5Model = (id) => /^Xenova\/multilingual-e5-/.test(id);
-const withE5Prefix = (kind, text) => (isE5Model(modelId) ? `${kind}: ${text}` : text);
+// Matches `embedding_model`'s stored format ('local:<modelId>') so `withE5Prefix`'s `isE5Model` check lines up.
+const resolvedKey = `local:${modelId}`;
 
 const sessions = db
   .prepare('SELECT id, name, category_id FROM sessions WHERE name LIKE ? ORDER BY created_at DESC')
@@ -99,37 +99,38 @@ async function embed(texts) {
   return texts.map((_, i) => data.slice(i * dim, (i + 1) * dim));
 }
 
+const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
+
 for (const session of sessions) {
-  const text = firstExchangeText(session.id);
+  const { userMsg, aiMsg } = firstExchange(session.id);
+  const text = sessionEmbeddingText(userMsg, aiMsg);
   console.log(`\n${'='.repeat(70)}`);
   console.log(`Session: "${session.name}"  (category: ${session.category_id ?? '— none, on root —'})`);
   console.log(text.slice(0, 200) + (text.length > 200 ? '…' : ''));
 
-  const [vector] = await embed([withE5Prefix('query', text)]);
-  const ranked = categories
-    .map((cat) => {
-      const raw = decodeEmbedding(cat.embedding);
-      if (!raw) return { name: cat.name, score: null, note: 'no embedding yet' };
-      if (cat.embedding_model && cat.embedding_model !== `local:${modelId}`) {
-        return { name: cat.name, score: null, note: `embedded with ${cat.embedding_model}, not local:${modelId}` };
-      }
-      return { name: cat.name, score: cosineSimilarity(vector, normalize(raw)) };
-    })
-    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  const [vector] = await embed(withE5Prefix(resolvedKey, 'query', [text]));
+
+  const skipped = categories.filter((cat) => !cat.embedding || (cat.embedding_model && cat.embedding_model !== resolvedKey));
+  const classifiable = categories
+    .filter((cat) => !skipped.includes(cat))
+    .map((cat) => ({ id: cat.id, embedding: normalizeVector(decodeEmbedding(cat.embedding)) }));
 
   console.log('');
+  for (const cat of skipped) {
+    console.log(`  ${cat.name.padEnd(24)} — ${!cat.embedding ? 'no embedding yet' : `embedded with ${cat.embedding_model}, not ${resolvedKey}`}`);
+  }
+  const ranked = scoreCategories(vector, classifiable);
   for (const r of ranked) {
-    console.log(r.score === null ? `  ${r.name.padEnd(24)} — ${r.note}` : `  ${r.name.padEnd(24)} score=${r.score.toFixed(4)}`);
+    console.log(`  ${categoryNameById.get(r.categoryId).padEnd(24)} score=${r.score.toFixed(4)}`);
   }
 
-  const scored = ranked.filter((r) => r.score !== null);
-  const [best, second] = scored;
-  if (!best) {
+  const match = pickBestCategory(vector, classifiable, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN);
+  if (ranked.length === 0) {
     console.log('\n-> no classifiable category available');
     continue;
   }
+  const [best, second] = ranked;
   const margin = second ? best.score - second.score : Infinity;
-  const assign = best.score >= EMBEDDING_MATCH_FLOOR && margin >= EMBEDDING_MATCH_MARGIN;
-  console.log(`\n-> best=${best.name} margin=${margin.toFixed(4)}  ${assign ? `ASSIGN to ${best.name}` : 'no-match (stays on root)'}`);
+  console.log(`\n-> best=${categoryNameById.get(best.categoryId)} margin=${margin.toFixed(4)}  ${match ? `ASSIGN to ${categoryNameById.get(match.categoryId)}` : 'no-match (stays on root)'}`);
 }
 process.exit(0);

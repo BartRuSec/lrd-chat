@@ -67,7 +67,7 @@ vi.mock('better-sqlite3', () => {
 
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }));
 
-import * as db from './db.js';
+import * as db from '../db/db.js';
 import * as centroid from './categoryCentroid.js';
 
 let tmpDir: string;
@@ -454,5 +454,25 @@ describe('CentroidRebuildScheduler (via ensureCategoryEmbeddings / scheduleRebui
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('onStatusChange reports the pending count on schedule and completion, and the unsubscribe stops further notifications', async () => {
+    const a = db.createCategory('Work');
+    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
+
+    const seen: number[] = [];
+    const unsubscribe = centroid.centroidRebuildScheduler.onStatusChange((n) => seen.push(n));
+
+    centroid.centroidRebuildScheduler.scheduleRebuild(a.id, { key: 'new-model', embed: fakeEmbed([0, 1]) }, 0);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // let the 0ms-debounced run complete
+
+    expect(seen).toEqual([1, 0]); // scheduled (1 pending), then completed (back to 0)
+
+    unsubscribe();
+    centroid.centroidRebuildScheduler.scheduleRebuild(a.id, { key: 'new-model', embed: fakeEmbed([1, 1]) }, 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(seen).toEqual([1, 0]); // unchanged — unsubscribed before this second round
   });
 });

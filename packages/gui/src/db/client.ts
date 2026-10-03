@@ -1,4 +1,4 @@
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI } from '../types';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, Message, FileData, AttachmentMeta, SessionSearchHit, LRDChatAPI, CalibrationEligibility, CalibrationOutcome } from '../types';
 
 function getElectron(): LRDChatAPI | undefined {
   return typeof window !== 'undefined' ? (window as unknown as { electron: LRDChatAPI }).electron : undefined;
@@ -120,6 +120,21 @@ export async function classifyAll(
   return electron.classifyAll(limit, embeddingsConfig);
 }
 
+export async function checkCalibrationEligibility(): Promise<CalibrationEligibility> {
+  const electron = checkElectron();
+  return electron.checkCalibrationEligibility();
+}
+
+export async function calibrateMatching(embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> {
+  const electron = checkElectron();
+  return electron.calibrateMatching(embeddingsConfig);
+}
+
+export async function refreshCentroids(embeddingsConfig: EmbeddingsConfig): Promise<void> {
+  const electron = checkElectron();
+  return electron.refreshCentroids(embeddingsConfig);
+}
+
 export async function listLocalEmbeddingModels(): Promise<LocalEmbeddingModelStatus[]> {
   const electron = checkElectron();
   return electron.listLocalEmbeddingModels();
@@ -143,6 +158,11 @@ export async function deleteLocalEmbeddingModel(modelId: string): Promise<void> 
 export function onEmbedDownloadProgress(cb: (progress: EmbedDownloadProgress) => void): () => void {
   const electron = checkElectron();
   return electron.onEmbedDownloadProgress(cb);
+}
+
+export function onCentroidRebuildStatus(cb: (status: { pendingCount: number }) => void): () => void {
+  const electron = checkElectron();
+  return electron.onCentroidRebuildStatus(cb);
 }
 
 export async function setSessionCategory(

@@ -7,7 +7,16 @@ export default defineConfig({
     build: {
       outDir: 'dist/main',
       lib: {
-        entry: resolve(__dirname, 'packages/electron/src/main.ts'),
+        // `embeddingsWorker` is a second entry, not a separate electron-vite
+        // build target (there isn't one for `utilityProcess`) — Vite's lib
+        // mode accepts a `{name: path}` map and emits one output file per
+        // entry into the same `outDir`, so `embeddingsWorker.js` lands right
+        // next to `main.js` where `utilityProcess.fork()` expects to find it
+        // (see `ipc/localEmbeddings.ts`'s `getWorker`).
+        entry: {
+          main: resolve(__dirname, 'packages/electron/src/main.ts'),
+          embeddingsWorker: resolve(__dirname, 'packages/electron/src/embeddingsWorker.ts'),
+        },
         formats: ['cjs'],
       },
       rollupOptions: {

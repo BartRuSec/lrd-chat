@@ -74,6 +74,11 @@ const SettingsPanel: React.FC = () => {
   const [localContextTokens, setLocalContextTokens] = useState(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
+  // `EmbeddingsSettingsSection` buffers its threshold/margin fields as local text (so a mid-edit
+  // "0." isn't snapped back by the committed numeric value); bumping this on reset remounts it,
+  // which re-initializes that buffer from the just-reset defaults — the same "keyed remount
+  // instead of a `setState`-in-effect sync" pattern `CategoryDialog` uses.
+  const [embeddingsSectionKey, setEmbeddingsSectionKey] = useState(0);
   // Per-field validation flags driving the MUI `error` red border. When any
   // guarded field is invalid the whole save is blocked (all-or-nothing).
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({
@@ -218,6 +223,7 @@ const SettingsPanel: React.FC = () => {
     setLocalContextTokens(String(DEFAULT_CONTEXT_TOKENS));
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
+    setEmbeddingsSectionKey((k) => k + 1);
     void refreshLocalEmbeddingsReadiness();
     openSnackbar('Settings reset to defaults', 'success');
   };
@@ -272,6 +278,7 @@ const SettingsPanel: React.FC = () => {
       <AdvancedSettingsSection />
 
       <EmbeddingsSettingsSection
+        key={embeddingsSectionKey}
         embeddingsProvider={embeddingsProvider ?? 'local'}
         onEmbeddingsProviderChange={handleEmbeddingsProviderChange}
         apiType={apiType}

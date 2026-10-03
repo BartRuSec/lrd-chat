@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
 import { useSettingsStore } from '../../stores/settingsStore';
 import type { LocalEmbeddingModelStatus } from '../../types';
@@ -13,12 +13,26 @@ const mockListModels = vi.fn().mockResolvedValue(MODELS);
 const mockIsModelReady = vi.fn().mockResolvedValue(false);
 const mockDownloadModel = vi.fn().mockResolvedValue(undefined);
 const mockOnProgress = vi.fn(() => () => {});
+const mockCheckEligibility = vi.fn().mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] });
+const mockCalibrateMatching = vi.fn();
+const mockRefreshCentroids = vi.fn().mockResolvedValue(undefined);
+let rebuildStatusListener: ((status: { pendingCount: number }) => void) | null = null;
+const mockOnCentroidRebuildStatus = vi.fn((cb: (status: { pendingCount: number }) => void) => {
+  rebuildStatusListener = cb;
+  return () => {
+    rebuildStatusListener = null;
+  };
+});
 
 vi.stubGlobal('electron', {
   listLocalEmbeddingModels: mockListModels,
   isLocalEmbeddingModelReady: mockIsModelReady,
   downloadLocalEmbeddingModel: mockDownloadModel,
   onEmbedDownloadProgress: mockOnProgress,
+  checkCalibrationEligibility: mockCheckEligibility,
+  calibrateMatching: mockCalibrateMatching,
+  onCentroidRebuildStatus: mockOnCentroidRebuildStatus,
+  refreshCentroids: mockRefreshCentroids,
 });
 
 const makeProps = () => ({
@@ -43,6 +57,9 @@ describe('EmbeddingsSettingsSection', () => {
     vi.clearAllMocks();
     mockListModels.mockResolvedValue(MODELS);
     mockDownloadModel.mockResolvedValue(undefined);
+    mockCheckEligibility.mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] });
+    mockRefreshCentroids.mockResolvedValue(undefined);
+    rebuildStatusListener = null;
     useSettingsStore.setState({ localEmbeddingsModelReady: false });
   });
 
@@ -53,14 +70,13 @@ describe('EmbeddingsSettingsSection', () => {
     await waitFor(() => expect(mockListModels).toHaveBeenCalled());
     expect(screen.getByLabelText('Local model')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
-    expect(screen.getByText('Not downloaded')).toBeInTheDocument();
   });
 
-  it('shows "Downloaded" and disables the button when the selected model is already downloaded', async () => {
+  it('shows a single "Downloaded" indicator (the button itself, recolored) for an already-downloaded model', async () => {
     render(<EmbeddingsSettingsSection {...makeProps()} localEmbeddingsModelId="Xenova/all-MiniLM-L6-v2" />);
     await waitFor(() => expect(mockListModels).toHaveBeenCalled());
-    expect(screen.getAllByText('Downloaded').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Downloaded' })).toBeDisabled();
+    expect(screen.getAllByText('Downloaded')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Downloaded' })).not.toBeDisabled();
   });
 
   it('clicking Download calls downloadLocalEmbeddingModel and refreshes readiness on completion', async () => {
@@ -94,31 +110,94 @@ describe('EmbeddingsSettingsSection', () => {
     expect(props.onApiEmbeddingsModelBlur).toHaveBeenCalled();
   });
 
-  it('clicking the Local/API toggle calls onEmbeddingsProviderChange', () => {
+  it('clicking the Local/API toggle calls onEmbeddingsProviderChange directly when few sessions are categorized, and eagerly refreshes centroids', () => {
     const props = makeProps();
     render(<EmbeddingsSettingsSection {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'API' }));
     expect(props.onEmbeddingsProviderChange).toHaveBeenCalledWith('api');
+    expect(mockRefreshCentroids).toHaveBeenCalledTimes(1);
   });
 
-  it('editing the match threshold field forwards a clamped value to the parent', () => {
+  describe('confirming a model/provider switch above the session-count threshold', () => {
+    const manySessions = { eligible: false, qualifyingCategoryCount: 1, totalLabeledSessions: 0, perCategory: [{ categoryId: 'c1', count: 100 }] };
+
+    it('switching the local model id opens a confirm dialog instead of applying immediately', async () => {
+      mockCheckEligibility.mockResolvedValue(manySessions);
+      const props = makeProps();
+      render(<EmbeddingsSettingsSection {...props} />);
+      await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Local model' }));
+      fireEvent.click(screen.getByRole('option', { name: /English \(smallest\)/ }));
+
+      expect(props.onLocalEmbeddingsModelIdChange).not.toHaveBeenCalled();
+      expect(screen.getByTestId('switch-embeddings-model-confirm')).toBeInTheDocument();
+    });
+
+    it('"Switch anyway" applies the pending change and closes the dialog', async () => {
+      mockCheckEligibility.mockResolvedValue(manySessions);
+      const props = makeProps();
+      render(<EmbeddingsSettingsSection {...props} />);
+      await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
+
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Local model' }));
+      fireEvent.click(screen.getByRole('option', { name: /English \(smallest\)/ }));
+      fireEvent.click(screen.getByTestId('switch-embeddings-model-confirm'));
+
+      expect(props.onLocalEmbeddingsModelIdChange).toHaveBeenCalledWith('Xenova/all-MiniLM-L6-v2');
+      await waitFor(() => expect(screen.queryByTestId('switch-embeddings-model-confirm')).not.toBeInTheDocument());
+    });
+
+    it('Cancel leaves the setting untouched', async () => {
+      mockCheckEligibility.mockResolvedValue(manySessions);
+      const props = makeProps();
+      render(<EmbeddingsSettingsSection {...props} />);
+      await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByRole('button', { name: 'API' }));
+      expect(screen.getByTestId('switch-embeddings-model-confirm')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByText('Cancel'));
+
+      expect(props.onEmbeddingsProviderChange).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId('switch-embeddings-model-confirm')).not.toBeInTheDocument());
+    });
+  });
+
+  it('is a plain decimal text field (no native number-spinner), forwarding a clamped value to the parent', () => {
     const props = makeProps();
     render(<EmbeddingsSettingsSection {...props} />);
     const field = screen.getByLabelText('Match confidence threshold');
+    expect(field).not.toHaveAttribute('type', 'number');
     fireEvent.change(field, { target: { value: '0.6' } });
     expect(props.onMatchThresholdChange).toHaveBeenCalledWith(0.6);
     fireEvent.change(field, { target: { value: '1.5' } });
     expect(props.onMatchThresholdChange).toHaveBeenCalledWith(1);
   });
 
-  it('editing the match margin field forwards a clamped value to the parent', () => {
+  it('strips non-numeric characters as they are typed, so a trailing decimal point is preserved mid-edit', () => {
+    const props = makeProps();
+    render(<EmbeddingsSettingsSection {...props} matchThreshold={0.4} />);
+    const field = screen.getByLabelText('Match confidence threshold');
+    fireEvent.change(field, { target: { value: 'abc0.8xyz' } });
+    expect(field).toHaveValue('0.8');
+    // Typing a trailing "." is kept on screen (not yet a complete number) instead of being
+    // snapped back by the committed prop round-tripping through `Number(...)`.
+    fireEvent.change(field, { target: { value: '0.' } });
+    expect(field).toHaveValue('0.');
+    expect(props.onMatchThresholdChange).not.toHaveBeenCalledWith(NaN);
+  });
+
+  it('editing the match margin field forwards a clamped value to the parent; a minus sign cannot be typed at all (margin is never negative)', () => {
     const props = makeProps();
     render(<EmbeddingsSettingsSection {...props} />);
     const field = screen.getByLabelText('Auto-classify match margin');
+    expect(field).not.toHaveAttribute('type', 'number');
     fireEvent.change(field, { target: { value: '0.02' } });
     expect(props.onMatchMarginChange).toHaveBeenCalledWith(0.02);
     fireEvent.change(field, { target: { value: '-1' } });
-    expect(props.onMatchMarginChange).toHaveBeenCalledWith(0);
+    expect(field).toHaveValue('1'); // the "-" was stripped, not parsed-then-clamped
+    expect(props.onMatchMarginChange).toHaveBeenCalledWith(1);
   });
 
   describe('master auto-classify switch', () => {
@@ -144,6 +223,77 @@ describe('EmbeddingsSettingsSection', () => {
       render(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
       fireEvent.click(screen.getByLabelText('Enable auto-classification'));
       expect(props.onAutoClassifyEnabledChange).toHaveBeenCalledWith(false);
+    });
+  });
+
+  describe('background centroid rebuild indicator', () => {
+    it('is hidden while nothing is pending, appears once a rebuild is reported, and disappears once it clears', () => {
+      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      expect(screen.queryByTestId('centroid-rebuild-indicator')).not.toBeInTheDocument();
+
+      act(() => rebuildStatusListener?.({ pendingCount: 2 }));
+      expect(screen.getByTestId('centroid-rebuild-indicator')).toBeInTheDocument();
+      expect(screen.getByText('Re-indexing 2 categories…')).toBeInTheDocument();
+
+      act(() => rebuildStatusListener?.({ pendingCount: 0 }));
+      expect(screen.queryByTestId('centroid-rebuild-indicator')).not.toBeInTheDocument();
+    });
+
+    it('uses the singular "category" for a count of one', () => {
+      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      act(() => rebuildStatusListener?.({ pendingCount: 1 }));
+      expect(screen.getByText('Re-indexing 1 category…')).toBeInTheDocument();
+    });
+  });
+
+  describe('Calibration', () => {
+    it('is disabled when there is not enough categorized data yet', async () => {
+      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
+      expect(screen.getByTestId('calibrate-match-button')).toBeDisabled();
+    });
+
+    it('stays disabled with its own reason when data is sufficient but no embeddings backend is ready', async () => {
+      mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
+      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
+      expect(screen.getByTestId('calibrate-match-button')).toBeDisabled();
+    });
+
+    it('is enabled once eligible AND an embeddings backend is ready, and running it shows the proposed values', async () => {
+      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
+      mockCalibrateMatching.mockResolvedValue({
+        eligible: true,
+        result: { proposedThreshold: 0.83, proposedMargin: 0.01, sampleSize: 20, current: { correct: 15, wrong: 2, skipped: 3 }, proposed: { correct: 18, wrong: 0, skipped: 2 } },
+      });
+      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await waitFor(() => expect(screen.getByTestId('calibrate-match-button')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('calibrate-match-button'));
+      expect(mockCalibrateMatching).toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByTestId('calibrate-dialog-apply')).toBeInTheDocument());
+      expect(screen.getByText(/20 already-categorized chats/)).toBeInTheDocument();
+    });
+
+    it('Apply forwards the proposed threshold/margin to the parent and closes the dialog', async () => {
+      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
+      mockCalibrateMatching.mockResolvedValue({
+        eligible: true,
+        result: { proposedThreshold: 0.83, proposedMargin: 0.01, sampleSize: 20, current: { correct: 15, wrong: 2, skipped: 3 }, proposed: { correct: 18, wrong: 0, skipped: 2 } },
+      });
+      const props = makeProps();
+      render(<EmbeddingsSettingsSection {...props} />);
+      await waitFor(() => expect(screen.getByTestId('calibrate-match-button')).not.toBeDisabled());
+      fireEvent.click(screen.getByTestId('calibrate-match-button'));
+      await waitFor(() => expect(screen.getByTestId('calibrate-dialog-apply')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByTestId('calibrate-dialog-apply'));
+
+      expect(props.onMatchThresholdChange).toHaveBeenCalledWith(0.83);
+      expect(props.onMatchMarginChange).toHaveBeenCalledWith(0.01);
+      await waitFor(() => expect(screen.queryByTestId('calibrate-dialog-apply')).not.toBeInTheDocument());
     });
   });
 });

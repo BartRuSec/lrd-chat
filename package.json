@@ -33,6 +33,7 @@
     "typecheck:electron": "pnpm --filter lrd-chat-electron typecheck",
     "e2e": "pnpm --filter lrd-chat-gui e2e",
     "e2e:gui": "pnpm --filter lrd-chat-gui e2e",
+    "dmg": "pnpm package:mac && open 'release/LRD Chat-0.2.0-arm64.dmg'",
     "postinstall": "electron-builder install-app-deps"
   },
   "devDependencies": {

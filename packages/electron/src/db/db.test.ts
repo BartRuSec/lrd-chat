@@ -73,7 +73,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 import * as db from './db.js';
-import * as centroid from './categoryCentroid.js';
+import * as centroid from '../classification/categoryCentroid.js';
 import { runMigrations } from './migrate.js';
 import type { Migration } from './migrations/types.js';
 import { MIGRATIONS } from './migrations/index.js';

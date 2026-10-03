@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron';
+import { ipcMain, BrowserWindow } from 'electron';
 import * as db from '../db/db.js';
 import {
   ensureCategoryEmbeddings,
@@ -8,11 +8,22 @@ import {
   commitAutoClassifications,
   foldSessionIntoCategoryCentroid,
   foldSessionsIntoCategoryCentroid,
-} from '../db/categoryCentroid.js';
-import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from '../db/embeddingClassifier.js';
+  centroidRebuildScheduler,
+} from '../classification/categoryCentroid.js';
+import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from '../classification/embeddingClassifier.js';
+import { checkCalibrationEligibility, runCalibration } from '../classification/matchCalibration.js';
 import { embedTexts as embedTextsApi } from './embeddings.js';
 import { embedTextsLocal, isModelDownloaded } from './localEmbeddings.js';
-import type { Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, EmbeddingsConfig } from '../types.js';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN, LOCAL_EMBEDDING_DTYPE, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
+import type {
+  Category,
+  CategoryContentInput,
+  ClassifyAllResult,
+  ClassifySessionResult,
+  EmbeddingsConfig,
+  CalibrationEligibility,
+  CalibrationOutcome,
+} from '../types.js';
 
 export interface ResolvedEmbeddings {
   /** Becomes the stored `embedding_model` — encodes BOTH model id and provider, since switching either invalidates every cached centroid identically. */
@@ -31,7 +42,10 @@ export function resolveEmbeddings(config: EmbeddingsConfig): ResolvedEmbeddings 
   if (provider === 'local') {
     const modelId = config.localEmbeddingsModelId;
     if (!modelId || !isModelDownloaded(modelId)) return null;
-    return { key: `local:${modelId}`, embed: (texts) => embedTextsLocal(texts, modelId) };
+    // Dtype is part of the key — see `LOCAL_EMBEDDING_DTYPE`'s doc comment. Bumping this suffix
+    // (e.g. by changing the dtype) invalidates every existing centroid the same way switching
+    // model or provider already does, via the same `embedding_model`-mismatch staleness check.
+    return { key: `local:${modelId}:${LOCAL_EMBEDDING_DTYPE}`, embed: (texts) => embedTextsLocal(texts, modelId) };
   }
   const model = config.embeddingsModel?.trim();
   if (config.apiType !== 'openai' || !model || !config.apiEndpoint) return null;
@@ -39,7 +53,25 @@ export function resolveEmbeddings(config: EmbeddingsConfig): ResolvedEmbeddings 
   return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
 }
 
+/**
+ * Broadcasts `CentroidRebuildScheduler`'s pending count to every open window whenever it
+ * changes — the scheduler itself stays Electron-free (see its `onStatusChange` doc comment); this
+ * is the one place that bridges it to a renderer push channel, the same shape as
+ * `EMBED_DOWNLOAD_PROGRESS_CHANNEL`. A background rebuild is never triggered BY a live,
+ * still-open IPC call (it fires on its own debounce, long after `classifySession`/`classifyAll`
+ * already returned), so there's no single `event.sender` to reply to — every window gets it.
+ */
+function wireCentroidRebuildBroadcast(): void {
+  centroidRebuildScheduler.onStatusChange((pendingCount) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send(CENTROID_REBUILD_STATUS_CHANNEL, { pendingCount });
+    }
+  });
+}
+
 export function registerCategoryHandlers(): void {
+  wireCentroidRebuildBroadcast();
+
   ipcMain.handle('categor:list', (): Category[] => {
     try {
       return db.getAllCategories();
@@ -204,4 +236,49 @@ export function registerCategoryHandlers(): void {
       }
     },
   );
+
+  /** Cheap, read-only — whether enough categorized data exists for the calibration test to be meaningful. No embedding model touched. */
+  ipcMain.handle('categor:checkCalibrationEligibility', (): CalibrationEligibility => {
+    return checkCalibrationEligibility();
+  });
+
+  /**
+   * "Suggest threshold/margin from my data" — read-only leave-one-out calibration test over
+   * already-categorized sessions (see `classification/matchCalibration.ts`). Never mutates a
+   * category's centroid or a session's assignment.
+   */
+  ipcMain.handle(
+    'categor:calibrateMatching',
+    async (_event, embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> => {
+      try {
+        const resolved = resolveEmbeddings(embeddingsConfig);
+        if (!resolved) return { eligible: false };
+        return await runCalibration(
+          resolved,
+          embeddingsConfig.matchThreshold ?? EMBEDDING_MATCH_FLOOR,
+          embeddingsConfig.matchMargin ?? EMBEDDING_MATCH_MARGIN,
+        );
+      } catch (error) {
+        throw new Error(`Failed to calibrate matching: ${error}`);
+      }
+    },
+  );
+
+  /**
+   * Eagerly kicks off background re-indexing right after a model/provider switch, instead of
+   * leaving every category silently stale until the next chat message or Autoclassify run
+   * happens to call `ensureCategoryEmbeddings` lazily (`categor:classifySession`/`classifyAll`).
+   * Fire-and-forget from the renderer's point of view — `ensureCategoryEmbeddings` itself only
+   * awaits a NEVER-embedded category inline; an already-embedded-but-stale one is scheduled in
+   * the background and reported via `CENTROID_REBUILD_STATUS_CHANNEL`, not awaited here either.
+   */
+  ipcMain.handle('categor:refreshCentroids', async (_event, embeddingsConfig: EmbeddingsConfig): Promise<void> => {
+    try {
+      const resolved = resolveEmbeddings(embeddingsConfig);
+      if (!resolved) return;
+      await ensureCategoryEmbeddings(resolved);
+    } catch (error) {
+      console.error('categor:refreshCentroids failed:', error);
+    }
+  });
 }

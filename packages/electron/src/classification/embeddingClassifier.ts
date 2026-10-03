@@ -20,6 +20,22 @@ export const cosineSimilarity = (a: Float32Array, b: Float32Array): number => {
   return sum;
 };
 
+/** Unit-normalizes a vector (no-op, returned as-is, when it's the zero vector). */
+export const normalizeVector = (vec: Float32Array): Float32Array => {
+  let norm = 0;
+  for (const v of vec) norm += v * v;
+  norm = Math.sqrt(norm);
+  return norm === 0 ? vec : Float32Array.from(vec, (v) => v / norm);
+};
+
+/** Raw sum, not normalized/averaged — `categories.embedding` stores this so a member can be subtracted back out exactly. */
+export const sumVectors = (vectors: Float32Array[]): Float32Array => {
+  const dim = vectors[0].length;
+  const sum = new Float32Array(dim);
+  for (const v of vectors) for (let i = 0; i < dim; i++) sum[i] += v[i];
+  return sum;
+};
+
 /** The text embedded for a CATEGORY — name plus an optional description for extra discriminating signal. */
 export const categoryEmbeddingText = (name: string, description: string): string =>
   `Chats about: ${name}.${description.trim() ? ` ${description.trim()}` : ''}`;

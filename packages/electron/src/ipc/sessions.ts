@@ -1,14 +1,14 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
 import type { Session, SessionSearchHit, EmbeddingsConfig } from '../types.js';
-import { sessionEmbeddingText, withE5Prefix } from '../db/embeddingClassifier.js';
+import { sessionEmbeddingText, withE5Prefix } from '../classification/embeddingClassifier.js';
 import {
   getCategoryMemberCount,
   getSessionFirstExchangeText,
   foldSessionIntoCategoryCentroid,
   unfoldSessionFromCategoryCentroid,
   centroidRebuildScheduler,
-} from '../db/categoryCentroid.js';
+} from '../classification/categoryCentroid.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 import { resolveEmbeddings } from './categories.js';
 

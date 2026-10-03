@@ -59,6 +59,10 @@ vi.stubGlobal('electron', {
   isLocalEmbeddingModelReady: vi.fn().mockResolvedValue(false),
   downloadLocalEmbeddingModel: vi.fn().mockResolvedValue(undefined),
   onEmbedDownloadProgress: vi.fn(() => () => {}),
+  checkCalibrationEligibility: vi.fn().mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] }),
+  calibrateMatching: vi.fn(),
+  onCentroidRebuildStatus: vi.fn(() => () => {}),
+  refreshCentroids: vi.fn().mockResolvedValue(undefined),
 });
 
 const getEndpointInput = () => document.getElementById('api-endpoint') as HTMLInputElement;

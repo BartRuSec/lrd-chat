@@ -1,0 +1,79 @@
+import { pipeline, env, type FeatureExtractionPipeline, type ProgressInfo } from '@huggingface/transformers';
+import { LOCAL_EMBEDDING_DTYPE } from '@lrdchat/constants';
+import type { WorkerRequest } from './embeddingsWorkerProtocol.js';
+
+/**
+ * `utilityProcess.fork()` entry point — the ONLY place `@huggingface/transformers`
+ * (and its native `onnxruntime-node` backend, `device: 'cpu'`) runs. Moved out of
+ * the main process (where this used to live, in `ipc/localEmbeddings.ts`) because
+ * two problems were empirically confirmed there:
+ *
+ * 1. `onnxruntime-node`'s native code blocks the event loop almost completely
+ *    during load/inference (measured: a 50ms timer ticked once during a 316ms
+ *    pipeline load) — in the main process, that's the whole app freezing, since
+ *    main IS the window/rendering process.
+ * 2. It can native-crash (observed: `SIGTRAP` inside `onnxruntime::BFCArena::Extend`
+ *    on a failed allocation) — in the main process, that takes the whole app with
+ *    it. In this separate OS process, only this worker dies; the bridge
+ *    (`ipc/localEmbeddings.ts`) sees a clean `exit` event and lazily respawns on
+ *    the next call, same as it already lazily re-forks on first use.
+ *
+ * Never imports `electron` — a `utilityProcess` is a plain Node environment with
+ * no `app` API, so the model cache dir is handed over once via the `init`
+ * message instead of calling `app.getPath('userData')` here.
+ */
+
+const pipelines = new Map<string, Promise<FeatureExtractionPipeline>>();
+
+const getPipeline = (modelId: string, onProgress?: (info: ProgressInfo) => void): Promise<FeatureExtractionPipeline> => {
+  let p = pipelines.get(modelId);
+  if (!p) {
+    // See the original file-header rationale this comment replaces: `dtype` must
+    // be explicit, or `device: 'cpu'` silently loads ~4x larger full-precision
+    // fp32 weights instead of the quantized file `LOCAL_EMBEDDING_MODELS`' sizes
+    // actually describe.
+    p = pipeline('feature-extraction', modelId, {
+      device: 'cpu',
+      dtype: LOCAL_EMBEDDING_DTYPE,
+      ...(onProgress ? { progress_callback: onProgress } : {}),
+    });
+    pipelines.set(modelId, p);
+  }
+  return p;
+};
+
+const embedTexts = async (texts: string[], modelId: string): Promise<Float32Array[]> => {
+  const extractor = await getPipeline(modelId);
+  const output = await extractor(texts, { pooling: 'mean', normalize: true });
+  const dim = output.dims[output.dims.length - 1];
+  const data = output.data as Float32Array;
+  return texts.map((_, i) => data.slice(i * dim, (i + 1) * dim));
+};
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+process.parentPort.on('message', (e) => {
+  const message = e.data as WorkerRequest;
+  switch (message.type) {
+    case 'init':
+      env.cacheDir = message.cacheDir;
+      return;
+    case 'evict':
+      pipelines.delete(message.modelId);
+      return;
+    case 'embed':
+      embedTexts(message.texts, message.modelId)
+        .then((vectors) => process.parentPort.postMessage({ id: message.id, type: 'result', vectors }))
+        .catch((error: unknown) =>
+          process.parentPort.postMessage({ id: message.id, type: 'error', message: errorMessage(error) }),
+        );
+      return;
+    case 'download':
+      getPipeline(message.modelId, (info) => process.parentPort.postMessage({ id: message.id, type: 'progress', info }))
+        .then(() => process.parentPort.postMessage({ id: message.id, type: 'done' }))
+        .catch((error: unknown) =>
+          process.parentPort.postMessage({ id: message.id, type: 'error', message: errorMessage(error) }),
+        );
+      return;
+  }
+});

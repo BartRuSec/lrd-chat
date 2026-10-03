@@ -166,6 +166,40 @@ export const EMBEDDING_MATCH_FLOOR = 0.8;
 export const EMBEDDING_MATCH_MARGIN = 0.005;
 
 /**
+ * Minimum data for the "suggest threshold/margin from my data" calibration test to run — below
+ * these, the leave-one-out sample is too small/thin for the suggestion to mean anything. Checked
+ * with a cheap COUNT query before any embedding model is touched.
+ */
+export const CALIBRATION_MIN_ACTIVE_CATEGORIES = 2;
+export const CALIBRATION_MIN_SESSIONS_PER_CATEGORY = 3;
+export const CALIBRATION_MIN_TOTAL_SESSIONS = 15;
+
+/**
+ * The labeled set (sessions already sitting in a category) has no negative examples — nothing
+ * that SHOULD be rejected — so the floor can't be chosen by maximizing accuracy the way the
+ * margin can. Instead it's the Nth percentile of good matches' own-category score: "reject at
+ * most 5% of sessions that are genuinely well-matched."
+ */
+export const CALIBRATION_FLOOR_PERCENTILE = 0.05;
+
+/** Weight on a wrong top-1 assignment vs. a correct one when picking the best margin — a wrong pick between two categories costs more than leaving a session unclassified. */
+export const CALIBRATION_WRONG_PENALTY = 2;
+
+/**
+ * Caps how many texts `runCalibration` sends to the embeddings backend in one `embed()` call.
+ * Deliberately smaller than `CATEGORY_CLASSIFY_APPLY_BATCH_SIZE` (25): that constant batches
+ * ACROSS separate IPC calls (one Autoclassify batch per renderer round-trip), while this one runs
+ * several batches back-to-back inside a SINGLE IPC call with no pause between them. On the local
+ * CPU backend, onnxruntime-node's memory arena pools allocations across `Run()` calls rather than
+ * releasing them, so several same-process calls in a tight sequence can each grow the arena further
+ * — observed crashing the whole Electron process with `EXC_BREAKPOINT`/`SIGTRAP` inside
+ * `BFCArena::Extend` (Chromium's allocator deliberately crashes on a failed malloc instead of
+ * continuing with a null pointer). A smaller batch bounds how much any single `Run()` needs to
+ * allocate at once.
+ */
+export const CALIBRATION_EMBED_BATCH_SIZE = 8;
+
+/**
  * Below this many unassigned sessions, "Autoclassify" applies immediately
  * with no confirmation step. Above it, we confirm first and show progress,
  * since embedding that many sessions takes a noticeable moment. Purely a
@@ -173,6 +207,19 @@ export const EMBEDDING_MATCH_MARGIN = 0.005;
  * assigns currently-uncategorized sessions).
  */
 export const CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD = 50;
+
+/**
+ * Below this many sessions already sitting in an active auto-classify category, switching the
+ * local embedding model (or model id, or Local/API provider) applies immediately. Above it, we
+ * confirm first — a switch invalidates every existing category's centroid (different
+ * model/dtype/provider = a different, incomparable vector space, by the same `embedding_model`
+ * mismatch rule that already gates classification), and every one of those sessions gets
+ * silently re-embedded in the BACKGROUND afterward (`ensureCategoryEmbeddings`'s
+ * `CentroidRebuildScheduler`) the next time a chat or Autoclassify run touches that category —
+ * worth a heads-up once there's real work behind it, same reasoning as
+ * `CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD`.
+ */
+export const EMBEDDINGS_MODEL_SWITCH_CONFIRM_THRESHOLD = 50;
 
 /**
  * Chunk size the renderer uses when driving a confirmed bulk-classify through
@@ -198,6 +245,17 @@ export interface LocalEmbeddingModelOption {
   approxSizeMb: number;
   languageNote: string;
 }
+
+/**
+ * The quantized variant (`model_quantized.onnx`, ~1/4 the size of the full-precision
+ * `model.onnx`) — `LOCAL_EMBEDDING_MODELS`' `approxSizeMb` values are already sized for this
+ * file, not the full-precision one. Passed as `dtype` to `pipeline(...)` in `localEmbeddings.ts`.
+ * Included in the `embedding_model` cache key (`local:<modelId>:<dtype>`) so changing it
+ * invalidates every existing category centroid the same way switching model or provider already
+ * does — the two precisions are NOT numerically interchangeable, so a centroid built from one
+ * must never be compared against a session vector built from the other under the same key.
+ */
+export const LOCAL_EMBEDDING_DTYPE = 'q8';
 
 export const LOCAL_EMBEDDING_MODELS: LocalEmbeddingModelOption[] = [
   {
@@ -232,3 +290,11 @@ export const CATEGORY_CENTROID_MAX_MEMBERS = 50;
 
 /** Main→renderer push channel for `embed:downloadModel` progress (mirrors `STREAM_EVENT_CHANNEL`'s pattern — see `@lrdchat/stream`). */
 export const EMBED_DOWNLOAD_PROGRESS_CHANNEL = 'embed:download-progress';
+
+/**
+ * Main→renderer push channel for `CentroidRebuildScheduler`'s pending-rebuild count — fires on
+ * every schedule/completion so the renderer can show a lightweight "re-indexing" indicator
+ * (background rebuilds have no other visible progress: a model/provider/dtype switch, or an
+ * `ensureCategoryEmbeddings` run, can silently queue several of these).
+ */
+export const CENTROID_REBUILD_STATUS_CHANNEL = 'categor:centroid-rebuild-status';
