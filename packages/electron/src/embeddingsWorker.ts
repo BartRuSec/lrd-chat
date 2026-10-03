@@ -28,6 +28,12 @@ const pipelines = new Map<string, Promise<FeatureExtractionPipeline>>();
 const getPipeline = (modelId: string, onProgress?: (info: ProgressInfo) => void): Promise<FeatureExtractionPipeline> => {
   let p = pipelines.get(modelId);
   if (!p) {
+    // Only one local model is normally active at a time (the user's current
+    // Settings selection) — evict every other cached pipeline before loading
+    // a new one, so trying/switching between the curated models never lets
+    // resident memory grow unbounded (worst case otherwise: all 3 bundled
+    // models loaded at once, ~400MB combined).
+    pipelines.clear();
     // See the original file-header rationale this comment replaces: `dtype` must
     // be explicit, or `device: 'cpu'` silently loads ~4x larger full-precision
     // fp32 weights instead of the quantized file `LOCAL_EMBEDDING_MODELS`' sizes
