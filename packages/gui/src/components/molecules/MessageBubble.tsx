@@ -1,5 +1,5 @@
-import React, { useCallback } from 'react';
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import React, { useCallback, useState } from 'react';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, IconButton, Tooltip, Typography } from '@mui/material';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
 import SplitIcon from '@mui/icons-material/Splitscreen';
 import UndoIcon from '@mui/icons-material/Undo';
@@ -62,10 +62,15 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
     }
   }, [forkSession, showToast, message.sessionId, message.id]);
 
-  // Error toast lives inside `revertToMessage` itself (it also needs to
-  // succeed-with-no-thrown-error on the no-op streaming guard), so this is
-  // a thin wrapper rather than a duplicate try/catch.
-  const handleRevert = useCallback(() => {
+  // Deleting a message onward is not undoable, so the icon only opens a
+  // confirmation — same reasoning as `DeleteCategoryDialog`. Error toast on
+  // a failed confirm lives inside `revertToMessage` itself (it also needs
+  // to succeed-with-no-thrown-error on the no-op streaming guard).
+  const [confirmRevertOpen, setConfirmRevertOpen] = useState(false);
+  const handleRevertClick = useCallback(() => setConfirmRevertOpen(true), []);
+  const handleCancelRevert = useCallback(() => setConfirmRevertOpen(false), []);
+  const handleConfirmRevert = useCallback(() => {
+    setConfirmRevertOpen(false);
     void revertToMessage(message);
   }, [revertToMessage, message]);
 
@@ -83,6 +88,7 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
   }
 
   return (
+    <>
     <ChatBubble
       variant={isUser ? 'user' : 'assistant'}
       label={isUser ? 'You' : message.model || selectedModel || 'Assistant'}
@@ -101,7 +107,7 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
                 <IconButton
                   size="small"
                   aria-label="Revert to here"
-                  onClick={handleRevert}
+                  onClick={handleRevertClick}
                   disabled={isSessionStreaming}
                   sx={{ color: 'inherit', p: 0.25, opacity: 0.7, '&:hover': { opacity: 1 } }}
                 >
@@ -155,6 +161,25 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
         </Box>
       )}
     </ChatBubble>
+    {isUser && (
+      <Dialog open={confirmRevertOpen} onClose={handleCancelRevert} maxWidth="sm" fullWidth>
+        <DialogTitle>Revert to here?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This deletes this message and everything after it from this chat, then puts its
+            text back in the composer to edit. Attachments on those messages are deleted too
+            and are not restored. This cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCancelRevert}>Cancel</Button>
+          <Button onClick={handleConfirmRevert} variant="contained" color="error" data-testid="confirm-revert">
+            Revert
+          </Button>
+        </DialogActions>
+      </Dialog>
+    )}
+    </>
   );
 });
 

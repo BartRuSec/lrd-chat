@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import MessageBubble from './MessageBubble';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { useChatStore } from '../../stores/chatStore';
+import { useUiStore } from '../../stores/uiStore';
+import { createTurn } from '../../utils/turnReducer';
 import type { Message } from '../../types';
 
 const createMessage = (overrides: Partial<Message> = {}): Message => ({
@@ -13,7 +16,21 @@ const createMessage = (overrides: Partial<Message> = {}): Message => ({
   ...overrides,
 });
 
+// Captured once, before any test replaces it with a spy, so it can be
+// restored — `window.electron` being undefined in jsdom is what makes the
+// REAL action fail-and-toast; that's a property of this test environment,
+// not something the Cancel/Confirm tests should depend on to prove whether
+// the action ran.
+const realRevertToMessage = useChatStore.getState().revertToMessage;
+
 describe('MessageBubble', () => {
+  beforeEach(() => {
+    // Real stores — a prior test's leftover toast, in-flight turn, or
+    // revertToMessage spy must not leak into the next test's assertions.
+    useUiStore.setState({ toasts: [] });
+    useChatStore.setState({ turns: new Map(), composerDraft: null, revertToMessage: realRevertToMessage });
+  });
+
   it('user messages have correct styling (blue background)', () => {
     const message = createMessage({ role: 'user', content: 'User message' });
     const { container } = render(<MessageBubble message={message} />);
@@ -122,5 +139,74 @@ describe('MessageBubble', () => {
     } finally {
       useSettingsStore.setState({ selectedModel: '' });
     }
+  });
+
+  describe('Revert confirmation', () => {
+    it('clicking the Revert icon opens a confirmation dialog without touching the message yet', () => {
+      const message = createMessage({ role: 'user', content: 'Delete me onward' });
+      render(<MessageBubble message={message} />);
+
+      fireEvent.click(screen.getByLabelText('Revert to here'));
+
+      expect(screen.getByText('Revert to here?')).toBeInTheDocument();
+      // No electron in jsdom — if revertToMessage had already run, this
+      // would be a non-empty failure toast (see the confirm test below).
+      expect(useUiStore.getState().toasts).toHaveLength(0);
+    });
+
+    it('Cancel closes the dialog and never calls revertToMessage', async () => {
+      // Asserted on the action itself, not on a toast's absence — the
+      // latter would only prove anything by coincidence of `window.electron`
+      // being undefined in this test file (see `realRevertToMessage` above).
+      const revert = vi.fn();
+      useChatStore.setState({ revertToMessage: revert });
+      const message = createMessage({ role: 'user', content: 'Delete me onward' });
+      render(<MessageBubble message={message} />);
+
+      fireEvent.click(screen.getByLabelText('Revert to here'));
+      fireEvent.click(screen.getByText('Cancel'));
+
+      // MUI's Dialog unmounts its content after its close transition, which
+      // does not resolve synchronously in jsdom.
+      await waitFor(() => expect(screen.queryByText('Revert to here?')).not.toBeInTheDocument());
+      expect(revert).not.toHaveBeenCalled();
+    });
+
+    it('confirming calls revertToMessage with this message and closes the dialog', async () => {
+      const revert = vi.fn();
+      useChatStore.setState({ revertToMessage: revert });
+      const message = createMessage({ role: 'user', content: 'Delete me onward' });
+      render(<MessageBubble message={message} />);
+
+      fireEvent.click(screen.getByLabelText('Revert to here'));
+      fireEvent.click(screen.getByTestId('confirm-revert'));
+
+      await waitFor(() => expect(screen.queryByText('Revert to here?')).not.toBeInTheDocument());
+      expect(revert).toHaveBeenCalledWith(message);
+    });
+
+    it('confirming against the REAL action fails with no window.electron in jsdom, proving the wiring (not the spy) actually runs', async () => {
+      const message = createMessage({ role: 'user', content: 'Delete me onward' });
+      render(<MessageBubble message={message} />);
+
+      fireEvent.click(screen.getByLabelText('Revert to here'));
+      fireEvent.click(screen.getByTestId('confirm-revert'));
+
+      await waitFor(() => {
+        expect(useUiStore.getState().toasts).toHaveLength(1);
+      });
+      expect(useUiStore.getState().toasts[0]).toMatchObject({ severity: 'error', message: 'Failed to revert' });
+    });
+
+    it('the Revert icon is disabled (and opens no dialog) while the session has an active turn', () => {
+      const message = createMessage({ role: 'user', sessionId: 's-streaming', content: 'x' });
+      useChatStore.setState({ turns: new Map([['s-streaming', createTurn('s-streaming', 't1', 'streaming', Date.now())]]) });
+      render(<MessageBubble message={message} />);
+
+      const button = screen.getByLabelText('Revert to here');
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(screen.queryByText('Revert to here?')).not.toBeInTheDocument();
+    });
   });
 });
