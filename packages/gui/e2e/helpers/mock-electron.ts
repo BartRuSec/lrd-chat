@@ -14,6 +14,8 @@
  *    async "error" with the friendly ENOENT text)
  *  – model list / test-connection flags (`__models`, `__modelsReject`,
  *    `__testConnectionOk`)
+ *  – local embeddings models + calibration (`__embedModels`, deterministic
+ *    download progress, `__calibrationEligibility`, `__calibrationOutcome`)
  *
  * Timing: thinking at 100 ms, first chunk at 300 ms, then one char every
  * 20 ms (68-char canned response ≈ 1.7 s total). The MCP tool-loop scene
@@ -142,6 +144,19 @@ window.electron = {
   __mcpConnectTimers: {},
   // Tool-loop scene: how many rounds to emit (default 1 — the plain scene).
   __toolLoopRounds: 1,
+
+  // ── embeddings scene state (settable from specs) ──
+  // Mirrors LOCAL_EMBEDDING_MODELS (packages/shared/src/constants.ts) — kept
+  // in sync by hand, same convention as __normalizeMaxToolCalls above.
+  __embedModels: [
+    { id: 'Xenova/multilingual-e5-small', label: 'Multilingual — balanced (recommended)', approxSizeMb: 118, languageNote: '~100 languages', downloaded: false },
+    { id: 'Xenova/multilingual-e5-base', label: 'Multilingual — higher quality', approxSizeMb: 266, languageNote: '~100 languages', downloaded: false },
+    { id: 'Xenova/all-MiniLM-L6-v2', label: 'English only — fastest', approxSizeMb: 23, languageNote: 'English-optimized', downloaded: false },
+  ],
+  __embedDownloadProgressCallbacks: [],
+  __centroidRebuildCallbacks: [],
+  __calibrationEligibility: { eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] },
+  __calibrationOutcome: { eligible: false },
 
   // ── session / message CRUD (mirrors the SQLite layer) ──
   createSession(name, model, systemPrompt) {
@@ -302,6 +317,50 @@ window.electron = {
 
   classifyAll(_limit, _embeddingsConfig) {
     return Promise.resolve({ checked: 0, assigned: 0 });
+  },
+
+  // ── embeddings (local-model download/readiness + calibration) ──
+  listLocalEmbeddingModels() {
+    return Promise.resolve(this.__embedModels.map((m) => ({ ...m })));
+  },
+  isLocalEmbeddingModelReady(modelId) {
+    const m = this.__embedModels.find((x) => x.id === modelId);
+    return Promise.resolve(!!(m && m.downloaded));
+  },
+  downloadLocalEmbeddingModel(modelId) {
+    const m = this.__embedModels.find((x) => x.id === modelId);
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        this.__embedDownloadProgressCallbacks.forEach((cb) => cb({ modelId, status: 'progress', loaded: 50, total: 100 }));
+        setTimeout(() => {
+          if (m) m.downloaded = true;
+          this.__embedDownloadProgressCallbacks.forEach((cb) => cb({ modelId, status: 'done', loaded: 100, total: 100 }));
+          resolve();
+        }, 20);
+      }, 20);
+    });
+  },
+  deleteLocalEmbeddingModel(modelId) {
+    const m = this.__embedModels.find((x) => x.id === modelId);
+    if (m) m.downloaded = false;
+    return Promise.resolve();
+  },
+  onEmbedDownloadProgress(cb) {
+    this.__embedDownloadProgressCallbacks.push(cb);
+    return () => { this.__embedDownloadProgressCallbacks = this.__embedDownloadProgressCallbacks.filter((c) => c !== cb); };
+  },
+  onCentroidRebuildStatus(cb) {
+    this.__centroidRebuildCallbacks.push(cb);
+    return () => { this.__centroidRebuildCallbacks = this.__centroidRebuildCallbacks.filter((c) => c !== cb); };
+  },
+  checkCalibrationEligibility() {
+    return Promise.resolve({ ...this.__calibrationEligibility });
+  },
+  calibrateMatching(_embeddingsConfig) {
+    return Promise.resolve(this.__calibrationOutcome);
+  },
+  refreshCentroids(_embeddingsConfig) {
+    return Promise.resolve();
   },
 
   setSessionCategory(sessionId, categoryId) {
