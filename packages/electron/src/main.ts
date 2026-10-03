@@ -28,8 +28,6 @@ const VITE_DEV_SERVER_URL = 'http://localhost:5173';
 const EXTERNAL_URL = /^https?:\/\//i;
 
 let mainWindow: BrowserWindow | null = null;
-// Guard against re-entrant quit (X -> close -> app.quit() -> ...).
-let isQuitting = false;
 
 function getGuiURL(): string {
   if (app.isPackaged) {
@@ -100,12 +98,6 @@ function createWindow(): BrowserWindow {
     mainWindow = null;
   });
 
-  // Quit on window close (all platforms). On macOS the default X close
-  // would hide the window to the Dock; app.quit() overrides that.
-  win.on('close', () => {
-    if (!isQuitting) app.quit();
-  });
-
   return win;
 }
 
@@ -156,11 +148,12 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  app.quit();
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
 });
 
 app.on('before-quit', () => {
-  isQuitting = true;
   // Best effort — kill stdio server child processes and close transports.
   mcpManager.disconnectAll().catch((error: unknown) => {
     console.error('Failed to disconnect MCP servers:', error);

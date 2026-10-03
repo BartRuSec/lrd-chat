@@ -29,7 +29,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 `packages/electron/src/main.ts`
 
 - Creates `BrowserWindow` (1000x700, hidden initially)
-- **Quit-on-close** — closing the window quits the app on all platforms (see below)
+- Standard per-platform close behavior — closing the window hides it on macOS, quits elsewhere (see below)
 - Dev mode: loads `http://localhost:5173` (Vite)
 - Production: loads `file://` from `out/renderer/`
 - Registers all IPC handlers on `app.whenReady()`
@@ -40,7 +40,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 
 There is **no system tray** — LRD Chat is a normal desktop app, not a launcher. `ipc/app.ts` holds only `mainWindowRef` + `setMainWindow`.
 
-**Quit-on-close**: `win.on('close')` → `app.quit()`, guarded by a local `isQuitting` boolean set in `before-quit`. This overrides macOS's default hide-to-Dock behaviour, so closing the window fully quits on **all** platforms. `window-all-closed` → `app.quit()` is the backstop; `before-quit` sets `isQuitting = true` and closes the DB once.
+**Close behavior follows default Electron/OS convention**: there is no custom `win.on('close')` handler, so closing the window hides it on macOS (Dock icon stays, app keeps running) and actually closes it elsewhere. `window-all-closed` only calls `app.quit()` when `process.platform !== 'darwin'` — on macOS the app stays alive with no windows until the user quits via Cmd+Q / the app menu. `app.on('activate')` recreates the window when none exist (e.g. clicking the Dock icon). `before-quit` runs cleanup (disconnects MCP servers, sweeps the workspace, closes the DB) once, whichever path triggered the quit.
 
 The window title is the document title, which comes from the static `<title>LRD Chat</title>` in `packages/gui/index.html`. There is no `win.setTitle` / `document.title` handling in source.
 ### WebPreferences
