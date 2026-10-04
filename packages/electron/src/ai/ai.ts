@@ -217,3 +217,4 @@ export const abortTurn = (sessionId: string): void => {
 
 export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
 export { generateCompletion } from './ai.completion.js';
+export { getModels, testConnection } from './ai.aiEndpointProbes.js';

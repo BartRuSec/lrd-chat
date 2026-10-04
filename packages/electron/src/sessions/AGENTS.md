@@ -17,11 +17,15 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
   `sessions.category.ts`. Manual category assignment (menu / drag & drop), plus a fire-and-forget
   centroid fold/unfold (or scheduled background rebuild for large categories) when an embeddings
   backend is usable.
+- `generateSessionTitle(params)` — re-exported from the private `sessions.titling.ts`. Derives a
+  short session title from the first exchange via a non-streaming LLM call.
 
 `sessions.ts` directly implements `deleteSession`/`forkSession` (this module's primary lifecycle
 operations — both need transaction + cross-module composition) and re-exports everything else.
 `moveSessionToCategory` lives in a private sibling because it pulls in `embeddings/` and
 `classification/` — a much heavier, different dependency profile than plain session lifecycle.
+`generateSessionTitle` lives in its own private sibling for the same reason (a different dependency
+— `ai/` — and a one-shot, not a persistence-triggering, operation).
 
 ## Data & persistence
 Owns table: `sessions`. All SQL lives in `sessions.data.ts` — the single data entry point. Row
@@ -30,7 +34,10 @@ shape and `ForkSessionParams` are in `sessions.types.ts`.
 ## IPC surface
 Registered by `ipc/sessions.ts` (`session:*`). `crypto.randomUUID()` for new session/fork ids is
 generated in the IPC handler, not here — existing tests assert on it, and it's conventionally an
-IPC-layer concern (the caller mints the id, same as `session:create`).
+IPC-layer concern (the caller mints the id, same as `session:create`). `generateSessionTitle` is
+the one exception: it's registered under `ai:generateTitle` in `ipc/ai.ts`, not `ipc/sessions.ts` —
+the channel groups by feature area (title generation is user-visible as part of the AI flow), not
+by owning module. See `ai/AGENTS.md`'s IPC surface note for the same exception from the other side.
 
 ## Invariants / business rules
 - `messages_fts` has no FK to `messages`/`sessions`, so `deleteSession` clears it explicitly, in
@@ -72,8 +79,10 @@ IPC-layer concern (the caller mints the id, same as `session:create`).
   `copyMessageWithFts`, `copyAttachmentsForMessage`, `getFirstExchangeText`), `embeddings/embeddings.ts`
   (`resolveEmbeddings`), `classification/classification.ts` (`foldSessionIntoCategoryCentroid`,
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`,
-  `withE5Prefix` — the single classification entry point, not its private siblings).
-- Called by: `ipc/sessions.ts` (all channels), `ipc/categories.ts` (`getSession`, for
-  `categor:classifySession`'s session lookup).
+  `withE5Prefix` — the single classification entry point, not its private siblings), `ai/ai.ts`
+  (`generateCompletion`, via `sessions.titling.ts`).
+- Called by: `ipc/sessions.ts` (all channels except title generation), `ipc/categories.ts`
+  (`getSession`, for `categor:classifySession`'s session lookup), `ipc/ai.ts`
+  (`generateSessionTitle`, for `ai:generateTitle`).
 - Exceptions to "logic-to-logic only": the two documented above (categories'
   `deleteSessionRow` call, classification's `setSessionCategoryRow` write).
