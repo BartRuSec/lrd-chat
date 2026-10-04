@@ -23,7 +23,7 @@ one primary operation with incidental helpers, so a pure re-export manifest is t
 here, not a gap.
 
 `isTextLikeMime` (MIME classification) used to live here (`mcp.mimeKind.ts`) but had nothing to
-do with MCP — it was only ever used by the attachment pipeline. It moved to `files/files.mimeKind.ts`,
+do with MCP — it was only ever used by the attachment pipeline. It moved to `files/files.mime.ts`,
 re-exported from `files/files.ts`; do not add it back here.
 
 ## Data & persistence
@@ -35,13 +35,12 @@ manifest and nothing outside `mcp.data.ts` should import them.
 
 ## IPC surface
 Registered by `ipc/mcp.ts` (`mcp:*` channels — CRUD via `mcp.data.ts`, connect/disconnect via
-`mcp.ts`'s `mcpManager`). The agentic tool-calling loop itself lives in `ai/` (not yet
-reorganized) and calls `mcpManager`/`outputCandidates`/`snapshotCandidates`/
-`detectProducedArtifacts` directly — once `ai/` is reorganized, those calls go through
-`ai/ai.mcpToolSet.ts`, still importing only from this module's `mcp.ts`.
+`mcp.ts`'s `mcpManager`). The agentic tool-calling loop lives in `ai/` — `ai/ai.mcp.tools.ts`
+calls `mcpManager`/`outputCandidates`/`snapshotCandidates`/`detectProducedArtifacts`, all
+through this module's single `mcp.ts` entry, never a private sub-file directly.
 
 ## Invariants / business rules
-- Stdio transports are spawned with an augmented `PATH` (`mcp.shellEnv.ts`'s `getAugmentedPath`):
+- Stdio transports are spawned with an augmented `PATH` (`mcp.shell.ts`'s `getAugmentedPath`):
   process `PATH` first, then the user's real login-shell `PATH` (cached, in-flight-deduped probe),
   then static fallback dirs. This fixes a Dock/Spotlight-launched Electron having a minimal `PATH`
   that can't find a bare command like `mcp-wrapper`.
@@ -69,8 +68,8 @@ reorganized) and calls `mcpManager`/`outputCandidates`/`snapshotCandidates`/
 ## Cross-module dependencies
 - Calls into: nothing outside `mcp/`.
 - Called by: `ipc/mcp.ts` (CRUD + connect/disconnect), `files/files.ts` (capability detection +
-  workspace, for the attachment pipeline — MIME classification is `files/`'s own now), `ipc/ai.ts`
-  / `ipc/mcpToolSet.ts` (the agentic loop's tool bridge), `main.ts` (startup/shutdown:
+  workspace, for the attachment pipeline — MIME classification is `files/`'s own now), `ai/ai.ts`
+  / `ai/ai.mcp.tools.ts` (the agentic loop's tool bridge), `main.ts` (startup/shutdown:
   `mcpManager`, `sweepWorkspace`, `sweepStaleWorkspaces`) — all through `mcp.ts`/`mcp.data.ts`,
   never a private sub-file directly.
 - Exceptions to "logic-to-logic only": none.

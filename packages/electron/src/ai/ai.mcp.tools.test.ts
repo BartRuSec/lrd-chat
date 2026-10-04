@@ -24,7 +24,7 @@ const mockArtifacts = {
 
 vi.mock('../mcp/mcp.js', () => ({ mcpManager: mockMcpManager, ...mockArtifacts }));
 
-const { buildAiSdkTools } = await import('./ai.mcpToolSet.js');
+const { buildAiSdkTools } = await import('./ai.mcp.tools.js');
 
 const route = (serverId: string, originalName: string, name: string) => ({ serverId, originalName, name });
 

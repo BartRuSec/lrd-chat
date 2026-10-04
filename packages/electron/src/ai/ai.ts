@@ -3,10 +3,10 @@ import type { ChatMessage, ApiType } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { DEFAULT_MODEL, DEFAULT_API_TYPE } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/mcp.js';
-import { buildAiSdkTools } from './ai.mcpToolSet.js';
-import { EmptyMessagesError, toStreamError } from './ai.streamError.js';
+import { buildAiSdkTools } from './ai.mcp.tools.js';
+import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
-import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
+import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
@@ -215,6 +215,6 @@ export const abortTurn = (sessionId: string): void => {
   activeTurns.delete(sessionId);
 };
 
-export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
+export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 export { generateCompletion } from './ai.completion.js';
-export { getModels, testConnection } from './ai.aiEndpointProbes.js';
+export { getModels, testConnection } from './ai.probes.js';

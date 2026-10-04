@@ -9,7 +9,7 @@ import {
   foldSessionIntoCategoryCentroid,
   foldSessionsIntoCategoryCentroid,
 } from './classification.centroid.js';
-import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classification.embeddingClassifier.js';
+import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classification.classifier.js';
 import type { EmbeddingsConfig, ClassifySessionResult, ClassifyAllResult } from '../types.js';
 
 /**
@@ -142,5 +142,5 @@ export {
   unfoldSessionFromCategoryCentroid,
 } from './classification.centroid.js';
 export type { CentroidRebuildListener } from './classification.centroid.js';
-export { sessionEmbeddingText, withE5Prefix } from './classification.embeddingClassifier.js';
-export { checkCalibrationEligibility, runCalibration } from './classification.matchCalibration.js';
+export { sessionEmbeddingText, withE5Prefix } from './classification.classifier.js';
+export { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';

@@ -198,7 +198,7 @@ interface StreamEnvelope { sessionId: string; turnId: string; round: number; eve
 
 `StreamEvent` is a discriminated union: `thinking-start`, `thinking-end`, `text-delta`, `tool-call`, `tool-result`, `artifact`, `done`, `error`. Adding a kind of progress report means adding one variant — not a channel, a preload method, a subscription and two duplicated types.
 
-- **`error` is structured**, `{ kind, status?, raw }`. The main process owns the classification (`ai/ai.streamError.ts`), where the HTTP status and the thrown error actually live; the renderer only formats a received `kind` into a sentence (`utils/generationErrors.ts`). Same ownership split as `ai:testConnection` → `EndpointErrorKind`. `raw` is for `console.error` only and must never reach the UI or carry a credential.
+- **`error` is structured**, `{ kind, status?, raw }`. The main process owns the classification (`ai/ai.stream.error.ts`), where the HTTP status and the thrown error actually live; the renderer only formats a received `kind` into a sentence (`utils/generationErrors.ts`). Same ownership split as `ai:testConnection` → `EndpointErrorKind`. `raw` is for `console.error` only and must never reach the UI or carry a credential.
 - **`round` makes the agentic round boundary a fact**, not something the renderer infers from event ordering.
 - **Every round streams live**, including tool-calling rounds. A round cannot be classified before it ends — a model may narrate and only then call a tool — so buffering to hide that narration also withholds the FINAL round, which is the entire answer. Instead the renderer retracts it: on the round's first `tool-call`, `turnReducer` drops that round's open text block. The visible cost is a brief flash when the model narrates before calling a tool; that is intended behaviour, not a defect.
 - **Abort is turn-scoped.** `activeTurns` in `ai/ai.ts` is registered for the whole turn (`runStreamTurn`), not per round, so `ai:abortStream` (`abortTurn`) still has something to abort while an MCP tool is running between rounds.
@@ -702,8 +702,8 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 
 | File | Role |
 |------|------|
-| `packages/electron/src/mcp/mcp.manager.ts` | `McpManager` singleton — the sole owner of MCP server state. Creates stdio (`StdioClientTransport`, spawned as a child process) or HTTP (`StreamableHTTPClientTransport`) transports, connects, lists tools, and calls tools. Stdio transports receive an augmented `PATH` (see `mcp.shellEnv.ts`) so bare commands resolve; connect errors route through `describeMcpConnectError()` (`mcp.manager.internals.ts`). |
-| `packages/electron/src/mcp/mcp.shellEnv.ts` | `getAugmentedPath()` — resolves the user's real login-shell `PATH` (cached + in-flight deduped), prepends the process `PATH`, always appends static fallback dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …). Windows skips the probe. |
+| `packages/electron/src/mcp/mcp.manager.ts` | `McpManager` singleton — the sole owner of MCP server state. Creates stdio (`StdioClientTransport`, spawned as a child process) or HTTP (`StreamableHTTPClientTransport`) transports, connects, lists tools, and calls tools. Stdio transports receive an augmented `PATH` (see `mcp.shell.ts`) so bare commands resolve; connect errors route through `describeMcpConnectError()` (`mcp.manager.internals.ts`). |
+| `packages/electron/src/mcp/mcp.shell.ts` | `getAugmentedPath()` — resolves the user's real login-shell `PATH` (cached + in-flight deduped), prepends the process `PATH`, always appends static fallback dirs (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, …). Windows skips the probe. |
 | `packages/electron/src/mcp/mcp.manager.internals.ts` | Private to `mcp.manager.ts`: `describeMcpConnectError()` (turns `ENOENT`/`EACCES` connect failures into friendly text), `withTimeout()` (`Promise.race` wrapper for connect + tool-call timeouts), `formatToolResult()` (joins text blocks, prefixes `[Tool error]`, caps output at `MCP_TOOL_RESULT_CAP` chars). |
 | `packages/shared/src/commandLine.ts` | Shell-like tokenizer that splits the stdio dialog's single command-line field into executable + args. |
 | `packages/electron/src/mcp/mcp.capabilities.ts` | Detects which of a connected server's tools take a file path (`security: 'filepath'` first, then name/type heuristics), mines format hints from tool descriptions, and picks the handler for a given file — preferring one that returns text over one that writes to a file. Servers with `allowAttachments === false` are excluded. |
@@ -733,7 +733,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 The `ai:stream` handler (`ipc/ai.ts`, thin) delegates to `ai/ai.ts`'s
 `runStreamTurn`, which drives the `ai` SDK's own multi-step tool loop via
 `streamText({ tools, prepareStep, stopWhen, ... })` (`buildAiSdkTools` in
-`ai/ai.mcpToolSet.ts` builds the `ai` SDK `ToolSet`; `runStreamTurn` owns the
+`ai/ai.mcp.tools.ts` builds the `ai` SDK `ToolSet`; `runStreamTurn` owns the
 `streamText` call and maps its `fullStream` parts onto `StreamEvent`s).
 
 - **`prepareStep` is the primary limit enforcement.** Before every step it
@@ -755,7 +755,7 @@ The `ai:stream` handler (`ipc/ai.ts`, thin) delegates to `ai/ai.ts`'s
   answer step). `getToolCallLimits()` returns exactly the servers
   `getLlmToolsBundle()` exposes (connected + enabled + ≥1 tool), so a
   no-tools server's limit can never inflate it.
-- **The `execute()`-time rejection in `ai.mcpToolSet.ts` is now only a safety
+- **The `execute()`-time rejection in `ai.mcp.tools.ts` is now only a safety
   net** for calls made in parallel within a single step — several tool
   calls to the same server issued together in one step can jointly overshoot
   the limit before the next step's `prepareStep` gets a chance to react.

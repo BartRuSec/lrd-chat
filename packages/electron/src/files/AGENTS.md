@@ -5,7 +5,7 @@ detected MCP tool's extraction, or just a local path), plus the plain filesystem
 tool-produced artifacts (Save As, reading a produced file back).
 
 ## Public API (from `files.ts` — the single entry point; never import
-## `files.io.ts` / `files.mimeKind.ts` directly, even though you can see them here)
+## `files.io.ts` / `files.mime.ts` directly, even though you can see them here)
 - `prepareAttachments(ids, req)` — for each attachment id: cached extraction, then a text-like
   MIME short-circuit, then an auto-detected MCP tool's extraction, then a bare local path as the
   last resort. Never throws — a per-attachment failure becomes `error` on that one result

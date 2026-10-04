@@ -1,7 +1,7 @@
 import * as messages from '../messages/messages.js';
 import { mcpManager, detectTools, selectHandler, resolveAttachmentPath } from '../mcp/mcp.js';
 import type { PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
-import { isTextLikeMime } from './files.mimeKind.js';
+import { isTextLikeMime } from './files.mime.js';
 
 /**
  * Entry point — the only file outside `files/` anything may import for
@@ -96,5 +96,5 @@ export const prepareAttachments = async (
   );
 };
 
-export { isTextLikeMime } from './files.mimeKind.js';
+export { isTextLikeMime } from './files.mime.js';
 export { saveArtifact, saveTextFile, readArtifact } from './files.io.js';

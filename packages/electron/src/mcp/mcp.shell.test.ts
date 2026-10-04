@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as os from 'os';
 import { execFile, type ExecException } from 'node:child_process';
-import { getAugmentedPath, resetShellEnvCacheForTests } from './mcp.shellEnv.js';
+import { getAugmentedPath, resetShellEnvCacheForTests } from './mcp.shell.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
 

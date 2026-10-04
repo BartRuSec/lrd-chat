@@ -1,9 +1,9 @@
 import type { StreamEvent } from '@lrdchat/stream';
 
 /**
- * Shared shapes with no single natural home among `ai.ts`/`ai.mcpToolSet.ts`/
+ * Shared shapes with no single natural home among `ai.ts`/`ai.mcp.tools.ts`/
  * `ai.completion.ts` — breaks what used to be a cycle (`ai.ts` defined
- * `StreamEmit`, `mcpToolSet.ts` imported it back from `ai.ts`).
+ * `StreamEmit`, `ai.mcp.tools.ts` imported it back from `ai.ts`).
  */
 
 /** Emits one `StreamEvent` for a session/turn/round onto the single channel. */

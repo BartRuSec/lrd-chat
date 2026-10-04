@@ -29,7 +29,7 @@ const normalize = (vec: number[]): Float32Array => {
 /**
  * Embeds a batch of texts in one `embedMany` call, returning unit-normalized
  * vectors — normalizing here (once, at write/compute time) is what lets
- * `classification.embeddingClassifier.ts`'s `cosineSimilarity` be a plain dot product on
+ * `classification.classifier.ts`'s `cosineSimilarity` be a plain dot product on
  * every comparison instead of re-normalizing on each call.
  *
  * A separate exported function (not inlined in the IPC handler) so it's a

@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { parseCommandLine } from '@lrdchat/commandLine';
-import { getAugmentedPath } from './mcp.shellEnv.js';
+import { getAugmentedPath } from './mcp.shell.js';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 
 /** Routing info for a qualified tool name. */

@@ -67,7 +67,7 @@ import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
-import { checkCalibrationEligibility, runCalibration } from './classification.matchCalibration.js';
+import { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';
 
 let tmpDir: string;
 let dbFile: string;

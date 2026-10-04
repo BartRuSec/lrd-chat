@@ -124,7 +124,7 @@ export function registerCategoryHandlers(): void {
 
   /**
    * "Suggest threshold/margin from my data" — read-only leave-one-out calibration test over
-   * already-categorized sessions (see `classification/classification.matchCalibration.ts`). Never
+   * already-categorized sessions (see `classification/classification.calibration.ts`). Never
    * mutates a category's centroid or a session's assignment.
    */
   ipcMain.handle(

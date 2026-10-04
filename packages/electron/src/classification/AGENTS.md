@@ -6,7 +6,7 @@ centroids fresh, and a read-only calibration test that suggests better threshold
 from the user's own data. Table-less: no `classification.data.ts` (it owns no table of its own).
 
 ## Public API (from `classification.ts` — the single entry point; never import
-## `classification.centroid.ts` / `classification.matchCalibration.ts` / `classification.embeddingClassifier.ts` directly, even though you can see them here)
+## `classification.centroid.ts` / `classification.calibration.ts` / `classification.classifier.ts` directly, even though you can see them here)
 - `classifySession(params)` — classifies ONE session by embedding similarity. Never throws —
   always resolves to a result object, even on a bad/unreachable embeddings backend.
 - `classifyAllSessions(limit, embeddingsConfig)` — "Autoclassify": classifies every currently-
@@ -15,12 +15,12 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
   model/provider switch, instead of waiting for the next `classifySession`/`classifyAllSessions`
   call to do it lazily. Fire-and-forget; never throws.
 - `checkCalibrationEligibility()`, `runCalibration(resolved, currentFloor, currentMargin)` —
-  re-exported from `classification.matchCalibration.ts`.
+  re-exported from `classification.calibration.ts`.
 - `centroidRebuildScheduler`, `CentroidRebuildListener` — re-exported from
   `classification.centroid.ts`, for `ipc/categories.ts`'s renderer broadcast.
 - `foldSessionIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid` — re-exported from
   `classification.centroid.ts`, for `sessions/sessions.category.ts`'s manual-move orchestration.
-- `sessionEmbeddingText`, `withE5Prefix` — re-exported from `classification.embeddingClassifier.ts`,
+- `sessionEmbeddingText`, `withE5Prefix` — re-exported from `classification.classifier.ts`,
   for the same caller.
 
 `classification.ts` directly implements `classifySession`/`classifyAllSessions`/
@@ -52,7 +52,7 @@ embeddings-backend plumbing, not a classification decision.
   standalone, outside any transaction.
 - `checkCalibrationEligibility`'s three-table JOIN (categories/sessions/messages) and
   `runCalibration`'s category-by-ids SELECT stay as local raw SQL in
-  `classification.matchCalibration.ts` — no single natural table-owner for either, and splitting
+  `classification.calibration.ts` — no single natural table-owner for either, and splitting
   the JOIN would force N+1 queries for purity's sake.
 
 ## Known gotchas
@@ -86,7 +86,7 @@ are now near-total pass-throughs to `categories.embedding.data.ts` (the actual r
 arithmetic on the `embedding`/`embedding_count` columns lives there, self-contained — it does NOT
 import this module's vector-math helpers, to avoid a `categories/` → `classification/` dependency
 running the wrong direction). `classification.centroid.ts` still owns `rebuildCategoryCentroid`
-(calls `classification.embeddingClassifier.ts`'s `sumVectors`, then `categories.data.ts`'s
+(calls `classification.classifier.ts`'s `sumVectors`, then `categories.data.ts`'s
 `setCategoryEmbedding`) and `getActiveClassifiableCategories` (calls `categories.data.ts`'s raw
 decode, then `normalizeVector`) — the composition of persistence + vector math stays here, not
 in `categories/`.

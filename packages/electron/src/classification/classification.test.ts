@@ -36,7 +36,7 @@ vi.mock('./classification.centroid.js', () => ({
   centroidRebuildScheduler: { onStatusChange: vi.fn() },
 }));
 
-vi.mock('./classification.embeddingClassifier.js', () => ({
+vi.mock('./classification.classifier.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   pickBestCategory: mockPickBestCategory,
   scoreCategories: () => [],

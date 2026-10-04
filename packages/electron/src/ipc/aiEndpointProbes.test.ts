@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 }));
 
 // The actual HTTP probe BEHAVIOR is unit-tested directly against
-// `ai/ai.aiEndpointProbes.ts` — this file only verifies the IPC layer
+// `ai/ai.probes.ts` — this file only verifies the IPC layer
 // delegates to it, so `ai/ai.js` is mocked as a black box here.
 vi.mock('../ai/ai.js', () => ({
   getModels: mockGetModels,

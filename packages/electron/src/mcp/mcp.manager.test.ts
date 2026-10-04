@@ -56,12 +56,12 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
 
 // The PATH probe is not exercised here — the manager always gets the plain
 // process PATH so assertions can compare against `process.env.PATH`.
-vi.mock('./mcp.shellEnv.js', () => ({
+vi.mock('./mcp.shell.js', () => ({
   getAugmentedPath: vi.fn(async (): Promise<string> => process.env.PATH ?? ''),
 }));
 
 const { McpManager } = await import('./mcp.manager.js');
-const { getAugmentedPath } = await import('./mcp.shellEnv.js');
+const { getAugmentedPath } = await import('./mcp.shell.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
 const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
 

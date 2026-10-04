@@ -21,7 +21,7 @@ import {
   normalizeVector,
   sumVectors,
   type ClassifiableCategory,
-} from './classification.embeddingClassifier.js';
+} from './classification.classifier.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
 /**

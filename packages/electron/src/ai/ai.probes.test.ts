@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.stubGlobal('fetch', vi.fn());
 
-const { getModels, testConnection } = await import('./ai.aiEndpointProbes.js');
+const { getModels, testConnection } = await import('./ai.probes.js');
 
 /**
  * `getModels` / `testConnection` — plain HTTP, no `ai` SDK involved. There

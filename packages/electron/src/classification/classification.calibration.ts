@@ -10,7 +10,7 @@ import {
   sumVectors,
   scoreCategories,
   type ClassifiableCategory,
-} from './classification.embeddingClassifier.js';
+} from './classification.classifier.js';
 import type { ResolvedEmbeddings } from '../embeddings/embeddings.js';
 import {
   CALIBRATION_MIN_ACTIVE_CATEGORIES,
@@ -241,7 +241,7 @@ export const runCalibration = async (resolved: ResolvedEmbeddings, currentFloor:
 /** Every call site here looks up a key it just inserted itself — a miss means a real bug, not a user-reachable state. */
 const mustGet = <K, V>(map: Map<K, V>, key: K): V => {
   const value = map.get(key);
-  if (value === undefined) throw new Error(`matchCalibration: expected key ${String(key)} to be present`);
+  if (value === undefined) throw new Error(`calibration: expected key ${String(key)} to be present`);
   return value;
 };
 

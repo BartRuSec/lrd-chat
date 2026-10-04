@@ -1,7 +1,7 @@
 import { generateText } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
 import { DEFAULT_API_TYPE } from '@lrdchat/constants';
-import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
+import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 
 /**
  * Private, genuinely separate concern from `ai.ts`'s streaming turn: a

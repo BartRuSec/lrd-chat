@@ -7,8 +7,8 @@ use the model for something specific (e.g. a session title) owns that decision i
 generic capability this module exposes. Table-less: no `ai.data.ts`.
 
 ## Public API (from `ai.ts` — the single entry point; never import
-## `ai.modelMessages.ts` / `ai.completion.ts` / `ai.mcpToolSet.ts` / `ai.streamError.ts` /
-## `ai.aiEndpointProbes.ts` / `ai.types.ts` directly, even though you can see them here)
+## `ai.request.ts` / `ai.completion.ts` / `ai.mcp.tools.ts` / `ai.stream.error.ts` /
+## `ai.probes.ts` / `ai.types.ts` directly, even though you can see them here)
 - `runStreamTurn(params, send)` — executes one agentic streaming turn (the multi-step tool-calling
   loop), sending every envelope through the caller-supplied `send` sink. `round` and the `emit`
   closure that stamps it both live inside this one function — see "Known gotchas" for why that
@@ -19,9 +19,9 @@ generic capability this module exposes. Table-less: no `ai.data.ts`.
   model, get text back" call (`generateText`, not `streamText`) — no knowledge of what the text is
   for.
 - `toModelMessages`, `buildLanguageModel`, `buildReasoningProviderOptions` — re-exported from
-  `ai.modelMessages.ts`. Request-building, shared by `runStreamTurn` and `generateCompletion`.
+  `ai.request.ts`. Request-building, shared by `runStreamTurn` and `generateCompletion`.
 - `getModels(apiEndpoint, apiKey?, apiType?)`, `testConnection(params)` — re-exported from
-  `ai.aiEndpointProbes.ts`. Plain HTTP probes with no `ai` SDK equivalent.
+  `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent.
 
 `ai.ts` directly implements `runStreamTurn`/`abortTurn`/`computeTurnRoundBudget` (this module's
 primary job — executing and aborting a streaming turn); everything else is a genuinely separate
@@ -44,9 +44,9 @@ a stray revert can't silently reintroduce it.
   future "use the model for X" feature follows the same pattern: the owning domain module calls a
   generic capability here, never the other way around, and this module never imports from a domain
   module (`sessions/`, `categories/`, etc.).
-- `runStreamTurn`'s `prepareStep` (via `ai.mcpToolSet.ts`'s `activeToolNames`) is the PRIMARY
+- `runStreamTurn`'s `prepareStep` (via `ai.mcp.tools.ts`'s `activeToolNames`) is the PRIMARY
   per-server tool-call limit enforcement — stops offering an exhausted server's tools before the
-  model can retry. `ai.mcpToolSet.ts`'s `execute`-time rejection is a safety net only, for calls a
+  model can retry. `ai.mcp.tools.ts`'s `execute`-time rejection is a safety net only, for calls a
   model batches in parallel within one step (which `prepareStep` cannot see coming until the next
   step).
 - `runStreamTurn`'s `timeout: { firstChunkMs }` bounds only how long it waits for the backend to
@@ -58,7 +58,7 @@ a stray revert can't silently reintroduce it.
 ## Known gotchas
 - **The round-stamping trap**: `round` (bumped on each `start-step`) and the `emit` closure that
   reads it to stamp every envelope both live inside `runStreamTurn` itself — including the
-  tool-call/tool-result events `ai.mcpToolSet.ts`'s `execute` emits through the SAME `emit` closure
+  tool-call/tool-result events `ai.mcp.tools.ts`'s `execute` emits through the SAME `emit` closure
   it's handed. If a future refactor ever separates where `round` is tracked from where `emit` is
   built, every envelope freezes at round 0, silently breaking the GUI's `turnReducer` (which scopes
   preamble retraction by round). A regression test in `ipc/ai.test.ts`
@@ -69,14 +69,14 @@ a stray revert can't silently reintroduce it.
   `await handler(event, payload)` and relies on that to observe the turn's full effects. Electron
   itself never awaits an `ipcMain.on` listener's return value, so this only matters for testability,
   but breaking it silently makes every stream test resolve before the turn actually runs.
-- `ai.types.ts` exists specifically to break a cycle: `ai.mcpToolSet.ts` needs `StreamEmit`, which
-  used to be defined in `ai.ts` itself (which also imports `buildAiSdkTools` from `ai.mcpToolSet.ts`).
+- `ai.types.ts` exists specifically to break a cycle: `ai.mcp.tools.ts` needs `StreamEmit`, which
+  used to be defined in `ai.ts` itself (which also imports `buildAiSdkTools` from `ai.mcp.tools.ts`).
 - `generateCompletion` doesn't default `temperature` — callers set their own default (titling uses
   0.3; a hypothetical streaming-adjacent caller might want something else). It DOES default
   `maxOutputTokens` to 4096, the same generic default `runStreamTurn` uses.
 
 ## Cross-module dependencies
-- Calls into: `mcp/mcp.js` (`mcpManager`, for tool-call limits and — via `ai.mcpToolSet.ts` — the
+- Calls into: `mcp/mcp.js` (`mcpManager`, for tool-call limits and — via `ai.mcp.tools.ts` — the
   actual tool bundle/calls).
 - Called by: `ipc/ai.ts`, `ipc/aiEndpointProbes.ts`, `sessions/sessions.titling.ts`
   (`generateCompletion`).

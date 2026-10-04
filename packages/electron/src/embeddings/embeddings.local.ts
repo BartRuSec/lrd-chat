@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ProgressInfo } from '@huggingface/transformers';
-import type { WorkerRequest, WorkerResponse } from './embeddings.workerProtocol.js';
+import type { WorkerRequest, WorkerResponse } from './embeddings.protocol.js';
 
 /**
  * Private: local (on-device) embeddings backend — computes vectors via
@@ -130,7 +130,7 @@ const sendRequest = <T>(request: IdRequest, onProgress?: (info: ProgressInfo) =>
  * Embeds a batch of texts in one call (mirrors `embeddings.api.ts`'s
  * `embedTexts` shape/signature so `embeddings.ts`'s `resolveEmbeddings` can
  * dispatch between the two uniformly). `pooling: 'mean', normalize: true` —
- * the library's own L2-normalization, same math `classification.embeddingClassifier.ts`'s
+ * the library's own L2-normalization, same math `classification.classifier.ts`'s
  * `cosineSimilarity` already assumes every stored vector has had applied.
  * Actually computed in the worker; see its `embedTexts`.
  */

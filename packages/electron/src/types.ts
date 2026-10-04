@@ -91,7 +91,7 @@ export interface ClassifyAllResult {
 
 /**
  * Result of classifying one session (`categor:classifySession`) — see
- * `packages/electron/src/classification/classification.embeddingClassifier.ts` for the decision rule.
+ * `packages/electron/src/classification/classification.classifier.ts` for the decision rule.
  * `score`/`runnerUp` are included even on `'no-match'` so the caller can log
  * them for threshold calibration.
  */
@@ -110,7 +110,7 @@ export interface CalibrationEligibility {
   perCategory: Array<{ categoryId: string; count: number }>;
 }
 
-/** Result of `categor:calibrateMatching` — see `classification/classification.matchCalibration.ts` for the methodology. */
+/** Result of `categor:calibrateMatching` — see `classification/classification.calibration.ts` for the methodology. */
 export interface CalibrationResult {
   proposedThreshold: number;
   proposedMargin: number;
