@@ -617,6 +617,34 @@ describe('Agentic tool-calling loop (MCP)', () => {
     expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'final' }));
   });
 
+  it('stamps every envelope with the round it was emitted in, including tool events from inside execute()', async () => {
+    // Regression guard: `round` is bumped on `start-step` inside the stream
+    // loop and read by `emit` at send time. The tool-call/tool-result events
+    // are emitted from `buildAiSdkTools`'s `execute` (a different file), via
+    // the SAME `emit` closure — if `round`'s source of truth and `emit`'s
+    // closure ever end up in different places, these envelopes would freeze
+    // at round 0 instead of tracking the actual step. The GUI's turnReducer
+    // scopes preamble retraction by round, so this would be a silent bug.
+    oneServer();
+    mockMcpManager.callTool.mockResolvedValue('42');
+    currentOpenAIModel = modelWithRounds([
+      round([toolCall('call_1', 'echo_server__echo', { a: 1 }), finish('tool-calls')]),
+      round([...textDelta('final'), finish()]),
+    ]);
+
+    const handler = getStreamHandler();
+    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    await handler(event, basePayload);
+
+    const envelopes = emittedEnvelopes(event.sender.send);
+    const toolCallEnvelope = envelopes.find((e) => e.event.type === 'tool-call');
+    const toolResultEnvelope = envelopes.find((e) => e.event.type === 'tool-result');
+    const doneEnvelope = envelopes.find((e) => e.event.type === 'done');
+    expect(toolCallEnvelope?.round).toBe(0);
+    expect(toolResultEnvelope?.round).toBe(0);
+    expect(doneEnvelope?.round).toBe(1);
+  });
+
   it('every round reports its own thinking phase independently', async () => {
     oneServer();
     mockMcpManager.callTool.mockResolvedValue('42');
