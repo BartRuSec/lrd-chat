@@ -29,14 +29,14 @@ vi.mock('./sessions.data.js', () => mockSessionsData);
 
 vi.mock('../messages/messages.js', () => mockMessages);
 
-vi.mock('../classification/categoryCentroid.js', () => ({
+vi.mock('../classification/classification.centroid.js', () => ({
   getCategoryMemberCount: mockCentroid.getCategoryMemberCount,
   foldSessionIntoCategoryCentroid: mockCentroid.foldSessionIntoCategoryCentroid,
   unfoldSessionFromCategoryCentroid: mockCentroid.unfoldSessionFromCategoryCentroid,
   centroidRebuildScheduler: mockCentroid.centroidRebuildScheduler,
 }));
 
-vi.mock('../classification/embeddingClassifier.js', () => ({
+vi.mock('../classification/classification.embeddingClassifier.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
 }));

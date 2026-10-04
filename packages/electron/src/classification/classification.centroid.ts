@@ -3,6 +3,7 @@ import { getDb } from '../db/db.js';
 import { getCategory, rowToCategory } from '../categories/categories.data.js';
 import type { CategoryRow } from '../categories/categories.types.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
+import type { ResolvedEmbeddings } from '../embeddings/embeddings.js';
 import {
   categoryEmbeddingText,
   sessionEmbeddingText,
@@ -10,26 +11,20 @@ import {
   normalizeVector,
   sumVectors,
   type ClassifiableCategory,
-} from './embeddingClassifier.js';
+} from './classification.embeddingClassifier.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
-/** Shape `ipc/categories.ts`'s `resolveEmbeddings()` returns — declared locally so this module never imports from `ipc/`. */
-export interface EmbeddingsSource {
-  key: string;
-  embed: (texts: string[]) => Promise<Float32Array[]>;
-}
-
-function decodeEmbedding(blob: Buffer | null): Float32Array | null {
+const decodeEmbedding = (blob: Buffer | null): Float32Array | null => {
   if (!blob) return null;
   return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / Float32Array.BYTES_PER_ELEMENT);
-}
+};
 
-function encodeEmbedding(vec: Float32Array): Buffer {
+const encodeEmbedding = (vec: Float32Array): Buffer => {
   return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
-}
+};
 
 /** Active categories whose embedding is missing, or was computed with a different embedding source than `model`. */
-export function getCategoriesNeedingEmbedding(model: string): Category[] {
+export const getCategoriesNeedingEmbedding = (model: string): Category[] => {
   const db = getDb();
   const rows = db
     .prepare(
@@ -39,26 +34,26 @@ export function getCategoriesNeedingEmbedding(model: string): Category[] {
     )
     .all(model) as CategoryRow[];
   return rows.map(rowToCategory);
-}
+};
 
 /** Whether a category has ever had a centroid computed (vs. brand new / just invalidated). */
-export function categoryHasEmbedding(categoryId: string): boolean {
+export const categoryHasEmbedding = (categoryId: string): boolean => {
   const db = getDb();
   const row = db.prepare('SELECT embedding FROM categories WHERE id = ?').get(categoryId) as { embedding: Buffer | null } | undefined;
   return row?.embedding != null;
-}
+};
 
-export function getCategoryMemberCount(categoryId: string): number {
+export const getCategoryMemberCount = (categoryId: string): number => {
   const db = getDb();
   const row = db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE category_id = ?').get(categoryId) as { n: number };
   return row.n;
-}
+};
 
 /** A category's up-to-`CATEGORY_CENTROID_MAX_MEMBERS` most-recently-active member sessions' first exchange text. */
-export function getCategoryMemberSessionTexts(
+export const getCategoryMemberSessionTexts = (
   categoryId: string,
   limit: number = CATEGORY_CENTROID_MAX_MEMBERS,
-): Array<{ userMsg: string; aiMsg: string }> {
+): Array<{ userMsg: string; aiMsg: string }> => {
   const db = getDb();
   // INNER join, deliberately not LEFT — a session with no messages yet has
   // nothing to embed and shouldn't crowd a real member out of the window.
@@ -89,10 +84,10 @@ export function getCategoryMemberSessionTexts(
       aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
     }))
     .filter((t) => t.userMsg !== '' || t.aiMsg !== '');
-}
+};
 
 /** Rebuilds a category's centroid from scratch: seed embedding plus up to `CATEGORY_CENTROID_MAX_MEMBERS` member embeddings, summed. */
-export function rebuildCategoryCentroid(categoryId: string, seedEmbedding: Float32Array, memberEmbeddings: Float32Array[], model: string): void {
+export const rebuildCategoryCentroid = (categoryId: string, seedEmbedding: Float32Array, memberEmbeddings: Float32Array[], model: string): void => {
   const db = getDb();
   const sum = sumVectors([seedEmbedding, ...memberEmbeddings]);
   db.prepare('UPDATE categories SET embedding = ?, embedding_model = ?, embedding_count = ? WHERE id = ?').run(
@@ -101,10 +96,10 @@ export function rebuildCategoryCentroid(categoryId: string, seedEmbedding: Float
     memberEmbeddings.length + 1,
     categoryId,
   );
-}
+};
 
 /** Folds one more session's embedding into a category's running sum. No-op if the category has no embedding yet. */
-export function foldSessionIntoCategoryCentroid(categoryId: string, sessionVector: Float32Array): void {
+export const foldSessionIntoCategoryCentroid = (categoryId: string, sessionVector: Float32Array): void => {
   const db = getDb();
   const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
     | { embedding: Buffer | null; embedding_count: number }
@@ -118,10 +113,10 @@ export function foldSessionIntoCategoryCentroid(categoryId: string, sessionVecto
     row.embedding_count + 1,
     categoryId,
   );
-}
+};
 
 /** Batched variant of `foldSessionIntoCategoryCentroid` for several sessions landing in the same category at once — one read/write instead of one per session. */
-export function foldSessionsIntoCategoryCentroid(categoryId: string, sessionVectors: Float32Array[]): void {
+export const foldSessionsIntoCategoryCentroid = (categoryId: string, sessionVectors: Float32Array[]): void => {
   if (sessionVectors.length === 0) return;
   const db = getDb();
   const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
@@ -135,10 +130,10 @@ export function foldSessionsIntoCategoryCentroid(categoryId: string, sessionVect
     row.embedding_count + sessionVectors.length,
     categoryId,
   );
-}
+};
 
 /** Exact inverse of `foldSessionIntoCategoryCentroid`. No-op when there's nothing real to remove (`embedding_count <= 1`, only the seed). */
-export function unfoldSessionFromCategoryCentroid(categoryId: string, sessionVector: Float32Array): void {
+export const unfoldSessionFromCategoryCentroid = (categoryId: string, sessionVector: Float32Array): void => {
   const db = getDb();
   const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
     | { embedding: Buffer | null; embedding_count: number }
@@ -152,7 +147,7 @@ export function unfoldSessionFromCategoryCentroid(categoryId: string, sessionVec
     row.embedding_count - 1,
     categoryId,
   );
-}
+};
 
 /**
  * Active, currently-comparable categories, ready for `pickBestCategory`. Filters on the EXACT
@@ -160,7 +155,7 @@ export function unfoldSessionFromCategoryCentroid(categoryId: string, sessionVec
  * different model/provider never gets compared against a session embedded with the new one —
  * it simply sits out classification until its centroid is rebuilt (see `ensureCategoryEmbeddings`).
  */
-export function getActiveClassifiableCategories(model: string): ClassifiableCategory[] {
+export const getActiveClassifiableCategories = (model: string): ClassifiableCategory[] => {
   const db = getDb();
   const rows = db
     .prepare(
@@ -171,10 +166,10 @@ export function getActiveClassifiableCategories(model: string): ClassifiableCate
     .map((r) => ({ id: r.id, embedding: decodeEmbedding(r.embedding) }))
     .filter((c): c is ClassifiableCategory => c.embedding !== null)
     .map((c) => ({ id: c.id, embedding: normalizeVector(c.embedding) }));
-}
+};
 
 /** One session's first user/assistant message text, for `session:setCategory`'s fold/unfold-on-move. */
-export function getSessionFirstExchangeText(sessionId: string): { userMsg: string; aiMsg: string } | null {
+export const getSessionFirstExchangeText = (sessionId: string): { userMsg: string; aiMsg: string } | null => {
   const db = getDb();
   const userStmt = db.prepare(
     "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
@@ -185,7 +180,7 @@ export function getSessionFirstExchangeText(sessionId: string): { userMsg: strin
   const userMsg = (userStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
   const aiMsg = (aiStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
   return userMsg === '' && aiMsg === '' ? null : { userMsg, aiMsg };
-}
+};
 
 /**
  * Fully-synchronous commit step — no `await` anywhere, so nothing can interleave between the
@@ -193,7 +188,7 @@ export function getSessionFirstExchangeText(sessionId: string): { userMsg: strin
  * single-threaded). Returns the assigned category id, or `null` if the session was already
  * categorized by the time this runs (a manual move, or a concurrent call, won the race).
  */
-export function commitAutoClassification(sessionId: string, categoryId: string): string | null {
+export const commitAutoClassification = (sessionId: string, categoryId: string): string | null => {
   const db = getDb();
   const session = db.prepare('SELECT category_id FROM sessions WHERE id = ?').get(sessionId) as
     | { category_id: string | null }
@@ -204,10 +199,10 @@ export function commitAutoClassification(sessionId: string, categoryId: string):
   // see sessions/AGENTS.md and the backend reorg plan's "write exception".
   setSessionCategoryRow(sessionId, categoryId, 'start');
   return categoryId;
-}
+};
 
 /** Bulk variant of `commitAutoClassification` — one transaction. Returns the `sessionId`s actually assigned. */
-export function commitAutoClassifications(assignments: Array<{ sessionId: string; categoryId: string }>): string[] {
+export const commitAutoClassifications = (assignments: Array<{ sessionId: string; categoryId: string }>): string[] => {
   const db = getDb();
   const assignedIds: string[] = [];
   db.exec('BEGIN');
@@ -221,12 +216,12 @@ export function commitAutoClassifications(assignments: Array<{ sessionId: string
   }
   db.exec('COMMIT');
   return assignedIds;
-}
+};
 
 /** Currently-unassigned sessions with their first user/assistant message text, for "Autoclassify". */
-export function getUnassignedSessionsForClassification(
+export const getUnassignedSessionsForClassification = (
   limit?: number,
-): Array<{ id: string; userMsg: string; aiMsg: string }> {
+): Array<{ id: string; userMsg: string; aiMsg: string }> => {
   const db = getDb();
   const limitClause = typeof limit === 'number' ? 'LIMIT @limit' : '';
   const rows = db
@@ -254,9 +249,9 @@ export function getUnassignedSessionsForClassification(
     userMsg: (userStmt.get(id) as { content: string } | undefined)?.content ?? '',
     aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
   }));
-}
+};
 
-async function embedAndRebuild(category: Category, resolved: EmbeddingsSource, signal?: AbortSignal): Promise<void> {
+const embedAndRebuild = async (category: Category, resolved: ResolvedEmbeddings, signal?: AbortSignal): Promise<void> => {
   const members = getCategoryMemberSessionTexts(category.id);
   const texts = withE5Prefix(resolved.key, 'passage', [
     categoryEmbeddingText(category.name, category.description),
@@ -265,7 +260,7 @@ async function embedAndRebuild(category: Category, resolved: EmbeddingsSource, s
   const vectors = await resolved.embed(texts);
   if (signal?.aborted) return; // superseded by a newer change — discard, the latest schedule wins
   rebuildCategoryCentroid(category.id, vectors[0], vectors.slice(1), resolved.key);
-}
+};
 
 const REBUILD_DEBOUNCE_MS = 500;
 
@@ -299,7 +294,7 @@ class CentroidRebuildScheduler {
     for (const listener of this.listeners) listener(this.pending.size);
   }
 
-  scheduleRebuild(categoryId: string, resolved: EmbeddingsSource, debounceMs = REBUILD_DEBOUNCE_MS): void {
+  scheduleRebuild(categoryId: string, resolved: ResolvedEmbeddings, debounceMs = REBUILD_DEBOUNCE_MS): void {
     this.cancel(categoryId);
     const timer = setTimeout(() => {
       void this.run(categoryId, resolved);
@@ -316,7 +311,7 @@ class CentroidRebuildScheduler {
     this.pending.delete(categoryId);
   }
 
-  private async run(categoryId: string, resolved: EmbeddingsSource): Promise<void> {
+  private async run(categoryId: string, resolved: ResolvedEmbeddings): Promise<void> {
     const controller = new AbortController();
     this.pending.set(categoryId, { timer: null, controller });
     const category = getCategory(categoryId);
@@ -342,7 +337,7 @@ export const centroidRebuildScheduler = new CentroidRebuildScheduler();
  * that finishes, rather than blocking this call (the case that used to mean N sequential embed
  * calls after every provider/model switch).
  */
-export async function ensureCategoryEmbeddings(resolved: EmbeddingsSource): Promise<void> {
+export const ensureCategoryEmbeddings = async (resolved: ResolvedEmbeddings): Promise<void> => {
   const stale = getCategoriesNeedingEmbedding(resolved.key);
   for (const category of stale) {
     if (categoryHasEmbedding(category.id)) {
@@ -351,4 +346,4 @@ export async function ensureCategoryEmbeddings(resolved: EmbeddingsSource): Prom
       await embedAndRebuild(category, resolved);
     }
   }
-}
+};

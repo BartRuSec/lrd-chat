@@ -67,7 +67,7 @@ vi.mock('../sessions/sessions.js', () => ({
   getSession: mockDb.getSession,
 }));
 
-vi.mock('../classification/categoryCentroid.js', () => ({
+vi.mock('../classification/classification.centroid.js', () => ({
   ensureCategoryEmbeddings: mockCentroid.ensureCategoryEmbeddings,
   getActiveClassifiableCategories: mockCentroid.getActiveClassifiableCategories,
   commitAutoClassification: mockCentroid.commitAutoClassification,
@@ -78,7 +78,7 @@ vi.mock('../classification/categoryCentroid.js', () => ({
   centroidRebuildScheduler: mockCentroidRebuildScheduler,
 }));
 
-vi.mock('../classification/embeddingClassifier.js', () => ({
+vi.mock('../classification/classification.embeddingClassifier.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   pickBestCategory: mockPickBestCategory,
   scoreCategories: () => [],

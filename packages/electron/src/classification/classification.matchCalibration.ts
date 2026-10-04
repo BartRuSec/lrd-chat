@@ -8,8 +8,8 @@ import {
   sumVectors,
   scoreCategories,
   type ClassifiableCategory,
-} from './embeddingClassifier.js';
-import type { EmbeddingsSource } from './categoryCentroid.js';
+} from './classification.embeddingClassifier.js';
+import type { ResolvedEmbeddings } from '../embeddings/embeddings.js';
 import {
   CALIBRATION_MIN_ACTIVE_CATEGORIES,
   CALIBRATION_MIN_SESSIONS_PER_CATEGORY,
@@ -35,7 +35,7 @@ export interface CalibrationEligibility {
  * calibration sample (`getQualifyingLabeledMembers` drops it the same way), so counting it here
  * would let "eligible" promise a sample size the test can't actually deliver.
  */
-export function checkCalibrationEligibility(): CalibrationEligibility {
+export const checkCalibrationEligibility = (): CalibrationEligibility => {
   const db = getDb();
   const rows = db
     .prepare(
@@ -57,7 +57,7 @@ export function checkCalibrationEligibility(): CalibrationEligibility {
     totalLabeledSessions,
     perCategory: rows,
   };
-}
+};
 
 interface LabeledMember {
   sessionId: string;
@@ -66,8 +66,8 @@ interface LabeledMember {
   aiMsg: string;
 }
 
-/** Same bound/ordering as `categoryCentroid.ts`'s `getCategoryMemberSessionTexts`, but keeping each row's session id — needed to do leave-one-out per session. */
-function getQualifyingLabeledMembers(categoryIds: string[]): LabeledMember[] {
+/** Same bound/ordering as `classification.centroid.ts`'s `getCategoryMemberSessionTexts`, but keeping each row's session id — needed to do leave-one-out per session. */
+const getQualifyingLabeledMembers = (categoryIds: string[]): LabeledMember[] => {
   const db = getDb();
   const placeholders = categoryIds.map(() => '?').join(',');
   const sessionRows = db
@@ -102,14 +102,14 @@ function getQualifyingLabeledMembers(categoryIds: string[]): LabeledMember[] {
       aiMsg: (aiStmt.get(r.id) as { content: string } | undefined)?.content ?? '',
     }))
     .filter((m) => m.userMsg !== '' || m.aiMsg !== '');
-}
+};
 
-function percentile(values: number[], p: number): number {
+const percentile = (values: number[], p: number): number => {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
   return sorted[idx];
-}
+};
 
 interface ScoredSession {
   bestCategoryId: string;
@@ -118,7 +118,7 @@ interface ScoredSession {
   correctCategoryId: string;
 }
 
-function evaluate(scored: ScoredSession[], floor: number, margin: number): { correct: number; wrong: number; skipped: number } {
+const evaluate = (scored: ScoredSession[], floor: number, margin: number): { correct: number; wrong: number; skipped: number } => {
   let correct = 0;
   let wrong = 0;
   for (const s of scored) {
@@ -129,7 +129,7 @@ function evaluate(scored: ScoredSession[], floor: number, margin: number): { cor
     else wrong++;
   }
   return { correct, wrong, skipped: scored.length - correct - wrong };
-}
+};
 
 export interface CalibrationResult {
   proposedThreshold: number;
@@ -157,7 +157,7 @@ export type CalibrationOutcome = { eligible: true; result: CalibrationResult } |
  * (reject at most `CALIBRATION_FLOOR_PERCENTILE` of them), while the margin is chosen from the
  * observed best/runner-up gaps to maximize `correct - CALIBRATION_WRONG_PENALTY * wrong`.
  */
-export async function runCalibration(resolved: EmbeddingsSource, currentFloor: number, currentMargin: number): Promise<CalibrationOutcome> {
+export const runCalibration = async (resolved: ResolvedEmbeddings, currentFloor: number, currentMargin: number): Promise<CalibrationOutcome> => {
   const eligibility = checkCalibrationEligibility();
   if (!eligibility.eligible) return { eligible: false };
 
@@ -253,30 +253,30 @@ export async function runCalibration(resolved: EmbeddingsSource, currentFloor: n
       proposed: evaluate(scored, proposedThreshold, proposedMargin),
     },
   };
-}
+};
 
 /** Every call site here looks up a key it just inserted itself — a miss means a real bug, not a user-reachable state. */
-function mustGet<K, V>(map: Map<K, V>, key: K): V {
+const mustGet = <K, V>(map: Map<K, V>, key: K): V => {
   const value = map.get(key);
   if (value === undefined) throw new Error(`matchCalibration: expected key ${String(key)} to be present`);
   return value;
-}
+};
 
-async function embedInBatches(resolved: EmbeddingsSource, texts: string[]): Promise<Float32Array[]> {
+const embedInBatches = async (resolved: ResolvedEmbeddings, texts: string[]): Promise<Float32Array[]> => {
   const out: Float32Array[] = [];
   for (let i = 0; i < texts.length; i += CALIBRATION_EMBED_BATCH_SIZE) {
     out.push(...(await resolved.embed(texts.slice(i, i + CALIBRATION_EMBED_BATCH_SIZE))));
   }
   return out;
-}
+};
 
-function round(value: number, decimals: number): number {
+const round = (value: number, decimals: number): number => {
   const factor = 10 ** decimals;
   return Math.round(value * factor) / factor;
-}
+};
 
-function subtract(a: Float32Array, b: Float32Array): Float32Array {
+const subtract = (a: Float32Array, b: Float32Array): Float32Array => {
   const out = new Float32Array(a.length);
   for (let i = 0; i < a.length; i++) out[i] = a[i] - b[i];
   return out;
-}
+};

@@ -72,7 +72,7 @@ import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
-import * as centroid from './categoryCentroid.js';
+import * as centroid from './classification.centroid.js';
 
 let tmpDir: string;
 let dbFile: string;

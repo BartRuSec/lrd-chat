@@ -130,7 +130,7 @@ const sendRequest = <T>(request: IdRequest, onProgress?: (info: ProgressInfo) =>
  * Embeds a batch of texts in one call (mirrors `embeddings.api.ts`'s
  * `embedTexts` shape/signature so `embeddings.ts`'s `resolveEmbeddings` can
  * dispatch between the two uniformly). `pooling: 'mean', normalize: true` —
- * the library's own L2-normalization, same math `embeddingClassifier.ts`'s
+ * the library's own L2-normalization, same math `classification.embeddingClassifier.ts`'s
  * `cosineSimilarity` already assumes every stored vector has had applied.
  * Actually computed in the worker; see its `embedTexts`.
  */

@@ -2,13 +2,13 @@ import type { EmbeddingsConfig, Session } from '../types.js';
 import { setSessionCategoryRow, getSession } from './sessions.data.js';
 import { getFirstExchangeText } from '../messages/messages.js';
 import { resolveEmbeddings } from '../embeddings/embeddings.js';
-import { sessionEmbeddingText, withE5Prefix } from '../classification/embeddingClassifier.js';
+import { sessionEmbeddingText, withE5Prefix } from '../classification/classification.embeddingClassifier.js';
 import {
   getCategoryMemberCount,
   foldSessionIntoCategoryCentroid,
   unfoldSessionFromCategoryCentroid,
   centroidRebuildScheduler,
-} from '../classification/categoryCentroid.js';
+} from '../classification/classification.centroid.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
 /**

@@ -10,9 +10,9 @@ import {
   foldSessionIntoCategoryCentroid,
   foldSessionsIntoCategoryCentroid,
   centroidRebuildScheduler,
-} from '../classification/categoryCentroid.js';
-import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from '../classification/embeddingClassifier.js';
-import { checkCalibrationEligibility, runCalibration } from '../classification/matchCalibration.js';
+} from '../classification/classification.centroid.js';
+import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from '../classification/classification.embeddingClassifier.js';
+import { checkCalibrationEligibility, runCalibration } from '../classification/classification.matchCalibration.js';
 import { resolveEmbeddings } from '../embeddings/embeddings.js';
 import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
 import type {

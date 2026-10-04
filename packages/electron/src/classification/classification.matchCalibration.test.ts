@@ -15,7 +15,7 @@ interface ShimDatabase {
   close: () => void;
 }
 
-/** Same shim as `categoryCentroid.test.ts` — `better-sqlite3` can't load under plain Node in unit tests. */
+/** Same shim as `classification.centroid.test.ts` — `better-sqlite3` can't load under plain Node in unit tests. */
 const { DatabaseSync } = vi.hoisted(() => {
   const sqliteModule = process.getBuiltinModule('node:sqlite') as unknown as {
     DatabaseSync: new (filename: string) => ShimDatabase;
@@ -67,7 +67,7 @@ import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
-import { checkCalibrationEligibility, runCalibration } from './matchCalibration.js';
+import { checkCalibrationEligibility, runCalibration } from './classification.matchCalibration.js';
 
 let tmpDir: string;
 let dbFile: string;
@@ -83,11 +83,11 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function makeSession(id: string, categoryId: string, tag: string): void {
+const makeSession = (id: string, categoryId: string, tag: string): void => {
   sessions.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
   setSessionCategoryRow(id, categoryId);
   messages.addMessage({ id: `${id}-u`, sessionId: id, role: 'user', content: `about ${tag} topic` });
-}
+};
 
 /** Deterministic 2D embedding: text mentioning "CatA" -> [1,0], "CatB" -> [0,1]. Lets every score be computed by hand. */
 const fakeEmbed = (texts: string[]): Promise<Float32Array[]> =>
