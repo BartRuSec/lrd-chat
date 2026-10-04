@@ -1,4 +1,4 @@
-import { getDb } from '../db/db.js';
+import { countOtherActiveClassifyCategories } from './categories.embedding.data.js';
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import type { Category } from '../types.js';
 
@@ -8,20 +8,6 @@ import type { Category } from '../types.js';
  * category's participation in embedding-based classification, not plain
  * category CRUD. Only `categories.ts` imports this.
  */
-
-/**
- * Reads the `categories` table directly (rather than going through
- * `categories.data.ts`) because it's a narrow, single-purpose COUNT query
- * that exists only to support `checkActiveClassifyCap` — adding it to the
- * data entry's public surface for one internal caller would be a bigger
- * footprint than the one-line query itself.
- */
-const countOtherActiveClassifyCategories = (excludingId: string): number =>
-  (
-    getDb().prepare('SELECT COUNT(*) AS n FROM categories WHERE auto_classify_active = 1 AND id != ?').get(excludingId) as {
-      n: number;
-    }
-  ).n;
 
 /**
  * Throws once `MAX_ACTIVE_CLASSIFY_CATEGORIES` other categories already have

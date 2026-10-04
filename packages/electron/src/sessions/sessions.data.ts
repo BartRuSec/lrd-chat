@@ -146,3 +146,72 @@ export const getSessionIdsByCategory = (categoryId: string): string[] =>
 /** How many sessions currently sit in a category — used by `sessions.category.ts` to decide whether a move needs an exact fold/unfold or a bounded-sample background rebuild. */
 export const getSessionCountInCategory = (categoryId: string): number =>
   (getDb().prepare('SELECT COUNT(*) AS n FROM sessions WHERE category_id = ?').get(categoryId) as { n: number }).n;
+
+/**
+ * Classification read exception (see `classification/AGENTS.md`): a category's member session
+ * ids, most-recently-active first (by last message), bounded to `limit` — for centroid member
+ * sampling. INNER join, deliberately not LEFT: a session with no messages yet has nothing to
+ * embed and shouldn't crowd a real member out of the window.
+ */
+export const getRecentSessionIdsInCategory = (categoryId: string, limit: number): string[] =>
+  (
+    getDb()
+      .prepare(
+        `
+      SELECT s.id AS id
+      FROM sessions s
+      JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
+        ON m.session_id = s.id
+      WHERE s.category_id = ?
+      ORDER BY m.last_activity DESC
+      LIMIT ?
+    `,
+      )
+      .all(categoryId, limit) as Array<{ id: string }>
+  ).map((r) => r.id);
+
+/**
+ * Classification read exception: the same member-session-id query as `getRecentSessionIdsInCategory`,
+ * across several categories at once (each row keeps its own `categoryId`) — for calibration's
+ * per-category member sampling, which needs one query instead of one per category.
+ */
+export const getRecentSessionIdsInCategories = (categoryIds: string[]): Array<{ id: string; categoryId: string }> => {
+  const placeholders = categoryIds.map(() => '?').join(',');
+  return getDb()
+    .prepare(
+      `
+      SELECT s.id AS id, s.category_id AS categoryId
+      FROM sessions s
+      JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
+        ON m.session_id = s.id
+      WHERE s.category_id IN (${placeholders})
+      ORDER BY m.last_activity DESC
+    `,
+    )
+    .all(...categoryIds) as Array<{ id: string; categoryId: string }>;
+};
+
+/**
+ * Classification read exception: ids of every currently-unassigned session, oldest-activity-first
+ * (`COALESCE(last message, session creation)`), optionally capped. LEFT join, deliberately not
+ * INNER: a session with no messages yet still needs to surface here so "Autoclassify" reports it
+ * as checked (even though it can never match) — the caller fetches text separately and filters.
+ */
+export const getUnassignedSessionIds = (limit?: number): string[] => {
+  const limitClause = typeof limit === 'number' ? 'LIMIT @limit' : '';
+  return (
+    getDb()
+      .prepare(
+        `
+      SELECT s.id AS id
+      FROM sessions s
+      LEFT JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
+        ON m.session_id = s.id
+      WHERE s.category_id IS NULL
+      ORDER BY COALESCE(m.last_activity, s.created_at) ASC
+      ${limitClause}
+    `,
+      )
+      .all(typeof limit === 'number' ? { limit } : {}) as Array<{ id: string }>
+  ).map((r) => r.id);
+};

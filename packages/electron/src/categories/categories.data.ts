@@ -1,6 +1,7 @@
 import { getDb } from '../db/db.js';
 import type { Category } from '../types.js';
 import type { CategoryRow } from './categories.types.js';
+import { getCategoriesNeedingEmbeddingRows } from './categories.embedding.data.js';
 
 /**
  * Entry point — persistence for the `categories` table. The only file
@@ -129,3 +130,21 @@ export const writeCategoryContent = (
     );
   }
 };
+
+/**
+ * Active categories whose embedding is missing, or was computed with a different embedding
+ * source than `model` — `classification/`'s documented read exception (see
+ * `classification/AGENTS.md`) imports this directly, the same as `getCategory`.
+ */
+export const getCategoriesNeedingEmbedding = (model: string): Category[] =>
+  getCategoriesNeedingEmbeddingRows(model).map(rowToCategory);
+
+export {
+  categoryHasEmbedding,
+  getActiveClassifiableCategoryEmbeddings,
+  setCategoryEmbedding,
+  foldSessionIntoCategoryCentroid,
+  foldSessionsIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid,
+  countOtherActiveClassifyCategories,
+} from './categories.embedding.data.js';

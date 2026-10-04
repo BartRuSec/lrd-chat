@@ -29,10 +29,14 @@ decision and active-classify cap check — a genuinely separate concern (it's
 about classification participation, not category identity/order).
 
 ## Data & persistence
-Owns table: `categories`. All SQL lives in `categories.data.ts` — the single
-data entry point, including `rowToCategory` (exported specifically for
-`classification/`'s documented read exception, see below). Row shape is in
-`categories.types.ts`.
+Owns table: `categories`. All SQL lives in `categories.data.ts` (the single
+data entry point, including `rowToCategory` — exported specifically for
+`classification/`'s documented read exception, see below) and its private
+sibling `categories.embedding.data.ts` (the `embedding`/`embedding_model`/
+`embedding_count` columns: decode/encode, fold/unfold/rebuild writes, and
+the active-classify-cap COUNT query — re-exported through `categories.data.ts`,
+same split as `messages.data.ts` + `messages.search.data.ts`). Row shape is
+in `categories.types.ts`.
 
 ## IPC surface
 Registered by `ipc/categories.ts` (`categor:*` — note the truncated prefix,
@@ -70,10 +74,10 @@ prefix groups by feature area, not by owning module.
   the public API; it's intentional. Documented in both this file and
   `sessions/AGENTS.md`.
 - `rowToCategory` is exported from `categories.data.ts` (not kept private)
-  specifically because `classification/categoryCentroid.ts` still runs its
-  own raw SQL against `categories` and needs to map rows itself, until
-  classification's own cleanup phase replaces that raw SQL with calls into
-  this module's `.data.ts`.
+  for `classification/classification.centroid.ts`'s documented read
+  exception — it calls this module's `getCategoriesNeedingEmbedding`, which
+  maps rows via `rowToCategory` itself, so classification never needs its
+  own copy of the mapping.
 
 ## Cross-module dependencies
 - Calls into: `sessions/sessions.ts` (`getSessionIdsByCategory`),
@@ -85,7 +89,7 @@ prefix groups by feature area, not by owning module.
 - Exceptions to "logic-to-logic only": the one documented above (writing
   `sessions.data.ts`'s `deleteSessionRow` directly instead of going through
   `sessions.ts`'s `deleteSession`). Separately, `classification/`'s read
-  exception lets it import `categories.data.ts` (including the exported
-  `rowToCategory`) directly for its own cross-table analytical reads — see
-  `classification/AGENTS.md` (not yet written; lands in the classification
-  cleanup phase).
+  exception lets it import `categories.data.ts` directly (including the
+  exported `rowToCategory`, and the embedding read/write primitives
+  re-exported from `categories.embedding.data.ts`) for its own cross-table
+  analytical reads — see `classification/AGENTS.md`.

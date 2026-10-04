@@ -1,8 +1,17 @@
 import type { Category } from '../types.js';
 import { getDb } from '../db/db.js';
-import { getCategory, rowToCategory } from '../categories/categories.data.js';
-import type { CategoryRow } from '../categories/categories.types.js';
-import { setSessionCategoryRow } from '../sessions/sessions.data.js';
+import {
+  getCategory,
+  getCategoriesNeedingEmbedding,
+  categoryHasEmbedding,
+  getActiveClassifiableCategoryEmbeddings,
+  setCategoryEmbedding,
+  foldSessionIntoCategoryCentroid,
+  foldSessionsIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid,
+} from '../categories/categories.data.js';
+import { getRecentSessionIdsInCategory, getUnassignedSessionIds, setSessionCategoryRow } from '../sessions/sessions.data.js';
+import { getFirstExchangeTextBatch } from '../messages/messages.data.js';
 import type { ResolvedEmbeddings } from '../embeddings/embeddings.js';
 import {
   categoryEmbeddingText,
@@ -14,133 +23,30 @@ import {
 } from './classification.embeddingClassifier.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
-const decodeEmbedding = (blob: Buffer | null): Float32Array | null => {
-  if (!blob) return null;
-  return new Float32Array(blob.buffer, blob.byteOffset, blob.byteLength / Float32Array.BYTES_PER_ELEMENT);
-};
+/**
+ * Private, pre-existing distinct concern: fold/unfold/rebuild orchestration and the classify
+ * commit step. Everything here that touches `categories`/`sessions`/`messages` data goes through
+ * each module's single `.data.ts` entry point — classification's documented READ exception (see
+ * `classification/AGENTS.md`) — except `commitAutoClassification`'s `setSessionCategoryRow` call,
+ * which is the narrower documented WRITE exception.
+ */
 
-const encodeEmbedding = (vec: Float32Array): Buffer => {
-  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
-};
-
-/** Active categories whose embedding is missing, or was computed with a different embedding source than `model`. */
-export const getCategoriesNeedingEmbedding = (model: string): Category[] => {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT * FROM categories
-       WHERE auto_classify_active = 1 AND (embedding IS NULL OR embedding_model IS NULL OR embedding_model != ?)
-       ORDER BY sort_order ASC, id ASC`,
-    )
-    .all(model) as CategoryRow[];
-  return rows.map(rowToCategory);
-};
-
-/** Whether a category has ever had a centroid computed (vs. brand new / just invalidated). */
-export const categoryHasEmbedding = (categoryId: string): boolean => {
-  const db = getDb();
-  const row = db.prepare('SELECT embedding FROM categories WHERE id = ?').get(categoryId) as { embedding: Buffer | null } | undefined;
-  return row?.embedding != null;
-};
+export { getCategoriesNeedingEmbedding, categoryHasEmbedding, foldSessionIntoCategoryCentroid, foldSessionsIntoCategoryCentroid, unfoldSessionFromCategoryCentroid };
 
 /** A category's up-to-`CATEGORY_CENTROID_MAX_MEMBERS` most-recently-active member sessions' first exchange text. */
 export const getCategoryMemberSessionTexts = (
   categoryId: string,
   limit: number = CATEGORY_CENTROID_MAX_MEMBERS,
 ): Array<{ userMsg: string; aiMsg: string }> => {
-  const db = getDb();
-  // INNER join, deliberately not LEFT — a session with no messages yet has
-  // nothing to embed and shouldn't crowd a real member out of the window.
-  const sessionIds = (
-    db
-      .prepare(
-        `
-      SELECT s.id AS id
-      FROM sessions s
-      JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
-        ON m.session_id = s.id
-      WHERE s.category_id = ?
-      ORDER BY m.last_activity DESC
-      LIMIT ?
-    `,
-      )
-      .all(categoryId, limit) as Array<{ id: string }>
-  ).map((r) => r.id);
-  const userStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
-  );
-  const aiStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
-  );
-  return sessionIds
-    .map((id) => ({
-      userMsg: (userStmt.get(id) as { content: string } | undefined)?.content ?? '',
-      aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
-    }))
-    .filter((t) => t.userMsg !== '' || t.aiMsg !== '');
+  const sessionIds = getRecentSessionIdsInCategory(categoryId, limit);
+  const textsById = getFirstExchangeTextBatch(sessionIds);
+  return sessionIds.map((id) => textsById.get(id)).filter((t): t is { userMsg: string; aiMsg: string } => t !== undefined);
 };
 
 /** Rebuilds a category's centroid from scratch: seed embedding plus up to `CATEGORY_CENTROID_MAX_MEMBERS` member embeddings, summed. */
 export const rebuildCategoryCentroid = (categoryId: string, seedEmbedding: Float32Array, memberEmbeddings: Float32Array[], model: string): void => {
-  const db = getDb();
   const sum = sumVectors([seedEmbedding, ...memberEmbeddings]);
-  db.prepare('UPDATE categories SET embedding = ?, embedding_model = ?, embedding_count = ? WHERE id = ?').run(
-    encodeEmbedding(sum),
-    model,
-    memberEmbeddings.length + 1,
-    categoryId,
-  );
-};
-
-/** Folds one more session's embedding into a category's running sum. No-op if the category has no embedding yet. */
-export const foldSessionIntoCategoryCentroid = (categoryId: string, sessionVector: Float32Array): void => {
-  const db = getDb();
-  const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
-    | { embedding: Buffer | null; embedding_count: number }
-    | undefined;
-  const existing = row ? decodeEmbedding(row.embedding) : null;
-  if (!row || !existing) return;
-  const summed = new Float32Array(existing.length);
-  for (let i = 0; i < existing.length; i++) summed[i] = existing[i] + sessionVector[i];
-  db.prepare('UPDATE categories SET embedding = ?, embedding_count = ? WHERE id = ?').run(
-    encodeEmbedding(summed),
-    row.embedding_count + 1,
-    categoryId,
-  );
-};
-
-/** Batched variant of `foldSessionIntoCategoryCentroid` for several sessions landing in the same category at once — one read/write instead of one per session. */
-export const foldSessionsIntoCategoryCentroid = (categoryId: string, sessionVectors: Float32Array[]): void => {
-  if (sessionVectors.length === 0) return;
-  const db = getDb();
-  const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
-    | { embedding: Buffer | null; embedding_count: number }
-    | undefined;
-  const existing = row ? decodeEmbedding(row.embedding) : null;
-  if (!row || !existing) return;
-  const summed = sumVectors([existing, ...sessionVectors]);
-  db.prepare('UPDATE categories SET embedding = ?, embedding_count = ? WHERE id = ?').run(
-    encodeEmbedding(summed),
-    row.embedding_count + sessionVectors.length,
-    categoryId,
-  );
-};
-
-/** Exact inverse of `foldSessionIntoCategoryCentroid`. No-op when there's nothing real to remove (`embedding_count <= 1`, only the seed). */
-export const unfoldSessionFromCategoryCentroid = (categoryId: string, sessionVector: Float32Array): void => {
-  const db = getDb();
-  const row = db.prepare('SELECT embedding, embedding_count FROM categories WHERE id = ?').get(categoryId) as
-    | { embedding: Buffer | null; embedding_count: number }
-    | undefined;
-  const existing = row ? decodeEmbedding(row.embedding) : null;
-  if (!row || !existing || row.embedding_count <= 1) return;
-  const subtracted = new Float32Array(existing.length);
-  for (let i = 0; i < existing.length; i++) subtracted[i] = existing[i] - sessionVector[i];
-  db.prepare('UPDATE categories SET embedding = ?, embedding_count = ? WHERE id = ?').run(
-    encodeEmbedding(subtracted),
-    row.embedding_count - 1,
-    categoryId,
-  );
+  setCategoryEmbedding(categoryId, sum, model, memberEmbeddings.length + 1);
 };
 
 /**
@@ -149,18 +55,10 @@ export const unfoldSessionFromCategoryCentroid = (categoryId: string, sessionVec
  * different model/provider never gets compared against a session embedded with the new one —
  * it simply sits out classification until its centroid is rebuilt (see `ensureCategoryEmbeddings`).
  */
-export const getActiveClassifiableCategories = (model: string): ClassifiableCategory[] => {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      'SELECT id, embedding FROM categories WHERE auto_classify_active = 1 AND embedding IS NOT NULL AND embedding_model = ? ORDER BY sort_order ASC, id ASC',
-    )
-    .all(model) as Array<{ id: string; embedding: Buffer }>;
-  return rows
-    .map((r) => ({ id: r.id, embedding: decodeEmbedding(r.embedding) }))
-    .filter((c): c is ClassifiableCategory => c.embedding !== null)
+export const getActiveClassifiableCategories = (model: string): ClassifiableCategory[] =>
+  getActiveClassifiableCategoryEmbeddings(model)
+    .filter((c): c is { id: string; embedding: Float32Array } => c.embedding !== null)
     .map((c) => ({ id: c.id, embedding: normalizeVector(c.embedding) }));
-};
 
 /**
  * Fully-synchronous commit step — no `await` anywhere, so nothing can interleave between the
@@ -202,33 +100,9 @@ export const commitAutoClassifications = (assignments: Array<{ sessionId: string
 export const getUnassignedSessionsForClassification = (
   limit?: number,
 ): Array<{ id: string; userMsg: string; aiMsg: string }> => {
-  const db = getDb();
-  const limitClause = typeof limit === 'number' ? 'LIMIT @limit' : '';
-  const rows = db
-    .prepare(
-      `
-      SELECT s.id AS id
-      FROM sessions s
-      LEFT JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
-        ON m.session_id = s.id
-      WHERE s.category_id IS NULL
-      ORDER BY COALESCE(m.last_activity, s.created_at) ASC
-      ${limitClause}
-    `,
-    )
-    .all(typeof limit === 'number' ? { limit } : {}) as Array<{ id: string }>;
-
-  const userStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
-  );
-  const aiStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
-  );
-  return rows.map(({ id }) => ({
-    id,
-    userMsg: (userStmt.get(id) as { content: string } | undefined)?.content ?? '',
-    aiMsg: (aiStmt.get(id) as { content: string } | undefined)?.content ?? '',
-  }));
+  const sessionIds = getUnassignedSessionIds(limit);
+  const textsById = getFirstExchangeTextBatch(sessionIds);
+  return sessionIds.map((id) => ({ id, ...(textsById.get(id) ?? { userMsg: '', aiMsg: '' }) }));
 };
 
 const embedAndRebuild = async (category: Category, resolved: ResolvedEmbeddings, signal?: AbortSignal): Promise<void> => {

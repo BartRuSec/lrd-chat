@@ -1,4 +1,6 @@
 import { getDb } from '../db/db.js';
+import { getRecentSessionIdsInCategories } from '../sessions/sessions.data.js';
+import { getFirstExchangeTextBatch } from '../messages/messages.data.js';
 import {
   categoryEmbeddingText,
   sessionEmbeddingText,
@@ -68,20 +70,7 @@ interface LabeledMember {
 
 /** Same bound/ordering as `classification.centroid.ts`'s `getCategoryMemberSessionTexts`, but keeping each row's session id — needed to do leave-one-out per session. */
 const getQualifyingLabeledMembers = (categoryIds: string[]): LabeledMember[] => {
-  const db = getDb();
-  const placeholders = categoryIds.map(() => '?').join(',');
-  const sessionRows = db
-    .prepare(
-      `
-      SELECT s.id AS id, s.category_id AS categoryId
-      FROM sessions s
-      JOIN (SELECT session_id, MAX(created_at) AS last_activity FROM messages GROUP BY session_id) m
-        ON m.session_id = s.id
-      WHERE s.category_id IN (${placeholders})
-      ORDER BY m.last_activity DESC
-    `,
-    )
-    .all(...categoryIds) as Array<{ id: string; categoryId: string }>;
+  const sessionRows = getRecentSessionIdsInCategories(categoryIds);
 
   // Bound to CATEGORY_CENTROID_MAX_MEMBERS most-recently-active PER category, same as a real rebuild.
   const perCategoryCount = new Map<string, number>();
@@ -92,15 +81,9 @@ const getQualifyingLabeledMembers = (categoryIds: string[]): LabeledMember[] => 
     return true;
   });
 
-  const userStmt = db.prepare("SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1");
-  const aiStmt = db.prepare("SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1");
+  const textsById = getFirstExchangeTextBatch(bounded.map((r) => r.id));
   return bounded
-    .map((r) => ({
-      sessionId: r.id,
-      categoryId: r.categoryId,
-      userMsg: (userStmt.get(r.id) as { content: string } | undefined)?.content ?? '',
-      aiMsg: (aiStmt.get(r.id) as { content: string } | undefined)?.content ?? '',
-    }))
+    .map((r) => ({ sessionId: r.id, categoryId: r.categoryId, ...(textsById.get(r.id) ?? { userMsg: '', aiMsg: '' }) }))
     .filter((m) => m.userMsg !== '' || m.aiMsg !== '');
 };
 

@@ -1,0 +1,101 @@
+# classification module
+
+Purpose: embedding-based auto-classification of chat sessions into categories — scoring a
+session against every active category's cached centroid, committing matches, keeping those
+centroids fresh, and a read-only calibration test that suggests better threshold/margin values
+from the user's own data. Table-less: no `classification.data.ts` (it owns no table of its own).
+
+## Public API (from `classification.ts` — the single entry point; never import
+## `classification.centroid.ts` / `classification.matchCalibration.ts` / `classification.embeddingClassifier.ts` directly, even though you can see them here)
+- `classifySession(params)` — classifies ONE session by embedding similarity. Never throws —
+  always resolves to a result object, even on a bad/unreachable embeddings backend.
+- `classifyAllSessions(limit, embeddingsConfig)` — "Autoclassify": classifies every currently-
+  unassigned session at once, each to its own single best-matching category.
+- `refreshCentroids(embeddingsConfig)` — eagerly re-indexes stale category centroids after a
+  model/provider switch, instead of waiting for the next `classifySession`/`classifyAllSessions`
+  call to do it lazily. Fire-and-forget; never throws.
+- `checkCalibrationEligibility()`, `runCalibration(resolved, currentFloor, currentMargin)` —
+  re-exported from `classification.matchCalibration.ts`.
+- `centroidRebuildScheduler`, `CentroidRebuildListener` — re-exported from
+  `classification.centroid.ts`, for `ipc/categories.ts`'s renderer broadcast.
+- `foldSessionIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid` — re-exported from
+  `classification.centroid.ts`, for `sessions/sessions.category.ts`'s manual-move orchestration.
+- `sessionEmbeddingText`, `withE5Prefix` — re-exported from `classification.embeddingClassifier.ts`,
+  for the same caller.
+
+`classification.ts` directly implements `classifySession`/`classifyAllSessions`/
+`refreshCentroids` (this module's primary callable operations, moved here unchanged from
+`ipc/categories.ts`) — everything else is a pass-through re-export from a private sibling.
+
+## Data & persistence
+Owns no table. All reads/writes go through each owning module's single `.data.ts` entry point —
+see the read/write exceptions below.
+
+## IPC surface
+Registered by `ipc/categories.ts` under the `categor:*` prefix (not `classification:*` — the
+channel groups by feature area, not by owning module): `categor:classifySession`,
+`categor:classifyAll`, `categor:refreshCentroids`, `categor:checkCalibrationEligibility`,
+`categor:calibrateMatching`. `ipc/categories.ts` resolves the embeddings backend itself for
+`calibrateMatching` (via `embeddings/embeddings.ts`'s `resolveEmbeddings`) since that's generic
+embeddings-backend plumbing, not a classification decision.
+
+## Invariants / business rules
+- `classifySession`/`classifyAllSessions` never throw past their own boundary — a bad/unreachable
+  embeddings backend is caught and reported as `{ outcome: 'skipped', ... }` /
+  `{ checked, assigned: 0 }`, since these run well after the triggering turn was already persisted.
+- `getActiveClassifiableCategories` filters on the EXACT embedding source (model id + provider),
+  not just "has an embedding" — a category whose vector came from a different model/provider sits
+  out classification until its centroid is rebuilt, rather than being compared incorrectly.
+- Exactly one function opens a transaction in any call chain (`commitAutoClassifications`, via raw
+  `BEGIN`/`COMMIT` — predates `db/transaction.ts`'s `withTransaction` helper, not yet migrated);
+  `commitAutoClassification` itself stays transaction-naive since `classifySession` also calls it
+  standalone, outside any transaction.
+- `checkCalibrationEligibility`'s three-table JOIN (categories/sessions/messages) and
+  `runCalibration`'s category-by-ids SELECT stay as local raw SQL in
+  `classification.matchCalibration.ts` — no single natural table-owner for either, and splitting
+  the JOIN would force N+1 queries for purity's sake.
+
+## Known gotchas
+- **Read exception**: this module may call `categories/categories.data.ts`, `sessions/sessions.data.ts`,
+  and `messages/messages.data.ts` directly — each module's single persistence entry point — for
+  cross-table analytical reads that don't belong to any one module's own workflow:
+  `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`,
+  `setCategoryEmbedding`, `foldSessionIntoCategoryCentroid`, `foldSessionsIntoCategoryCentroid`,
+  `unfoldSessionFromCategoryCentroid` (all from `categories.data.ts`, re-exported from
+  `categories.embedding.data.ts`); `getRecentSessionIdsInCategory`, `getRecentSessionIdsInCategories`,
+  `getUnassignedSessionIds` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
+  `messages.data.ts`). It must never import another module's **logic** entry (`categories.ts`,
+  `sessions.ts`, `messages.ts`) for this — only `.data.ts` entries.
+- **Write exception — a stronger, separate thing from the read exception above**:
+  `classification.centroid.ts`'s `commitAutoClassification` writes to `sessions` via
+  `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `sessions.ts`'s
+  `moveSessionToCategory` fold orchestration entirely — bulk/auto classification folds separately
+  in its own batched step (`foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`),
+  and going through `moveSessionToCategory` would both nest a transaction and double-fire the fold.
+  The call site carries a comment pointing back to `sessions/AGENTS.md`; don't remove it without
+  re-reading why.
+- `foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`/`unfoldSessionFromCategoryCentroid`
+  are now near-total pass-throughs to `categories.embedding.data.ts` (the actual read-modify-write
+  arithmetic on the `embedding`/`embedding_count` columns lives there, self-contained — it does NOT
+  import this module's vector-math helpers, to avoid a `categories/` → `classification/` dependency
+  running the wrong direction). `classification.centroid.ts` still owns `rebuildCategoryCentroid`
+  (calls `classification.embeddingClassifier.ts`'s `sumVectors`, then `categories.data.ts`'s
+  `setCategoryEmbedding`) and `getActiveClassifiableCategories` (calls `categories.data.ts`'s raw
+  decode, then `normalizeVector`) — the composition of persistence + vector math stays here, not
+  in `categories/`.
+- `getCategoryMemberCount` was removed from this module entirely (not just renamed) —
+  `sessions/sessions.category.ts` now answers "how many sessions sit in category X" from its own
+  sibling `sessions.data.ts`'s `getSessionCountInCategory` instead of reaching into classification
+  for a sessions-domain question. `getSessionFirstExchangeText` was also removed (dead since an
+  earlier phase redirected its one caller to `messages.ts`'s `getFirstExchangeText`); its coverage
+  lives in `messages/messages.data.test.ts`.
+
+## Cross-module dependencies
+- Calls into: `sessions/sessions.js` (`getSession`), `embeddings/embeddings.js`
+  (`resolveEmbeddings`), plus the read/write exceptions above.
+- Called by: `ipc/categories.ts` (all `categor:classify*`/`refreshCentroids`/`calibrat*`/
+  `checkCalibrationEligibility` channels), `sessions/sessions.category.ts` (`foldSessionIntoCategoryCentroid`,
+  `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`, `withE5Prefix`).
+- Exceptions to "logic-to-logic only": the read exception and the write exception documented above
+  — kept as two separate items, not folded together, since a write bypassing another module's own
+  orchestration is a stronger exception than a read.
