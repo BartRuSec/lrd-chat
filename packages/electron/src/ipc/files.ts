@@ -9,7 +9,8 @@ import type {
   PrepareAttachmentsRequest,
   PreparedAttachment,
 } from '../types.js';
-import { mcpManager, detectTools, selectHandler, resolveAttachmentPath, isTextLikeMime } from '../mcp/mcp.js';
+import { mcpManager, detectTools, selectHandler, resolveAttachmentPath } from '../mcp/mcp.js';
+import { isTextLikeMime } from '../files/files.js';
 
 /**
  * Works out, for one attachment, what the model should be given: cached text,

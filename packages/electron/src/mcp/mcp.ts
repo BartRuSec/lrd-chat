@@ -8,5 +8,4 @@
 export { mcpManager } from './mcp.manager.js';
 export { detectTools, selectHandler } from './mcp.capabilities.js';
 export { resolveAttachmentPath, sweepWorkspace, sweepStaleWorkspaces } from './mcp.workspace.js';
-export { isTextLikeMime } from './mcp.mimeKind.js';
 export { outputCandidates, snapshotCandidates, detectProducedArtifacts } from './mcp.artifacts.js';
