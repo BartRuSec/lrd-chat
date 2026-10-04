@@ -1,6 +1,6 @@
 import { pipeline, env, type FeatureExtractionPipeline, type ProgressInfo } from '@huggingface/transformers';
 import { LOCAL_EMBEDDING_DTYPE } from '@lrdchat/constants';
-import type { WorkerRequest } from './embeddingsWorkerProtocol.js';
+import type { WorkerRequest } from './embeddings.workerProtocol.js';
 
 /**
  * `utilityProcess.fork()` entry point — the ONLY place `@huggingface/transformers`

@@ -12,9 +12,8 @@ import {
 } from '../classification/categoryCentroid.js';
 import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from '../classification/embeddingClassifier.js';
 import { checkCalibrationEligibility, runCalibration } from '../classification/matchCalibration.js';
-import { embedTexts as embedTextsApi } from './embeddings.js';
-import { embedTextsLocal, isModelDownloaded } from './localEmbeddings.js';
-import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN, LOCAL_EMBEDDING_DTYPE, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
+import { resolveEmbeddings } from '../embeddings/embeddings.js';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
 import type {
   Category,
   CategoryContentInput,
@@ -24,34 +23,6 @@ import type {
   CalibrationEligibility,
   CalibrationOutcome,
 } from '../types.js';
-
-export interface ResolvedEmbeddings {
-  /** Becomes the stored `embedding_model` — encodes BOTH model id and provider, since switching either invalidates every cached centroid identically. */
-  key: string;
-  embed: (texts: string[]) => Promise<Float32Array[]>;
-}
-
-/**
- * Resolves which embeddings backend a call should use, or `null` if nothing is usable — the
- * renderer should already be hiding Auto-classify in that case (`CategoryDialog.tsx`); this is
- * the belt-and-suspenders re-check. `'local'` needs a downloaded model; `'api'` needs
- * `apiType === 'openai'` (Anthropic has no embeddings endpoint) plus a non-empty model id.
- */
-export function resolveEmbeddings(config: EmbeddingsConfig): ResolvedEmbeddings | null {
-  const provider = config.embeddingsProvider ?? 'local';
-  if (provider === 'local') {
-    const modelId = config.localEmbeddingsModelId;
-    if (!modelId || !isModelDownloaded(modelId)) return null;
-    // Dtype is part of the key — see `LOCAL_EMBEDDING_DTYPE`'s doc comment. Bumping this suffix
-    // (e.g. by changing the dtype) invalidates every existing centroid the same way switching
-    // model or provider already does, via the same `embedding_model`-mismatch staleness check.
-    return { key: `local:${modelId}:${LOCAL_EMBEDDING_DTYPE}`, embed: (texts) => embedTextsLocal(texts, modelId) };
-  }
-  const model = config.embeddingsModel?.trim();
-  if (config.apiType !== 'openai' || !model || !config.apiEndpoint) return null;
-  const { apiEndpoint, apiKey } = config;
-  return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
-}
 
 /**
  * Broadcasts `CentroidRebuildScheduler`'s pending count to every open window whenever it

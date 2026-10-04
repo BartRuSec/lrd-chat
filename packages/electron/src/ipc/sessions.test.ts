@@ -65,7 +65,7 @@ vi.mock('../classification/embeddingClassifier.js', () => ({
   withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
 }));
 
-vi.mock('./categories.js', () => ({
+vi.mock('../embeddings/embeddings.js', () => ({
   resolveEmbeddings: mockResolveEmbeddings,
 }));
 

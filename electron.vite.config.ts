@@ -15,7 +15,7 @@ export default defineConfig({
         // (see `ipc/localEmbeddings.ts`'s `getWorker`).
         entry: {
           main: resolve(__dirname, 'packages/electron/src/main.ts'),
-          embeddingsWorker: resolve(__dirname, 'packages/electron/src/embeddingsWorker.ts'),
+          embeddingsWorker: resolve(__dirname, 'packages/electron/src/embeddings/embeddings.worker.ts'),
         },
         formats: ['cjs'],
       },

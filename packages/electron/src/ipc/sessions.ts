@@ -11,7 +11,7 @@ import {
   centroidRebuildScheduler,
 } from '../classification/categoryCentroid.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
-import { resolveEmbeddings } from './categories.js';
+import { resolveEmbeddings } from '../embeddings/embeddings.js';
 
 export function registerSessionHandlers(): void {
   ipcMain.handle('session:create', (_event, name: string, model: string, systemPrompt?: string): Session => {

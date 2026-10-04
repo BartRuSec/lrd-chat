@@ -84,11 +84,18 @@ vi.mock('../classification/embeddingClassifier.js', () => ({
   withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
 }));
 
-vi.mock('./embeddings.js', () => ({
+// `resolveEmbeddings` itself is NOT mocked — its real dispatch logic (now in
+// `embeddings/embeddings.ts`) runs for real here, so these tests keep
+// verifying the actual key format / local-vs-api routing categories.ts
+// depends on. Only its two backend primitives (private to `embeddings/`)
+// are stubbed, since there's no live embeddings endpoint in CI. See
+// `embeddings/embeddings.test.ts` for `resolveEmbeddings`'s own direct,
+// module-local unit coverage.
+vi.mock('../embeddings/embeddings.api.js', () => ({
   embedTexts: mockEmbedTextsApi,
 }));
 
-vi.mock('./localEmbeddings.js', () => ({
+vi.mock('../embeddings/embeddings.local.js', () => ({
   embedTextsLocal: mockEmbedTextsLocal,
   isModelDownloaded: mockIsModelDownloaded,
 }));
