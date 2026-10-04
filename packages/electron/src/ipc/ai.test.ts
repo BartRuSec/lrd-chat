@@ -59,12 +59,8 @@ vi.mock('ai', async (importOriginal) => {
 
 vi.stubGlobal('fetch', vi.fn());
 
-const {
-  registerAIHandlers,
-  computeTurnRoundBudget,
-  toModelMessages,
-  buildLanguageModel,
-} = await import('./ai.js');
+const { registerAIHandlers } = await import('./ai.js');
+const { computeTurnRoundBudget, toModelMessages, buildLanguageModel } = await import('../ai/ai.js');
 
 /**
  * Everything now travels on ONE channel, so tests read the emitted

@@ -1,0 +1,218 @@
+import { streamText, stepCountIs, isLoopFinished } from 'ai';
+import type { ChatMessage, ApiType } from '../types.js';
+import type { StreamEnvelope } from '@lrdchat/stream';
+import { DEFAULT_MODEL, DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { mcpManager } from '../mcp/mcp.js';
+import { buildAiSdkTools } from './ai.mcpToolSet.js';
+import { EmptyMessagesError, toStreamError } from './ai.streamError.js';
+import type { StreamEmit, ActiveTurn } from './ai.types.js';
+import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
+
+/**
+ * Entry point — the only file outside `ai/` anything may import for AI
+ * logic. `runStreamTurn`/`abortTurn` (this module's primary job — executing
+ * and aborting a streaming turn) are implemented directly here; request-
+ * building and the MCP tool-call bridge are genuinely separate concerns,
+ * kept private and re-exported where another module needs them.
+ */
+
+// Streaming keeps a longer inline budget than the probe/listing budget so its
+// behavior is unchanged by introducing FETCH_TIMEOUT (15s) for the latter.
+const STREAM_FETCH_TIMEOUT = 60000;
+
+const activeTurns: Map<string, ActiveTurn> = new Map();
+
+/**
+ * Rounds this turn may take — a backstop cap, not the primary limit
+ * enforcement (see `prepareStep` in `runStreamTurn`, which stops offering an
+ * exhausted server's tools before the budget matters). Worst case the model
+ * round-robins across every exposed server, one call per step, until each
+ * server independently hits its own limit, plus one final answer step:
+ * `sum(limits) + 1`. Any unlimited (0) server lifts the cap entirely. No
+ * tools → 1.
+ */
+export const computeTurnRoundBudget = (limits: Map<string, number>): number => {
+  if (limits.size === 0) return 1;
+  for (const limit of limits.values()) if (limit === 0) return Number.POSITIVE_INFINITY;
+  let sum = 0;
+  for (const limit of limits.values()) sum += limit;
+  return sum + 1;
+};
+
+export interface StreamTurnParams {
+  sessionId: string;
+  turnId: string;
+  messages: ChatMessage[];
+  apiEndpoint: string;
+  temperature?: number;
+  maxTokens?: number;
+  model?: string;
+  apiKey?: string;
+  apiType?: ApiType;
+  reasoningEnabled?: boolean;
+}
+
+/**
+ * Executes one agentic streaming turn, sending every envelope through
+ * `send` — the IPC layer's job is only to guard against a destroyed sender
+ * and forward the envelope onto the wire channel; `round` (bumped on each
+ * `start-step`) lives entirely in this function's closure, same as the
+ * `emit` that stamps it, so there is no cross-file handoff for either to
+ * drift out of sync.
+ */
+export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: StreamEnvelope) => void): Promise<void> => {
+  const { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, reasoningEnabled } = params;
+  // Type guard: a missing/legacy value defaults to openai (backward compat).
+  const type: ApiType = params.apiType || DEFAULT_API_TYPE;
+  // Round = step index, bumped on the stream's `start-step` part — same
+  // meaning `StreamEnvelope.round` always had, which `turnReducer` (GUI)
+  // relies on to scope its preamble-retraction logic per round.
+  let round = -1;
+  const emit: StreamEmit = (streamEvent) => {
+    send({ sessionId, turnId, round: Math.max(round, 0), event: streamEvent });
+  };
+
+  const fetchAbortController = new AbortController();
+  // Registered for the whole turn — see `activeTurns`. Must happen before
+  // the first await so a Stop arriving during attachment-less startup or
+  // between rounds always finds an entry to abort.
+  activeTurns.set(sessionId, { turnId, controller: fetchAbortController });
+
+  try {
+    if (messages.length === 0) {
+      throw new EmptyMessagesError();
+    }
+
+    // MCP tools (if any connected server exposes them) drive `streamText`'s
+    // own multi-step tool loop; with none connected the request carries no
+    // `tools` key at all (same backward-compat intent as the old
+    // `buildOpenAIRequestBody`).
+    const { tools: mcpTools, activeToolNames } = buildAiSdkTools(emit);
+    const hasTools = Object.keys(mcpTools).length > 0;
+
+    // Per-turn round budget derived from the per-server tool-call limits
+    // (0 = unlimited). Fresh each turn via `buildAiSdkTools`'s own closed-
+    // over counters — the limit resets with the turn. This is now a
+    // backstop, not the primary limit enforcement: `prepareStep` below
+    // stops offering an exhausted server's tools to the model before it
+    // can retry, so a legitimate multi-server turn should finish well
+    // before this budget is ever reached.
+    const roundBudget = computeTurnRoundBudget(mcpManager.getToolCallLimits());
+
+    const languageModel = buildLanguageModel(type, apiEndpoint, apiKey, model);
+
+    let reasoningStarted = false;
+    let contentStarted = false;
+    const startThinking = (): void => {
+      if (reasoningStarted) return;
+      reasoningStarted = true;
+      emit({ type: 'thinking-start' });
+    };
+    const startContent = (): void => {
+      if (contentStarted) return;
+      contentStarted = true;
+      if (reasoningStarted) emit({ type: 'thinking-end' });
+    };
+
+    const result = streamText({
+      model: languageModel,
+      messages: toModelMessages(messages),
+      // Our `ChatMessage[]` history carries `system` inline (possibly more
+      // than one, or after a `user` message) rather than as a separate
+      // top-level instructions field — allow it rather than restructuring
+      // the conversion.
+      allowSystemInMessages: true,
+      tools: hasTools ? mcpTools : undefined,
+      // Narrows the tools offered each step to those whose server hasn't
+      // hit its per-turn limit yet. Once every connected server is
+      // exhausted this resolves to `[]`, which `ai` turns into no `tools`
+      // key at all for that step's request — the model then necessarily
+      // finishes with a non-tool-call reason and the loop ends there,
+      // rather than the model retrying an exhausted tool and getting
+      // rejected over and over until `stopWhen` finally cuts it off.
+      prepareStep: hasTools
+        ? () => {
+            const activeTools = activeToolNames();
+            return activeTools ? { activeTools } : {};
+          }
+        : undefined,
+      stopWhen: roundBudget === Number.POSITIVE_INFINITY ? isLoopFinished() : stepCountIs(roundBudget),
+      // Anthropic rejects a custom temperature (and top_p) whenever
+      // extended thinking is explicitly enabled — it requires exactly 1.
+      temperature: type === 'anthropic' && reasoningEnabled === true ? 1 : temperature ?? 0.7,
+      maxOutputTokens: maxTokens ?? 4096,
+      providerOptions: buildReasoningProviderOptions(type, reasoningEnabled, maxTokens ?? 4096),
+      abortSignal: fetchAbortController.signal,
+      // `firstChunkMs` is the correct analogue of the old
+      // `fetchWithTimeout(..., STREAM_FETCH_TIMEOUT)`: it only bounds how
+      // long we wait for the backend to start responding at all. A bare
+      // `AbortSignal.timeout(...)` combined into `abortSignal` (tried
+      // first) is WRONG here — it caps the WHOLE multi-round turn's total
+      // generation time, silently killing any answer that takes longer
+      // than 60s to finish streaming (no `done`, no `error` — the GUI just
+      // spins on "Generating..." forever). `totalMs`/`stepMs`/`chunkMs` are
+      // deliberately left unset — nothing should cap an in-progress stream
+      // that is still receiving tokens.
+      timeout: { firstChunkMs: STREAM_FETCH_TIMEOUT },
+    });
+
+    for await (const part of result.fullStream) {
+      if (fetchAbortController.signal.aborted) break;
+      switch (part.type) {
+        case 'start-step':
+          round += 1;
+          reasoningStarted = false;
+          contentStarted = false;
+          break;
+        case 'reasoning-delta':
+          startThinking();
+          break;
+        case 'text-delta':
+          startContent();
+          emit({ type: 'text-delta', text: part.text });
+          break;
+        case 'abort':
+          // A user Stop (or the inline timeout) tore the call down — the
+          // GUI already settled the turn locally, so nothing more is sent.
+          return;
+        case 'error':
+          throw part.error;
+        default:
+          break;
+      }
+    }
+
+    // If aborted, don't send done — GUI already cleared state.
+    if (fetchAbortController.signal.aborted) return;
+
+    const finalStep = await result.finalStep;
+    const responseModel = finalStep.response?.modelId || model || DEFAULT_MODEL;
+    const finalText = await result.text;
+    emit({ type: 'done', content: finalText, model: responseModel });
+  } catch (error) {
+    const streamError = toStreamError(error);
+    // An abort is a user action, not a failure: the GUI already settled the
+    // turn, so nothing is reported for it.
+    if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
+    console.error('AI stream failed:', streamError.raw);
+    emit({ type: 'error', ...streamError });
+  } finally {
+    // Only clear the entry if it is still ours — a later turn for the same
+    // session must not have its abort handle removed by an older one.
+    if (activeTurns.get(sessionId)?.turnId === turnId) activeTurns.delete(sessionId);
+  }
+};
+
+/**
+ * Aborts the whole TURN via its shared signal: the in-flight request, and
+ * (between/inside tool calls) `streamText`'s own multi-step loop. A no-op
+ * if the turn already finished or was never registered.
+ */
+export const abortTurn = (sessionId: string): void => {
+  const turn = activeTurns.get(sessionId);
+  if (!turn) return;
+  turn.controller.abort();
+  activeTurns.delete(sessionId);
+};
+
+export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.modelMessages.js';
