@@ -1,12 +1,12 @@
 import { tool, jsonSchema, type ToolSet } from 'ai';
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrdchat/constants';
 import { mcpManager, outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/mcp.js';
-import type { StreamEmit } from './ai.js';
+import type { StreamEmit } from './ai.types.js';
 
 /**
  * Adapts `mcpManager.getLlmToolsBundle()` (OpenAI-function-calling shape,
  * shared with the plain HTTP paths) into an `ai` SDK `ToolSet` for
- * `streamText`. `manager.ts` itself is untouched — this is the only place
+ * `streamText`. `mcp.manager.ts` itself is untouched — this is the only place
  * that needs to know about the `ai` SDK's tool shape.
  *
  * Built fresh per turn (mirrors the old per-turn `callsPerServer` map in

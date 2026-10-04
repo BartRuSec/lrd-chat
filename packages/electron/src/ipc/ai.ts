@@ -13,34 +13,18 @@ import {
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type { ChatMessage, ChatContentPart, ApiType } from '../types.js';
-import type { StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, computeReasoningBudget } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/mcp.js';
-import { buildAiSdkTools } from './mcpToolSet.js';
-import { EmptyMessagesError, toStreamError } from './streamError.js';
+import { buildAiSdkTools } from '../ai/ai.mcpToolSet.js';
+import { EmptyMessagesError, toStreamError } from '../ai/ai.streamError.js';
+import type { StreamEmit, ActiveTurn, ReasoningProviderOptions } from '../ai/ai.types.js';
 
 // Streaming keeps a longer inline budget than the probe/listing budget so its
 // behavior is unchanged by introducing FETCH_TIMEOUT (15s) for the latter.
 const STREAM_FETCH_TIMEOUT = 60000;
 
-/**
- * In-flight generation turns, keyed by session.
- *
- * Registered for the WHOLE turn (not per round): the agentic loop spends most
- * of its wall time inside `mcpManager.callTool`, between rounds, and an entry
- * scoped to a single round leaves `ai:abortStream` with nothing to abort
- * exactly there — Stop would look like it worked while the main process
- * quietly finished the turn.
- */
-interface ActiveTurn {
-  turnId: string;
-  controller: AbortController;
-}
 const activeTurns: Map<string, ActiveTurn> = new Map();
-
-/** Emits one `StreamEvent` for a session/turn/round onto the single channel. */
-export type StreamEmit = (event: StreamEvent) => void;
 
 const TITLE_INSTRUCTION = 'Summarize this chat session as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
 
@@ -125,16 +109,6 @@ export const buildLanguageModel = (type: ApiType, apiEndpoint: string, apiKey: s
   const openaiCompatible = createOpenAICompatible({ name: 'lrd-chat', baseURL, apiKey });
   return wrapLanguageModel({ model: openaiCompatible(modelId), middleware: extractReasoningMiddleware({ tagName: 'think' }) });
 };
-
-/**
- * A minimal structural stand-in for the `ai` SDK's own (unexported)
- * `ProviderOptions` type (`Record<string, JSONObject>`). An explicit return
- * type is required here — without one, TS infers a "weak" union across this
- * function's branches (each missing key typed as `?: undefined`), which
- * fails the SDK's index-signature type at the `streamText` call site.
- */
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-type ReasoningProviderOptions = Record<string, Record<string, JsonValue>>;
 
 /**
  * `providerOptions` for the live chat stream, driven by the composer's
