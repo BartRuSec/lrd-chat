@@ -46,6 +46,9 @@ vi.mock('../db/db', () => ({
   getAllSessions: mockDb.getAllSessions,
   reorderSessions: mockDb.reorderSessions,
   setSessionCategory: mockDb.setSessionCategory,
+}));
+
+vi.mock('../messages/messages.js', () => ({
   searchSessionsByContent: mockDb.searchSessionsByContent,
 }));
 

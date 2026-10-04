@@ -12,7 +12,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-vi.mock('../db/db', () => ({
+vi.mock('../messages/messages', () => ({
   getMessages: mockDb.getMessages,
   addMessage: mockDb.addMessage,
 }));

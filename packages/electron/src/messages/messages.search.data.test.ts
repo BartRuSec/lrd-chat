@@ -7,7 +7,7 @@ import {
   groupSearchResults,
   resetFtsBrokenForTests,
   searchChatContent,
-} from './ftsSearch.js';
+} from './messages.search.data.js';
 
 describe('buildMatchPredicate', () => {
   it('returns null for empty or whitespace-only queries', () => {

@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
   dialog: { showSaveDialog: vi.fn() },
 }));
 
-vi.mock('../db/db.js', () => ({
+vi.mock('../messages/messages.js', () => ({
   getAttachmentForPrepare: vi.fn(),
   setAttachmentExtraction: vi.fn(),
   addAttachment: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock('../mcp/mcp.js', async (importOriginal) => {
   };
 });
 
-const db = await import('../db/db.js');
+const db = await import('../messages/messages.js');
 const { mcpManager } = await import('../mcp/mcp.js');
 const { dialog } = await import('electron');
 const { registerFileHandlers } = await import('./files.js');

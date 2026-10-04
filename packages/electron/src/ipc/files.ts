@@ -2,7 +2,7 @@ import { ipcMain, dialog } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ATTACHMENT_ARTIFACT_MAX_BYTES, mimeFromFilename } from '@lrdchat/constants';
-import * as db from '../db/db.js';
+import * as messages from '../messages/messages.js';
 import type {
   FileData,
   AttachmentMeta,
@@ -24,7 +24,7 @@ const prepareOne = async (
   id: string,
   req: PrepareAttachmentsRequest,
 ): Promise<PreparedAttachment> => {
-  const row = db.getAttachmentForPrepare(id);
+  const row = messages.getAttachmentForPrepare(id);
   if (!row) return { id, error: 'Attachment not found' };
 
   // (1) Cached extraction — never re-run a 60 s tool call for a turn that is
@@ -59,7 +59,7 @@ const prepareOne = async (
       const filePath = resolveAttachmentPath(row, sourcePath);
       const text = await mcpManager.callTool(qualified, { [handler.pathArg]: filePath });
       if (text.trim() !== '') {
-        db.setAttachmentExtraction(id, text, qualified);
+        messages.setAttachmentExtraction(id, text, qualified);
         // No localPath: handing the model a path to a file whose text it
         // already has invites it to call the tool again, once per agentic
         // round.
@@ -89,7 +89,7 @@ const prepareOne = async (
 export function registerFileHandlers(): void {
   ipcMain.handle('files:addAttachment', (_event, messageId: string, fileData: FileData): AttachmentMeta => {
     try {
-      const saved = db.addAttachment({
+      const saved = messages.addAttachment({
         id: crypto.randomUUID(),
         messageId,
         filename: fileData.name,
@@ -167,7 +167,7 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle('files:getFile', (_event, attachmentId: string): { data: Uint8Array; mime: string } | null => {
     try {
-      return db.getFile(attachmentId);
+      return messages.getFile(attachmentId);
     } catch (error) {
       throw new Error(`Failed to get file: ${error}`);
     }

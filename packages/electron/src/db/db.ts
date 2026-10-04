@@ -2,8 +2,7 @@ import Database from 'better-sqlite3';
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Session, Category, CategoryContentInput, Message, MessageToolCall, Attachment, AttachmentMeta, SessionSearchHit } from '../types.js';
-import { searchChatContent } from './ftsSearch.js';
+import type { Session, Category, CategoryContentInput } from '../types.js';
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import { initSchema } from './migrate.js';
 
@@ -62,25 +61,6 @@ interface SessionRow {
   updated_at: number;
 }
 
-interface MessageRow {
-  id: string;
-  session_id: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  model: string | null;
-  created_at: number;
-  tool_calls: string | null;
-}
-
-interface AttachmentMetaRow {
-  id: string;
-  messageId: string;
-  filename: string;
-  mimeType: string;
-  size: number;
-  extractedBy: string | null;
-}
-
 function rowToSession(row: SessionRow): Session {
   return {
     id: row.id,
@@ -123,27 +103,6 @@ export function rowToCategory(row: CategoryRow): Category {
     autoClassifyActive: row.auto_classify_active === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  };
-}
-
-function rowToMessage(row: MessageRow): Message {
-  let toolCalls: MessageToolCall[] | undefined;
-  if (row.tool_calls) {
-    try {
-      const parsed: unknown = JSON.parse(row.tool_calls);
-      if (Array.isArray(parsed)) toolCalls = parsed as MessageToolCall[];
-    } catch {
-      toolCalls = undefined;
-    }
-  }
-  return {
-    id: row.id,
-    sessionId: row.session_id,
-    role: row.role,
-    content: row.content,
-    model: row.model ?? undefined,
-    createdAt: row.created_at,
-    ...(toolCalls ? { toolCalls } : {}),
   };
 }
 
@@ -546,190 +505,6 @@ export function setSessionCategory(
   const refreshed = getSession(sessionId);
   if (!refreshed) throw new Error(`setSessionCategory: session '${sessionId}' vanished before refresh`);
   return refreshed;
-}
-
-export function addMessage(message: Omit<Message, 'createdAt'>): Message {
-  const now = Date.now();
-  const db = getDb();
-  const stmt = db.prepare(`
-    INSERT INTO messages (id, session_id, role, content, model, created_at, tool_calls)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  stmt.run(
-    message.id,
-    message.sessionId,
-    message.role,
-    message.content,
-    message.model ?? null,
-    now,
-    message.toolCalls && message.toolCalls.length > 0 ? JSON.stringify(message.toolCalls) : null,
-  );
-  // FTS shadow table: index every row EXCEPT system markers (search scope is
-  // user + assistant only — the single write path for all message roles).
-  if (message.role !== 'system') {
-    db.prepare('INSERT INTO messages_fts (message_id, session_id, role, content) VALUES (?, ?, ?, ?)')
-      .run(message.id, message.sessionId, message.role, message.content);
-  }
-  return { ...message, createdAt: now };
-}
-
-/**
- * Chat content search (all sessions, user/assistant messages only) — the
- * backing query for the `session:search` IPC channel.
- */
-export function searchSessionsByContent(rawQuery: string): SessionSearchHit[] {
-  return searchChatContent(getDb(), rawQuery);
-}
-
-export function getMessages(sessionId: string): Message[] {
-  const db = getDb();
-  // rowid is the stable insertion order — two rows sharing the same
-  // millisecond timestamp cannot swap.
-  const stmt = db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY rowid ASC');
-  const messages = (stmt.all(sessionId) as MessageRow[]).map(rowToMessage);
-
-  const attStmt = db.prepare(`
-    SELECT a.id, a.message_id AS messageId, a.filename, a.mime_type AS mimeType, a.size,
-           a.extracted_by AS extractedBy
-    FROM attachments a
-    JOIN messages m ON a.message_id = m.id
-    WHERE m.session_id = ?
-    ORDER BY a.rowid ASC
-  `);
-  const rows = attStmt.all(sessionId) as AttachmentMetaRow[];
-  const toMeta = (row: AttachmentMetaRow): AttachmentMeta => ({
-    id: row.id,
-    messageId: row.messageId,
-    filename: row.filename,
-    mimeType: row.mimeType,
-    size: row.size,
-    ...(row.extractedBy ? { extractedBy: row.extractedBy } : {}),
-  });
-  const byMessage = new Map<string, AttachmentMeta[]>();
-  for (const row of rows) {
-    const list = byMessage.get(row.messageId);
-    if (list) {
-      list.push(toMeta(row));
-    } else {
-      byMessage.set(row.messageId, [toMeta(row)]);
-    }
-  }
-
-  return messages.map((m) => {
-    const attachments = byMessage.get(m.id);
-    return attachments ? { ...m, attachments } : m;
-  });
-}
-
-/**
- * Deletes one message and every message after it in the same session
- * (by `rowid`, the stable insertion order — same anchor convention as
- * `forkSession`'s `'suffix'` mode), in place. Backs the "revert" action:
- * unlike `forkSession`, this mutates the session instead of copying it.
- *
- * `messages_fts` has no FK to `messages` (same reason `deleteSession`
- * clears it explicitly), so it is deleted first, within the same
- * explicit BEGIN/COMMIT used elsewhere in this file for the node:sqlite
- * test shim (no `.transaction()` method).
- */
-export function deleteMessagesFrom(sessionId: string, anchorMessageId: string): void {
-  const db = getDb();
-  const anchorRow = db
-    .prepare('SELECT rowid AS rid FROM messages WHERE id = ? AND session_id = ?')
-    .get(anchorMessageId, sessionId) as { rid: number } | undefined;
-  if (!anchorRow) {
-    throw new Error(`deleteMessagesFrom: anchor message '${anchorMessageId}' not in session '${sessionId}'`);
-  }
-  db.exec('BEGIN');
-  try {
-    db.prepare(
-      'DELETE FROM messages_fts WHERE session_id = ? AND message_id IN (SELECT id FROM messages WHERE session_id = ? AND rowid >= ?)',
-    ).run(sessionId, sessionId, anchorRow.rid);
-    db.prepare('DELETE FROM messages WHERE session_id = ? AND rowid >= ?').run(sessionId, anchorRow.rid);
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-  db.exec('COMMIT');
-}
-
-export function addAttachment(attachment: Omit<Attachment, 'size'>): Attachment {
-  const db = getDb();
-  const stmt = db.prepare(`
-    INSERT INTO attachments (id, message_id, filename, mime_type, data, size)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  stmt.run(
-    attachment.id,
-    attachment.messageId,
-    attachment.filename,
-    attachment.mimeType,
-    attachment.data,
-    attachment.data.byteLength
-  );
-  return { ...attachment, size: attachment.data.byteLength };
-}
-
-/**
- * Everything `files:prepare` needs about one attachment: the bytes (to
- * materialize a path when the original file is gone) plus any cached
- * extraction. Deliberately NOT part of `getMessages` — that row set crosses
- * IPC for the whole session on every load.
- */
-export function getAttachmentForPrepare(
-  attachmentId: string,
-): (Attachment & { extractedText?: string; extractedBy?: string }) | null {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT id, message_id AS messageId, filename, mime_type AS mimeType, data, size,
-              extracted_text AS extractedText, extracted_by AS extractedBy
-       FROM attachments WHERE id = ?`,
-    )
-    .get(attachmentId) as
-    | {
-        id: string;
-        messageId: string;
-        filename: string;
-        mimeType: string;
-        data: Uint8Array;
-        size: number;
-        extractedText: string | null;
-        extractedBy: string | null;
-      }
-    | undefined;
-  if (!row) return null;
-  return {
-    id: row.id,
-    messageId: row.messageId,
-    filename: row.filename,
-    mimeType: row.mimeType,
-    data: row.data,
-    size: row.size,
-    extractedText: row.extractedText ?? undefined,
-    extractedBy: row.extractedBy ?? undefined,
-  };
-}
-
-/**
- * Caches the FULL extracted text; the per-request character cap is applied at
- * composition time, so raising it later does not invalidate the cache.
- */
-export function setAttachmentExtraction(attachmentId: string, text: string, by: string): void {
-  const db = getDb();
-  db.prepare('UPDATE attachments SET extracted_text = ?, extracted_by = ? WHERE id = ?').run(
-    text,
-    by,
-    attachmentId,
-  );
-}
-
-export function getFile(attachmentId: string): { data: Uint8Array; mime: string } | null {
-  const db = getDb();
-  const stmt = db.prepare('SELECT data, mime_type FROM attachments WHERE id = ?');
-  const row = stmt.get(attachmentId) as { data: Uint8Array; mime_type: string } | null;
-  if (!row) return null;
-  return { data: row.data, mime: row.mime_type };
 }
 
 export function closeDb(): void {

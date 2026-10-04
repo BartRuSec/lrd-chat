@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { resetFtsBrokenForTests } from './ftsSearch.js';
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 
 interface ShimStatement {
@@ -72,6 +71,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 import * as db from './db.js';
+import * as messages from '../messages/messages.data.js';
 import * as centroid from '../classification/categoryCentroid.js';
 import { runMigrations } from './migrate.js';
 import type { Migration } from './migrations/types.js';
@@ -312,18 +312,18 @@ describe('forkSession', () => {
   // (message fields, FTS, attachments) has something to exercise.
   const seed = () => {
     db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: 'be terse' });
-    const m1 = db.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
-    const m2 = db.addMessage({
+    const m1 = messages.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
+    const m2 = messages.addMessage({
       id: 'm2', sessionId: 's', role: 'assistant', content: 'hello', model: 'gpt-4',
       toolCalls: [{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }],
     });
-    const m3 = db.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
-    const m4 = db.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back', model: 'gpt-4' });
+    const m3 = messages.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
+    const m4 = messages.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back', model: 'gpt-4' });
     // Pin m2's created_at to a fixed past value so a fork that wrongly
     // re-stamped "now" would be caught (rather than a flaky near-now match).
     const pastCreatedAt = 1_000_000_000_000;
     db.getDb().prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(pastCreatedAt, 'm2');
-    db.addAttachment({ id: 'a1', messageId: 'm2', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
+    messages.addAttachment({ id: 'a1', messageId: 'm2', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
     db.getDb().prepare("UPDATE attachments SET extracted_text = ?, extracted_by = ? WHERE id = 'a1'").run('extracted!', 'tika');
     return { m1, m2, m3, m4, pastCreatedAt };
   };
@@ -334,7 +334,7 @@ describe('forkSession', () => {
   it('prefix mode copies start..anchor inclusive, nothing after (new ids, original content/order)', () => {
     seed();
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copied = db.getMessages(forked.id);
+    const copied = messages.getMessages(forked.id);
     expect(copied.map((m) => m.content)).toEqual(['hi', 'hello']);
     expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
     // New ids — a copy must never reuse the source message's id.
@@ -345,7 +345,7 @@ describe('forkSession', () => {
   it('suffix mode copies anchor..end inclusive, nothing before (new ids, original content/order)', () => {
     seed();
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm3', mode: 'suffix', newSessionId: 'f2', newName: 'Original (split)' });
-    const copied = db.getMessages(forked.id);
+    const copied = messages.getMessages(forked.id);
     expect(copied.map((m) => m.content)).toEqual(['more', 'more back']);
     expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(copied.map((m) => m.id)).not.toContain('m3');
@@ -355,13 +355,13 @@ describe('forkSession', () => {
   it('leaves the original session and its messages untouched (copy, not move)', () => {
     seed();
     db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    expect(db.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4']);
+    expect(messages.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4']);
   });
 
   it('preserves original created_at, model and tool_calls on the copy (not Date.now())', () => {
     const { pastCreatedAt } = seed();
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copy = db.getMessages(forked.id).find((m) => m.role === 'assistant');
+    const copy = messages.getMessages(forked.id).find((m) => m.role === 'assistant');
     expect(copy?.createdAt).toBe(pastCreatedAt);
     expect(copy?.model).toBe('gpt-4');
     expect(copy?.toolCalls).toEqual([{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }]);
@@ -370,7 +370,7 @@ describe('forkSession', () => {
   it('mirrors messages_fts for copied user/assistant rows, keyed on the new message id', () => {
     seed();
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedIds = db.getMessages(forked.id).map((m) => m.id);
+    const copiedIds = messages.getMessages(forked.id).map((m) => m.id);
     const ftsIds = ftsMessageIds(forked.id);
     expect(ftsIds.sort()).toEqual([...copiedIds].sort());
     expect(ftsIds).not.toContain('m1');
@@ -379,9 +379,9 @@ describe('forkSession', () => {
 
   it('excludes system rows from the messages_fts mirror', () => {
     seed();
-    db.addMessage({ id: 'msys', sessionId: 's', role: 'system', content: '⏹ Generation stopped' });
+    messages.addMessage({ id: 'msys', sessionId: 's', role: 'system', content: '⏹ Generation stopped' });
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'msys', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedSystem = db.getMessages(forked.id).find((m) => m.role === 'system');
+    const copiedSystem = messages.getMessages(forked.id).find((m) => m.role === 'system');
     if (!copiedSystem) throw new Error('expected a copied system message');
     expect(ftsMessageIds(forked.id)).not.toContain(copiedSystem.id);
   });
@@ -389,7 +389,7 @@ describe('forkSession', () => {
   it('copies attachments with new ids, all columns, re-keyed to the new message id, leaving the original untouched', () => {
     seed();
     const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedMessage = db.getMessages(forked.id).find((m) => m.role === 'assistant');
+    const copiedMessage = messages.getMessages(forked.id).find((m) => m.role === 'assistant');
     if (!copiedMessage) throw new Error('expected a copied assistant message');
     expect(copiedMessage.attachments).toHaveLength(1);
     const copiedAttachment = copiedMessage.attachments?.[0];
@@ -403,7 +403,7 @@ describe('forkSession', () => {
     expect(raw.extracted_by).toBe('tika');
     expect(raw.message_id).toBe(copiedMessage.id);
     // Original untouched.
-    const original = db.getMessages('s').find((m) => m.id === 'm2');
+    const original = messages.getMessages('s').find((m) => m.id === 'm2');
     if (!original) throw new Error('expected the original message to still exist');
     expect(original.attachments).toHaveLength(1);
     expect(original.attachments?.[0].id).toBe('a1');
@@ -422,7 +422,7 @@ describe('forkSession', () => {
   it('throws on an anchor message that does not belong to the given session, writing nothing', () => {
     seed();
     db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
-    const om = db.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
+    const om = messages.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
     const sessionsBefore = db.getAllSessions().length;
 
     expect(() =>
@@ -430,65 +430,7 @@ describe('forkSession', () => {
     ).toThrow(/anchor message/);
 
     expect(db.getAllSessions().length).toBe(sessionsBefore);
-    expect(db.getMessages('s').length).toBe(4);
-  });
-});
-
-describe('deleteMessagesFrom', () => {
-  const seed = () => {
-    db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
-    db.addMessage({ id: 'm2', sessionId: 's', role: 'assistant', content: 'hello' });
-    db.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
-    db.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back' });
-  };
-
-  const ftsMessageIds = (sessionId: string): string[] =>
-    (db.getDb().prepare('SELECT message_id FROM messages_fts WHERE session_id = ?').all(sessionId) as Array<{ message_id: string }>).map((r) => r.message_id);
-
-  it('deletes the anchor message and everything after it, leaving earlier rows untouched', () => {
-    seed();
-    db.deleteMessagesFrom('s', 'm3');
-    expect(db.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2']);
-  });
-
-  it('deleting the very first message empties the session', () => {
-    seed();
-    db.deleteMessagesFrom('s', 'm1');
-    expect(db.getMessages('s')).toEqual([]);
-  });
-
-  it('removes the deleted range from messages_fts too', () => {
-    seed();
-    db.deleteMessagesFrom('s', 'm3');
-    expect(ftsMessageIds('s').sort()).toEqual(['m1', 'm2']);
-  });
-
-  it('cascades to delete attachments on the deleted range (FK ON DELETE CASCADE, no orphaned blobs)', () => {
-    seed();
-    db.addAttachment({ id: 'a1', messageId: 'm3', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
-    db.deleteMessagesFrom('s', 'm3');
-    const remaining = db.getDb().prepare('SELECT id FROM attachments WHERE id = ?').get('a1');
-    expect(remaining).toBeUndefined();
-  });
-
-  it('leaves another session entirely untouched', () => {
-    seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'o1', sessionId: 'other', role: 'user', content: 'hi there' });
-    db.deleteMessagesFrom('s', 'm3');
-    expect(db.getMessages('other').map((m) => m.id)).toEqual(['o1']);
-  });
-
-  it('throws on an anchor message that does not belong to the given session, deleting nothing', () => {
-    seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
-    const om = db.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
-
-    expect(() => db.deleteMessagesFrom('s', om.id)).toThrow(/anchor message/);
-
-    expect(db.getMessages('s').length).toBe(4);
-    expect(db.getMessages('other').length).toBe(1);
+    expect(messages.getMessages('s').length).toBe(4);
   });
 });
 
@@ -806,17 +748,17 @@ describe('categories', () => {
     const cat = db.createCategory('Work');
     db.setSessionCategory(s1.id, cat.id);
     db.setSessionCategory(s2.id, cat.id);
-    db.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hello work' });
-    db.addMessage({ id: 'm2', sessionId: s2.id, role: 'assistant', content: 'hi there' });
-    db.addMessage({ id: 'm3', sessionId: top.id, role: 'user', content: 'stay safe' });
+    messages.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hello work' });
+    messages.addMessage({ id: 'm2', sessionId: s2.id, role: 'assistant', content: 'hi there' });
+    messages.addMessage({ id: 'm3', sessionId: top.id, role: 'user', content: 'stay safe' });
 
     db.deleteCategory(cat.id, 'with-sessions');
 
     expect(db.getCategory(cat.id)).toBeNull();
     expect(db.getAllSessions().map((x) => x.id)).toEqual(['top']);
     // FTS rows for the deleted sessions are gone; the survivor is still searchable.
-    expect(db.searchSessionsByContent('hello work')).toHaveLength(0);
-    expect(db.searchSessionsByContent('stay safe')).toHaveLength(1);
+    expect(messages.searchSessionsByContent('hello work')).toHaveLength(0);
+    expect(messages.searchSessionsByContent('stay safe')).toHaveLength(1);
   });
 
   it('deleteCategory unknown id throws, nothing deleted', () => {
@@ -892,183 +834,3 @@ describe('setCategoryContent', () => {
   });
 });
 
-describe('messages — tool_calls round-trip', () => {
-  it('addMessage persists toolCalls, getMessages parses them back', () => {
-    const session = db.createSession({ id: 's-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    const toolCalls = [
-      { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'done' as const, result: '42' },
-      { callId: 'call_2', toolName: 'echo_server__fail', serverName: 'Echo Server', status: 'error' as const, error: 'boom' },
-    ];
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: 'here you go', toolCalls });
-
-    const messages = db.getMessages(session.id);
-    expect(messages).toHaveLength(1);
-    expect(messages[0].toolCalls).toEqual(toolCalls);
-  });
-
-  it('a message with no toolCalls round-trips with the field absent', () => {
-    const session = db.createSession({ id: 's-no-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: 'plain answer' });
-
-    const messages = db.getMessages(session.id);
-    expect(messages[0].toolCalls).toBeUndefined();
-  });
-
-  it('an assistant row can carry tool_calls with empty content (DB layer round-trips whatever status it is given — callers, e.g. finalizeTurn, decide what a settled "calling" status means)', () => {
-    const session = db.createSession({ id: 's-tools-only', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    const toolCalls = [
-      { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'calling' as const },
-    ];
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: '', toolCalls });
-
-    const messages = db.getMessages(session.id);
-    expect(messages[0].content).toBe('');
-    expect(messages[0].toolCalls).toEqual(toolCalls);
-  });
-});
-
-describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no skip)', () => {
-  // The ftsBroken flag is module state — reset it between tests so one
-  // scenario's degradation can never leak into the next (isolate-safe).
-  beforeEach(() => {
-    resetFtsBrokenForTests();
-  });
-
-  it('addMessage indexes user and assistant rows immediately, excludes system rows', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world from user' });
-    db.addMessage({ id: 'm2', sessionId: session.id, role: 'assistant', content: 'hello world from assistant' });
-    db.addMessage({ id: 'm3', sessionId: session.id, role: 'system', content: '⏹ Generation stopped' });
-
-    const hits = db.searchSessionsByContent('hello world');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].sessionId).toBe(session.id);
-    expect(hits[0].matchCount).toBe(2);
-    expect(hits[0].snippet).toContain('hello world');
-
-    // System markers are never indexed.
-    expect(db.searchSessionsByContent('Generation stopped')).toEqual([]);
-  });
-
-  it('deleteSession removes the FTS rows too (explicit BEGIN/COMMIT path)', () => {
-    const s1 = db.createSession({ id: 's1', name: 'Gone', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'Kept', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'delete-me-phrase here' });
-    db.addMessage({ id: 'm2', sessionId: s2.id, role: 'user', content: 'keep-me-phrase here' });
-    expect(db.searchSessionsByContent('delete-me-phrase')).toHaveLength(1);
-
-    db.deleteSession(s1.id);
-
-    expect(db.searchSessionsByContent('delete-me-phrase')).toEqual([]);
-    expect(db.searchSessionsByContent('keep-me-phrase')).toHaveLength(1);
-    expect(db.getSession(s1.id)).toBeNull();
-  });
-
-  it('matches a substring inside a word via the trigram index', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
-    const hits = db.searchSessionsByContent('ell');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].matchCount).toBe(1);
-  });
-
-  it('a 2-char query falls back to LIKE and still finds the row', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
-    const hits = db.searchSessionsByContent('wo');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].sessionId).toBe(session.id);
-  });
-
-  it('is case-insensitive in both directions', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'Hello world' });
-    expect(db.searchSessionsByContent('HELLO')).toHaveLength(1);
-    expect(db.searchSessionsByContent('hello')).toHaveLength(1);
-  });
-
-  it('requires phrase adjacency (true substring, not a word set)', () => {
-    const sa = db.createSession({ id: 'sa', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    const sb = db.createSession({ id: 'sb', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: sa.id, role: 'user', content: 'foo bar together' });
-    db.addMessage({ id: 'm2', sessionId: sb.id, role: 'user', content: 'foo baz bar' });
-    const hits = db.searchSessionsByContent('foo bar');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].sessionId).toBe('sa');
-    expect(hits[0].matchCount).toBe(1);
-  });
-
-  it('handles special characters without FTS syntax errors', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'C++ (fast) * 50%' });
-    const hits = db.searchSessionsByContent('C++ (fast) * 50%');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].snippet).toContain('C++');
-  });
-
-  it('finds content that contains double quotes (""-doubling escape)', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'say "hi there" now' });
-    const hits = db.searchSessionsByContent('say "hi there" now');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].snippet).toContain('hi there');
-  });
-
-  it('empty and whitespace-only queries return no hits', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'anything' });
-    expect(db.searchSessionsByContent('')).toEqual([]);
-    expect(db.searchSessionsByContent('   ')).toEqual([]);
-  });
-
-  it('returns matchCount and a snippet from the FIRST matching message (rowid order)', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
-    db.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'first zebra crossing text' });
-    db.addMessage({ id: 'm2', sessionId: session.id, role: 'user', content: 'second zebra crossing text' });
-    db.addMessage({ id: 'm3', sessionId: session.id, role: 'user', content: 'unrelated text' });
-    const hits = db.searchSessionsByContent('zebra crossing');
-    expect(hits).toHaveLength(1);
-    expect(hits[0].sessionId).toBe(session.id);
-    expect(hits[0].matchCount).toBe(2);
-    expect(hits[0].snippet).toContain('zebra crossing');
-    expect(hits[0].snippet).toContain('first');
-  });
-
-  it('searches 10,000 seeded messages in < 2000 ms (inverted index, not a scan)', { timeout: 20000 }, () => {
-    const needle = 'needle-phrase-xyz';
-    // The distinctive phrase appears in exactly 5 messages — one per session.
-    const needleSessions = new Set([7, 23, 42, 55, 91]);
-    for (let i = 0; i < 100; i += 1) {
-      const session = db.createSession({ id: `scale-s${i}`, name: `Scale ${i}`, model: 'gpt-4', systemPrompt: '' });
-      for (let j = 0; j < 100; j += 1) {
-        const content =
-          needleSessions.has(i) && j === 50
-            ? `Filling line fifty with the ${needle} for session ${i}.`
-            : `Filling line ${j} of session ${i} — deterministic filler text, no needle.`;
-        db.addMessage({
-          id: `scale-m${i}-${j}`,
-          sessionId: session.id,
-          role: j % 2 === 0 ? 'user' : 'assistant',
-          content,
-        });
-      }
-    }
-    // 100 sessions × 100 messages = 10,000 rows, all through the REAL
-    // write path (createSession + addMessage incl. the FTS insert).
-
-    // The clock starts AFTER the seed completes — the seed cost is never
-    // counted; the bound is on the search itself.
-    const startedAt = performance.now();
-    const hits = db.searchSessionsByContent(needle);
-    const durationMs = performance.now() - startedAt;
-
-    const expected = [...needleSessions].map((i) => `scale-s${i}`).sort();
-    expect(hits).toHaveLength(5);
-    for (const hit of hits) {
-      expect(hit.matchCount).toBe(1);
-      expect(hit.snippet).toContain(needle);
-    }
-    expect(hits.map((h) => h.sessionId).sort()).toEqual(expected);
-    expect(durationMs).toBeLessThan(2000);
-  });
-});

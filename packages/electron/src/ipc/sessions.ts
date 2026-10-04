@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron';
 import * as db from '../db/db.js';
+import { searchSessionsByContent } from '../messages/messages.js';
 import type { Session, SessionSearchHit, EmbeddingsConfig } from '../types.js';
 import { sessionEmbeddingText, withE5Prefix } from '../classification/embeddingClassifier.js';
 import {
@@ -86,7 +87,7 @@ export function registerSessionHandlers(): void {
 
   ipcMain.handle('session:search', (_event, query: string): SessionSearchHit[] => {
     try {
-      return db.searchSessionsByContent(query);
+      return searchSessionsByContent(query);
     } catch (error) {
       throw new Error(`Failed to search sessions: ${error}`);
     }

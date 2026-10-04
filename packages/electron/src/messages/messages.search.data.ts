@@ -2,11 +2,12 @@ import type Database from 'better-sqlite3';
 import type { SessionSearchHit } from '../types.js';
 
 /**
- * Chat content search over the `messages_fts` FTS5 shadow table (schema v9).
+ * Private: chat content search over the `messages_fts` FTS5 shadow table
+ * (schema v9). Only `messages.data.ts` imports this file.
  *
- * The table holds ONLY user/assistant rows (populated in `db.addMessage`
- * with a role guard, backfilled by the v8→v9 migration), so no role
- * predicate is needed in any query here.
+ * The table holds ONLY user/assistant rows (populated in `messages.data.ts`'s
+ * `addMessage` with a role guard, backfilled by the v8→v9 migration), so no
+ * role predicate is needed in any query here.
  *
  * Matching: the whole trimmed query is one double-quoted FTS5 string
  * literal — with the `trigram` tokenizer that is a case-insensitive
@@ -126,9 +127,9 @@ const LIKE_ROWS_SQL = `
 let ftsBroken = false;
 
 /** Test-only seam — resets the sticky FTS-failure flag between tests. */
-export function resetFtsBrokenForTests(): void {
+export const resetFtsBrokenForTests = (): void => {
   ftsBroken = false;
-}
+};
 
 const runQueries = (
   database: Database.Database,
