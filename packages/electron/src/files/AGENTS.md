@@ -1,25 +1,59 @@
 # files module
 
-**Partial — this module is only started.** It exists today only because `isTextLikeMime` was
-found to be misplaced in `mcp/` while working on an unrelated phase of the backend reorg, and got
-moved out immediately rather than left in the wrong place until `files/`'s own phase. The rest of
-this module's planned content — `prepareOne`/`prepareAttachments` directly in `files.ts`, and
-`files.io.ts` for `saveArtifact`/`saveTextFile`/`readArtifact` — still lives in `ipc/files.ts` and
-moves here in a later phase. Update this file properly (purpose, full public API, data ownership —
-there is none, invariants) once that phase lands; don't treat the stub below as the real spec.
+Purpose: deciding what the model should be given for an attachment (cached extracted text, a
+detected MCP tool's extraction, or just a local path), plus the plain filesystem I/O around
+tool-produced artifacts (Save As, reading a produced file back).
 
-## Public API (from `files.ts` — the single entry point)
+## Public API (from `files.ts` — the single entry point; never import
+## `files.io.ts` / `files.mimeKind.ts` directly, even though you can see them here)
+- `prepareAttachments(ids, req)` — for each attachment id: cached extraction, then a text-like
+  MIME short-circuit, then an auto-detected MCP tool's extraction, then a bare local path as the
+  last resort. Never throws — a per-attachment failure becomes `error` on that one result
+  (`Promise.allSettled`, so one hung/failing attachment can't block the others).
 - `isTextLikeMime(mimeType)` — whether a MIME type's bytes are already usable as text, without
-  needing MCP tool extraction. Moved from `mcp/mcp.mimeKind.ts` (it had nothing to do with MCP).
+  needing MCP tool extraction. Moved from `mcp/mcp.mimeKind.ts` early in the backend reorg (it had
+  nothing to do with MCP).
+- `saveArtifact(filePath, suggestedName)` — Save As dialog, then copies a tool-produced file to
+  the chosen path; the original is left where the tool wrote it.
+- `saveTextFile(contents, suggestedName)` — Save As dialog, then writes in-memory text content
+  (no existing source file, unlike `saveArtifact`).
+- `readArtifact(filePath)` — reads a produced file back (capped at `ATTACHMENT_ARTIFACT_MAX_BYTES`)
+  so it can be attached to the conversation.
+
+`files.ts` directly implements `prepareAttachments` (this module's primary job — the MCP-aware
+attachment decision tree) and its private `prepareOne` helper; `files.io.ts` is a genuinely
+separate concern (plain Node `fs`/Electron `dialog` I/O, no MCP awareness) and is re-exported,
+not implemented inline.
 
 ## Data & persistence
-None — table-less module (attachment rows belong to `messages/`, once that module exists).
+None — table-less module. Attachment rows belong to `messages/` (FK cascades from `messages`);
+this module calls `messages/messages.js`'s `getAttachmentForPrepare`/`setAttachmentExtraction` for
+attachment-row-shaped data (logic-to-logic, not an exception).
 
 ## IPC surface
-Not yet — `ipc/files.ts` still owns `files:*` channel registration and calls this module only for
-`isTextLikeMime`; the rest of its logic hasn't moved here yet.
+Registered by `ipc/files.ts` (`files:*`). `files:addAttachment` and `files:getFile` stay directly
+in `ipc/files.ts` (thin delegation to `messages/messages.js`) — they're not this module's concern,
+just grouped under the same channel prefix.
+
+## Invariants / business rules
+- `prepareOne`'s decision order is load-bearing: (1) cached extraction always wins, never
+  re-running a tool call for a turn being resent as history; (2) a text-like MIME short-circuits
+  before any tool detection — the bytes already are the text; (3) an auto-detected MCP tool only
+  runs if (1) and (2) didn't already answer; (4) a bare local path is the last resort. Reordering
+  this changes behavior (e.g. a text file would otherwise still trigger tool detection).
+- A successful tool extraction omits `localPath` deliberately — handing the model a path to a file
+  whose text it already has invites it to call the tool again, once per agentic round.
+- `allowAttachments` is the only per-server opt-out; tool detection itself is automatic
+  (`mcp/mcp.js`'s `detectTools`/`selectHandler`).
+
+## Known gotchas
+- `files.io.ts` imports `dialog` from `electron` directly — a business module reaching into an
+  Electron API is already established precedent (`db/db.ts`'s `app.getPath`,
+  `embeddings/embeddings.local.ts`'s `app`), not unique to this module.
 
 ## Cross-module dependencies
-- Calls into: nothing yet.
-- Called by: `ipc/files.ts` (`isTextLikeMime`, for the attachment pipeline's MIME check).
+- Calls into: `messages/messages.js` (`getAttachmentForPrepare`, `setAttachmentExtraction`),
+  `mcp/mcp.js` (`mcpManager`, `detectTools`, `selectHandler`, `resolveAttachmentPath`).
+- Called by: `ipc/files.ts` (`files:prepare`, `files:saveArtifact`, `files:saveTextFile`,
+  `files:readArtifact`).
 - Exceptions to "logic-to-logic only": none.
