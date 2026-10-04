@@ -1,0 +1,293 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Session } from '../types.js';
+
+const mockDb = {
+  getSession: vi.fn(() => null as Session | null),
+};
+
+const mockCentroid = {
+  ensureCategoryEmbeddings: vi.fn(async () => {}),
+  getActiveClassifiableCategories: vi.fn(() => [] as Array<{ id: string; embedding: Float32Array }>),
+  commitAutoClassification: vi.fn(() => null as string | null),
+  commitAutoClassifications: vi.fn(() => [] as string[]),
+  foldSessionIntoCategoryCentroid: vi.fn(),
+  foldSessionsIntoCategoryCentroid: vi.fn(),
+  getUnassignedSessionsForClassification: vi.fn(() => [] as Array<{ id: string; userMsg: string; aiMsg: string }>),
+};
+
+const mockEmbedTextsApi = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+const mockIsModelDownloaded = vi.fn(() => true);
+const mockPickBestCategory = vi.fn(() => null as { categoryId: string; score: number; runnerUp?: { categoryId: string; score: number } } | null);
+
+vi.mock('../sessions/sessions.js', () => ({
+  getSession: mockDb.getSession,
+}));
+
+vi.mock('./classification.centroid.js', () => ({
+  ensureCategoryEmbeddings: mockCentroid.ensureCategoryEmbeddings,
+  getActiveClassifiableCategories: mockCentroid.getActiveClassifiableCategories,
+  commitAutoClassification: mockCentroid.commitAutoClassification,
+  commitAutoClassifications: mockCentroid.commitAutoClassifications,
+  foldSessionIntoCategoryCentroid: mockCentroid.foldSessionIntoCategoryCentroid,
+  foldSessionsIntoCategoryCentroid: mockCentroid.foldSessionsIntoCategoryCentroid,
+  getUnassignedSessionsForClassification: mockCentroid.getUnassignedSessionsForClassification,
+  unfoldSessionFromCategoryCentroid: vi.fn(),
+  centroidRebuildScheduler: { onStatusChange: vi.fn() },
+}));
+
+vi.mock('./classification.embeddingClassifier.js', () => ({
+  sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
+  pickBestCategory: mockPickBestCategory,
+  scoreCategories: () => [],
+  withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
+}));
+
+// `resolveEmbeddings` itself is NOT mocked — its real dispatch logic (in
+// `embeddings/embeddings.ts`) runs for real here, so these tests keep
+// verifying the actual key format / local-vs-api routing `classifySession`/
+// `classifyAllSessions`/`refreshCentroids` depend on. Only its two backend
+// primitives (private to `embeddings/`) are stubbed, since there's no live
+// embeddings endpoint in CI. See `embeddings/embeddings.test.ts` for
+// `resolveEmbeddings`'s own direct, module-local unit coverage.
+vi.mock('../embeddings/embeddings.api.js', () => ({
+  embedTexts: mockEmbedTextsApi,
+}));
+
+vi.mock('../embeddings/embeddings.local.js', () => ({
+  embedTextsLocal: mockEmbedTextsLocal,
+  isModelDownloaded: mockIsModelDownloaded,
+}));
+
+const classification = await import('./classification.js');
+
+const API_CONFIG = {
+  embeddingsProvider: 'api' as const,
+  apiEndpoint: 'http://localhost:8000/v1',
+  apiKey: undefined,
+  apiType: 'openai' as const,
+  embeddingsModel: 'text-embedding-3-small',
+};
+const LOCAL_CONFIG = {
+  embeddingsProvider: 'local' as const,
+  localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+};
+
+describe('classification', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockEmbedTextsApi.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+    mockEmbedTextsLocal.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
+    mockIsModelDownloaded.mockReturnValue(true);
+    mockPickBestCategory.mockReturnValue(null);
+    mockCentroid.ensureCategoryEmbeddings.mockResolvedValue(undefined);
+  });
+
+  describe('classifySession', () => {
+    const baseParams = { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...API_CONFIG };
+
+    it('skips without any db/network work when apiType is anthropic (API mode)', async () => {
+      const result = await classification.classifySession({ ...baseParams, apiType: 'anthropic' as const });
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockDb.getSession).not.toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
+    });
+
+    it('skips without any db/network work when autoClassifyEnabled is false — the master switch is off', async () => {
+      const result = await classification.classifySession({ ...baseParams, autoClassifyEnabled: false });
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockDb.getSession).not.toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
+    });
+
+    it('skips when no embeddings model is configured (API mode)', async () => {
+      const result = await classification.classifySession({ ...baseParams, embeddingsModel: undefined });
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockDb.getSession).not.toHaveBeenCalled();
+    });
+
+    it('skips when the local model is not downloaded (Local mode)', async () => {
+      mockIsModelDownloaded.mockReturnValue(false);
+      const result = await classification.classifySession({ sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockDb.getSession).not.toHaveBeenCalled();
+    });
+
+    it('skips when the session is already categorized', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: 'already', name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+
+      const result = await classification.classifySession(baseParams);
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null });
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
+    });
+
+    it('skips when the session is not found', async () => {
+      mockDb.getSession.mockReturnValue(null);
+
+      expect(await classification.classifySession(baseParams)).toEqual({ outcome: 'skipped', categoryId: null });
+    });
+
+    it('ensures category embeddings are fresh, embeds the session, and commits the best match', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
+      mockCentroid.commitAutoClassification.mockReturnValue('cat-1');
+
+      const result = await classification.classifySession(baseParams);
+
+      expect(mockCentroid.ensureCategoryEmbeddings).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'api:text-embedding-3-small' }),
+      );
+      expect(mockCentroid.getActiveClassifiableCategories).toHaveBeenCalledWith('api:text-embedding-3-small');
+      expect(mockEmbedTextsApi).toHaveBeenCalledWith(['hi|hello'], expect.anything());
+      expect(mockCentroid.commitAutoClassification).toHaveBeenCalledWith('s1', 'cat-1');
+      expect(mockCentroid.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', expect.any(Float32Array));
+      expect(result).toEqual({ outcome: 'classified', categoryId: 'cat-1', score: 0.8, runnerUp: undefined });
+    });
+
+    it('Local mode resolves to embedTextsLocal and the "local:<id>:<dtype>" key', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
+      mockCentroid.commitAutoClassification.mockReturnValue('cat-1');
+
+      await classification.classifySession({ sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
+
+      expect(mockEmbedTextsLocal).toHaveBeenCalled();
+      expect(mockEmbedTextsApi).not.toHaveBeenCalled();
+      expect(mockCentroid.getActiveClassifiableCategories).toHaveBeenCalledWith('local:Xenova/multilingual-e5-small:q8');
+    });
+
+    it('forwards matchThreshold to pickBestCategory', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue(null);
+
+      await classification.classifySession({ ...baseParams, matchThreshold: 0.7 });
+
+      expect(mockPickBestCategory).toHaveBeenCalledWith(expect.any(Float32Array), expect.anything(), 0.7, undefined);
+    });
+
+    it('no category clears the floor+margin bar → outcome "no-match"', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue(null);
+
+      const result = await classification.classifySession(baseParams);
+
+      expect(result).toEqual({ outcome: 'no-match', categoryId: null });
+      expect(mockCentroid.commitAutoClassification).not.toHaveBeenCalled();
+    });
+
+    it('a match that loses the race (commit returns null) reports "skipped", not "classified"', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.9 });
+      mockCentroid.commitAutoClassification.mockReturnValue(null);
+
+      const result = await classification.classifySession(baseParams);
+
+      expect(result).toEqual({ outcome: 'skipped', categoryId: null, score: 0.9, runnerUp: undefined });
+      expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    });
+
+    it('never throws — a bad/unreachable embeddings backend is caught and reported as skipped', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockEmbedTextsApi.mockRejectedValueOnce(new Error('network down'));
+
+      await expect(classification.classifySession(baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
+    });
+  });
+
+  describe('classifyAllSessions', () => {
+    it('returns a zero summary with no db/network work when embeddings are not configured', async () => {
+      const result = await classification.classifyAllSessions(undefined, undefined);
+
+      expect(result).toEqual({ checked: 0, assigned: 0 });
+      expect(mockCentroid.getUnassignedSessionsForClassification).not.toHaveBeenCalled();
+    });
+
+    it('returns a zero summary with no db/network work when autoClassifyEnabled is false — the master switch is off', async () => {
+      const result = await classification.classifyAllSessions(undefined, { ...API_CONFIG, autoClassifyEnabled: false });
+
+      expect(result).toEqual({ checked: 0, assigned: 0 });
+      expect(mockCentroid.getUnassignedSessionsForClassification).not.toHaveBeenCalled();
+    });
+
+    it('assigns every unassigned session to its own best-matching category, across ALL active categories at once', async () => {
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([
+        { id: 'cat-1', embedding: new Float32Array([1, 0, 0]) },
+        { id: 'cat-2', embedding: new Float32Array([0, 1, 0]) },
+      ]);
+      mockCentroid.getUnassignedSessionsForClassification.mockReturnValue([
+        { id: 's1', userMsg: 'a', aiMsg: 'b' },
+        { id: 's2', userMsg: 'c', aiMsg: 'd' },
+      ]);
+      mockPickBestCategory
+        .mockReturnValueOnce({ categoryId: 'cat-1', score: 0.9 }) // s1 → cat-1
+        .mockReturnValueOnce({ categoryId: 'cat-2', score: 0.9 }); // s2 → cat-2
+      mockCentroid.commitAutoClassifications.mockReturnValue(['s1', 's2']);
+
+      const result = await classification.classifyAllSessions(25, API_CONFIG);
+
+      expect(mockCentroid.commitAutoClassifications).toHaveBeenCalledWith([
+        { sessionId: 's1', categoryId: 'cat-1' },
+        { sessionId: 's2', categoryId: 'cat-2' },
+      ]);
+      // One batched fold call per category, not one per session.
+      expect(mockCentroid.foldSessionsIntoCategoryCentroid).toHaveBeenCalledTimes(2);
+      expect(mockCentroid.foldSessionsIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', [expect.any(Float32Array)]);
+      expect(mockCentroid.foldSessionsIntoCategoryCentroid).toHaveBeenCalledWith('cat-2', [expect.any(Float32Array)]);
+      expect(result).toEqual({ checked: 2, assigned: 2 });
+    });
+
+    it('a session with no match among any active category is neither committed nor folded', async () => {
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockCentroid.getUnassignedSessionsForClassification.mockReturnValue([{ id: 's1', userMsg: 'a', aiMsg: 'b' }]);
+      mockPickBestCategory.mockReturnValue(null);
+      mockCentroid.commitAutoClassifications.mockReturnValue([]);
+
+      const result = await classification.classifyAllSessions(undefined, API_CONFIG);
+
+      expect(mockCentroid.commitAutoClassifications).toHaveBeenCalledWith([]);
+      expect(mockCentroid.foldSessionsIntoCategoryCentroid).not.toHaveBeenCalled();
+      expect(result).toEqual({ checked: 1, assigned: 0 });
+    });
+
+    it('wraps unexpected errors', async () => {
+      mockCentroid.getActiveClassifiableCategories.mockImplementation(() => {
+        throw new Error('boom');
+      });
+
+      await expect(classification.classifyAllSessions(undefined, API_CONFIG)).rejects.toThrow('Failed to classify sessions:');
+    });
+  });
+
+  describe('refreshCentroids', () => {
+    it('resolves the embeddings backend and ensures every stale category is refreshed', async () => {
+      await classification.refreshCentroids(LOCAL_CONFIG);
+
+      expect(mockCentroid.ensureCategoryEmbeddings).toHaveBeenCalledWith(expect.objectContaining({ key: 'local:Xenova/multilingual-e5-small:q8' }));
+    });
+
+    it('no-ops when the embeddings backend cannot be resolved (e.g. the model is not downloaded)', async () => {
+      mockIsModelDownloaded.mockReturnValue(false);
+
+      await classification.refreshCentroids(LOCAL_CONFIG);
+
+      expect(mockCentroid.ensureCategoryEmbeddings).not.toHaveBeenCalled();
+    });
+
+    it('swallows an unexpected error instead of rejecting — this is a fire-and-forget call from the renderer', async () => {
+      mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
+
+      await expect(classification.refreshCentroids(LOCAL_CONFIG)).resolves.toBeUndefined();
+    });
+  });
+});

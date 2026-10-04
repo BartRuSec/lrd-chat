@@ -1,0 +1,146 @@
+import { getSession } from '../sessions/sessions.js';
+import { resolveEmbeddings } from '../embeddings/embeddings.js';
+import {
+  ensureCategoryEmbeddings,
+  getActiveClassifiableCategories,
+  getUnassignedSessionsForClassification,
+  commitAutoClassification,
+  commitAutoClassifications,
+  foldSessionIntoCategoryCentroid,
+  foldSessionsIntoCategoryCentroid,
+} from './classification.centroid.js';
+import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classification.embeddingClassifier.js';
+import type { EmbeddingsConfig, ClassifySessionResult, ClassifyAllResult } from '../types.js';
+
+/**
+ * Entry point — the only file outside `classification/` anything may import
+ * for classification logic. `classifySession`/`classifyAllSessions`/
+ * `refreshCentroids` (this module's primary callable operations, moved here
+ * unchanged from `ipc/categories.ts`) are implemented directly here;
+ * everything else is re-exported from its private siblings below.
+ */
+
+/**
+ * Classifies ONE session by embedding similarity against all active categories. Never
+ * throws — this runs well after the triggering turn was already persisted (`finalizeTurn.ts`).
+ */
+export const classifySession = async (
+  params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+): Promise<ClassifySessionResult> => {
+  try {
+    if (params.autoClassifyEnabled === false) return { outcome: 'skipped', categoryId: null };
+
+    const resolved = resolveEmbeddings(params);
+    if (!resolved) return { outcome: 'skipped', categoryId: null };
+
+    const session = getSession(params.sessionId);
+    if (!session || session.categoryId !== null) return { outcome: 'skipped', categoryId: null };
+
+    await ensureCategoryEmbeddings(resolved);
+
+    const classifiable = getActiveClassifiableCategories(resolved.key);
+    if (classifiable.length === 0) return { outcome: 'skipped', categoryId: null };
+
+    const [sessionVector] = await resolved.embed(
+      withE5Prefix(resolved.key, 'query', [sessionEmbeddingText(params.userMsg, params.aiMsg)]),
+    );
+    const match = pickBestCategory(sessionVector, classifiable, params.matchThreshold, params.matchMargin);
+    if (!match) return { outcome: 'no-match', categoryId: null };
+
+    const assignedId = commitAutoClassification(params.sessionId, match.categoryId);
+    // Strengthens the centroid with real content — only when the commit
+    // actually landed (a manual move may have won the race instead).
+    if (assignedId) foldSessionIntoCategoryCentroid(assignedId, sessionVector);
+    return {
+      outcome: assignedId ? 'classified' : 'skipped',
+      categoryId: assignedId,
+      score: match.score,
+      runnerUp: match.runnerUp,
+    };
+  } catch (error) {
+    console.error('categor:classifySession failed:', error);
+    return { outcome: 'skipped', categoryId: null };
+  }
+};
+
+/**
+ * "Autoclassify": classifies every currently-unassigned session against every active category
+ * at once, assigning each to its single best-matching category (never just "does it clear this
+ * one category's own bar").
+ */
+export const classifyAllSessions = async (
+  limit: number | undefined,
+  embeddingsConfig: EmbeddingsConfig | undefined,
+): Promise<ClassifyAllResult> => {
+  try {
+    if (embeddingsConfig?.autoClassifyEnabled === false) return { checked: 0, assigned: 0 };
+
+    const resolved = embeddingsConfig ? resolveEmbeddings(embeddingsConfig) : null;
+    if (!resolved) return { checked: 0, assigned: 0 };
+
+    await ensureCategoryEmbeddings(resolved);
+
+    const classifiable = getActiveClassifiableCategories(resolved.key);
+    if (classifiable.length === 0) return { checked: 0, assigned: 0 };
+
+    const sessions = getUnassignedSessionsForClassification(limit);
+    if (sessions.length === 0) return { checked: 0, assigned: 0 };
+
+    // A session with no messages yet has nothing to embed and can never match.
+    const embeddable = sessions.filter((s) => s.userMsg !== '' || s.aiMsg !== '');
+    if (embeddable.length === 0) return { checked: sessions.length, assigned: 0 };
+
+    const vectors = await resolved.embed(
+      withE5Prefix(resolved.key, 'query', embeddable.map((s) => sessionEmbeddingText(s.userMsg, s.aiMsg))),
+    );
+
+    const matched: Array<{ sessionId: string; vector: Float32Array; categoryId: string }> = [];
+    for (let i = 0; i < embeddable.length; i++) {
+      const match = pickBestCategory(vectors[i], classifiable, embeddingsConfig?.matchThreshold, embeddingsConfig?.matchMargin);
+      if (match) matched.push({ sessionId: embeddable[i].id, vector: vectors[i], categoryId: match.categoryId });
+    }
+
+    const assignedIds = commitAutoClassifications(matched.map((m) => ({ sessionId: m.sessionId, categoryId: m.categoryId })));
+    const assignedSet = new Set(assignedIds);
+
+    const vectorsByCategory = new Map<string, Float32Array[]>();
+    for (const m of matched) {
+      if (!assignedSet.has(m.sessionId)) continue;
+      const arr = vectorsByCategory.get(m.categoryId) ?? [];
+      arr.push(m.vector);
+      vectorsByCategory.set(m.categoryId, arr);
+    }
+    for (const [categoryId, vecs] of vectorsByCategory) foldSessionsIntoCategoryCentroid(categoryId, vecs);
+
+    return { checked: sessions.length, assigned: assignedIds.length };
+  } catch (error) {
+    throw new Error(`Failed to classify sessions: ${error}`);
+  }
+};
+
+/**
+ * Eagerly kicks off background re-indexing right after a model/provider switch, instead of
+ * leaving every category silently stale until the next chat message or Autoclassify run
+ * happens to call `ensureCategoryEmbeddings` lazily (`classifySession`/`classifyAllSessions`).
+ * Fire-and-forget from the renderer's point of view — `ensureCategoryEmbeddings` itself only
+ * awaits a NEVER-embedded category inline; an already-embedded-but-stale one is scheduled in
+ * the background and reported via `CENTROID_REBUILD_STATUS_CHANNEL`, not awaited here either.
+ */
+export const refreshCentroids = async (embeddingsConfig: EmbeddingsConfig): Promise<void> => {
+  try {
+    const resolved = resolveEmbeddings(embeddingsConfig);
+    if (!resolved) return;
+    await ensureCategoryEmbeddings(resolved);
+  } catch (error) {
+    console.error('categor:refreshCentroids failed:', error);
+  }
+};
+
+export {
+  centroidRebuildScheduler,
+  foldSessionIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid,
+} from './classification.centroid.js';
+export type { CentroidRebuildListener } from './classification.centroid.js';
+export { sessionEmbeddingText, withE5Prefix } from './classification.embeddingClassifier.js';
+export { checkCalibrationEligibility, runCalibration } from './classification.matchCalibration.js';

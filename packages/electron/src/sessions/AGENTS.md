@@ -52,25 +52,28 @@ IPC-layer concern (the caller mints the id, same as `session:create`).
   module's public `deleteSession` — going through `deleteSession` would open a second, nested
   transaction. Don't "fix" that call site to use the public API; it's intentional. Documented in
   both this file and `categories/AGENTS.md`.
-- **Write exception**: `classification/categoryCentroid.ts`'s `commitAutoClassification` calls
-  `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `moveSessionToCategory`'s fold
-  orchestration entirely — bulk/auto classification folds separately in its own batched step, and
-  going through `moveSessionToCategory` would both nest a transaction and double-fire the fold.
+- **Write exception**: `classification/classification.centroid.ts`'s `commitAutoClassification`
+  calls `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `moveSessionToCategory`'s
+  fold orchestration entirely — bulk/auto classification folds separately in its own batched step,
+  and going through `moveSessionToCategory` would both nest a transaction and double-fire the fold.
   The call site carries a comment pointing back here; don't remove it without re-reading why.
 - `moveSessionToCategory` calls `messages/messages.ts`'s `getFirstExchangeText` directly
-  (logic-to-logic, not an exception) — this used to be `classification/categoryCentroid.ts`'s
-  `getSessionFirstExchangeText`, redirected here before classification's own cleanup phase because
-  it was this function's only caller.
+  (logic-to-logic, not an exception) — this used to be `classification/classification.centroid.ts`'s
+  `getSessionFirstExchangeText` (removed in classification's own cleanup phase, since this was its
+  only caller).
+- `getSessionCountInCategory` (this module's own data-layer query) replaced
+  `classification/classification.centroid.ts`'s `getCategoryMemberCount` for `moveSessionToCategory`'s
+  cap check — "how many sessions sit in category X" is a sessions-domain question, so
+  `sessions.category.ts` answers it from its own sibling `sessions.data.ts` instead of reaching
+  into classification for it.
 
 ## Cross-module dependencies
 - Calls into: `messages/messages.ts` (`deleteFtsForSession`, `getMessageIdsFromAnchor`,
   `copyMessageWithFts`, `copyAttachmentsForMessage`, `getFirstExchangeText`), `embeddings/embeddings.ts`
-  (`resolveEmbeddings`), `classification/categoryCentroid.ts` (`getCategoryMemberCount`,
-  `foldSessionIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`
-  — still the pre-cleanup raw-SQL version; classification's own phase will change its internals,
-  not this module's calls into it), `classification/embeddingClassifier.ts` (`sessionEmbeddingText`,
-  `withE5Prefix`).
+  (`resolveEmbeddings`), `classification/classification.ts` (`foldSessionIntoCategoryCentroid`,
+  `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`,
+  `withE5Prefix` — the single classification entry point, not its private siblings).
 - Called by: `ipc/sessions.ts` (all channels), `ipc/categories.ts` (`getSession`, for
   `categor:classifySession`'s session lookup).
-- Exceptions to "logic-to-logic only": the two documented above (categories' future
+- Exceptions to "logic-to-logic only": the two documented above (categories'
   `deleteSessionRow` call, classification's `setSessionCategoryRow` write).

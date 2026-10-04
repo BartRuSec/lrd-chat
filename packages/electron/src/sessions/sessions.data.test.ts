@@ -68,7 +68,9 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as sessions from './sessions.js';
+import { setSessionCategoryRow, getSessionCountInCategory } from './sessions.data.js';
 import * as messages from '../messages/messages.data.js';
+import * as categories from '../categories/categories.js';
 
 let tmpDir: string;
 let dbFile: string;
@@ -296,5 +298,19 @@ describe('forkSession', () => {
 
     expect(sessions.getAllSessions().length).toBe(sessionsBefore);
     expect(messages.getMessages('s').length).toBe(4);
+  });
+});
+
+describe('getSessionCountInCategory', () => {
+  it('counts a category’s currently-assigned sessions', () => {
+    const cat = categories.createCategory('Work');
+    expect(getSessionCountInCategory(cat.id)).toBe(0);
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(s1.id, cat.id);
+    setSessionCategoryRow(s2.id, cat.id);
+    expect(getSessionCountInCategory(cat.id)).toBe(2);
+    setSessionCategoryRow(s1.id, null);
+    expect(getSessionCountInCategory(cat.id)).toBe(1);
   });
 });

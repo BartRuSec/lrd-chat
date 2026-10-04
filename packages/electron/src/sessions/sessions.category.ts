@@ -1,14 +1,14 @@
 import type { EmbeddingsConfig, Session } from '../types.js';
-import { setSessionCategoryRow, getSession } from './sessions.data.js';
+import { setSessionCategoryRow, getSession, getSessionCountInCategory } from './sessions.data.js';
 import { getFirstExchangeText } from '../messages/messages.js';
 import { resolveEmbeddings } from '../embeddings/embeddings.js';
-import { sessionEmbeddingText, withE5Prefix } from '../classification/classification.embeddingClassifier.js';
 import {
-  getCategoryMemberCount,
+  sessionEmbeddingText,
+  withE5Prefix,
   foldSessionIntoCategoryCentroid,
   unfoldSessionFromCategoryCentroid,
   centroidRebuildScheduler,
-} from '../classification/classification.centroid.js';
+} from '../classification/classification.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 
 /**
@@ -40,8 +40,8 @@ export const moveSessionToCategory = (
   if (embeddingsConfig && fromCategoryId !== categoryId) {
     const resolved = resolveEmbeddings(embeddingsConfig);
     if (resolved) {
-      const fromNeedsRebuild = fromCategoryId !== null && getCategoryMemberCount(fromCategoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
-      const toNeedsRebuild = categoryId !== null && getCategoryMemberCount(categoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+      const fromNeedsRebuild = fromCategoryId !== null && getSessionCountInCategory(fromCategoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+      const toNeedsRebuild = categoryId !== null && getSessionCountInCategory(categoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
       if (fromCategoryId && fromNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(fromCategoryId, resolved);
       if (categoryId && toNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(categoryId, resolved);
 

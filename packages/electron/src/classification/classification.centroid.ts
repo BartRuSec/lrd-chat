@@ -43,12 +43,6 @@ export const categoryHasEmbedding = (categoryId: string): boolean => {
   return row?.embedding != null;
 };
 
-export const getCategoryMemberCount = (categoryId: string): number => {
-  const db = getDb();
-  const row = db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE category_id = ?').get(categoryId) as { n: number };
-  return row.n;
-};
-
 /** A category's up-to-`CATEGORY_CENTROID_MAX_MEMBERS` most-recently-active member sessions' first exchange text. */
 export const getCategoryMemberSessionTexts = (
   categoryId: string,
@@ -166,20 +160,6 @@ export const getActiveClassifiableCategories = (model: string): ClassifiableCate
     .map((r) => ({ id: r.id, embedding: decodeEmbedding(r.embedding) }))
     .filter((c): c is ClassifiableCategory => c.embedding !== null)
     .map((c) => ({ id: c.id, embedding: normalizeVector(c.embedding) }));
-};
-
-/** One session's first user/assistant message text, for `session:setCategory`'s fold/unfold-on-move. */
-export const getSessionFirstExchangeText = (sessionId: string): { userMsg: string; aiMsg: string } | null => {
-  const db = getDb();
-  const userStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
-  );
-  const aiStmt = db.prepare(
-    "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created_at ASC LIMIT 1",
-  );
-  const userMsg = (userStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
-  const aiMsg = (aiStmt.get(sessionId) as { content: string } | undefined)?.content ?? '';
-  return userMsg === '' && aiMsg === '' ? null : { userMsg, aiMsg };
 };
 
 /**

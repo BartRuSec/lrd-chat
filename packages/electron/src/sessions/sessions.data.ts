@@ -142,3 +142,7 @@ export const setSessionCategoryRow = (
 /** The ids of every session assigned to a category — used by `categories.ts`'s `deleteCategory('with-sessions')`. */
 export const getSessionIdsByCategory = (categoryId: string): string[] =>
   (getDb().prepare('SELECT id FROM sessions WHERE category_id = ?').all(categoryId) as Array<{ id: string }>).map((r) => r.id);
+
+/** How many sessions currently sit in a category — used by `sessions.category.ts` to decide whether a move needs an exact fold/unfold or a bounded-sample background rebuild. */
+export const getSessionCountInCategory = (categoryId: string): number =>
+  (getDb().prepare('SELECT COUNT(*) AS n FROM sessions WHERE category_id = ?').get(categoryId) as { n: number }).n;

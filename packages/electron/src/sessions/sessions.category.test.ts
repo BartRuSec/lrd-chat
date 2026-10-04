@@ -8,6 +8,7 @@ const mockSessionsData = {
     return { ...session, categoryId };
   }),
   getSession: vi.fn(() => null as Session | null),
+  getSessionCountInCategory: vi.fn(() => 0), // well under the cap by default — the fold/unfold path
 };
 
 const mockSessions: Session[] = [];
@@ -16,8 +17,7 @@ const mockMessages = {
   getFirstExchangeText: vi.fn(() => null as { userMsg: string; aiMsg: string } | null),
 };
 
-const mockCentroid = {
-  getCategoryMemberCount: vi.fn(() => 0), // well under the cap by default — the fold/unfold path
+const mockClassification = {
   foldSessionIntoCategoryCentroid: vi.fn(),
   unfoldSessionFromCategoryCentroid: vi.fn(),
   centroidRebuildScheduler: { scheduleRebuild: vi.fn() },
@@ -29,16 +29,12 @@ vi.mock('./sessions.data.js', () => mockSessionsData);
 
 vi.mock('../messages/messages.js', () => mockMessages);
 
-vi.mock('../classification/classification.centroid.js', () => ({
-  getCategoryMemberCount: mockCentroid.getCategoryMemberCount,
-  foldSessionIntoCategoryCentroid: mockCentroid.foldSessionIntoCategoryCentroid,
-  unfoldSessionFromCategoryCentroid: mockCentroid.unfoldSessionFromCategoryCentroid,
-  centroidRebuildScheduler: mockCentroid.centroidRebuildScheduler,
-}));
-
-vi.mock('../classification/classification.embeddingClassifier.js', () => ({
+vi.mock('../classification/classification.js', () => ({
   sessionEmbeddingText: (userMsg: string, aiMsg: string) => `${userMsg}|${aiMsg}`,
   withE5Prefix: (_key: string, _kind: 'query' | 'passage', texts: string[]) => texts,
+  foldSessionIntoCategoryCentroid: mockClassification.foldSessionIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid: mockClassification.unfoldSessionFromCategoryCentroid,
+  centroidRebuildScheduler: mockClassification.centroidRebuildScheduler,
 }));
 
 vi.mock('../embeddings/embeddings.js', () => ({
@@ -92,7 +88,7 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', 'cat-1');
     await flush();
     expect(mockResolveEmbeddings).not.toHaveBeenCalled();
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
 
   it('does nothing extra when the category is unchanged (same id)', async () => {
@@ -111,8 +107,8 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
     await flush();
 
-    expect(mockCentroid.unfoldSessionFromCategoryCentroid).not.toHaveBeenCalled();
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', vector);
+    expect(mockClassification.unfoldSessionFromCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', vector);
   });
 
   it('unfolds from the source AND folds into the destination when moving between two categories', async () => {
@@ -124,8 +120,8 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', 'cat-new', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
     await flush();
 
-    expect(mockCentroid.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-new', vector);
+    expect(mockClassification.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
+    expect(mockClassification.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-new', vector);
   });
 
   it('unfolds from the source only when moving to top level (null)', async () => {
@@ -137,8 +133,8 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', null, { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
     await flush();
 
-    expect(mockCentroid.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
 
   it('does nothing when no embeddings backend is usable (resolveEmbeddings returns null)', async () => {
@@ -148,7 +144,7 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
     await flush();
 
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
 
   it('does nothing when the session has no messages yet', async () => {
@@ -159,7 +155,7 @@ describe('moveSessionToCategory', () => {
     moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
     await flush();
 
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
 
   it('the move itself is synchronous — the returned session does not wait on the fold/unfold embed call', () => {
@@ -174,7 +170,7 @@ describe('moveSessionToCategory', () => {
     const result = moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
 
     expect(result).toEqual(expect.objectContaining({ id: 's1', categoryId: 'cat-1' }));
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled(); // still pending
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled(); // still pending
     resolveEmbed([new Float32Array([1, 0])]); // avoid an unhandled-rejection dangling from the test
   });
 
@@ -185,6 +181,6 @@ describe('moveSessionToCategory', () => {
 
     expect(() => moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' })).not.toThrow();
     await flush();
-    expect(mockCentroid.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
 });

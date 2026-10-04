@@ -278,15 +278,6 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
     expect(centroid.getCategoryMemberSessionTexts(cat.id)).toHaveLength(CATEGORY_CENTROID_MAX_MEMBERS);
   });
 
-  it('getSessionFirstExchangeText returns null for a session with no messages, the text otherwise', () => {
-    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    expect(centroid.getSessionFirstExchangeText(s1.id)).toBeNull();
-
-    messages.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hi' });
-    messages.addMessage({ id: 'm2', sessionId: s1.id, role: 'assistant', content: 'hello' });
-    expect(centroid.getSessionFirstExchangeText(s1.id)).toEqual({ userMsg: 'hi', aiMsg: 'hello' });
-  });
-
   it('unfoldSessionFromCategoryCentroid exactly reverses foldSessionIntoCategoryCentroid (raw-sum subtraction)', () => {
     const a = categories.createCategory('Work');
     categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
@@ -317,20 +308,6 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
     const a = categories.createCategory('Work');
     expect(() => centroid.unfoldSessionFromCategoryCentroid(a.id, new Float32Array([1, 0]))).not.toThrow();
     expect(centroid.getActiveClassifiableCategories('m1')).toHaveLength(0);
-  });
-});
-
-describe('getCategoryMemberCount', () => {
-  it('counts a category’s currently-assigned sessions', () => {
-    const cat = categories.createCategory('Work');
-    expect(centroid.getCategoryMemberCount(cat.id)).toBe(0);
-    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    setSessionCategoryRow(s1.id, cat.id);
-    setSessionCategoryRow(s2.id, cat.id);
-    expect(centroid.getCategoryMemberCount(cat.id)).toBe(2);
-    setSessionCategoryRow(s1.id, null);
-    expect(centroid.getCategoryMemberCount(cat.id)).toBe(1);
   });
 });
 
