@@ -1,5 +1,6 @@
 import type { Category } from '../types.js';
 import { getDb } from '../db/db.js';
+import { withTransaction } from '../db/transaction.js';
 import {
   getCategory,
   getCategoriesNeedingEmbedding,
@@ -26,9 +27,13 @@ import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 /**
  * Private, pre-existing distinct concern: fold/unfold/rebuild orchestration and the classify
  * commit step. Everything here that touches `categories`/`sessions`/`messages` data goes through
- * each module's single `.data.ts` entry point — classification's documented READ exception (see
- * `classification/AGENTS.md`) — except `commitAutoClassification`'s `setSessionCategoryRow` call,
- * which is the narrower documented WRITE exception.
+ * each module's single `.data.ts` entry point (see `classification/AGENTS.md` for the exact
+ * read/write exception list) — plain reads (`getCategoriesNeedingEmbedding`, `categoryHasEmbedding`,
+ * `getActiveClassifiableCategoryEmbeddings`) are the READ exception; writing a category's
+ * embedding columns (`setCategoryEmbedding`, `foldSessionIntoCategoryCentroid`,
+ * `foldSessionsIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid`) and
+ * `commitAutoClassification`'s `setSessionCategoryRow` call are two SEPARATE, narrower WRITE
+ * exceptions — don't conflate either with the read exception.
  */
 
 export { getCategoriesNeedingEmbedding, categoryHasEmbedding, foldSessionIntoCategoryCentroid, foldSessionsIntoCategoryCentroid, unfoldSessionFromCategoryCentroid };
@@ -80,21 +85,14 @@ export const commitAutoClassification = (sessionId: string, categoryId: string):
 };
 
 /** Bulk variant of `commitAutoClassification` — one transaction. Returns the `sessionId`s actually assigned. */
-export const commitAutoClassifications = (assignments: Array<{ sessionId: string; categoryId: string }>): string[] => {
-  const db = getDb();
-  const assignedIds: string[] = [];
-  db.exec('BEGIN');
-  try {
+export const commitAutoClassifications = (assignments: Array<{ sessionId: string; categoryId: string }>): string[] =>
+  withTransaction(getDb(), () => {
+    const assignedIds: string[] = [];
     for (const a of assignments) {
       if (commitAutoClassification(a.sessionId, a.categoryId)) assignedIds.push(a.sessionId);
     }
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-  db.exec('COMMIT');
-  return assignedIds;
-};
+    return assignedIds;
+  });
 
 /** Currently-unassigned sessions with their first user/assistant message text, for "Autoclassify". */
 export const getUnassignedSessionsForClassification = (

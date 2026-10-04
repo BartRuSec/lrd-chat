@@ -56,33 +56,40 @@ embeddings-backend plumbing, not a classification decision.
   the JOIN would force N+1 queries for purity's sake.
 
 ## Known gotchas
+This module has THREE separate, narrower-than-"logic-to-logic" exceptions — don't conflate them:
+
 - **Read exception**: this module may call `categories/categories.data.ts`, `sessions/sessions.data.ts`,
   and `messages/messages.data.ts` directly — each module's single persistence entry point — for
-  cross-table analytical reads that don't belong to any one module's own workflow:
-  `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`,
-  `setCategoryEmbedding`, `foldSessionIntoCategoryCentroid`, `foldSessionsIntoCategoryCentroid`,
-  `unfoldSessionFromCategoryCentroid` (all from `categories.data.ts`, re-exported from
-  `categories.embedding.data.ts`); `getRecentSessionIdsInCategory`, `getRecentSessionIdsInCategories`,
+  cross-table analytical reads that don't belong to any one module's own workflow: plain reads
+  `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`
+  (from `categories.data.ts`); `getRecentSessionIdsInCategory`, `getRecentSessionIdsInCategories`,
   `getUnassignedSessionIds` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
   `messages.data.ts`). It must never import another module's **logic** entry (`categories.ts`,
   `sessions.ts`, `messages.ts`) for this — only `.data.ts` entries.
-- **Write exception — a stronger, separate thing from the read exception above**:
-  `classification.centroid.ts`'s `commitAutoClassification` writes to `sessions` via
-  `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `sessions.ts`'s
-  `moveSessionToCategory` fold orchestration entirely — bulk/auto classification folds separately
-  in its own batched step (`foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`),
-  and going through `moveSessionToCategory` would both nest a transaction and double-fire the fold.
-  The call site carries a comment pointing back to `sessions/AGENTS.md`; don't remove it without
-  re-reading why.
-- `foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`/`unfoldSessionFromCategoryCentroid`
-  are now near-total pass-throughs to `categories.embedding.data.ts` (the actual read-modify-write
-  arithmetic on the `embedding`/`embedding_count` columns lives there, self-contained — it does NOT
-  import this module's vector-math helpers, to avoid a `categories/` → `classification/` dependency
-  running the wrong direction). `classification.centroid.ts` still owns `rebuildCategoryCentroid`
-  (calls `classification.embeddingClassifier.ts`'s `sumVectors`, then `categories.data.ts`'s
-  `setCategoryEmbedding`) and `getActiveClassifiableCategories` (calls `categories.data.ts`'s raw
-  decode, then `normalizeVector`) — the composition of persistence + vector math stays here, not
-  in `categories/`.
+- **Write exception — categories' embedding columns**: `setCategoryEmbedding`,
+  `foldSessionIntoCategoryCentroid`, `foldSessionsIntoCategoryCentroid`,
+  `unfoldSessionFromCategoryCentroid` all WRITE to `categories`' `embedding`/`embedding_model`/
+  `embedding_count` columns via `categories.data.ts` (re-exported from `categories.embedding.data.ts`)
+  — a write, not a read, even though it's reached the same way as the read exception above. Kept
+  separate here because a write bypassing a module's own entry is a stronger exception than a read,
+  per this plan's convention (see `sessions/AGENTS.md`'s parallel write exception below).
+- **Write exception — session category assignment**: `classification.centroid.ts`'s
+  `commitAutoClassification` writes to `sessions` via `sessions.data.ts`'s `setSessionCategoryRow`
+  directly, bypassing `sessions.ts`'s `moveSessionToCategory` fold orchestration entirely —
+  bulk/auto classification folds separately in its own batched step
+  (`foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`), and going through
+  `moveSessionToCategory` would both nest a transaction and double-fire the fold. The call site
+  carries a comment pointing back to `sessions/AGENTS.md`; don't remove it without re-reading why.
+
+`foldSessionIntoCategoryCentroid`/`foldSessionsIntoCategoryCentroid`/`unfoldSessionFromCategoryCentroid`
+are now near-total pass-throughs to `categories.embedding.data.ts` (the actual read-modify-write
+arithmetic on the `embedding`/`embedding_count` columns lives there, self-contained — it does NOT
+import this module's vector-math helpers, to avoid a `categories/` → `classification/` dependency
+running the wrong direction). `classification.centroid.ts` still owns `rebuildCategoryCentroid`
+(calls `classification.embeddingClassifier.ts`'s `sumVectors`, then `categories.data.ts`'s
+`setCategoryEmbedding`) and `getActiveClassifiableCategories` (calls `categories.data.ts`'s raw
+decode, then `normalizeVector`) — the composition of persistence + vector math stays here, not
+in `categories/`.
 - `getCategoryMemberCount` was removed from this module entirely (not just renamed) —
   `sessions/sessions.category.ts` now answers "how many sessions sit in category X" from its own
   sibling `sessions.data.ts`'s `getSessionCountInCategory` instead of reaching into classification
@@ -96,6 +103,6 @@ embeddings-backend plumbing, not a classification decision.
 - Called by: `ipc/categories.ts` (all `categor:classify*`/`refreshCentroids`/`calibrat*`/
   `checkCalibrationEligibility` channels), `sessions/sessions.category.ts` (`foldSessionIntoCategoryCentroid`,
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`, `withE5Prefix`).
-- Exceptions to "logic-to-logic only": the read exception and the write exception documented above
-  — kept as two separate items, not folded together, since a write bypassing another module's own
-  orchestration is a stronger exception than a read.
+- Exceptions to "logic-to-logic only": the one read exception and the two write exceptions
+  documented above — kept as three separate items, not folded together, since a write bypassing
+  another module's own orchestration is a stronger exception than a read.

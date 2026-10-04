@@ -88,8 +88,11 @@ prefix groups by feature area, not by owning module.
   reorder/setCollapsed/setContent` channels).
 - Exceptions to "logic-to-logic only": the one documented above (writing
   `sessions.data.ts`'s `deleteSessionRow` directly instead of going through
-  `sessions.ts`'s `deleteSession`). Separately, `classification/`'s read
-  exception lets it import `categories.data.ts` directly (including the
-  exported `rowToCategory`, and the embedding read/write primitives
-  re-exported from `categories.embedding.data.ts`) for its own cross-table
-  analytical reads — see `classification/AGENTS.md`.
+  `sessions.ts`'s `deleteSession`). Separately, `classification/` has both a
+  read exception (importing `categories.data.ts` directly — including the
+  exported `rowToCategory` — for its own cross-table analytical reads) and a
+  narrower write exception (writing this module's embedding columns via
+  `setCategoryEmbedding`/`foldSessionIntoCategoryCentroid`/
+  `foldSessionsIntoCategoryCentroid`/`unfoldSessionFromCategoryCentroid`,
+  re-exported from `categories.embedding.data.ts`) — see
+  `classification/AGENTS.md` for both, documented separately there.

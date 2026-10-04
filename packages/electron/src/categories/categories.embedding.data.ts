@@ -6,8 +6,12 @@ import type { CategoryRow } from './categories.types.js';
  * (`embedding`, `embedding_model`, `embedding_count`) — raw blob
  * encode/decode and the read/write primitives `classification/` composes
  * into actual classification behavior. Re-exported through `categories.data.ts`,
- * the single data entry point `classification/`'s documented read exception
- * (see `classification/AGENTS.md`) may import directly.
+ * the single data entry point `classification/`'s documented exceptions (see
+ * `classification/AGENTS.md`) may import directly: the plain reads
+ * (`getCategoriesNeedingEmbedding`, `categoryHasEmbedding`,
+ * `getActiveClassifiableCategoryEmbeddings`) are its READ exception; writing
+ * the embedding columns from here (`setCategoryEmbedding`, the `fold*`/`unfold*`
+ * functions) is a separate, narrower WRITE exception — not the same thing.
  */
 
 const decodeEmbedding = (blob: Buffer | null): Float32Array | null => {
