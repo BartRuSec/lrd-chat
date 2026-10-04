@@ -69,6 +69,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 const db = await import('../db.js');
+const { getAllMcpServers } = await import('../../mcp/mcp.data.js');
 
 let tmpDir: string;
 let dbFile: string;
@@ -163,7 +164,7 @@ describe('migration0003 (mcp_servers config_json)', () => {
     ]);
     db.setDbPathForTests(dbFile);
 
-    const loaded = db.getAllMcpServers();
+    const loaded = getAllMcpServers();
 
     expect(loaded).toHaveLength(1);
     expect(loaded[0]).toMatchObject({
@@ -195,7 +196,7 @@ describe('migration0003 (mcp_servers config_json)', () => {
     ]);
     db.setDbPathForTests(dbFile);
 
-    const loaded = db.getAllMcpServers();
+    const loaded = getAllMcpServers();
 
     expect(loaded[0]).toMatchObject({
       id: 's2',
@@ -215,7 +216,7 @@ describe('migration0003 (mcp_servers config_json)', () => {
       { id: 's1', name: 'Echo', type: 'stdio', command: 'node x.js', enabled: 1, created_at: 1, updated_at: 1 },
     ]);
     db.setDbPathForTests(dbFile);
-    db.getAllMcpServers(); // triggers the lazy getDb() → initSchema() → migration run
+    getAllMcpServers(); // triggers the lazy getDb() → initSchema() → migration run
 
     const raw = new Database(dbFile);
     const row = raw.prepare('SELECT * FROM mcp_servers').get() as Record<string, unknown>;

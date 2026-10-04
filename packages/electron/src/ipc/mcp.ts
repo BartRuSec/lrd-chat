@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron';
-import * as db from '../db/db.js';
+import * as db from '../mcp/mcp.data.js';
 import { mcpManager } from '../mcp/mcp.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import { validateMcpServerInput } from '@lrdchat/mcpValidation';

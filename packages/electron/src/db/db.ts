@@ -2,10 +2,9 @@ import Database from 'better-sqlite3';
 import { app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Session, Category, CategoryContentInput, Message, MessageToolCall, Attachment, AttachmentMeta, McpServer, NewMcpServerInput, SessionSearchHit } from '../types.js';
+import type { Session, Category, CategoryContentInput, Message, MessageToolCall, Attachment, AttachmentMeta, SessionSearchHit } from '../types.js';
 import { searchChatContent } from './ftsSearch.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
-import { serializeMcpServerConfig, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import { initSchema } from './migrate.js';
 
 export { initSchema };
@@ -82,16 +81,6 @@ interface AttachmentMetaRow {
   extractedBy: string | null;
 }
 
-interface McpServerRow {
-  id: string;
-  name: string;
-  type: 'stdio' | 'http';
-  enabled: number;
-  config_json: string;
-  created_at: number;
-  updated_at: number;
-}
-
 function rowToSession(row: SessionRow): Session {
   return {
     id: row.id,
@@ -155,46 +144,6 @@ function rowToMessage(row: MessageRow): Message {
     model: row.model ?? undefined,
     createdAt: row.created_at,
     ...(toolCalls ? { toolCalls } : {}),
-  };
-}
-
-/** Parses `mcp_servers.config_json` — trusted (this app always wrote it via `serializeMcpServerConfig`); falls back to an empty body if it's ever corrupt. */
-function parseConfigJson(raw: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
-  } catch {
-    // fall through
-  }
-  return {};
-}
-
-function rowToMcpServer(row: McpServerRow): McpServer {
-  const body = parseConfigJson(row.config_json);
-  return {
-    id: row.id,
-    name: row.name,
-    type: row.type,
-    command: typeof body.command === 'string' ? body.command : undefined,
-    args: Array.isArray(body.args) ? (body.args as string[]) : undefined,
-    url: typeof body.url === 'string' ? body.url : undefined,
-    headers:
-      body.headers && typeof body.headers === 'object' && !Array.isArray(body.headers)
-        ? (body.headers as Record<string, string>)
-        : undefined,
-    env:
-      body.env && typeof body.env === 'object' && !Array.isArray(body.env)
-        ? (body.env as Record<string, string>)
-        : undefined,
-    apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
-    enabled: row.enabled === 1,
-    // Pre-v7 rows/inputs read back as true (allowAttachments only ever
-    // serialized when explicitly false — see serializeMcpServerConfig).
-    allowAttachments: body.allowAttachments !== false,
-    maxToolCalls: typeof body.maxToolCalls === 'number' ? body.maxToolCalls : MCP_DEFAULT_TOOL_CALLS_PER_TURN,
-    timeout: typeof body.timeout === 'number' ? body.timeout : undefined,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
   };
 }
 
@@ -781,92 +730,6 @@ export function getFile(attachmentId: string): { data: Uint8Array; mime: string 
   const row = stmt.get(attachmentId) as { data: Uint8Array; mime_type: string } | null;
   if (!row) return null;
   return { data: row.data, mime: row.mime_type };
-}
-
-/** Coerces a stored/supplied limit to a valid value: integer ≥ 0, else the default. */
-const normalizeMaxToolCalls = (value: unknown): number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0
-    ? value
-    : MCP_DEFAULT_TOOL_CALLS_PER_TURN;
-
-/** Builds the `mcp_servers.config_json` value — the connection body only (name/type/enabled are separate columns). */
-const buildConfigJson = (input: NewMcpServerInput): string => {
-  const config: ParsedMcpServerConfig = {
-    type: input.type,
-    command: input.command,
-    args: input.args,
-    url: input.url,
-    headers: input.headers,
-    env: input.env,
-    apiKey: input.apiKey,
-    allowAttachments: input.allowAttachments,
-    maxToolCalls: normalizeMaxToolCalls(input.maxToolCalls),
-    timeout: input.timeout,
-  };
-  return JSON.stringify(serializeMcpServerConfig(config));
-};
-
-export function addMcpServer(input: NewMcpServerInput): McpServer {
-  const now = Date.now();
-  const id = crypto.randomUUID();
-  const db = getDb();
-  const stmt = db.prepare(`
-    INSERT INTO mcp_servers (id, name, type, enabled, config_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  stmt.run(id, input.name, input.type, input.enabled ? 1 : 0, buildConfigJson(input), now, now);
-  // `maxToolCalls` AFTER `...input` — otherwise the spread re-echoes the
-  // input's (possibly absent) value instead of the normalized stored one.
-  return {
-    ...input,
-    allowAttachments: input.allowAttachments !== false,
-    maxToolCalls: normalizeMaxToolCalls(input.maxToolCalls),
-    id,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-/**
- * Updates every mutable field of an MCP server (full-row UPDATE — covers
- * type switches stdio↔http because the dialog sends the complete config).
- * Returns the refreshed record, or `null` for unknown ids (so the IPC
- * handler can surface a clean "not found" error).
- */
-export function updateMcpServer(id: string, input: NewMcpServerInput): McpServer | null {
-  const now = Date.now();
-  const db = getDb();
-  const stmt = db.prepare(`
-    UPDATE mcp_servers
-    SET name = ?, type = ?, enabled = ?, config_json = ?, updated_at = ?
-    WHERE id = ?
-  `);
-  stmt.run(input.name, input.type, input.enabled ? 1 : 0, buildConfigJson(input), now, id);
-  return getMcpServer(id);
-}
-
-export function deleteMcpServer(id: string): void {
-  const db = getDb();
-  db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(id);
-}
-
-export function getAllMcpServers(): McpServer[] {
-  const db = getDb();
-  const stmt = db.prepare('SELECT * FROM mcp_servers ORDER BY created_at ASC, rowid ASC');
-  return (stmt.all() as McpServerRow[]).map(rowToMcpServer);
-}
-
-export function getMcpServer(id: string): McpServer | null {
-  const db = getDb();
-  const stmt = db.prepare('SELECT * FROM mcp_servers WHERE id = ?');
-  const row = stmt.get(id) as McpServerRow | undefined;
-  return row ? rowToMcpServer(row) : null;
-}
-
-export function setMcpServerEnabled(id: string, enabled: boolean): void {
-  const db = getDb();
-  const stmt = db.prepare('UPDATE mcp_servers SET enabled = ?, updated_at = ? WHERE id = ?');
-  stmt.run(enabled ? 1 : 0, Date.now(), id);
 }
 
 export function closeDb(): void {

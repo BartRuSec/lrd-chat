@@ -25,7 +25,7 @@ vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
 }));
 
-vi.mock('../db/db.js', () => mockDb);
+vi.mock('../mcp/mcp.data.js', () => mockDb);
 vi.mock('../mcp/mcp.js', () => ({
   mcpManager: mockMcpManager,
 }));

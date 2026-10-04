@@ -13,7 +13,8 @@ import { registerAIHandlers } from './ipc/ai.js';
 import { registerFileHandlers } from './ipc/files.js';
 import { registerSettingsHandlers } from './ipc/settings.js';
 import { setMainWindow } from './ipc/app.js';
-import { closeDb, getAllMcpServers } from './db/db.js';
+import { closeDb } from './db/db.js';
+import { getAllMcpServers } from './mcp/mcp.data.js';
 import { registerMcpHandlers } from './ipc/mcp.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 
