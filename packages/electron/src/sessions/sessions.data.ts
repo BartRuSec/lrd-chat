@@ -138,3 +138,7 @@ export const setSessionCategoryRow = (
   if (!refreshed) throw new Error(`setSessionCategoryRow: session '${sessionId}' vanished before refresh`);
   return refreshed;
 };
+
+/** The ids of every session assigned to a category — used by `categories.ts`'s `deleteCategory('with-sessions')`. */
+export const getSessionIdsByCategory = (categoryId: string): string[] =>
+  (getDb().prepare('SELECT id FROM sessions WHERE category_id = ?').all(categoryId) as Array<{ id: string }>).map((r) => r.id);

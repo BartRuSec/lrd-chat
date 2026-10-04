@@ -64,6 +64,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 const db = await import('../db.js');
+const categories = await import('../../categories/categories.js');
 
 let tmpDir: string;
 let dbFile: string;
@@ -147,6 +148,6 @@ describe('migration0006 (category embedding centroid)', () => {
     seedOldDb([{ id: 'c1', name: 'Work', description: 'client emails', embedding_model: 'local:Xenova/multilingual-e5-small' }]);
     db.setDbPathForTests(dbFile);
 
-    expect(db.getCategory('c1')).toMatchObject({ id: 'c1', name: 'Work', description: 'client emails' });
+    expect(categories.getCategory('c1')).toMatchObject({ id: 'c1', name: 'Work', description: 'client emails' });
   });
 });

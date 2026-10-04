@@ -24,7 +24,6 @@ const mockDb = {
   reorderCategories: vi.fn(),
   setCategoryCollapsed: vi.fn(),
   setCategoryContent: vi.fn(() => null as Category | null),
-  getCategory: vi.fn(() => null as Category | null),
   getSession: vi.fn(() => null as Session | null),
 };
 
@@ -54,7 +53,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: mockGetAllWindows },
 }));
 
-vi.mock('../db/db.js', () => ({
+vi.mock('../categories/categories.js', () => ({
   getAllCategories: mockDb.getAllCategories,
   createCategory: mockDb.createCategory,
   renameCategory: mockDb.renameCategory,
@@ -62,7 +61,6 @@ vi.mock('../db/db.js', () => ({
   reorderCategories: mockDb.reorderCategories,
   setCategoryCollapsed: mockDb.setCategoryCollapsed,
   setCategoryContent: mockDb.setCategoryContent,
-  getCategory: mockDb.getCategory,
 }));
 
 vi.mock('../sessions/sessions.js', () => ({

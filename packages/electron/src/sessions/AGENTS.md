@@ -47,11 +47,11 @@ IPC-layer concern (the caller mints the id, same as `session:create`).
   transaction-naive by design — SQLite doesn't support nested `BEGIN`.
 
 ## Known gotchas
-- **Narrow exception**: `categories/`'s future `deleteCategory('with-sessions')` (not yet
-  implemented — lands in the categories reorg phase) will call `sessions.data.ts`'s
-  `deleteSessionRow` directly, inside its own transaction, rather than this module's public
-  `deleteSession` — going through `deleteSession` would try to open a second, nested transaction.
-  Don't "fix" that call site to use the public API once you see it; it's intentional.
+- **Narrow exception**: `categories/categories.ts`'s `deleteCategory('with-sessions')` calls
+  `sessions.data.ts`'s `deleteSessionRow` directly, inside its own transaction, rather than this
+  module's public `deleteSession` — going through `deleteSession` would open a second, nested
+  transaction. Don't "fix" that call site to use the public API; it's intentional. Documented in
+  both this file and `categories/AGENTS.md`.
 - **Write exception**: `classification/categoryCentroid.ts`'s `commitAutoClassification` calls
   `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `moveSessionToCategory`'s fold
   orchestration entirely — bulk/auto classification folds separately in its own batched step, and

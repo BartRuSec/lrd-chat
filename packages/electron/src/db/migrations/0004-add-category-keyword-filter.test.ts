@@ -64,6 +64,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 const db = await import('../db.js');
+const categories = await import('../../categories/categories.js');
 
 let tmpDir: string;
 let dbFile: string;
@@ -115,7 +116,7 @@ describe('migration0004 (categories keyword filter)', () => {
     seedOldDb([{ id: 'c1', name: 'Work', sort_order: 0, created_at: 1, updated_at: 1 }]);
     db.setDbPathForTests(dbFile);
 
-    const loaded = db.getAllCategories(); // triggers the lazy getDb() → initSchema() → migration run
+    const loaded = categories.getAllCategories(); // triggers the lazy getDb() → initSchema() → migration run
 
     expect(loaded).toHaveLength(1);
     expect(loaded[0]).toMatchObject({
@@ -130,7 +131,7 @@ describe('migration0004 (categories keyword filter)', () => {
     seedOldDb([{ id: 'c1', name: 'Work', sort_order: 2, collapsed: 1, created_at: 1, updated_at: 1 }]);
     db.setDbPathForTests(dbFile);
 
-    const loaded = db.getCategory('c1');
+    const loaded = categories.getCategory('c1');
 
     expect(loaded).toMatchObject({ id: 'c1', name: 'Work', collapsed: true });
   });

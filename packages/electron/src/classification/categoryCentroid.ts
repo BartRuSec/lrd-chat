@@ -1,5 +1,7 @@
 import type { Category } from '../types.js';
-import { getDb, getCategory, rowToCategory, type CategoryRow } from '../db/db.js';
+import { getDb } from '../db/db.js';
+import { getCategory, rowToCategory } from '../categories/categories.data.js';
+import type { CategoryRow } from '../categories/categories.types.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import {
   categoryEmbeddingText,

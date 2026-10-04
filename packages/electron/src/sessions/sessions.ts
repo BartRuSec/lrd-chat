@@ -73,5 +73,5 @@ export const forkSession = (params: ForkSessionParams): Session => {
   });
 };
 
-export { createSession, renameSession, getSession, getAllSessions, reorderSessions } from './sessions.data.js';
+export { createSession, renameSession, getSession, getAllSessions, reorderSessions, getSessionIdsByCategory } from './sessions.data.js';
 export { moveSessionToCategory } from './sessions.category.js';

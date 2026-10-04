@@ -1,5 +1,5 @@
 import { ipcMain, BrowserWindow } from 'electron';
-import * as db from '../db/db.js';
+import * as categories from '../categories/categories.js';
 import { getSession } from '../sessions/sessions.js';
 import {
   ensureCategoryEmbeddings,
@@ -46,7 +46,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:list', (): Category[] => {
     try {
-      return db.getAllCategories();
+      return categories.getAllCategories();
     } catch (error) {
       throw new Error(`Failed to list categories: ${error}`);
     }
@@ -54,7 +54,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:create', (_event, name: string): Category => {
     try {
-      return db.createCategory(name);
+      return categories.createCategory(name);
     } catch (error) {
       throw new Error(`Failed to create category: ${error}`);
     }
@@ -62,7 +62,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:rename', (_event, id: string, name: string): void => {
     try {
-      const renamed = db.renameCategory(id, name);
+      const renamed = categories.renameCategory(id, name);
       if (!renamed) throw new Error(`Category not found: ${id}`);
     } catch (error) {
       throw new Error(`Failed to rename category: ${error}`);
@@ -71,7 +71,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:delete', (_event, id: string, mode: 'with-sessions' | 'only'): void => {
     try {
-      db.deleteCategory(id, mode);
+      categories.deleteCategory(id, mode);
     } catch (error) {
       throw new Error(`Failed to delete category: ${error}`);
     }
@@ -79,7 +79,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:reorder', (_event, orderedIds: string[]): void => {
     try {
-      db.reorderCategories(orderedIds);
+      categories.reorderCategories(orderedIds);
     } catch (error) {
       throw new Error(`Failed to reorder categories: ${error}`);
     }
@@ -87,7 +87,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:setCollapsed', (_event, id: string, collapsed: boolean): void => {
     try {
-      db.setCategoryCollapsed(id, collapsed);
+      categories.setCategoryCollapsed(id, collapsed);
     } catch (error) {
       throw new Error(`Failed to update category: ${error}`);
     }
@@ -95,7 +95,7 @@ export function registerCategoryHandlers(): void {
 
   ipcMain.handle('categor:setContent', (_event, id: string, content: CategoryContentInput): Category => {
     try {
-      const updated = db.setCategoryContent(id, content);
+      const updated = categories.setCategoryContent(id, content);
       if (!updated) throw new Error(`Category not found: ${id}`);
       return updated;
     } catch (error) {

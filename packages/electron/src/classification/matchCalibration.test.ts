@@ -63,6 +63,7 @@ vi.mock('better-sqlite3', () => {
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }));
 
 import * as db from '../db/db.js';
+import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
@@ -98,8 +99,8 @@ describe('checkCalibrationEligibility', () => {
   });
 
   it('ineligible with only one qualifying category, however many sessions it has', () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
     for (let i = 0; i < 20; i++) makeSession(`a${i}`, a.id, 'CatA');
 
     const result = checkCalibrationEligibility();
@@ -108,10 +109,10 @@ describe('checkCalibrationEligibility', () => {
   });
 
   it('a category below the per-category minimum does not count as qualifying', () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
-    const b = db.createCategory('CatB');
-    db.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const b = categories.createCategory('CatB');
+    categories.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
     for (let i = 0; i < 10; i++) makeSession(`a${i}`, a.id, 'CatA');
     makeSession('b0', b.id, 'CatB'); // only 1 — below CALIBRATION_MIN_SESSIONS_PER_CATEGORY
 
@@ -121,9 +122,9 @@ describe('checkCalibrationEligibility', () => {
   });
 
   it('an inactive category is never counted, even with plenty of sessions', () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
-    const b = db.createCategory('CatB'); // never activated
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const b = categories.createCategory('CatB'); // never activated
     for (let i = 0; i < 10; i++) makeSession(`a${i}`, a.id, 'CatA');
     for (let i = 0; i < 10; i++) makeSession(`b${i}`, b.id, 'CatB');
 
@@ -133,10 +134,10 @@ describe('checkCalibrationEligibility', () => {
   });
 
   it('eligible once 2+ qualifying categories reach the total-session minimum', () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
-    const b = db.createCategory('CatB');
-    db.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const b = categories.createCategory('CatB');
+    categories.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
     for (let i = 0; i < 10; i++) makeSession(`a${i}`, a.id, 'CatA');
     for (let i = 0; i < 10; i++) makeSession(`b${i}`, b.id, 'CatB');
 
@@ -156,10 +157,10 @@ describe('runCalibration', () => {
   });
 
   it('two perfectly-separable categories: every session scores itself a perfect 1.0, 0.0 runner-up', async () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
-    const b = db.createCategory('CatB');
-    db.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const b = categories.createCategory('CatB');
+    categories.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
     for (let i = 0; i < 10; i++) makeSession(`a${i}`, a.id, 'CatA');
     for (let i = 0; i < 10; i++) makeSession(`b${i}`, b.id, 'CatB');
 
@@ -178,10 +179,10 @@ describe('runCalibration', () => {
   });
 
   it('never mutates a category centroid or a session assignment — purely read-only', async () => {
-    const a = db.createCategory('CatA');
-    db.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
-    const b = db.createCategory('CatB');
-    db.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
+    const a = categories.createCategory('CatA');
+    categories.setCategoryContent(a.id, { name: 'CatA', description: '', active: true });
+    const b = categories.createCategory('CatB');
+    categories.setCategoryContent(b.id, { name: 'CatB', description: '', active: true });
     for (let i = 0; i < 10; i++) makeSession(`a${i}`, a.id, 'CatA');
     for (let i = 0; i < 10; i++) makeSession(`b${i}`, b.id, 'CatB');
 

@@ -68,6 +68,7 @@ vi.mock('better-sqlite3', () => {
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }));
 
 import * as db from '../db/db.js';
+import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
@@ -89,9 +90,9 @@ afterEach(() => {
 
 describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategoryCentroid / getActiveClassifiableCategories', () => {
   it('an active category with no cached embedding needs one; an inactive category never does', () => {
-    const active = db.createCategory('Active');
-    db.setCategoryContent(active.id, { name: active.name, description: '', active: true });
-    const inactive = db.createCategory('Inactive');
+    const active = categories.createCategory('Active');
+    categories.setCategoryContent(active.id, { name: active.name, description: '', active: true });
+    const inactive = categories.createCategory('Inactive');
 
     const needing = centroid.getCategoriesNeedingEmbedding('m1').map((c) => c.id);
     expect(needing).toContain(active.id);
@@ -99,8 +100,8 @@ describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategor
   });
 
   it('a cached embedding computed with a DIFFERENT model is reported as stale', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
 
     expect(centroid.getCategoriesNeedingEmbedding('old-model')).toHaveLength(0); // fresh for THIS model
@@ -108,10 +109,10 @@ describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategor
   });
 
   it('rebuildCategoryCentroid round-trips through getActiveClassifiableCategories, ordered sort_order ASC', () => {
-    const a = db.createCategory('A');
-    const b = db.createCategory('B');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
-    db.setCategoryContent(b.id, { name: b.name, description: '', active: true });
+    const a = categories.createCategory('A');
+    const b = categories.createCategory('B');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    categories.setCategoryContent(b.id, { name: b.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(b.id, new Float32Array([0, 1, 0]), [], 'm1');
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
 
@@ -122,14 +123,14 @@ describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategor
   });
 
   it('getActiveClassifiableCategories omits an active category with no embedding yet', () => {
-    const a = db.createCategory('A');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('A');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     expect(centroid.getActiveClassifiableCategories('m1')).toHaveLength(0);
   });
 
   it('getActiveClassifiableCategories omits a category whose embedding came from a DIFFERENT model', () => {
-    const a = db.createCategory('A');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('A');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
 
     expect(centroid.getActiveClassifiableCategories('new-model')).toHaveLength(0);
@@ -140,7 +141,7 @@ describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategor
 describe('commitAutoClassification / commitAutoClassifications', () => {
   it('assigns an uncategorized session, placing it FIRST in the category', () => {
     const existing = sessions.createSession({ id: 'existing', name: 'Existing', model: 'gpt-4', systemPrompt: '' });
-    const cat = db.createCategory('React');
+    const cat = categories.createCategory('React');
     setSessionCategoryRow(existing.id, cat.id);
     const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
 
@@ -156,8 +157,8 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
 
   it('returns null and never overrides an already-categorized session', () => {
     const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const manual = db.createCategory('Manual');
-    const auto = db.createCategory('Auto');
+    const manual = categories.createCategory('Manual');
+    const auto = categories.createCategory('Auto');
     setSessionCategoryRow(s.id, manual.id);
 
     expect(centroid.commitAutoClassification(s.id, auto.id)).toBeNull();
@@ -165,10 +166,10 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
   });
 
   it('commitAutoClassifications assigns each in one batch, excluding any that lost the race to a manual move', () => {
-    const cat = db.createCategory('React');
+    const cat = categories.createCategory('React');
     const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const manual = db.createCategory('Manual');
+    const manual = categories.createCategory('Manual');
     setSessionCategoryRow(s2.id, manual.id); // s2 already categorized before the batch runs
 
     const assigned = centroid.commitAutoClassifications([
@@ -184,8 +185,8 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
 
 describe('centroid folding & rebuilding (embedding_count)', () => {
   it('foldSessionIntoCategoryCentroid averages the session vector in and increments embedding_count', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
 
     centroid.foldSessionIntoCategoryCentroid(a.id, new Float32Array([0, 1]));
@@ -197,14 +198,14 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('foldSessionIntoCategoryCentroid is a no-op when the category has no embedding yet', () => {
-    const a = db.createCategory('Work');
+    const a = categories.createCategory('Work');
     expect(() => centroid.foldSessionIntoCategoryCentroid(a.id, new Float32Array([1, 0]))).not.toThrow();
     expect(centroid.getActiveClassifiableCategories('m1')).toHaveLength(0);
   });
 
   it('foldSessionsIntoCategoryCentroid batches several sessions into one update, same result as folding one by one', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
 
     centroid.foldSessionsIntoCategoryCentroid(a.id, [new Float32Array([0, 1, 0]), new Float32Array([0, 0, 1])]);
@@ -215,8 +216,8 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('rebuildCategoryCentroid averages the seed with every member, count = members.length + 1', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
 
     centroid.rebuildCategoryCentroid(
       a.id,
@@ -232,8 +233,8 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('getCategoryMemberSessionTexts returns only the given category’s sessions with a real first exchange', () => {
-    const cat = db.createCategory('Work');
-    const other = db.createCategory('Other');
+    const cat = categories.createCategory('Work');
+    const other = categories.createCategory('Other');
     const member = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     setSessionCategoryRow(member.id, cat.id);
     messages.addMessage({ id: 'm1', sessionId: member.id, role: 'user', content: 'hi' });
@@ -248,7 +249,7 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('getCategoryMemberSessionTexts bounds to `limit` MOST-RECENTLY-ACTIVE members, not every member ever assigned', () => {
-    const cat = db.createCategory('Work');
+    const cat = categories.createCategory('Work');
     const older = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     setSessionCategoryRow(older.id, cat.id);
     messages.addMessage({ id: 'm1', sessionId: older.id, role: 'user', content: 'older' });
@@ -265,7 +266,7 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('getCategoryMemberSessionTexts defaults to CATEGORY_CENTROID_MAX_MEMBERS, not every member ever assigned', () => {
-    const cat = db.createCategory('Work');
+    const cat = categories.createCategory('Work');
     const raw = db.getDb();
     const total = CATEGORY_CENTROID_MAX_MEMBERS + 2;
     for (let i = 0; i < total; i++) {
@@ -287,8 +288,8 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('unfoldSessionFromCategoryCentroid exactly reverses foldSessionIntoCategoryCentroid (raw-sum subtraction)', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
     const before = centroid.getActiveClassifiableCategories('m1')[0].embedding.slice();
 
@@ -301,8 +302,8 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('unfoldSessionFromCategoryCentroid is a no-op when only the seed remains (embedding_count <= 1)', () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'm1');
     const before = centroid.getActiveClassifiableCategories('m1')[0].embedding.slice();
 
@@ -313,7 +314,7 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('unfoldSessionFromCategoryCentroid is a no-op when the category has no embedding yet', () => {
-    const a = db.createCategory('Work');
+    const a = categories.createCategory('Work');
     expect(() => centroid.unfoldSessionFromCategoryCentroid(a.id, new Float32Array([1, 0]))).not.toThrow();
     expect(centroid.getActiveClassifiableCategories('m1')).toHaveLength(0);
   });
@@ -321,7 +322,7 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
 
 describe('getCategoryMemberCount', () => {
   it('counts a category’s currently-assigned sessions', () => {
-    const cat = db.createCategory('Work');
+    const cat = categories.createCategory('Work');
     expect(centroid.getCategoryMemberCount(cat.id)).toBe(0);
     const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
@@ -335,7 +336,7 @@ describe('getCategoryMemberCount', () => {
 
 describe('getUnassignedSessionsForClassification', () => {
   it('only returns currently-unassigned sessions, with their first user/assistant message text', () => {
-    const other = db.createCategory('Other');
+    const other = categories.createCategory('Other');
     const unassigned = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: unassigned.id, role: 'user', content: 'hello there' });
     messages.addMessage({ id: 'm2', sessionId: unassigned.id, role: 'assistant', content: 'hi, how can I help?' });
@@ -382,7 +383,7 @@ describe('getUnassignedSessionsForClassification', () => {
   });
 
   it("repeated limited calls (composing to a 'start'-placement batch) compose the same final order as one unlimited pass", () => {
-    const cat = db.createCategory('React');
+    const cat = categories.createCategory('React');
     const raw = db.getDb();
     const make = (id: string, activityMs: number) => {
       sessions.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
@@ -416,8 +417,8 @@ describe('CentroidRebuildScheduler (via ensureCategoryEmbeddings / scheduleRebui
   const fakeEmbed = (vector: number[]) => (texts: string[]) => Promise.resolve(texts.map(() => Float32Array.from(vector)));
 
   it('a never-embedded category is rebuilt inline and awaited', async () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
 
     await centroid.ensureCategoryEmbeddings({ key: 'local:test-model', embed: fakeEmbed([1, 0]) });
 
@@ -425,8 +426,8 @@ describe('CentroidRebuildScheduler (via ensureCategoryEmbeddings / scheduleRebui
   });
 
   it('a category with an embedding from a DIFFERENT model is scheduled in the background, not awaited inline', async () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
 
     await centroid.ensureCategoryEmbeddings({ key: 'new-model', embed: fakeEmbed([0, 1]) });
@@ -440,8 +441,8 @@ describe('CentroidRebuildScheduler (via ensureCategoryEmbeddings / scheduleRebui
   it('scheduleRebuild cancels a pending rebuild and restarts it — only the LAST scheduled state is written', async () => {
     vi.useFakeTimers();
     try {
-      const a = db.createCategory('Work');
-      db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+      const a = categories.createCategory('Work');
+      categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
       centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0, 0]), [], 'm1');
 
       centroid.centroidRebuildScheduler.scheduleRebuild(a.id, { key: 'm1', embed: fakeEmbed([0, 1, 0]) });
@@ -460,8 +461,8 @@ describe('CentroidRebuildScheduler (via ensureCategoryEmbeddings / scheduleRebui
   });
 
   it('onStatusChange reports the pending count on schedule and completion, and the unsubscribe stops further notifications', async () => {
-    const a = db.createCategory('Work');
-    db.setCategoryContent(a.id, { name: a.name, description: '', active: true });
+    const a = categories.createCategory('Work');
+    categories.setCategoryContent(a.id, { name: a.name, description: '', active: true });
     centroid.rebuildCategoryCentroid(a.id, new Float32Array([1, 0]), [], 'old-model');
 
     const seen: number[] = [];
