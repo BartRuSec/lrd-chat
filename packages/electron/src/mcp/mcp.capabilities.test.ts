@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectPathArg, detectOutputArg, detectTools, selectHandler } from './capabilities.js';
+import { detectPathArg, detectOutputArg, detectTools, selectHandler } from './mcp.capabilities.js';
 import type { McpServerStatus } from '../types.js';
 
 /** The real Apache Tika MCP schemas — the server this feature was built for. */

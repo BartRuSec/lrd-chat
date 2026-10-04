@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { safeFilename, isReadableFile, resolveAttachmentPath, materializeAttachment, sweepWorkspace } from './workspace.js';
+import { safeFilename, isReadableFile, resolveAttachmentPath, materializeAttachment, sweepWorkspace } from './mcp.workspace.js';
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
 const attachment = { id: 'att-1', filename: 'doc.pdf', data: enc('%PDF-1.4') };

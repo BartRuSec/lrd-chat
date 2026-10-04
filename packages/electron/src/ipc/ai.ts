@@ -16,7 +16,7 @@ import type { ChatMessage, ChatContentPart, ApiType } from '../types.js';
 import type { StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, computeReasoningBudget } from '@lrdchat/constants';
-import { mcpManager } from '../mcp/manager.js';
+import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './mcpToolSet.js';
 import { EmptyMessagesError, toStreamError } from './streamError.js';
 import { registerAIEndpointProbeHandlers } from './aiEndpointProbes.js';

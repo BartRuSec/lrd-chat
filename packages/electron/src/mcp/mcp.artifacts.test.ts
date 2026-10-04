@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from './artifacts.js';
+import { outputCandidates, snapshotCandidates, detectProducedArtifacts } from './mcp.artifacts.js';
 
 let tmpDir: string;
 

@@ -21,17 +21,21 @@ vi.mock('../db/db.js', () => ({
   getFile: vi.fn(),
 }));
 
-vi.mock('../mcp/manager.js', () => ({
-  mcpManager: {
-    getStatuses: vi.fn(() => []),
-    getServerSummaries: vi.fn(() => []),
-    resolveQualifiedName: vi.fn(() => 'tika__Extract_Text_from_Document'),
-    callTool: vi.fn(),
-  },
-}));
+vi.mock('../mcp/mcp.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../mcp/mcp.js')>();
+  return {
+    ...actual,
+    mcpManager: {
+      getStatuses: vi.fn(() => []),
+      getServerSummaries: vi.fn(() => []),
+      resolveQualifiedName: vi.fn(() => 'tika__Extract_Text_from_Document'),
+      callTool: vi.fn(),
+    },
+  };
+});
 
 const db = await import('../db/db.js');
-const { mcpManager } = await import('../mcp/manager.js');
+const { mcpManager } = await import('../mcp/mcp.js');
 const { dialog } = await import('electron');
 const { registerFileHandlers } = await import('./files.js');
 const enc = (t: string): Uint8Array => new TextEncoder().encode(t);

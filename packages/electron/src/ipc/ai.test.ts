@@ -19,9 +19,10 @@ vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
 }));
 
-vi.mock('../mcp/manager.js', () => ({
-  mcpManager: mockMcpManager,
-}));
+vi.mock('../mcp/mcp.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../mcp/mcp.js')>();
+  return { ...actual, mcpManager: mockMcpManager };
+});
 
 /**
  * The streaming path no longer talks to `fetch` directly — `@ai-sdk/openai-

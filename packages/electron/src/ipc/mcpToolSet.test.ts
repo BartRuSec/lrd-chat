@@ -9,10 +9,6 @@ const mockMcpManager = {
   getToolCallLimits: vi.fn(),
 };
 
-vi.mock('../mcp/manager.js', () => ({
-  mcpManager: mockMcpManager,
-}));
-
 interface ProducedArtifact {
   filename: string;
   mimeType: string;
@@ -26,7 +22,7 @@ const mockArtifacts = {
   detectProducedArtifacts: vi.fn((_candidates: string[], _before: Map<string, number>): ProducedArtifact[] => []),
 };
 
-vi.mock('../mcp/artifacts.js', () => mockArtifacts);
+vi.mock('../mcp/mcp.js', () => ({ mcpManager: mockMcpManager, ...mockArtifacts }));
 
 const { buildAiSdkTools } = await import('./mcpToolSet.js');
 
