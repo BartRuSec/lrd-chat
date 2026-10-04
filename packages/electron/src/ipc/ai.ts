@@ -19,7 +19,6 @@ import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, DEFAULT_API_TYPE, computeReasoning
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './mcpToolSet.js';
 import { EmptyMessagesError, toStreamError } from './streamError.js';
-import { registerAIEndpointProbeHandlers } from './aiEndpointProbes.js';
 
 // Streaming keeps a longer inline budget than the probe/listing budget so its
 // behavior is unchanged by introducing FETCH_TIMEOUT (15s) for the latter.
@@ -427,6 +426,4 @@ export function registerAIHandlers(): void {
       throw error;
     }
   });
-
-  registerAIEndpointProbeHandlers();
 }

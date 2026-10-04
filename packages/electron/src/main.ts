@@ -10,6 +10,7 @@ import { registerCategoryHandlers } from './ipc/categories.js';
 import { registerLocalEmbeddingsHandlers } from './ipc/localEmbeddings.js';
 import { registerMessageHandlers } from './ipc/messages.js';
 import { registerAIHandlers } from './ipc/ai.js';
+import { registerAIEndpointProbeHandlers } from './ipc/aiEndpointProbes.js';
 import { registerFileHandlers } from './ipc/files.js';
 import { registerSettingsHandlers } from './ipc/settings.js';
 import { setMainWindow } from './ipc/app.js';
@@ -122,6 +123,7 @@ app.whenReady().then(() => {
   registerLocalEmbeddingsHandlers();
   registerMessageHandlers();
   registerAIHandlers();
+  registerAIEndpointProbeHandlers();
   registerFileHandlers();
   registerSettingsHandlers();
   registerMcpHandlers();
