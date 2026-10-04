@@ -15,4 +15,8 @@ export {
   searchSessionsByContent,
   getFirstExchangeText,
   getFirstExchangeTextBatch,
+  deleteFtsForSession,
+  getMessageIdsFromAnchor,
+  copyMessageWithFts,
+  copyAttachmentsForMessage,
 } from './messages.data.js';

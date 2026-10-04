@@ -1,0 +1,65 @@
+import type { EmbeddingsConfig, Session } from '../types.js';
+import { setSessionCategoryRow, getSession } from './sessions.data.js';
+import { getFirstExchangeText } from '../messages/messages.js';
+import { resolveEmbeddings } from '../embeddings/embeddings.js';
+import { sessionEmbeddingText, withE5Prefix } from '../classification/embeddingClassifier.js';
+import {
+  getCategoryMemberCount,
+  foldSessionIntoCategoryCentroid,
+  unfoldSessionFromCategoryCentroid,
+  centroidRebuildScheduler,
+} from '../classification/categoryCentroid.js';
+import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
+
+/**
+ * Private: manual category assignment — menu "Move to category" and drag &
+ * drop. Only `sessions.ts` imports this; a much heavier, different
+ * dependency profile than the rest of `sessions/` (pulls in `embeddings/`
+ * and `classification/`), which is why it's split out rather than living
+ * directly in the entry.
+ *
+ * The move itself stays fully synchronous (unchanged UX). If an embeddings
+ * backend is usable, this ALSO updates the affected categories' centroids —
+ * fire-and-forget, after the response is already sent, so a slow/unreachable
+ * embeddings backend never makes a move feel slow. A category still within
+ * `CATEGORY_CENTROID_MAX_MEMBERS` gets an exact incremental fold/unfold; a
+ * larger one (whose centroid is a bounded sample, not every member) gets a
+ * debounced background rebuild instead — cheap membership churn (rapid
+ * drags) coalesces into one rebuild of the final state rather than
+ * folding/unfolding sessions that may not even be part of the sample.
+ */
+export const moveSessionToCategory = (
+  sessionId: string,
+  categoryId: string | null,
+  embeddingsConfig?: EmbeddingsConfig,
+): Session => {
+  const before = getSession(sessionId);
+  const fromCategoryId = before?.categoryId ?? null;
+  const updated = setSessionCategoryRow(sessionId, categoryId);
+
+  if (embeddingsConfig && fromCategoryId !== categoryId) {
+    const resolved = resolveEmbeddings(embeddingsConfig);
+    if (resolved) {
+      const fromNeedsRebuild = fromCategoryId !== null && getCategoryMemberCount(fromCategoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+      const toNeedsRebuild = categoryId !== null && getCategoryMemberCount(categoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
+      if (fromCategoryId && fromNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(fromCategoryId, resolved);
+      if (categoryId && toNeedsRebuild) centroidRebuildScheduler.scheduleRebuild(categoryId, resolved);
+
+      const needsFold = (fromCategoryId && !fromNeedsRebuild) || (categoryId && !toNeedsRebuild);
+      if (needsFold) {
+        const text = getFirstExchangeText(sessionId);
+        if (text) {
+          resolved
+            .embed(withE5Prefix(resolved.key, 'query', [sessionEmbeddingText(text.userMsg, text.aiMsg)]))
+            .then(([vector]) => {
+              if (fromCategoryId && !fromNeedsRebuild) unfoldSessionFromCategoryCentroid(fromCategoryId, vector);
+              if (categoryId && !toNeedsRebuild) foldSessionIntoCategoryCentroid(categoryId, vector);
+            })
+            .catch((e: unknown) => console.error('Failed to update category centroids after move:', e));
+        }
+      }
+    }
+  }
+
+  return updated;
+};

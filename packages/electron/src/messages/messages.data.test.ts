@@ -69,6 +69,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 // Sessions haven't moved out of db/db.js yet (a later phase of the backend
 // reorg) — this file legitimately imports both until then.
 import * as db from '../db/db.js';
+import * as sessions from '../sessions/sessions.js';
 import * as messages from './messages.data.js';
 import { resetFtsBrokenForTests } from './messages.search.data.js';
 
@@ -88,7 +89,7 @@ afterEach(() => {
 
 describe('deleteMessagesFrom', () => {
   const seed = () => {
-    db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
     messages.addMessage({ id: 'm2', sessionId: 's', role: 'assistant', content: 'hello' });
     messages.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
@@ -126,7 +127,7 @@ describe('deleteMessagesFrom', () => {
 
   it('leaves another session entirely untouched', () => {
     seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'o1', sessionId: 'other', role: 'user', content: 'hi there' });
     messages.deleteMessagesFrom('s', 'm3');
     expect(messages.getMessages('other').map((m) => m.id)).toEqual(['o1']);
@@ -134,7 +135,7 @@ describe('deleteMessagesFrom', () => {
 
   it('throws on an anchor message that does not belong to the given session, deleting nothing', () => {
     seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
     const om = messages.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
 
     expect(() => messages.deleteMessagesFrom('s', om.id)).toThrow(/anchor message/);
@@ -146,7 +147,7 @@ describe('deleteMessagesFrom', () => {
 
 describe('messages — tool_calls round-trip', () => {
   it('addMessage persists toolCalls, getMessages parses them back', () => {
-    const session = db.createSession({ id: 's-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
     const toolCalls = [
       { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'done' as const, result: '42' },
       { callId: 'call_2', toolName: 'echo_server__fail', serverName: 'Echo Server', status: 'error' as const, error: 'boom' },
@@ -159,7 +160,7 @@ describe('messages — tool_calls round-trip', () => {
   });
 
   it('a message with no toolCalls round-trips with the field absent', () => {
-    const session = db.createSession({ id: 's-no-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's-no-tools', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'assistant', content: 'plain answer' });
 
     const loaded = messages.getMessages(session.id);
@@ -167,7 +168,7 @@ describe('messages — tool_calls round-trip', () => {
   });
 
   it('an assistant row can carry tool_calls with empty content (DB layer round-trips whatever status it is given — callers, e.g. finalizeTurn, decide what a settled "calling" status means)', () => {
-    const session = db.createSession({ id: 's-tools-only', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's-tools-only', name: 'S', model: 'gpt-4', systemPrompt: '' });
     const toolCalls = [
       { callId: 'call_1', toolName: 'echo_server__echo', serverName: 'Echo Server', status: 'calling' as const },
     ];
@@ -187,7 +188,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('addMessage indexes user and assistant rows immediately, excludes system rows', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world from user' });
     messages.addMessage({ id: 'm2', sessionId: session.id, role: 'assistant', content: 'hello world from assistant' });
     messages.addMessage({ id: 'm3', sessionId: session.id, role: 'system', content: '⏹ Generation stopped' });
@@ -203,21 +204,21 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('deleteSession removes the FTS rows too (explicit BEGIN/COMMIT path)', () => {
-    const s1 = db.createSession({ id: 's1', name: 'Gone', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'Kept', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'Gone', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'Kept', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'delete-me-phrase here' });
     messages.addMessage({ id: 'm2', sessionId: s2.id, role: 'user', content: 'keep-me-phrase here' });
     expect(messages.searchSessionsByContent('delete-me-phrase')).toHaveLength(1);
 
-    db.deleteSession(s1.id);
+    sessions.deleteSession(s1.id);
 
     expect(messages.searchSessionsByContent('delete-me-phrase')).toEqual([]);
     expect(messages.searchSessionsByContent('keep-me-phrase')).toHaveLength(1);
-    expect(db.getSession(s1.id)).toBeNull();
+    expect(sessions.getSession(s1.id)).toBeNull();
   });
 
   it('matches a substring inside a word via the trigram index', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
     const hits = messages.searchSessionsByContent('ell');
     expect(hits).toHaveLength(1);
@@ -225,7 +226,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('a 2-char query falls back to LIKE and still finds the row', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'hello world' });
     const hits = messages.searchSessionsByContent('wo');
     expect(hits).toHaveLength(1);
@@ -233,15 +234,15 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('is case-insensitive in both directions', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'Hello world' });
     expect(messages.searchSessionsByContent('HELLO')).toHaveLength(1);
     expect(messages.searchSessionsByContent('hello')).toHaveLength(1);
   });
 
   it('requires phrase adjacency (true substring, not a word set)', () => {
-    const sa = db.createSession({ id: 'sa', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    const sb = db.createSession({ id: 'sb', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    const sa = sessions.createSession({ id: 'sa', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    const sb = sessions.createSession({ id: 'sb', name: 'B', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: sa.id, role: 'user', content: 'foo bar together' });
     messages.addMessage({ id: 'm2', sessionId: sb.id, role: 'user', content: 'foo baz bar' });
     const hits = messages.searchSessionsByContent('foo bar');
@@ -251,7 +252,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('handles special characters without FTS syntax errors', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'C++ (fast) * 50%' });
     const hits = messages.searchSessionsByContent('C++ (fast) * 50%');
     expect(hits).toHaveLength(1);
@@ -259,7 +260,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('finds content that contains double quotes (""-doubling escape)', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'say "hi there" now' });
     const hits = messages.searchSessionsByContent('say "hi there" now');
     expect(hits).toHaveLength(1);
@@ -267,14 +268,14 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
   });
 
   it('empty and whitespace-only queries return no hits', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'anything' });
     expect(messages.searchSessionsByContent('')).toEqual([]);
     expect(messages.searchSessionsByContent('   ')).toEqual([]);
   });
 
   it('returns matchCount and a snippet from the FIRST matching message (rowid order)', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'first zebra crossing text' });
     messages.addMessage({ id: 'm2', sessionId: session.id, role: 'user', content: 'second zebra crossing text' });
     messages.addMessage({ id: 'm3', sessionId: session.id, role: 'user', content: 'unrelated text' });
@@ -291,7 +292,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
     // The distinctive phrase appears in exactly 5 messages — one per session.
     const needleSessions = new Set([7, 23, 42, 55, 91]);
     for (let i = 0; i < 100; i += 1) {
-      const session = db.createSession({ id: `scale-s${i}`, name: `Scale ${i}`, model: 'gpt-4', systemPrompt: '' });
+      const session = sessions.createSession({ id: `scale-s${i}`, name: `Scale ${i}`, model: 'gpt-4', systemPrompt: '' });
       for (let j = 0; j < 100; j += 1) {
         const content =
           needleSessions.has(i) && j === 50
@@ -327,7 +328,7 @@ describe('chat content search — FTS5 (real SQLite, node:sqlite shim — no ski
 
 describe('getFirstExchangeText / getFirstExchangeTextBatch', () => {
   it('returns the first user message and first assistant reply, ordered by created_at', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: session.id, role: 'user', content: 'first question' });
     messages.addMessage({ id: 'm2', sessionId: session.id, role: 'assistant', content: 'first answer' });
     messages.addMessage({ id: 'm3', sessionId: session.id, role: 'user', content: 'second question' });
@@ -335,14 +336,14 @@ describe('getFirstExchangeText / getFirstExchangeTextBatch', () => {
   });
 
   it('returns null when the session has neither a user nor an assistant message', () => {
-    const session = db.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
+    const session = sessions.createSession({ id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '' });
     expect(messages.getFirstExchangeText(session.id)).toBeNull();
   });
 
   it('getFirstExchangeTextBatch returns one entry per id that has an exchange, skipping the rest', () => {
-    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    const b = db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
+    const a = sessions.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
+    const b = sessions.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: a.id, role: 'user', content: 'qa' });
     messages.addMessage({ id: 'm2', sessionId: a.id, role: 'assistant', content: 'aa' });
     messages.addMessage({ id: 'm3', sessionId: b.id, role: 'user', content: 'qb' });

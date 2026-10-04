@@ -1,5 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import * as db from '../db/db.js';
+import { getSession } from '../sessions/sessions.js';
 import {
   ensureCategoryEmbeddings,
   getActiveClassifiableCategories,
@@ -118,7 +119,7 @@ export function registerCategoryHandlers(): void {
         const resolved = resolveEmbeddings(params);
         if (!resolved) return { outcome: 'skipped', categoryId: null };
 
-        const session = db.getSession(params.sessionId);
+        const session = getSession(params.sessionId);
         if (!session || session.categoryId !== null) return { outcome: 'skipped', categoryId: null };
 
         await ensureCategoryEmbeddings(resolved);

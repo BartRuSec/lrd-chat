@@ -249,3 +249,73 @@ export const getFirstExchangeTextBatch = (
   }
   return result;
 };
+
+/**
+ * Transaction-naive: deletes a session's FTS shadow rows only. Used by
+ * `sessions.ts`'s `deleteSession`, which wraps this together with
+ * `sessions.data.ts`'s `deleteSessionRow` in one transaction — `messages_fts`
+ * has no FK to `messages`/`sessions`, so it must be cleared explicitly.
+ */
+export const deleteFtsForSession = (sessionId: string): void => {
+  getDb().prepare('DELETE FROM messages_fts WHERE session_id = ?').run(sessionId);
+};
+
+/**
+ * The message ids (+ role, for the FTS-skip-on-system decision) in one
+ * session on one side of an anchor row, oldest first — the range `forkSession`
+ * copies. `mode: 'prefix'` is `rowid <= anchor` (inclusive of and before the
+ * anchor), `'suffix'` is `rowid >= anchor` (inclusive of and after it).
+ */
+export const getMessageIdsFromAnchor = (
+  sessionId: string,
+  anchorRowId: number,
+  mode: 'prefix' | 'suffix',
+): Array<{ id: string; role: string }> => {
+  const rangeOp = mode === 'prefix' ? '<=' : '>=';
+  return getDb()
+    .prepare(`SELECT id, role FROM messages WHERE session_id = ? AND rowid ${rangeOp} ? ORDER BY rowid ASC`)
+    .all(sessionId, anchorRowId) as Array<{ id: string; role: string }>;
+};
+
+/**
+ * Transaction-naive: structurally copies one message row (`INSERT ... SELECT
+ * ... WHERE id = ?`, preserving the original's content/model/created_at/
+ * tool_calls exactly) into a new session under a new id, plus its FTS shadow
+ * row unless it's a `system` message. Used only by `sessions.ts`'s
+ * `forkSession`, inside its own transaction.
+ */
+export const copyMessageWithFts = (
+  oldMessageId: string,
+  newSessionId: string,
+  newMessageId: string,
+  role: string,
+): void => {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO messages (id, session_id, role, content, model, created_at, tool_calls)
+    SELECT ?, ?, role, content, model, created_at, tool_calls FROM messages WHERE id = ?
+  `).run(newMessageId, newSessionId, oldMessageId);
+  if (role !== 'system') {
+    db.prepare(`
+      INSERT INTO messages_fts (message_id, session_id, role, content)
+      SELECT ?, ?, role, content FROM messages WHERE id = ? AND role != 'system'
+    `).run(newMessageId, newSessionId, oldMessageId);
+  }
+};
+
+/**
+ * Transaction-naive: structurally copies every attachment of one message to
+ * a new message id, each under a fresh attachment id. Used only by
+ * `sessions.ts`'s `forkSession`, inside its own transaction.
+ */
+export const copyAttachmentsForMessage = (oldMessageId: string, newMessageId: string): void => {
+  const db = getDb();
+  const attachmentIds = db.prepare('SELECT id FROM attachments WHERE message_id = ?').all(oldMessageId) as Array<{ id: string }>;
+  const insertAttachment = db.prepare(`
+    INSERT INTO attachments (id, message_id, filename, mime_type, data, size, extracted_text, extracted_by)
+    SELECT ?, ?, filename, mime_type, data, size, extracted_text, extracted_by FROM attachments WHERE id = ?
+  `);
+  for (const { id: oldAttachmentId } of attachmentIds) {
+    insertAttachment.run(crypto.randomUUID(), newMessageId, oldAttachmentId);
+  }
+};

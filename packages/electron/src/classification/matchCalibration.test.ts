@@ -64,6 +64,8 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as messages from '../messages/messages.data.js';
+import * as sessions from '../sessions/sessions.js';
+import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import { checkCalibrationEligibility, runCalibration } from './matchCalibration.js';
 
 let tmpDir: string;
@@ -81,8 +83,8 @@ afterEach(() => {
 });
 
 function makeSession(id: string, categoryId: string, tag: string): void {
-  db.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
-  db.setSessionCategory(id, categoryId);
+  sessions.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
+  setSessionCategoryRow(id, categoryId);
   messages.addMessage({ id: `${id}-u`, sessionId: id, role: 'user', content: `about ${tag} topic` });
 }
 

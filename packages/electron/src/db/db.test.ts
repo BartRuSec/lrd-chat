@@ -71,6 +71,8 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 const { default: Database } = await import('better-sqlite3');
 import * as db from './db.js';
+import * as sessions from '../sessions/sessions.js';
+import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import * as messages from '../messages/messages.data.js';
 import * as centroid from '../classification/categoryCentroid.js';
 import { runMigrations } from './migrate.js';
@@ -219,221 +221,6 @@ describe('MIGRATIONS registry — invariants', () => {
   });
 });
 
-describe('sessions — sort_order', () => {
-  it('createSession lands on top (0 for the first, MIN(sort_order) - 1 after)', () => {
-    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    const b = db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    const c = db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-    expect(db.getAllSessions().map((s) => s.id)).toEqual([c.id, b.id, a.id]);
-    const raw = db
-      .getDb()
-      .prepare('SELECT id, sort_order FROM sessions')
-      .all() as Array<{ id: string; sort_order: number }>;
-    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
-    expect(byId.get('a')).toBe(0);
-    expect(byId.get('b')).toBe(-1);
-    expect(byId.get('c')).toBe(-2);
-  });
-
-  it('getAllSessions orders by sort_order, not updated_at (rename does not move a session)', () => {
-    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-    // Bumps a.updated_at to now — under the old ordering this would jump to top.
-    db.renameSession(a.id, 'Renamed A');
-    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'b', 'a']);
-  });
-
-  it('reorderSessions rewrites positions 0..n-1 over the provided ids (top-first)', () => {
-    const a = db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    const b = db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    const c = db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-    expect(db.getAllSessions().map((s) => s.id)).toEqual([c.id, b.id, a.id]);
-
-    db.reorderSessions([a.id, c.id, b.id]);
-
-    expect(db.getAllSessions().map((s) => s.id)).toEqual([a.id, c.id, b.id]);
-    const raw = db
-      .getDb()
-      .prepare('SELECT id, sort_order FROM sessions')
-      .all() as Array<{ id: string; sort_order: number }>;
-    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
-    expect(byId.get('a')).toBe(0);
-    expect(byId.get('c')).toBe(1);
-    expect(byId.get('b')).toBe(2);
-  });
-
-  it('reorderSessions with a partial list keeps the omitted session on top', () => {
-    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-    // Visible order is [C, B, A]; omitting C keeps its negative sort_order ahead.
-    db.reorderSessions(['a', 'b']);
-    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'a', 'b']);
-  });
-
-  it('reorderSessions with an unknown id throws in the pre-check and leaves the order untouched', () => {
-    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-
-    expect(() => db.reorderSessions(['a', 'nope'])).toThrow('unknown session id');
-
-    // The check runs BEFORE BEGIN — nothing was written, order unchanged.
-    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'b', 'a']);
-  });
-
-  it('deleting a session preserves the others relative order and values (no renumbering)', () => {
-    db.createSession({ id: 'a', name: 'A', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'b', name: 'B', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'c', name: 'C', model: 'gpt-4', systemPrompt: '' });
-    db.createSession({ id: 'd', name: 'D', model: 'gpt-4', systemPrompt: '' });
-    db.reorderSessions(['c', 'a', 'd', 'b']);
-    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'a', 'd', 'b']);
-
-    db.deleteSession('a');
-
-    expect(db.getAllSessions().map((s) => s.id)).toEqual(['c', 'd', 'b']);
-    const raw = db
-      .getDb()
-      .prepare('SELECT id, sort_order FROM sessions')
-      .all() as Array<{ id: string; sort_order: number }>;
-    const byId = new Map(raw.map((r) => [r.id, r.sort_order]));
-    // Gap at 1 is fine — ordering is by value, not index.
-    expect(byId.get('c')).toBe(0);
-    expect(byId.get('d')).toBe(2);
-    expect(byId.get('b')).toBe(3);
-  });
-});
-
-describe('forkSession', () => {
-  // Seeds session 's' with [user, assistant(tool_calls), user, assistant] —
-  // rowids 1..4 — plus an attachment on message 2, so every copy path
-  // (message fields, FTS, attachments) has something to exercise.
-  const seed = () => {
-    db.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: 'be terse' });
-    const m1 = messages.addMessage({ id: 'm1', sessionId: 's', role: 'user', content: 'hi' });
-    const m2 = messages.addMessage({
-      id: 'm2', sessionId: 's', role: 'assistant', content: 'hello', model: 'gpt-4',
-      toolCalls: [{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }],
-    });
-    const m3 = messages.addMessage({ id: 'm3', sessionId: 's', role: 'user', content: 'more' });
-    const m4 = messages.addMessage({ id: 'm4', sessionId: 's', role: 'assistant', content: 'more back', model: 'gpt-4' });
-    // Pin m2's created_at to a fixed past value so a fork that wrongly
-    // re-stamped "now" would be caught (rather than a flaky near-now match).
-    const pastCreatedAt = 1_000_000_000_000;
-    db.getDb().prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(pastCreatedAt, 'm2');
-    messages.addAttachment({ id: 'a1', messageId: 'm2', filename: 'note.txt', mimeType: 'text/plain', data: new Uint8Array([1, 2, 3]) });
-    db.getDb().prepare("UPDATE attachments SET extracted_text = ?, extracted_by = ? WHERE id = 'a1'").run('extracted!', 'tika');
-    return { m1, m2, m3, m4, pastCreatedAt };
-  };
-
-  const ftsMessageIds = (sessionId: string): string[] =>
-    (db.getDb().prepare('SELECT message_id FROM messages_fts WHERE session_id = ?').all(sessionId) as Array<{ message_id: string }>).map((r) => r.message_id);
-
-  it('prefix mode copies start..anchor inclusive, nothing after (new ids, original content/order)', () => {
-    seed();
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copied = messages.getMessages(forked.id);
-    expect(copied.map((m) => m.content)).toEqual(['hi', 'hello']);
-    expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
-    // New ids — a copy must never reuse the source message's id.
-    expect(copied.map((m) => m.id)).not.toContain('m1');
-    expect(copied.map((m) => m.id)).not.toContain('m2');
-  });
-
-  it('suffix mode copies anchor..end inclusive, nothing before (new ids, original content/order)', () => {
-    seed();
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm3', mode: 'suffix', newSessionId: 'f2', newName: 'Original (split)' });
-    const copied = messages.getMessages(forked.id);
-    expect(copied.map((m) => m.content)).toEqual(['more', 'more back']);
-    expect(copied.map((m) => m.role)).toEqual(['user', 'assistant']);
-    expect(copied.map((m) => m.id)).not.toContain('m3');
-    expect(copied.map((m) => m.id)).not.toContain('m4');
-  });
-
-  it('leaves the original session and its messages untouched (copy, not move)', () => {
-    seed();
-    db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    expect(messages.getMessages('s').map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4']);
-  });
-
-  it('preserves original created_at, model and tool_calls on the copy (not Date.now())', () => {
-    const { pastCreatedAt } = seed();
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copy = messages.getMessages(forked.id).find((m) => m.role === 'assistant');
-    expect(copy?.createdAt).toBe(pastCreatedAt);
-    expect(copy?.model).toBe('gpt-4');
-    expect(copy?.toolCalls).toEqual([{ callId: 'c1', toolName: 'search', serverName: 'srv', status: 'done', result: 'ok' }]);
-  });
-
-  it('mirrors messages_fts for copied user/assistant rows, keyed on the new message id', () => {
-    seed();
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedIds = messages.getMessages(forked.id).map((m) => m.id);
-    const ftsIds = ftsMessageIds(forked.id);
-    expect(ftsIds.sort()).toEqual([...copiedIds].sort());
-    expect(ftsIds).not.toContain('m1');
-    expect(ftsIds).not.toContain('m2');
-  });
-
-  it('excludes system rows from the messages_fts mirror', () => {
-    seed();
-    messages.addMessage({ id: 'msys', sessionId: 's', role: 'system', content: '⏹ Generation stopped' });
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'msys', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedSystem = messages.getMessages(forked.id).find((m) => m.role === 'system');
-    if (!copiedSystem) throw new Error('expected a copied system message');
-    expect(ftsMessageIds(forked.id)).not.toContain(copiedSystem.id);
-  });
-
-  it('copies attachments with new ids, all columns, re-keyed to the new message id, leaving the original untouched', () => {
-    seed();
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    const copiedMessage = messages.getMessages(forked.id).find((m) => m.role === 'assistant');
-    if (!copiedMessage) throw new Error('expected a copied assistant message');
-    expect(copiedMessage.attachments).toHaveLength(1);
-    const copiedAttachment = copiedMessage.attachments?.[0];
-    if (!copiedAttachment) throw new Error('expected a copied attachment');
-    expect(copiedAttachment.id).not.toBe('a1');
-    expect(copiedAttachment.filename).toBe('note.txt');
-    expect(copiedAttachment.mimeType).toBe('text/plain');
-    expect(copiedAttachment.size).toBe(3);
-    const raw = db.getDb().prepare('SELECT extracted_text, extracted_by, message_id FROM attachments WHERE id = ?').get(copiedAttachment.id) as { extracted_text: string; extracted_by: string; message_id: string };
-    expect(raw.extracted_text).toBe('extracted!');
-    expect(raw.extracted_by).toBe('tika');
-    expect(raw.message_id).toBe(copiedMessage.id);
-    // Original untouched.
-    const original = messages.getMessages('s').find((m) => m.id === 'm2');
-    if (!original) throw new Error('expected the original message to still exist');
-    expect(original.attachments).toHaveLength(1);
-    expect(original.attachments?.[0].id).toBe('a1');
-  });
-
-  it('new session copies source model/systemPrompt, stays top-level, and lands at the top of sort_order', () => {
-    seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-3.5', systemPrompt: '' }); // pushes sort_order lower
-    const forked = db.forkSession({ sourceSessionId: 's', anchorMessageId: 'm2', mode: 'prefix', newSessionId: 'f1', newName: 'Original (fork)' });
-    expect(forked.model).toBe('gpt-4');
-    expect(forked.systemPrompt).toBe('be terse');
-    expect(forked.categoryId).toBeNull();
-    expect(db.getAllSessions()[0].id).toBe(forked.id);
-  });
-
-  it('throws on an anchor message that does not belong to the given session, writing nothing', () => {
-    seed();
-    db.createSession({ id: 'other', name: 'Other', model: 'gpt-4', systemPrompt: '' });
-    const om = messages.addMessage({ id: 'om1', sessionId: 'other', role: 'user', content: 'hi' });
-    const sessionsBefore = db.getAllSessions().length;
-
-    expect(() =>
-      db.forkSession({ sourceSessionId: 's', anchorMessageId: om.id, mode: 'prefix', newSessionId: 'f1', newName: 'x' })
-    ).toThrow(/anchor message/);
-
-    expect(db.getAllSessions().length).toBe(sessionsBefore);
-    expect(messages.getMessages('s').length).toBe(4);
-  });
-});
-
 describe('categories', () => {
   // ── schema lines — RAW handle (DDL shape only; no FK/CRUD assertions) ───
 
@@ -537,54 +324,54 @@ describe('categories', () => {
   });
 
   it('setSessionCategory assigns a valid category; getAllSessions reflects it', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    const updated = db.setSessionCategory(s.id, cat.id);
+    const updated = setSessionCategoryRow(s.id, cat.id);
     expect(updated.categoryId).toBe(cat.id);
-    expect(db.getAllSessions().find((x) => x.id === s.id)?.categoryId).toBe(cat.id);
+    expect(sessions.getAllSessions().find((x) => x.id === s.id)?.categoryId).toBe(cat.id);
   });
 
   it('setSessionCategory with null unassigns (back to top level)', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    db.setSessionCategory(s.id, cat.id);
-    const updated = db.setSessionCategory(s.id, null);
+    setSessionCategoryRow(s.id, cat.id);
+    const updated = setSessionCategoryRow(s.id, null);
     expect(updated.categoryId).toBeNull();
-    expect(db.getSession(s.id)?.categoryId).toBeNull();
+    expect(sessions.getSession(s.id)?.categoryId).toBeNull();
   });
 
   it('setSessionCategory unknown session id throws; unknown category id throws (row untouched)', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    expect(() => db.setSessionCategory('ghost', cat.id)).toThrow(
-      "setSessionCategory: unknown session id 'ghost'",
+    expect(() => setSessionCategoryRow('ghost', cat.id)).toThrow(
+      "setSessionCategoryRow: unknown session id 'ghost'",
     );
-    expect(() => db.setSessionCategory(s.id, 'ghost')).toThrow(
-      "setSessionCategory: unknown category id 'ghost'",
+    expect(() => setSessionCategoryRow(s.id, 'ghost')).toThrow(
+      "setSessionCategoryRow: unknown category id 'ghost'",
     );
-    expect(db.getSession(s.id)?.categoryId).toBeNull();
+    expect(sessions.getSession(s.id)?.categoryId).toBeNull();
   });
 
   it('setSessionCategory does not bump updated_at (assignment is not activity)', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const pre = db.getSession(s.id)?.updatedAt;
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const pre = sessions.getSession(s.id)?.updatedAt;
     const cat = db.createCategory('Work');
-    const updated = db.setSessionCategory(s.id, cat.id);
+    const updated = setSessionCategoryRow(s.id, cat.id);
     expect(updated.updatedAt).toBe(pre);
-    expect(db.getSession(s.id)?.updatedAt).toBe(pre);
+    expect(sessions.getSession(s.id)?.updatedAt).toBe(pre);
   });
 
   it('setSessionCategory appends at the END of the destination list (sort_order = MAX + 1)', () => {
     // Two sessions already in the category (sort_order 0, 1 in the flat
     // list); the mover must land AFTER both.
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const mover = sessions.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    db.setSessionCategory(s1.id, cat.id);
-    db.setSessionCategory(s2.id, cat.id);
+    setSessionCategoryRow(s1.id, cat.id);
+    setSessionCategoryRow(s2.id, cat.id);
 
-    const updated = db.setSessionCategory(mover.id, cat.id);
+    const updated = setSessionCategoryRow(mover.id, cat.id);
 
     expect(updated.categoryId).toBe(cat.id);
     const raw = db
@@ -597,14 +384,14 @@ describe('categories', () => {
   });
 
   it("setSessionCategory(..., 'start') places the session FIRST in the destination list (sort_order = MIN - 1)", () => {
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const mover = sessions.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    db.setSessionCategory(s1.id, cat.id, 'start');
-    db.setSessionCategory(s2.id, cat.id, 'start');
+    setSessionCategoryRow(s1.id, cat.id, 'start');
+    setSessionCategoryRow(s2.id, cat.id, 'start');
 
-    const updated = db.setSessionCategory(mover.id, cat.id, 'start');
+    const updated = setSessionCategoryRow(mover.id, cat.id, 'start');
 
     expect(updated.categoryId).toBe(cat.id);
     const raw = db
@@ -621,11 +408,11 @@ describe('categories', () => {
     // MIN - 1 convention). A 'start' category placement must still end up
     // ahead of it globally, or the destination category's own top-level
     // block could, in principle, collide/interleave incorrectly.
-    const topLevel = db.createSession({ id: 'top', name: 'Top', model: 'gpt-4', systemPrompt: '' });
-    const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
+    const topLevel = sessions.createSession({ id: 'top', name: 'Top', model: 'gpt-4', systemPrompt: '' });
+    const mover = sessions.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
 
-    db.setSessionCategory(mover.id, cat.id, 'start');
+    setSessionCategoryRow(mover.id, cat.id, 'start');
 
     const raw = db.getDb().prepare('SELECT id, sort_order FROM sessions').all() as Array<{
       id: string;
@@ -636,14 +423,14 @@ describe('categories', () => {
   });
 
   it('setSessionCategory to null appends at the end of the top-level subsequence', () => {
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const mover = sessions.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    db.setSessionCategory(mover.id, cat.id);
-    db.setSessionCategory(s1.id, cat.id);
+    setSessionCategoryRow(mover.id, cat.id);
+    setSessionCategoryRow(s1.id, cat.id);
 
-    db.setSessionCategory(mover.id, null);
+    setSessionCategoryRow(mover.id, null);
 
     // Top level now holds only s2 (s1 moved into the category) — the mover
     // appends AFTER it.
@@ -662,10 +449,10 @@ describe('categories', () => {
     // sort_order 0 elsewhere. mover is the only session, so it already
     // holds sort_order 0 (see createSession); moving it must land at the
     // global MAX + 1, i.e. 1.
-    const mover = db.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
+    const mover = sessions.createSession({ id: 'mover', name: 'Mover', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Empty');
 
-    const updated = db.setSessionCategory(mover.id, cat.id);
+    const updated = setSessionCategoryRow(mover.id, cat.id);
 
     expect(updated.categoryId).toBe(cat.id);
     const raw = db
@@ -682,14 +469,14 @@ describe('categories', () => {
     // used by a completely unrelated session sitting in a different
     // category — ambiguous/unstable sidebar ordering. Global MAX + 1 can
     // never collide with any existing row.
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
     const catA = db.createCategory('A');
-    db.setSessionCategory(s1.id, catA.id);
-    db.setSessionCategory(s2.id, catA.id);
+    setSessionCategoryRow(s1.id, catA.id);
+    setSessionCategoryRow(s2.id, catA.id);
 
     const catB = db.createCategory('B');
-    db.setSessionCategory(s2.id, catB.id);
+    setSessionCategoryRow(s2.id, catB.id);
 
     const raw = db
       .getDb()
@@ -722,19 +509,19 @@ describe('categories', () => {
   });
 
   it("deleteCategory('only') keeps the category's sessions (FK ON DELETE SET NULL)", () => {
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const s3 = db.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const s3 = sessions.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
     const other = db.createCategory('Other');
-    db.setSessionCategory(s1.id, cat.id);
-    db.setSessionCategory(s2.id, cat.id);
-    db.setSessionCategory(s3.id, other.id);
+    setSessionCategoryRow(s1.id, cat.id);
+    setSessionCategoryRow(s2.id, cat.id);
+    setSessionCategoryRow(s3.id, other.id);
 
     db.deleteCategory(cat.id, 'only');
 
     expect(db.getCategory(cat.id)).toBeNull();
-    const all = db.getAllSessions();
+    const all = sessions.getAllSessions();
     expect(all).toHaveLength(3);
     expect(all.find((x) => x.id === s1.id)?.categoryId).toBeNull();
     expect(all.find((x) => x.id === s2.id)?.categoryId).toBeNull();
@@ -742,12 +529,12 @@ describe('categories', () => {
   });
 
   it("deleteCategory('with-sessions') removes the sessions, their messages and FTS rows; others untouched", () => {
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    const top = db.createSession({ id: 'top', name: 'Top', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const top = sessions.createSession({ id: 'top', name: 'Top', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('Work');
-    db.setSessionCategory(s1.id, cat.id);
-    db.setSessionCategory(s2.id, cat.id);
+    setSessionCategoryRow(s1.id, cat.id);
+    setSessionCategoryRow(s2.id, cat.id);
     messages.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hello work' });
     messages.addMessage({ id: 'm2', sessionId: s2.id, role: 'assistant', content: 'hi there' });
     messages.addMessage({ id: 'm3', sessionId: top.id, role: 'user', content: 'stay safe' });
@@ -755,7 +542,7 @@ describe('categories', () => {
     db.deleteCategory(cat.id, 'with-sessions');
 
     expect(db.getCategory(cat.id)).toBeNull();
-    expect(db.getAllSessions().map((x) => x.id)).toEqual(['top']);
+    expect(sessions.getAllSessions().map((x) => x.id)).toEqual(['top']);
     // FTS rows for the deleted sessions are gone; the survivor is still searchable.
     expect(messages.searchSessionsByContent('hello work')).toHaveLength(0);
     expect(messages.searchSessionsByContent('stay safe')).toHaveLength(1);

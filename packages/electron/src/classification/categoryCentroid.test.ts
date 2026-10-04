@@ -69,6 +69,8 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as messages from '../messages/messages.data.js';
+import * as sessions from '../sessions/sessions.js';
+import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import * as centroid from './categoryCentroid.js';
 
 let tmpDir: string;
@@ -137,10 +139,10 @@ describe('category embeddings — getCategoriesNeedingEmbedding / rebuildCategor
 
 describe('commitAutoClassification / commitAutoClassifications', () => {
   it('assigns an uncategorized session, placing it FIRST in the category', () => {
-    const existing = db.createSession({ id: 'existing', name: 'Existing', model: 'gpt-4', systemPrompt: '' });
+    const existing = sessions.createSession({ id: 'existing', name: 'Existing', model: 'gpt-4', systemPrompt: '' });
     const cat = db.createCategory('React');
-    db.setSessionCategory(existing.id, cat.id);
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(existing.id, cat.id);
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
 
     const assigned = centroid.commitAutoClassification(s.id, cat.id);
 
@@ -153,21 +155,21 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
   });
 
   it('returns null and never overrides an already-categorized session', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     const manual = db.createCategory('Manual');
     const auto = db.createCategory('Auto');
-    db.setSessionCategory(s.id, manual.id);
+    setSessionCategoryRow(s.id, manual.id);
 
     expect(centroid.commitAutoClassification(s.id, auto.id)).toBeNull();
-    expect(db.getSession(s.id)?.categoryId).toBe(manual.id);
+    expect(sessions.getSession(s.id)?.categoryId).toBe(manual.id);
   });
 
   it('commitAutoClassifications assigns each in one batch, excluding any that lost the race to a manual move', () => {
     const cat = db.createCategory('React');
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
     const manual = db.createCategory('Manual');
-    db.setSessionCategory(s2.id, manual.id); // s2 already categorized before the batch runs
+    setSessionCategoryRow(s2.id, manual.id); // s2 already categorized before the batch runs
 
     const assigned = centroid.commitAutoClassifications([
       { sessionId: s1.id, categoryId: cat.id },
@@ -175,8 +177,8 @@ describe('commitAutoClassification / commitAutoClassifications', () => {
     ]);
 
     expect(assigned).toEqual([s1.id]);
-    expect(db.getSession(s1.id)?.categoryId).toBe(cat.id);
-    expect(db.getSession(s2.id)?.categoryId).toBe(manual.id); // untouched
+    expect(sessions.getSession(s1.id)?.categoryId).toBe(cat.id);
+    expect(sessions.getSession(s2.id)?.categoryId).toBe(manual.id); // untouched
   });
 });
 
@@ -232,14 +234,14 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   it('getCategoryMemberSessionTexts returns only the given category’s sessions with a real first exchange', () => {
     const cat = db.createCategory('Work');
     const other = db.createCategory('Other');
-    const member = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(member.id, cat.id);
+    const member = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(member.id, cat.id);
     messages.addMessage({ id: 'm1', sessionId: member.id, role: 'user', content: 'hi' });
     messages.addMessage({ id: 'm2', sessionId: member.id, role: 'assistant', content: 'hello' });
-    const emptyMember = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(emptyMember.id, cat.id); // no messages — excluded
-    const otherMember = db.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(otherMember.id, other.id);
+    const emptyMember = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(emptyMember.id, cat.id); // no messages — excluded
+    const otherMember = sessions.createSession({ id: 's3', name: 'S3', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(otherMember.id, other.id);
     messages.addMessage({ id: 'm3', sessionId: otherMember.id, role: 'user', content: 'unrelated' });
 
     expect(centroid.getCategoryMemberSessionTexts(cat.id)).toEqual([{ userMsg: 'hi', aiMsg: 'hello' }]);
@@ -247,11 +249,11 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
 
   it('getCategoryMemberSessionTexts bounds to `limit` MOST-RECENTLY-ACTIVE members, not every member ever assigned', () => {
     const cat = db.createCategory('Work');
-    const older = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(older.id, cat.id);
+    const older = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(older.id, cat.id);
     messages.addMessage({ id: 'm1', sessionId: older.id, role: 'user', content: 'older' });
-    const newer = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(newer.id, cat.id);
+    const newer = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(newer.id, cat.id);
     messages.addMessage({ id: 'm2', sessionId: newer.id, role: 'user', content: 'newer' });
     // Both messages land at ~the same real timestamp in a synchronous test —
     // force a real, controlled ordering the same way the FTS tests do.
@@ -267,8 +269,8 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
     const raw = db.getDb();
     const total = CATEGORY_CENTROID_MAX_MEMBERS + 2;
     for (let i = 0; i < total; i++) {
-      const s = db.createSession({ id: `s${i}`, name: `S${i}`, model: 'gpt-4', systemPrompt: '' });
-      db.setSessionCategory(s.id, cat.id);
+      const s = sessions.createSession({ id: `s${i}`, name: `S${i}`, model: 'gpt-4', systemPrompt: '' });
+      setSessionCategoryRow(s.id, cat.id);
       messages.addMessage({ id: `m${i}`, sessionId: s.id, role: 'user', content: `msg${i}` });
       raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(i, `m${i}`);
     }
@@ -276,7 +278,7 @@ describe('centroid folding & rebuilding (embedding_count)', () => {
   });
 
   it('getSessionFirstExchangeText returns null for a session with no messages, the text otherwise', () => {
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     expect(centroid.getSessionFirstExchangeText(s1.id)).toBeNull();
 
     messages.addMessage({ id: 'm1', sessionId: s1.id, role: 'user', content: 'hi' });
@@ -321,12 +323,12 @@ describe('getCategoryMemberCount', () => {
   it('counts a category’s currently-assigned sessions', () => {
     const cat = db.createCategory('Work');
     expect(centroid.getCategoryMemberCount(cat.id)).toBe(0);
-    const s1 = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
-    const s2 = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
-    db.setSessionCategory(s1.id, cat.id);
-    db.setSessionCategory(s2.id, cat.id);
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s2 = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(s1.id, cat.id);
+    setSessionCategoryRow(s2.id, cat.id);
     expect(centroid.getCategoryMemberCount(cat.id)).toBe(2);
-    db.setSessionCategory(s1.id, null);
+    setSessionCategoryRow(s1.id, null);
     expect(centroid.getCategoryMemberCount(cat.id)).toBe(1);
   });
 });
@@ -334,13 +336,13 @@ describe('getCategoryMemberCount', () => {
 describe('getUnassignedSessionsForClassification', () => {
   it('only returns currently-unassigned sessions, with their first user/assistant message text', () => {
     const other = db.createCategory('Other');
-    const unassigned = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const unassigned = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: unassigned.id, role: 'user', content: 'hello there' });
     messages.addMessage({ id: 'm2', sessionId: unassigned.id, role: 'assistant', content: 'hi, how can I help?' });
 
-    const categorized = db.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    const categorized = sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm3', sessionId: categorized.id, role: 'user', content: 'irrelevant' });
-    db.setSessionCategory(categorized.id, other.id);
+    setSessionCategoryRow(categorized.id, other.id);
 
     const result = centroid.getUnassignedSessionsForClassification();
 
@@ -348,7 +350,7 @@ describe('getUnassignedSessionsForClassification', () => {
   });
 
   it('a session with no assistant reply yet gets an empty aiMsg', () => {
-    const s = db.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm1', sessionId: s.id, role: 'user', content: 'hello' });
 
     expect(centroid.getUnassignedSessionsForClassification()).toEqual([{ id: 's1', userMsg: 'hello', aiMsg: '' }]);
@@ -357,13 +359,13 @@ describe('getUnassignedSessionsForClassification', () => {
   it('limit selects the N LEAST-recently-ACTIVE remaining unassigned sessions, not by sessions.updated_at', () => {
     // "stale": its only message is old, but it was renamed recently (bumps
     // sessions.updated_at without adding real activity).
-    const stale = db.createSession({ id: 'stale', name: 'Stale', model: 'gpt-4', systemPrompt: '' });
+    const stale = sessions.createSession({ id: 'stale', name: 'Stale', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm-stale', sessionId: stale.id, role: 'user', content: 'long ago' });
-    db.renameSession(stale.id, 'Stale renamed');
+    sessions.renameSession(stale.id, 'Stale renamed');
 
     // "active": never renamed, but its message is recent — must NOT be
     // picked by a limit of 1 (it's the more-recent one, saved for a later batch).
-    const active = db.createSession({ id: 'active', name: 'Active', model: 'gpt-4', systemPrompt: '' });
+    const active = sessions.createSession({ id: 'active', name: 'Active', model: 'gpt-4', systemPrompt: '' });
     messages.addMessage({ id: 'm-active', sessionId: active.id, role: 'user', content: 'just now' });
 
     // Force a deterministic activity gap regardless of wall-clock speed, and
@@ -383,7 +385,7 @@ describe('getUnassignedSessionsForClassification', () => {
     const cat = db.createCategory('React');
     const raw = db.getDb();
     const make = (id: string, activityMs: number) => {
-      db.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
+      sessions.createSession({ id, name: id, model: 'gpt-4', systemPrompt: '' });
       messages.addMessage({ id: `m-${id}`, sessionId: id, role: 'user', content: 'hi' });
       raw.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run(activityMs, `m-${id}`);
     };

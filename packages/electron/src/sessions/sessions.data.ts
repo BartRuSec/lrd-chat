@@ -1,0 +1,140 @@
+import { getDb } from '../db/db.js';
+import { withTransaction } from '../db/transaction.js';
+import type { Session } from '../types.js';
+import type { SessionRow } from './sessions.types.js';
+
+/**
+ * Entry point — persistence for the `sessions` table. The only file outside
+ * this module anyone (including `classification/`'s documented exceptions)
+ * may import for sessions persistence.
+ */
+
+const rowToSession = (row: SessionRow): Session => ({
+  id: row.id,
+  name: row.name,
+  model: row.model,
+  systemPrompt: row.system_prompt ?? '',
+  categoryId: row.category_id ?? null,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+export const createSession = (session: Omit<Session, 'createdAt' | 'updatedAt' | 'categoryId'>): Session => {
+  const now = Date.now();
+  const db = getDb();
+  // Top of the list: below the current minimum (0 for the first session).
+  // Values drift negative over the app's life — intentional, harmless
+  // (order is by value, unbounded INTEGER); every drag rewrites 0..n-1.
+  const minRow = db.prepare('SELECT MIN(sort_order) AS min_so FROM sessions').get() as { min_so: number | null };
+  const sortOrder = minRow.min_so === null ? 0 : minRow.min_so - 1;
+  const stmt = db.prepare(`
+    INSERT INTO sessions (id, name, model, system_prompt, created_at, updated_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(
+    session.id,
+    session.name,
+    session.model,
+    session.systemPrompt || null,
+    now,
+    now,
+    sortOrder
+  );
+  // New sessions always start at the top level — assignment is menu-only
+  // (`setSessionCategoryRow`), so the column is not part of the input.
+  return { ...session, categoryId: null, createdAt: now, updatedAt: now };
+};
+
+/** Transaction-naive: just the `sessions` row. `sessions.ts`'s `deleteSession` wraps this together
+ *  with `messages.ts`'s `deleteFtsForSession` in one transaction (cascades remove messages/attachments). */
+export const deleteSessionRow = (id: string): void => {
+  getDb().prepare('DELETE FROM sessions WHERE id = ?').run(id);
+};
+
+export const renameSession = (id: string, name: string): void => {
+  const db = getDb();
+  const stmt = db.prepare('UPDATE sessions SET name = ?, updated_at = ? WHERE id = ?');
+  stmt.run(name, Date.now(), id);
+};
+
+export const getSession = (id: string): Session | null => {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM sessions WHERE id = ?');
+  const row = stmt.get(id) as SessionRow | undefined;
+  return row ? rowToSession(row) : null;
+};
+
+export const getAllSessions = (): Session[] => {
+  const db = getDb();
+  const stmt = db.prepare('SELECT * FROM sessions ORDER BY sort_order ASC, id ASC');
+  return (stmt.all() as SessionRow[]).map(rowToSession);
+};
+
+/**
+ * Rewrites `sort_order` over the provided ids (index = list position,
+ * top-first). Only the provided ids are rewritten — omitted sessions (only
+ * the hidden pending "New Chat" can be omitted; its negative sort_order
+ * keeps it ahead of the 0..n-1 block) keep their stored value. Every
+ * provided id must exist: the unknown-id check is a PRE-CHECK before
+ * the transaction, so on failure nothing is written and the order is simply
+ * untouched (there is no rollback to speak of).
+ */
+export const reorderSessions = (orderedIds: string[]): void => {
+  const db = getDb();
+  const stored = (db.prepare('SELECT id FROM sessions').all() as Array<{ id: string }>).map((r) => r.id);
+  const storedSet = new Set(stored);
+  for (const id of orderedIds) {
+    if (!storedSet.has(id)) throw new Error(`reorderSessions: unknown session id '${id}'`);
+  }
+  withTransaction(db, () => {
+    const stmt = db.prepare('UPDATE sessions SET sort_order = ? WHERE id = ?');
+    orderedIds.forEach((id, index) => stmt.run(index, id));
+  });
+};
+
+/**
+ * Assigns a session to a category (`null` = top level) and returns the
+ * refreshed session. Exactly one category per session — the single-column
+ * UPDATE clears the previous assignment by construction. Deliberately no
+ * `updated_at` bump: assignment is not activity. `sort_order` is a single
+ * flat counter across ALL sessions (matches `createSession`/
+ * `reorderSessions`/`getAllSessions`'s `ORDER BY sort_order`), so the moved
+ * session is placed at the global MAX + 1 or MIN - 1 — never scoped to the
+ * destination category, or it can collide with an unrelated session that
+ * already holds that same per-category-relative value.
+ *
+ * `position` (default `'end'`) controls where within the destination list —
+ * top-level or the category — the session lands:
+ * - `'end'`: the manual/menu "Move to category" path — appended after
+ *   everything else, matching how it has always behaved.
+ * - `'start'`: the embedding auto-classification path (classification's
+ *   `commitAutoClassification`/`commitAutoClassifications`) — placed first,
+ *   the same MIN - 1 convention `createSession` already uses for a
+ *   brand-new session, so a session the user is newly seeing land in this
+ *   category surfaces at the top rather than getting buried under existing
+ *   ones.
+ *
+ * Transaction-naive — no multi-statement atomicity requirement beyond what
+ * SQLite's single-statement guarantees already give.
+ */
+export const setSessionCategoryRow = (
+  sessionId: string,
+  categoryId: string | null,
+  position: 'start' | 'end' = 'end',
+): Session => {
+  const db = getDb();
+  const sessionRow = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
+  if (!sessionRow) throw new Error(`setSessionCategoryRow: unknown session id '${sessionId}'`);
+  if (categoryId !== null) {
+    const catRow = db.prepare('SELECT id FROM categories WHERE id = ?').get(categoryId);
+    if (!catRow) throw new Error(`setSessionCategoryRow: unknown category id '${categoryId}'`);
+  }
+  const orderRow =
+    position === 'start'
+      ? (db.prepare('SELECT COALESCE(MIN(sort_order), 1) - 1 AS so FROM sessions').get() as { so: number })
+      : (db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions').get() as { so: number });
+  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, orderRow.so, sessionId);
+  const refreshed = getSession(sessionId);
+  if (!refreshed) throw new Error(`setSessionCategoryRow: session '${sessionId}' vanished before refresh`);
+  return refreshed;
+};

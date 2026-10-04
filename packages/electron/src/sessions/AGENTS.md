@@ -1,0 +1,76 @@
+# sessions module
+
+Purpose: owns chat sessions — persistence, forking/splitting, and manual category assignment
+(including the centroid fold/unfold/rebuild orchestration that follows a manual move).
+
+## Public API (from `sessions.ts` — the single entry point; never import
+## `sessions.category.ts` directly, even though you can see it here)
+- `createSession(session)`, `renameSession(id, name)`, `getSession(id)`, `getAllSessions()`,
+  `reorderSessions(orderedIds)` — plain CRUD, re-exported from `sessions.data.ts` unchanged.
+- `deleteSession(id)` — own implementation: opens one transaction, clears the session's FTS shadow
+  rows (`messages.ts`'s `deleteFtsForSession`) then deletes the row (`sessions.data.ts`'s
+  `deleteSessionRow`); FK cascade removes messages/attachments.
+- `forkSession(params)` — own implementation: copies a message range (+ attachments) from one
+  session into a brand-new one, inside one transaction. Backs both "Fork" (`mode: 'prefix'`) and
+  "Split" (`mode: 'suffix'`).
+- `moveSessionToCategory(sessionId, categoryId, embeddingsConfig?)` — re-exported from the private
+  `sessions.category.ts`. Manual category assignment (menu / drag & drop), plus a fire-and-forget
+  centroid fold/unfold (or scheduled background rebuild for large categories) when an embeddings
+  backend is usable.
+
+`sessions.ts` directly implements `deleteSession`/`forkSession` (this module's primary lifecycle
+operations — both need transaction + cross-module composition) and re-exports everything else.
+`moveSessionToCategory` lives in a private sibling because it pulls in `embeddings/` and
+`classification/` — a much heavier, different dependency profile than plain session lifecycle.
+
+## Data & persistence
+Owns table: `sessions`. All SQL lives in `sessions.data.ts` — the single data entry point. Row
+shape and `ForkSessionParams` are in `sessions.types.ts`.
+
+## IPC surface
+Registered by `ipc/sessions.ts` (`session:*`). `crypto.randomUUID()` for new session/fork ids is
+generated in the IPC handler, not here — existing tests assert on it, and it's conventionally an
+IPC-layer concern (the caller mints the id, same as `session:create`).
+
+## Invariants / business rules
+- `messages_fts` has no FK to `messages`/`sessions`, so `deleteSession` clears it explicitly, in
+  the same transaction as the row delete (not relying on cascade for the shadow table).
+- `forkSession` does NOT call `messages.ts`'s `addMessage`/`addAttachment` — those hardcode
+  `created_at: Date.now()` (and attachments only write 6 of 8 columns). It uses `messages.data.ts`'s
+  structural `copyMessageWithFts`/`copyAttachmentsForMessage` (`INSERT ... SELECT ... WHERE id = ?`)
+  so a fork can't silently drift from whatever columns `addMessage` happens to write.
+- `setSessionCategoryRow`'s `position` parameter: `'end'` (default) for the manual/menu move path,
+  `'start'` for auto-classification (a newly-matched session should surface first, not get buried).
+- Transaction rule: `deleteSession` and `forkSession` are the only two functions here that open a
+  transaction (via `db/transaction.ts`'s `withTransaction`); everything they call
+  (`deleteSessionRow`, `deleteFtsForSession`, `copyMessageWithFts`, `copyAttachmentsForMessage`) is
+  transaction-naive by design — SQLite doesn't support nested `BEGIN`.
+
+## Known gotchas
+- **Narrow exception**: `categories/`'s future `deleteCategory('with-sessions')` (not yet
+  implemented — lands in the categories reorg phase) will call `sessions.data.ts`'s
+  `deleteSessionRow` directly, inside its own transaction, rather than this module's public
+  `deleteSession` — going through `deleteSession` would try to open a second, nested transaction.
+  Don't "fix" that call site to use the public API once you see it; it's intentional.
+- **Write exception**: `classification/categoryCentroid.ts`'s `commitAutoClassification` calls
+  `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `moveSessionToCategory`'s fold
+  orchestration entirely — bulk/auto classification folds separately in its own batched step, and
+  going through `moveSessionToCategory` would both nest a transaction and double-fire the fold.
+  The call site carries a comment pointing back here; don't remove it without re-reading why.
+- `moveSessionToCategory` calls `messages/messages.ts`'s `getFirstExchangeText` directly
+  (logic-to-logic, not an exception) — this used to be `classification/categoryCentroid.ts`'s
+  `getSessionFirstExchangeText`, redirected here before classification's own cleanup phase because
+  it was this function's only caller.
+
+## Cross-module dependencies
+- Calls into: `messages/messages.ts` (`deleteFtsForSession`, `getMessageIdsFromAnchor`,
+  `copyMessageWithFts`, `copyAttachmentsForMessage`, `getFirstExchangeText`), `embeddings/embeddings.ts`
+  (`resolveEmbeddings`), `classification/categoryCentroid.ts` (`getCategoryMemberCount`,
+  `foldSessionIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`
+  — still the pre-cleanup raw-SQL version; classification's own phase will change its internals,
+  not this module's calls into it), `classification/embeddingClassifier.ts` (`sessionEmbeddingText`,
+  `withE5Prefix`).
+- Called by: `ipc/sessions.ts` (all channels), `ipc/categories.ts` (`getSession`, for
+  `categor:classifySession`'s session lookup).
+- Exceptions to "logic-to-logic only": the two documented above (categories' future
+  `deleteSessionRow` call, classification's `setSessionCategoryRow` write).

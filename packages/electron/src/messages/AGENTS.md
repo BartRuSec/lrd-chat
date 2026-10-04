@@ -13,9 +13,13 @@ Purpose: owns chat messages and their attachments — persistence, full-text sea
   `getFile(id)` — attachment CRUD and the cached-extraction read/write path.
 - `searchSessionsByContent(rawQuery)` — full-text search across all sessions, backing `session:search`.
 - `getFirstExchangeText(sessionId)` / `getFirstExchangeTextBatch(sessionIds)` — a session's first
-  user message + first assistant reply. Added for `classification/`'s future use (consolidates four
-  near-duplicate implementations that existed there before this reorg) — not yet wired up; `classification/`
-  still has its own old copies until its own cleanup phase lands.
+  user message + first assistant reply. Used by `sessions/sessions.category.ts`'s
+  `moveSessionToCategory`; `classification/`'s own (not yet migrated) call sites still have their
+  own duplicate copies of this query until classification's cleanup phase.
+- `deleteFtsForSession(sessionId)`, `getMessageIdsFromAnchor(sessionId, anchorRowId, mode)`,
+  `copyMessageWithFts(oldId, newSessionId, newId, role)`, `copyAttachmentsForMessage(oldId, newId)`
+  — transaction-naive primitives used only by `sessions/sessions.ts`'s `deleteSession`/`forkSession`,
+  which compose them inside their own transaction.
 
 `messages.ts` has no implementation of its own today — every export is a straight re-export from
 `messages.data.ts`, since no business rule exists yet for this module. If one is ever added (e.g.
@@ -36,26 +40,31 @@ Registered by `ipc/messages.ts` (`messages:*`) and `ipc/files.ts` (`files:*`, fo
 ## Invariants / business rules
 - `messages_fts` indexes only `user`/`assistant` rows — `system` markers (e.g. "⏹ Generation
   stopped") are never inserted into the shadow table.
-- `messages_fts` has no FK to `messages`, so `deleteMessagesFrom` deletes the FTS rows first,
-  inside the same explicit `BEGIN`/`COMMIT` (the `node:sqlite` test shim has no `.transaction()`).
+- `messages_fts` has no FK to `messages`, so `deleteMessagesFrom`/`deleteFtsForSession` delete the
+  FTS rows explicitly (no FK cascade covers the shadow table).
 - FTS search degrades to `LIKE` for queries under 3 characters (trigram tokenizer needs 3+), and
   degrades permanently (for the process's life) the first time an FTS query throws at runtime —
   `resetFtsBrokenForTests()` is the only way to un-stick it, and only exists for tests.
 - `getFirstExchangeText`/`getFirstExchangeTextBatch` order by `created_at ASC`, messages-table-only
   — this exact shape matters because `classification/`'s not-yet-migrated call sites rely on it.
+- `copyMessageWithFts`/`copyAttachmentsForMessage` are structural `INSERT ... SELECT ... WHERE id = ?`
+  copies (preserve the source row's every column, including `created_at`/`model`/`tool_calls`) —
+  never reimplement a fork path with `addMessage`/`addAttachment`, which hardcode `created_at: Date.now()`
+  and (for attachments) write only 6 of 8 columns.
 
 ## Known gotchas
-- `addAttachment`/`getMessages`/etc. still get called with `db.*`-style namespace imports from a
-  few call sites that predate this module (e.g. `sessions.test.ts`'s fixtures still live in
-  `db.test.ts` until sessions' own reorg phase) — don't be surprised to see `messages.data.js`
-  imported directly by `db/db.test.ts` and `classification/*.test.ts` for test fixtures; that's
-  expected until those modules' own phases land, not a violation of the entry-point rule (test
-  fixtures, not production code, and `db.test.ts` isn't itself a "module" this rule governs).
+- `addMessage`/`getMessages`/etc. still get called with namespace imports from a few test-fixture
+  call sites that predate this module (e.g. `db/db.test.ts`'s remaining `categories` describe,
+  `classification/*.test.ts`) — don't be surprised to see `messages.data.js` imported directly by
+  those test files for fixtures; that's expected until those modules' own phases land, not a
+  violation of the entry-point rule (test fixtures, not production code).
 
 ## Cross-module dependencies
-- Calls into: nothing outside `messages/` yet.
-- Called by: `ipc/messages.ts`, `ipc/files.ts`, `ipc/sessions.ts` (`searchSessionsByContent` only).
+- Calls into: nothing outside `messages/`.
+- Called by: `ipc/messages.ts`, `ipc/files.ts`, `ipc/sessions.ts` (`searchSessionsByContent`),
+  `sessions/sessions.ts` (`deleteFtsForSession`, `getMessageIdsFromAnchor`, `copyMessageWithFts`,
+  `copyAttachmentsForMessage`), `sessions/sessions.category.ts` (`getFirstExchangeText`).
   `classification/`'s raw-SQL call sites will switch to this module's `getFirstExchangeText(Batch)`
   in classification's own cleanup phase — not yet done.
-- Exceptions to "logic-to-logic only": none yet (this module doesn't call anyone, and no one reaches
+- Exceptions to "logic-to-logic only": none (this module doesn't call anyone, and no one reaches
   into its private `messages.search.data.ts`).

@@ -63,6 +63,9 @@ vi.mock('../db/db.js', () => ({
   setCategoryCollapsed: mockDb.setCategoryCollapsed,
   setCategoryContent: mockDb.setCategoryContent,
   getCategory: mockDb.getCategory,
+}));
+
+vi.mock('../sessions/sessions.js', () => ({
   getSession: mockDb.getSession,
 }));
 

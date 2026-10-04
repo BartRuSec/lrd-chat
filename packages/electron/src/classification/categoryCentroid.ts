@@ -1,5 +1,6 @@
 import type { Category } from '../types.js';
-import { getDb, getCategory, setSessionCategory, rowToCategory, type CategoryRow } from '../db/db.js';
+import { getDb, getCategory, rowToCategory, type CategoryRow } from '../db/db.js';
+import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import {
   categoryEmbeddingText,
   sessionEmbeddingText,
@@ -196,7 +197,10 @@ export function commitAutoClassification(sessionId: string, categoryId: string):
     | { category_id: string | null }
     | undefined;
   if (!session || session.category_id !== null) return null;
-  setSessionCategory(sessionId, categoryId, 'start');
+  // classification exception: writes sessions.data.ts directly, skips sessions.ts's
+  // moveSessionToCategory fold orchestration (bulk classification folds separately) —
+  // see sessions/AGENTS.md and the backend reorg plan's "write exception".
+  setSessionCategoryRow(sessionId, categoryId, 'start');
   return categoryId;
 }
 
