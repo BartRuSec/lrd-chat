@@ -15,6 +15,8 @@ const mockMcpManager = {
   getToolCallLimits: vi.fn(),
 };
 
+const mockGenerateSessionTitle = vi.fn();
+
 vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
 }));
@@ -24,6 +26,13 @@ vi.mock('../mcp/mcp.js', async (importOriginal) => {
   return { ...actual, mcpManager: mockMcpManager };
 });
 
+// `generateSessionTitle`'s own behavior (title generation, extractTitle
+// cleanup) is unit-tested directly in `sessions/sessions.titling.test.ts` —
+// this file only verifies the IPC layer delegates to it.
+vi.mock('../sessions/sessions.js', () => ({
+  generateSessionTitle: mockGenerateSessionTitle,
+}));
+
 /**
  * The streaming path no longer talks to `fetch` directly — `@ai-sdk/openai-
  * compatible` / `@ai-sdk/anthropic` own that now. Tests instead swap in a
@@ -32,11 +41,14 @@ vi.mock('../mcp/mcp.js', async (importOriginal) => {
  * This is a better test than before: it exercises the actual `ai` SDK step
  * loop, not a hand-rolled one.
  *
- * `ai:generateTitle` goes through the same `buildLanguageModel` +
- * `generateText` path, so its tests use the same model-swap infrastructure.
- * `ai:getModels` / `ai:testConnection` have no SDK equivalent (no provider
- * exposes a "list models" capability) and stay plain HTTP — covered in
- * `aiEndpointProbes.test.ts`, not here.
+ * `ai:generateTitle`'s own behavior (title generation, `extractTitle`
+ * cleanup) is now covered in `sessions/sessions.titling.test.ts` — it's
+ * `sessions/`'s business logic, not AI mechanics (see `ai/AGENTS.md`). This
+ * file only has the thin `ai:generateTitle` channel still registered here
+ * (`ai.ts`'s own "AI IPC Handlers" describe block covers the handler wiring,
+ * not the title logic itself). `ai:getModels` / `ai:testConnection` have no
+ * SDK equivalent (no provider exposes a "list models" capability) and stay
+ * plain HTTP — covered in `aiEndpointProbes.test.ts`, not here.
  */
 let currentOpenAIModel: MockLanguageModelV4;
 let currentAnthropicModel: MockLanguageModelV4;
@@ -141,17 +153,6 @@ const round = (parts: V4Part[], modelId?: string): { stream: ReadableStream<V4Pa
 const modelWithRounds = (rounds: Array<{ stream: ReadableStream<V4Part> }>, modelId = 'gpt-4'): MockLanguageModelV4 =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   new MockLanguageModelV4({ modelId, doStream: rounds as any });
-
-/** A non-streaming `doGenerate` result — for `ai:generateTitle` (uses `generateText`, not `streamText`). */
-const modelWithGeneratedText = (text: string): MockLanguageModelV4 =>
-  new MockLanguageModelV4({
-    doGenerate: async () => ({
-      content: [{ type: 'text', text }],
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: ZERO_USAGE,
-      warnings: [],
-    }),
-  });
 
 describe('toModelMessages', () => {
   it('converts a plain string history verbatim', () => {
@@ -360,29 +361,15 @@ describe('AI IPC Handlers', () => {
     expect(event.sender.send).not.toHaveBeenCalled();
   });
 
-  it('ai:generateTitle resolves the same way ai:stream does and disables reasoning via providerOptions', async () => {
-    currentOpenAIModel = modelWithGeneratedText('My Title');
-
+  it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {
+    mockGenerateSessionTitle.mockResolvedValue('My Title');
     const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
-    const title = await handler(null, { userMessage: 'Hello there', apiEndpoint: 'http://custom-endpoint:9000/v1', model: 'gpt-4', apiKey: 'secret-key' });
+    const params = { userMessage: 'hi', aiResponse: 'hello', apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' };
 
+    const title = await handler(null, params);
+
+    expect(mockGenerateSessionTitle).toHaveBeenCalledWith(params);
     expect(title).toBe('My Title');
-    expect(createOpenAICompatibleMock).toHaveBeenCalledWith(expect.objectContaining({ baseURL: 'http://custom-endpoint:9000/v1', apiKey: 'secret-key' }));
-    const call = currentOpenAIModel.doGenerateCalls[0];
-    expect(call.temperature).toBe(0.3);
-    expect(call.maxOutputTokens).toBe(4096);
-    // The OpenAI-compatible reasoning-off convention, forwarded verbatim via
-    // providerOptions under the provider's own configured name ('lrd-chat'),
-    // camelCased per @ai-sdk/openai-compatible's key resolution.
-    expect(call.providerOptions).toEqual({ lrdChat: { enable_thinking: false } });
-  });
-
-  it('ai:generateTitle cleans up raw model output (markdown/fences/length) via extractTitle', async () => {
-    currentOpenAIModel = modelWithGeneratedText('# "A very, very long title that goes on and on past the one hundred and twenty five character cap for sure this time honestly"...');
-    const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
-    const title = await handler(null, { userMessage: 'hi', apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' });
-    expect(title.length).toBeLessThanOrEqual(125);
-    expect(title.startsWith('#')).toBe(false);
   });
 });
 
@@ -500,25 +487,6 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     });
   });
 
-  it('ai:generateTitle (anthropic): resolves via generateText, disables thinking via providerOptions', async () => {
-    currentAnthropicModel = modelWithGeneratedText('My Title');
-
-    const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
-    const title = await handler(null, {
-      userMessage: 'Hello there',
-      apiEndpoint: 'http://custom-endpoint:9000/v1',
-      model: 'claude-3',
-      systemPrompt: 'You are terse',
-      apiKey: 'sk-ant-key',
-      apiType: 'anthropic',
-    });
-
-    expect(title).toBe('My Title');
-    expect(createAnthropicMock).toHaveBeenCalledWith(expect.objectContaining({ baseURL: 'http://custom-endpoint:9000/v1', apiKey: 'sk-ant-key' }));
-    const call = currentAnthropicModel.doGenerateCalls[0];
-    expect(call.maxOutputTokens).toBe(4096);
-    expect(call.providerOptions).toEqual({ anthropic: { thinking: { type: 'disabled' } } });
-  });
 });
 
 describe('computeTurnRoundBudget + mcpToolCallLimitMessage', () => {
