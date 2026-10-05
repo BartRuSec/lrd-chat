@@ -226,3 +226,59 @@ export const serializeAllServersJson = (servers: Array<ParsedMcpServerConfig & {
   }
   return JSON.stringify({ mcpServers: out }, null, 2);
 };
+
+export type McpAllServersParseResult =
+  | { ok: true; servers: ParsedMcpServerConfig[] }
+  | { ok: false; error: string };
+
+/**
+ * Parses a WHOLE servers document — the "import" counterpart of
+ * `serializeAllServersJson`'s "export all". Accepts:
+ *  (a) `{ "mcpServers": { "<name>": {...}, ... } }` — the export format AND
+ *      `claude_desktop_config.json` / Claude Code's MCP config shape, so a
+ *      config file from those tools imports directly (any number of entries)
+ *  (b) any single-server document `parseMcpServerConfigJson` accepts (bare
+ *      body, wrapped single entry, bare name-keyed shorthand) — so the import
+ *      button also works on a one-server file
+ * Never throws. Per-entry errors are prefixed with the entry's key. Like the
+ * single-server parser, any `enabled` key is deliberately never read —
+ * connection state is not portable config.
+ */
+export const parseAllServersJson = (raw: string): McpAllServersParseResult => {
+  const errAll = (error: string): McpAllServersParseResult => ({ ok: false, error });
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch (e) {
+    return errAll(`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  if (Array.isArray(parsed)) {
+    return errAll("Import expects an object (an exported 'mcpServers' document), not a JSON list.");
+  }
+  if (!isPlainObject(parsed)) {
+    return errAll('Config must be a JSON object.');
+  }
+  if (parsed.mcpServers !== undefined && !isPlainObject(parsed.mcpServers)) {
+    return errAll("'mcpServers' must be an object mapping server names to config bodies.");
+  }
+
+  const mcpServers = parsed.mcpServers;
+  if (isPlainObject(mcpServers)) {
+    const entries = Object.entries(mcpServers);
+    if (entries.length === 0) return errAll("No servers found under 'mcpServers'.");
+    const servers: ParsedMcpServerConfig[] = [];
+    for (const [name, value] of entries) {
+      if (!isPlainObject(value)) return errAll(`'mcpServers.${name}' must be an object.`);
+      const result = parseServerBody(value, name);
+      if (!result.ok) return errAll(`'mcpServers.${name}': ${result.error}`);
+      servers.push(result.value);
+    }
+    return { ok: true, servers };
+  }
+
+  const single = parseMcpServerConfigJson(raw);
+  if (!single.ok) return errAll(single.error);
+  return { ok: true, servers: [single.value] };
+};

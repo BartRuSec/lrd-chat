@@ -1,4 +1,5 @@
 import { validateMcpServerInput } from '@lrdchat/mcpValidation';
+import { parseAllServersJson } from '@lrdchat/mcpConfigJson';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import {
   getAllMcpServers,
@@ -140,9 +141,79 @@ export const disconnectServer = async (id: string): Promise<void> => {
   }
 };
 
+/**
+ * Resolves a name that already exists (in `taken`) to the next free
+ * `"name"`, `"name (2)"`, `"name (3)"`, ... — the same deterministic suffix
+ * rule `serializeAllServersJson` applies when exporting.
+ */
+const uniqueServerName = (name: string, taken: Set<string>): string => {
+  if (!taken.has(name)) return name;
+  let count = 2;
+  while (taken.has(`${name} (${count})`)) count += 1;
+  return `${name} (${count})`;
+};
+
+/**
+ * Imports servers from an exported JSON document (the file the GUI's Export
+ * button produces — `serializeAllServersJson`'s shape — or a compatible
+ * `claude_desktop_config.json`). Imported servers come in ENABLED and each
+ * gets a fire-and-forget connect, exactly like `addServer` — a failing
+ * server must not block the import; its status is surfaced via `mcp:status`.
+ *
+ * All-or-nothing: the whole document is parsed and validated BEFORE anything
+ * is persisted, so a bad entry in entry 4 of 5 imports nothing. Name
+ * collisions (existing servers AND within the document — JSON keys are
+ * unique, so only the former applies) get deterministic suffixes
+ * (`"name (2)"`, ...). `enabled` is never read from the document (portable
+ * config never toggles connection state — the parser's invariant).
+ */
+export const importServers = (contents: string): McpServer[] => {
+  const parsed = parseAllServersJson(contents);
+  if (!parsed.ok) {
+    throw new Error(`Failed to import MCP servers: ${parsed.error}`);
+  }
+  const taken = new Set(getAllMcpServers().map((s) => s.name));
+  const inputs: NewMcpServerInput[] = [];
+  for (const config of parsed.servers) {
+    const name = uniqueServerName(config.name ?? 'Imported server', taken);
+    taken.add(name);
+    const input: NewMcpServerInput = {
+      name,
+      type: config.type,
+      command: config.command,
+      args: config.args,
+      url: config.url,
+      headers: config.headers,
+      env: config.env,
+      apiKey: config.apiKey,
+      enabled: true,
+      allowAttachments: config.allowAttachments,
+      maxToolCalls: config.maxToolCalls,
+      timeout: config.timeout,
+    };
+    const validation = validateMcpServerInput(input);
+    if (!validation.valid) {
+      throw new Error(`Failed to import MCP servers: '${name}': ${validationErrorMessage(validation.errors)}`);
+    }
+    inputs.push(input);
+  }
+  try {
+    const imported = inputs.map((input) => addMcpServer(input));
+    for (const server of imported) {
+      mcpManager.connect(server).catch((error: unknown) => {
+        console.error('Failed to connect MCP server:', error);
+      });
+    }
+    return imported;
+  } catch (error) {
+    throw new Error(`Failed to import MCP servers: ${error}`);
+  }
+};
+
 export const MCP_EVENTS = [
   { channel: 'mcp:list', handler: listServers },
   { channel: 'mcp:add', handler: addServer },
+  { channel: 'mcp:import', handler: importServers },
   { channel: 'mcp:update', handler: updateServer },
   { channel: 'mcp:delete', handler: deleteServer },
   { channel: 'mcp:setEnabled', handler: setServerEnabled },

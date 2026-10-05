@@ -8,6 +8,13 @@ the encrypted key never migrates and `settings.json` holds no secret.
 Everything else the app "remembers" about its configuration used to live in
 the renderer's `localStorage` (`zustand` `persist`) — it no longer does.
 
+One field of `settings.json` belongs to ANOTHER module: `mcpServers` (MCP
+server config, owned by `mcp/` — it used to be a SQLite table, dropped in
+migration 0007). It is deliberately OUTSIDE `AppSettings`/`DEFAULT_SETTINGS`
+so `settings:get`/`settings:update`/`settings:reset` never see or clobber it,
+and is reachable only through this module's two named accessors (see Data &
+persistence).
+
 ## Public API (from `settings.ts` — the single entry point)
 - `getSettings(): AppSettings` — full settings with the decrypted API key
   merged in (in-memory plaintext; `null` key → `undefined`).
@@ -34,9 +41,16 @@ hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 
 ## Data & persistence
 - `settings.json` (electron-store, `name: 'settings'`) — every setting except
-  the API key. Atomic writes and default-merging come from electron-store;
-  a field added in a newer version gets its `DEFAULT_SETTINGS` value
-  automatically for existing installs. No SQLite table.
+  the API key, PLUS one foreign-owned field: `mcpServers` (owned by `mcp/`,
+  full `McpServer[]` records). Atomic writes and default-merging come from
+  electron-store; a field added in a newer version gets its `DEFAULT_SETTINGS`
+  value automatically for existing installs (`mcpServers` has no default — a
+  fresh file simply has no key, and reads fall back to `[]`). No SQLite table.
+  `settings.data.ts`'s raw store is PRIVATE to that file: the MCP field is
+  reached only through `readStoredMcpServers(): McpServer[]` /
+  `writeStoredMcpServers(servers: McpServer[]): void` — a future
+  non-AppSettings field gets its own explicit, named accessor, not a raw
+  store export.
 - `apikey.enc` — the API key, `safeStorage`-encrypted, `mode: 0o600`,
   unchanged.
 

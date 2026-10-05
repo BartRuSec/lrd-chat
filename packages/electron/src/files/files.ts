@@ -2,7 +2,7 @@ import * as messages from '../messages/messages.js';
 import { mcpManager, detectTools, selectHandler, resolveAttachmentPath } from '../mcp/mcp.js';
 import type { PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
 import { isTextLikeMime } from './files.mime.js';
-import { saveArtifact, saveTextFile, readArtifact } from './files.io.js';
+import { saveArtifact, saveTextFile, openTextFile, readArtifact } from './files.io.js';
 
 /**
  * Entry point — the only file outside `files/` anything may import for
@@ -98,11 +98,12 @@ export const prepareAttachments = async (
 };
 
 export { isTextLikeMime } from './files.mime.js';
-export { saveArtifact, saveTextFile, readArtifact };
+export { saveArtifact, saveTextFile, openTextFile, readArtifact };
 
 export const FILE_EVENTS = [
   { channel: 'files:prepare', handler: (req: PrepareAttachmentsRequest) => prepareAttachments(req.ids, req) },
   { channel: 'files:saveArtifact', handler: saveArtifact },
   { channel: 'files:saveTextFile', handler: saveTextFile },
+  { channel: 'files:openTextFile', handler: openTextFile },
   { channel: 'files:readArtifact', handler: readArtifact },
 ] as const;

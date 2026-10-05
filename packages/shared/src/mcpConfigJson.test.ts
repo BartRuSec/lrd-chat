@@ -4,6 +4,7 @@ import {
   serializeMcpServerConfig,
   serializeSingleServerJson,
   serializeAllServersJson,
+  parseAllServersJson,
   type ParsedMcpServerConfig,
 } from './mcpConfigJson.js';
 
@@ -217,5 +218,106 @@ describe('serializeAllServersJson', () => {
     const json = serializeAllServersJson([{ name: 'gmail', type: 'stdio', command: 'npx', args: ['-y'] }]);
     const value = ok(json);
     expect(value).toEqual({ name: 'gmail', type: 'stdio', command: 'npx', args: ['-y'] });
+  });
+});
+
+const okAll = (raw: string): ParsedMcpServerConfig[] => {
+  const result = parseAllServersJson(raw);
+  if (!result.ok) throw new Error(`Expected ok, got error: ${result.error}`);
+  return result.servers;
+};
+
+const failsAll = (raw: string): string => {
+  const result = parseAllServersJson(raw);
+  if (result.ok) throw new Error('Expected a parse error, got ok');
+  return result.error;
+};
+
+describe('parseAllServersJson', () => {
+  it('round-trips serializeAllServersJson (the export format)', () => {
+    const doc = serializeAllServersJson([
+      { name: 'Echo', type: 'stdio', command: 'node x.js', args: ['--flag'], env: { FOO: 'bar' } },
+      { name: 'Web', type: 'http', url: 'https://x', headers: { 'X-A': '1' }, apiKey: 'sk-1', maxToolCalls: 3 },
+    ]);
+    const servers = okAll(doc);
+    expect(servers).toHaveLength(2);
+    expect(servers[0]).toEqual({
+      name: 'Echo',
+      type: 'stdio',
+      command: 'node x.js',
+      args: ['--flag'],
+      env: { FOO: 'bar' },
+    });
+    expect(servers[1]).toEqual({
+      name: 'Web',
+      type: 'http',
+      url: 'https://x',
+      headers: { 'X-A': '1' },
+      apiKey: 'sk-1',
+      maxToolCalls: 3,
+    });
+  });
+
+  it('imports a claude_desktop_config.json-shaped document', () => {
+    const doc = JSON.stringify({
+      mcpServers: {
+        fs: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'] },
+        remote: { type: 'sse', url: 'https://mcp.example.com/sse' },
+      },
+    });
+    const servers = okAll(doc);
+    expect(servers[0]).toMatchObject({ name: 'fs', type: 'stdio', command: 'npx' });
+    expect(servers[1]).toMatchObject({ name: 'remote', type: 'http', url: 'https://mcp.example.com/sse' });
+  });
+
+  it('accepts a single wrapped mcpServers entry', () => {
+    const servers = okAll('{ "mcpServers": { "solo": { "command": "node s.js" } } }');
+    expect(servers).toEqual([{ name: 'solo', type: 'stdio', command: 'node s.js' }]);
+  });
+
+  it('delegates a single bare body to the single-server parser', () => {
+    const servers = okAll('{ "command": "node s.js", "args": ["a"] }');
+    expect(servers).toEqual([{ type: 'stdio', command: 'node s.js', args: ['a'] }]);
+  });
+
+  it('delegates a bare name-keyed shorthand to the single-server parser', () => {
+    const servers = okAll('{ "gmail": { "command": "npx", "args": ["-y", "gmail-mcp"] } }');
+    expect(servers).toEqual([{ name: 'gmail', type: 'stdio', command: 'npx', args: ['-y', 'gmail-mcp'] }]);
+  });
+
+  it("never reads an 'enabled' key — imported config cannot toggle connection state", () => {
+    const doc = '{ "mcpServers": { "a": { "command": "node a.js", "enabled": false } } }';
+    const servers = okAll(doc);
+    expect(servers[0]).not.toHaveProperty('enabled');
+  });
+
+  it('rejects an empty mcpServers object', () => {
+    expect(failsAll('{ "mcpServers": {} }')).toContain("No servers found under 'mcpServers'");
+  });
+
+  it('rejects a JSON list', () => {
+    expect(failsAll('[{ "command": "node a.js" }]')).toContain('not a JSON list');
+  });
+
+  it('rejects corrupt JSON', () => {
+    expect(failsAll('{ not json')).toContain('Invalid JSON');
+  });
+
+  it('rejects a non-object mcpServers value with a clear message', () => {
+    expect(failsAll('{ "mcpServers": ["x"] }')).toContain("'mcpServers' must be an object");
+  });
+
+  it('rejects a non-object entry body, naming the entry', () => {
+    expect(failsAll('{ "mcpServers": { "a": "nope" } }')).toContain("'mcpServers.a' must be an object");
+  });
+
+  it('rejects an entry with no command/url/type, prefixed with the entry key', () => {
+    const message = failsAll('{ "mcpServers": { "a": { "command": "node a.js" }, "broken": { "foo": 1 } } }');
+    expect(message).toContain("'mcpServers.broken'");
+  });
+
+  it('rejects a non-object entry even when other entries are valid', () => {
+    const message = failsAll('{ "mcpServers": { "a": { "command": "node a.js" }, "bad": null } }');
+    expect(message).toContain("'mcpServers.bad' must be an object");
   });
 });

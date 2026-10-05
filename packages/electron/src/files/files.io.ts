@@ -33,6 +33,26 @@ export const saveTextFile = async (contents: string, suggestedName: string): Pro
   return true;
 };
 
+/**
+ * Opens a user-chosen text file (Open dialog, JSON filter) and returns its
+ * path + content — the import counterpart of `saveTextFile` (e.g. importing
+ * an exported MCP server config JSON). Returns `null` when the user cancels
+ * or the file can't be read.
+ */
+export const openTextFile = async (): Promise<{ path: string; contents: string } | null> => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  const filePath = result.filePaths[0];
+  try {
+    return { path: filePath, contents: await fs.promises.readFile(filePath, 'utf-8') };
+  } catch {
+    return null;
+  }
+};
+
 /** Reads a produced file back so it can be attached to the conversation. */
 export const readArtifact = async (filePath: string): Promise<FileData | null> => {
   try {

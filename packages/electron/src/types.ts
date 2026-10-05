@@ -287,7 +287,7 @@ export interface PreparedAttachment {
 /** MCP transport type. (Duplicated in the GUI types — the packages cannot import from each other.) */
 export type McpTransportType = 'stdio' | 'http';
 
-/** A configured MCP server — persisted in SQLite (schema v9). */
+/** A configured MCP server — persisted in the settings store's `mcpServers` field (`<userData>/settings.json`). */
 export interface McpServer {
   id: string;
   name: string;

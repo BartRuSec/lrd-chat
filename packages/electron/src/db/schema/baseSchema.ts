@@ -14,7 +14,7 @@
  * already current), and `docs/CONVENTIONS.md` → Schema Migrations for the
  * full rule.
  */
-export const BASE_VERSION = 6;
+export const BASE_VERSION = 7;
 
 export const BASE_SCHEMA_SQL = `
   CREATE TABLE categories (
@@ -61,16 +61,6 @@ export const BASE_SCHEMA_SQL = `
     size INTEGER,
     extracted_text TEXT,
     extracted_by TEXT
-  );
-
-  CREATE TABLE mcp_servers (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('stdio', 'http')),
-    enabled INTEGER NOT NULL DEFAULT 1,
-    config_json TEXT NOT NULL,
-    created_at INTEGER,
-    updated_at INTEGER
   );
 
   CREATE INDEX idx_sessions_category ON sessions(category_id);

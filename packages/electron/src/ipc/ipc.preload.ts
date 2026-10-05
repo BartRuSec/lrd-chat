@@ -137,6 +137,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('mcp:list'),
   mcpAdd: (input: NewMcpServerInput): Promise<McpServer> =>
     ipcRenderer.invoke('mcp:add', input),
+  mcpImport: (contents: string): Promise<McpServer[]> =>
+    ipcRenderer.invoke('mcp:import', contents),
   mcpUpdate: (id: string, input: NewMcpServerInput): Promise<McpServer> =>
     ipcRenderer.invoke('mcp:update', id, input),
   mcpDelete: (id: string): Promise<void> =>
@@ -153,6 +155,8 @@ const lrdChatApi = {
     ipcRenderer.invoke('files:saveArtifact', filePath, suggestedName),
   saveTextFile: (contents: string, suggestedName: string): Promise<boolean> =>
     ipcRenderer.invoke('files:saveTextFile', contents, suggestedName),
+  openTextFile: (): Promise<{ path: string; contents: string } | null> =>
+    ipcRenderer.invoke('files:openTextFile'),
   readArtifact: (filePath: string): Promise<FileData | null> =>
     ipcRenderer.invoke('files:readArtifact', filePath),
 };

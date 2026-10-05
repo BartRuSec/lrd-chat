@@ -4,8 +4,8 @@ import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
 import { useUiStore } from './uiStore';
 
 /**
- * MCP server management state. Deliberately NOT persisted — SQLite (the
- * `mcp_servers` table) is the source of truth, loaded on mount. All actions
+ * MCP server management state. Deliberately NOT persisted — the settings
+ * store (main process) is the source of truth, loaded on mount. All actions
  * null-guard `window.electron` (unit tests / non-Electron contexts).
  *
  * Live status: the main-process manager's statuses are only observable via

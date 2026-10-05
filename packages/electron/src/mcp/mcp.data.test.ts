@@ -1,87 +1,31 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import type { NewMcpServerInput } from '../types.js';
-
-interface ShimStatement {
-  run: (...params: unknown[]) => unknown;
-  get: (...params: unknown[]) => unknown;
-  all: (...params: unknown[]) => unknown[];
-}
-
-interface ShimDatabase {
-  exec: (sql: string) => void;
-  prepare: (sql: string) => ShimStatement;
-  close: () => void;
-}
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { McpServer, NewMcpServerInput } from '../types.js';
 
 /**
- * Same `better-sqlite3` → `node:sqlite` shim as `db.test.ts` — duplicated
- * per this repo's existing convention (`vi.mock`/`vi.hoisted` are hoisted
- * per test file by Vitest, so a shared helper module wouldn't work here).
+ * In-memory stand-in for the settings store's `mcpServers` field — the mock
+ * mirrors the real `settings.data.ts` accessors (read returns the live array
+ * reference, write replaces it), so read→mutate→write cycles behave exactly
+ * as they do against electron-store.
  */
-const { DatabaseSync } = vi.hoisted(() => {
-  const sqliteModule = process.getBuiltinModule('node:sqlite') as unknown as {
-    DatabaseSync: new (filename: string) => ShimDatabase;
-  };
-  return sqliteModule;
-});
+const mockSettingsData = {
+  readStoredMcpServers: vi.fn(),
+  writeStoredMcpServers: vi.fn(),
+};
 
-vi.mock('better-sqlite3', () => {
-  class BetterSqlite3Shim {
-    private inner: ShimDatabase;
+vi.mock('../settings/settings.data.js', () => mockSettingsData);
 
-    constructor(filename: string) {
-      this.inner = new DatabaseSync(filename);
-    }
+const mcpData = await import('./mcp.data.js');
 
-    pragma(source: string, options?: { simple?: boolean }): unknown {
-      if (options?.simple) {
-        const row = this.inner.prepare(`PRAGMA ${source}`).get() as Record<string, unknown>;
-        return Object.values(row)[0];
-      }
-      this.inner.exec(`PRAGMA ${source};`);
-      return undefined;
-    }
-
-    exec(sql: string): void {
-      this.inner.exec(sql);
-    }
-
-    prepare(sql: string): ShimStatement {
-      const stmt = this.inner.prepare(sql);
-      return {
-        run: (...params: unknown[]) => stmt.run(...params),
-        get: (...params: unknown[]) => stmt.get(...params),
-        all: (...params: unknown[]) => stmt.all(...params),
-      };
-    }
-
-    close(): void {
-      this.inner.close();
-    }
-  }
-  return { default: BetterSqlite3Shim };
-});
-
-vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }));
-
-import * as db from '../db/db.js';
-import * as mcpData from './mcp.data.js';
-
-let tmpDir: string;
-let dbFile: string;
+const stored: McpServer[] = [];
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lrd-mcp-data-test-'));
-  dbFile = path.join(tmpDir, 'test.db');
-  db.setDbPathForTests(dbFile);
-});
-
-afterEach(() => {
-  db.closeDb();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  stored.length = 0;
+  vi.clearAllMocks();
+  mockSettingsData.readStoredMcpServers.mockImplementation(() => stored);
+  mockSettingsData.writeStoredMcpServers.mockImplementation((servers: McpServer[]) => {
+    stored.length = 0;
+    stored.push(...servers);
+  });
 });
 
 const stdioInput = (over: Partial<NewMcpServerInput> = {}): NewMcpServerInput => ({
@@ -92,8 +36,8 @@ const stdioInput = (over: Partial<NewMcpServerInput> = {}): NewMcpServerInput =>
   ...over,
 });
 
-describe('mcp_servers CRUD', () => {
-  it('addMcpServer creates a row and returns the server with id + timestamps', () => {
+describe('mcp.data CRUD (settings store `mcpServers` field)', () => {
+  it('addMcpServer appends a record and returns the server with id + timestamps', () => {
     const before = Date.now();
     const server = mcpData.addMcpServer(stdioInput());
     const after = Date.now();
@@ -102,6 +46,13 @@ describe('mcp_servers CRUD', () => {
     expect(server.createdAt).toBeLessThanOrEqual(after);
     expect(server.updatedAt).toBe(server.createdAt);
     expect(mcpData.getMcpServer(server.id)).toEqual(server);
+  });
+
+  it('addMcpServer persists the WHOLE record in the field (single atomic write)', () => {
+    const server = mcpData.addMcpServer(stdioInput({ maxToolCalls: 0 }));
+    expect(mockSettingsData.writeStoredMcpServers).toHaveBeenCalledTimes(1);
+    expect(mockSettingsData.writeStoredMcpServers).toHaveBeenCalledWith([server]);
+    expect(stored).toEqual([server]);
   });
 
   it('addMcpServer with maxToolCalls: 0 round-trips as 0 (falsy value must not collapse to the default)', () => {
@@ -116,10 +67,23 @@ describe('mcp_servers CRUD', () => {
     expect(mcpData.getMcpServer(server.id)?.maxToolCalls).toBe(10000);
   });
 
+  it('addMcpServer with an invalid maxToolCalls stores and loads 8 (default)', () => {
+    const server = mcpData.addMcpServer(stdioInput({ maxToolCalls: Number.NaN }));
+    expect(server.maxToolCalls).toBe(8);
+    expect(mcpData.getMcpServer(server.id)?.maxToolCalls).toBe(8);
+  });
+
   it('addMcpServer with the field absent stores and loads 8 (default)', () => {
     const server = mcpData.addMcpServer(stdioInput());
     expect(server.maxToolCalls).toBe(8);
     expect(mcpData.getMcpServer(server.id)?.maxToolCalls).toBe(8);
+  });
+
+  it('allowAttachments: false is preserved; absent reads back as true', () => {
+    const off = mcpData.addMcpServer(stdioInput({ allowAttachments: false }));
+    expect(mcpData.getMcpServer(off.id)?.allowAttachments).toBe(false);
+    const on = mcpData.addMcpServer(stdioInput());
+    expect(mcpData.getMcpServer(on.id)?.allowAttachments).toBe(true);
   });
 
   it('updateMcpServer changes maxToolCalls 8 → 0 → 42 across two updates', () => {
@@ -132,14 +96,14 @@ describe('mcp_servers CRUD', () => {
     expect(mcpData.getMcpServer(created.id)?.maxToolCalls).toBe(42);
   });
 
-  it('stdio: args round-trip through JSON storage', () => {
+  it('stdio: args round-trip through the field', () => {
     const server = mcpData.addMcpServer(stdioInput({ args: ['a.js', '--flag'] }));
     const loaded = mcpData.getMcpServer(server.id);
     expect(loaded?.args).toEqual(['a.js', '--flag']);
     expect(loaded?.command).toBe('node echo-server.mjs');
   });
 
-  it('http: headers round-trip through JSON storage', () => {
+  it('http: headers round-trip through the field', () => {
     const input: NewMcpServerInput = {
       name: 'Web',
       type: 'http',
@@ -154,13 +118,13 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.enabled).toBe(false);
   });
 
-  it('stdio env round-trips through storage', () => {
+  it('stdio env round-trips through the field', () => {
     const server = mcpData.addMcpServer(stdioInput({ env: { FOO: 'bar' } }));
     const loaded = mcpData.getMcpServer(server.id);
     expect(loaded?.env).toEqual({ FOO: 'bar' });
   });
 
-  it('http apiKey round-trips through storage', () => {
+  it('http apiKey round-trips through the field', () => {
     const server = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
     const loaded = mcpData.getMcpServer(server.id);
     expect(loaded?.apiKey).toBe('sk-1');
@@ -173,7 +137,7 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.apiKey).toBeUndefined();
   });
 
-  it('updateMcpServer sets env on an existing stdio row', () => {
+  it('updateMcpServer sets env on an existing stdio record', () => {
     const created = mcpData.addMcpServer(stdioInput());
     const updated = mcpData.updateMcpServer(created.id, stdioInput({ env: { A: '1' } }));
     expect(updated?.env).toEqual({ A: '1' });
@@ -181,18 +145,17 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.env).toEqual({ A: '1' });
   });
 
-  it('updateMcpServer sets apiKey on an existing http row', () => {
+  it('updateMcpServer sets apiKey on an existing http record', () => {
     const created = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', enabled: true });
     const updated = mcpData.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-2', enabled: true });
     expect(updated?.apiKey).toBe('sk-2');
     expect(mcpData.getMcpServer(created.id)?.apiKey).toBe('sk-2');
   });
 
-  it('updateMcpServer clears env when passed undefined (config_json omits it)', () => {
+  it('updateMcpServer clears env when passed undefined', () => {
     const created = mcpData.addMcpServer(stdioInput({ env: { A: '1' } }));
     mcpData.updateMcpServer(created.id, stdioInput());
-    const loaded = mcpData.getMcpServer(created.id);
-    expect(loaded?.env).toBeUndefined();
+    expect(mcpData.getMcpServer(created.id)?.env).toBeUndefined();
   });
 
   it('updateMcpServer clears apiKey when passed undefined', () => {
@@ -208,7 +171,7 @@ describe('mcp_servers CRUD', () => {
     expect(loaded?.headers).toBeUndefined();
   });
 
-  it('getAllMcpServers returns all rows in insertion order', () => {
+  it('getAllMcpServers returns all records in insertion order', () => {
     const a = mcpData.addMcpServer(stdioInput({ name: 'A' }));
     const b = mcpData.addMcpServer(stdioInput({ name: 'B' }));
     const c = mcpData.addMcpServer(stdioInput({ name: 'C' }));
@@ -216,18 +179,22 @@ describe('mcp_servers CRUD', () => {
     expect(mcpData.getAllMcpServers().map((s) => s.id)).toEqual([a.id, b.id, c.id]);
   });
 
+  it('getAllMcpServers returns [] when the field is empty', () => {
+    expect(mcpData.getAllMcpServers()).toEqual([]);
+  });
+
   it('getMcpServer returns null for unknown ids', () => {
     expect(mcpData.getMcpServer('ghost')).toBeNull();
   });
 
-  it('deleteMcpServer removes the row', () => {
+  it('deleteMcpServer removes the record', () => {
     const server = mcpData.addMcpServer(stdioInput());
     mcpData.deleteMcpServer(server.id);
     expect(mcpData.getMcpServer(server.id)).toBeNull();
     expect(mcpData.getAllMcpServers()).toHaveLength(0);
   });
 
-  it('setMcpServerEnabled updates the enabled column', () => {
+  it('setMcpServerEnabled toggles the record', () => {
     const server = mcpData.addMcpServer(stdioInput());
     mcpData.setMcpServerEnabled(server.id, false);
     expect(mcpData.getMcpServer(server.id)?.enabled).toBe(false);
@@ -235,7 +202,13 @@ describe('mcp_servers CRUD', () => {
     expect(mcpData.getMcpServer(server.id)?.enabled).toBe(true);
   });
 
-  it('timeout round-trips through storage; absent stays undefined', () => {
+  it('setMcpServerEnabled on an unknown id is a no-op (no write, no throw)', () => {
+    const before = mockSettingsData.writeStoredMcpServers.mock.calls.length;
+    mcpData.setMcpServerEnabled('ghost', false);
+    expect(mockSettingsData.writeStoredMcpServers.mock.calls.length).toBe(before);
+  });
+
+  it('timeout round-trips through the field; absent stays undefined', () => {
     const withTimeout = mcpData.addMcpServer(stdioInput({ timeout: 5000 }));
     expect(mcpData.getMcpServer(withTimeout.id)?.timeout).toBe(5000);
 
@@ -272,7 +245,7 @@ describe('mcp_servers CRUD', () => {
       expect(updated?.enabled).toBe(false);
       expect(updated?.createdAt).toBe(createdAt);
       expect(updated?.updatedAt).toBe(clock);
-      // Re-read from the DB round-trips the JSON fields identically.
+      // Re-read from the field round-trips the fields identically.
       expect(mcpData.getMcpServer(created.id)).toEqual(updated);
     } finally {
       spy.mockRestore();
@@ -295,7 +268,7 @@ describe('mcp_servers CRUD', () => {
     expect(updated?.headers).toEqual({ Authorization: 'Bearer tok' });
   });
 
-  it('updateMcpServer returns null for unknown ids without touching existing rows', () => {
+  it('updateMcpServer returns null for unknown ids without touching existing records', () => {
     const created = mcpData.addMcpServer(stdioInput());
     expect(mcpData.updateMcpServer('ghost', stdioInput({ name: 'Nope' }))).toBeNull();
     expect(mcpData.getMcpServer(created.id)).toEqual(created);

@@ -68,8 +68,7 @@ vi.mock('better-sqlite3', () => {
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }));
 
 const { default: Database } = await import('better-sqlite3');
-const db = await import('../db.js');
-const { getAllMcpServers } = await import('../../mcp/mcp.data.js');
+const { migration0003 } = await import('./0003-mcp-servers-config-json.js');
 
 let tmpDir: string;
 let dbFile: string;
@@ -91,22 +90,18 @@ const OLD_SCHEMA_SQL = `
     created_at INTEGER,
     updated_at INTEGER
   );
-
-  -- v2/v3-shape categories table (pre-migration0004) — present so migration0004
-  -- (which ALTERs this table) can also run when the seeded fixture is behind
-  -- the current BASE_VERSION, same as a real upgrade would see.
-  CREATE TABLE categories (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    sort_order INTEGER NOT NULL,
-    collapsed INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER,
-    updated_at INTEGER
-  );
 `;
 
-/** Writes a pre-migration (v2-shape) `mcp_servers` table directly, then stamps `user_version = 2`. */
-const seedOldDb = (rows: Array<Record<string, unknown>>): void => {
+/**
+ * Writes a pre-migration (v2-shape) `mcp_servers` table, stamps
+ * `user_version = 2`, then runs `migration0003.up()` directly on the raw
+ * database and returns it open. The migration's contract is the v2→v3 row
+ * conversion itself — since migration 0007 drops the table again (server
+ * config moved to the settings store), the full migration chain can no
+ * longer leave the converted rows observable, so this test verifies the
+ * conversion in isolation rather than through the chain.
+ */
+const seedAndMigrate = (rows: Array<Record<string, unknown>>): InstanceType<typeof Database> => {
   const raw = new Database(dbFile);
   raw.exec(OLD_SCHEMA_SQL);
   const stmt = raw.prepare(`
@@ -132,7 +127,8 @@ const seedOldDb = (rows: Array<Record<string, unknown>>): void => {
     );
   }
   raw.pragma('user_version = 2');
-  raw.close();
+  migration0003.up(raw as never);
+  return raw;
 };
 
 beforeEach(() => {
@@ -141,13 +137,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  db.closeDb();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
 describe('migration0003 (mcp_servers config_json)', () => {
   it('converts a stdio row with args+env into config_json, preserving every field', () => {
-    seedOldDb([
+    const raw = seedAndMigrate([
       {
         id: 's1',
         name: 'Echo',
@@ -162,24 +157,21 @@ describe('migration0003 (mcp_servers config_json)', () => {
         updated_at: 1,
       },
     ]);
-    db.setDbPathForTests(dbFile);
 
-    const loaded = getAllMcpServers();
+    const row = raw.prepare('SELECT * FROM mcp_servers').get() as Record<string, unknown>;
+    raw.close();
 
-    expect(loaded).toHaveLength(1);
-    expect(loaded[0]).toMatchObject({
-      id: 's1',
-      name: 'Echo',
+    expect(row).toMatchObject({ id: 's1', name: 'Echo', type: 'stdio', enabled: 1, created_at: 1, updated_at: 1 });
+    expect(JSON.parse(row.config_json as string)).toEqual({
       type: 'stdio',
       command: 'node x.js',
       args: ['--flag'],
       env: { FOO: 'bar' },
-      enabled: true,
     });
   });
 
   it('converts an http row with headers+apiKey+a non-default max_tool_calls, preserving disabled/attachment flags', () => {
-    seedOldDb([
+    const raw = seedAndMigrate([
       {
         id: 's2',
         name: 'Web',
@@ -194,34 +186,29 @@ describe('migration0003 (mcp_servers config_json)', () => {
         updated_at: 2,
       },
     ]);
-    db.setDbPathForTests(dbFile);
 
-    const loaded = getAllMcpServers();
+    const row = raw.prepare('SELECT * FROM mcp_servers').get() as Record<string, unknown>;
+    raw.close();
 
-    expect(loaded[0]).toMatchObject({
-      id: 's2',
-      name: 'Web',
+    expect(row).toMatchObject({ id: 's2', name: 'Web', type: 'http', enabled: 0, created_at: 2, updated_at: 2 });
+    expect(JSON.parse(row.config_json as string)).toEqual({
       type: 'http',
       url: 'https://x',
       headers: { 'X-A': '1' },
       apiKey: 'sk-1',
-      enabled: false,
       allowAttachments: false,
       maxToolCalls: 3,
     });
   });
 
   it('drops the old typed columns, leaving only the consolidated shape', () => {
-    seedOldDb([
+    const raw = seedAndMigrate([
       { id: 's1', name: 'Echo', type: 'stdio', command: 'node x.js', enabled: 1, created_at: 1, updated_at: 1 },
     ]);
-    db.setDbPathForTests(dbFile);
-    getAllMcpServers(); // triggers the lazy getDb() → initSchema() → migration run
 
-    const raw = new Database(dbFile);
-    const row = raw.prepare('SELECT * FROM mcp_servers').get() as Record<string, unknown>;
+    const cols = (raw.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((c) => c.name);
     raw.close();
 
-    expect(Object.keys(row).sort()).toEqual(['config_json', 'created_at', 'enabled', 'id', 'name', 'type', 'updated_at']);
+    expect(cols.sort()).toEqual(['config_json', 'created_at', 'enabled', 'id', 'name', 'type', 'updated_at']);
   });
 });

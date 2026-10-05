@@ -3,6 +3,15 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import McpServersSection from './McpServersSection';
 import type { McpServer, McpServerStatus } from '../../types';
 
+const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
+
+vi.mock('../../stores/uiStore', () => ({
+  useUiStore: (selector?: (s: unknown) => unknown) => {
+    const state = { showToast: mockShowToast };
+    return selector ? selector(state) : state;
+  },
+}));
+
 const {
   mockLoadServers,
   mockSetEnabled,
@@ -170,6 +179,65 @@ describe('McpServersSection', () => {
       const parsed = JSON.parse(json) as { mcpServers: Record<string, { command?: string; url?: string }> };
       expect(parsed.mcpServers.Alpha.command).toBe('node a.js');
       expect(parsed.mcpServers.Beta.url).toBe('http://beta/mcp');
+    });
+  });
+
+  describe('import servers', () => {
+    afterEach(() => {
+      delete window.electron;
+    });
+
+    it('the import button is enabled even with no servers configured', () => {
+      render(<McpServersSection />);
+      expect(screen.getByRole('button', { name: 'Import MCP servers' })).not.toBeDisabled();
+    });
+
+    it('clicking import picks a file, imports its contents and reloads the list', async () => {
+      const openTextFile = vi
+        .fn()
+        .mockResolvedValue({ path: '/tmp/mcp-servers.json', contents: '{ "mcpServers": {} }' });
+      const mcpImport = vi.fn().mockResolvedValue([]);
+      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      render(<McpServersSection />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));
+
+      await vi.waitFor(() => expect(mcpImport).toHaveBeenCalledTimes(1));
+      expect(mcpImport).toHaveBeenCalledWith('{ "mcpServers": {} }');
+      expect(mockLoadServers).toHaveBeenCalledTimes(2);
+      expect(mockShowToast).not.toHaveBeenCalled();
+    });
+
+    it('a cancelled file pick imports nothing and does not reload', async () => {
+      const openTextFile = vi.fn().mockResolvedValue(null);
+      const mcpImport = vi.fn();
+      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      render(<McpServersSection />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));
+
+      await vi.waitFor(() => expect(openTextFile).toHaveBeenCalledTimes(1));
+      expect(mcpImport).not.toHaveBeenCalled();
+      expect(mockLoadServers).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed import toasts the error and does not reload', async () => {
+      const openTextFile = vi
+        .fn()
+        .mockResolvedValue({ path: '/tmp/bad.json', contents: '{ not json' });
+      const mcpImport = vi.fn().mockRejectedValue(new Error('Failed to import MCP servers: Invalid JSON'));
+      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      render(<McpServersSection />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));
+
+      await vi.waitFor(() =>
+        expect(mockShowToast).toHaveBeenCalledWith({
+          severity: 'error',
+          message: 'Failed to import MCP servers: Invalid JSON',
+        }),
+      );
+      expect(mockLoadServers).toHaveBeenCalledTimes(1);
     });
   });
 

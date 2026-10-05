@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
 
 const mockDb = {
   getAllMcpServers: vi.fn(),
@@ -227,6 +228,152 @@ describe('mcp orchestration', () => {
       await expect(mcp.disconnectServer('srv-1')).resolves.toBeUndefined();
 
       expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    });
+  });
+
+  describe('importServers', () => {
+    const exportedDoc = (): string =>
+      JSON.stringify({
+        mcpServers: {
+          Echo: { type: 'stdio', command: 'node echo-server.mjs', args: ['--flag'], env: { FOO: 'bar' } },
+          Web: { type: 'http', url: 'https://mcp.example.com/sse', headers: { 'X-A': '1' }, apiKey: 'sk-1' },
+        },
+      });
+
+    beforeEach(() => {
+      mockDb.addMcpServer.mockImplementation(
+        (input: NewMcpServerInput) =>
+          server({
+            id: `imp-${mockDb.addMcpServer.mock.calls.length}`,
+            name: input.name,
+            type: input.type,
+            enabled: input.enabled,
+            command: input.command,
+            args: input.args,
+            url: input.url,
+            headers: input.headers,
+            env: input.env,
+            apiKey: input.apiKey,
+            maxToolCalls: input.maxToolCalls,
+            timeout: input.timeout,
+          }),
+      );
+      mockMcpManager.connect.mockResolvedValue(status());
+    });
+
+    it('imports every entry from an exported document, enabled, with fire-and-forget connects', () => {
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      const imported = mcp.importServers(exportedDoc());
+
+      expect(imported).toHaveLength(2);
+      expect(imported.map((s) => s.name)).toEqual(['Echo', 'Web']);
+      expect(imported.every((s) => s.enabled)).toBe(true);
+      expect(mockDb.addMcpServer).toHaveBeenCalledTimes(2);
+      expect(mockDb.addMcpServer).toHaveBeenNthCalledWith(1, {
+        name: 'Echo',
+        type: 'stdio',
+        command: 'node echo-server.mjs',
+        args: ['--flag'],
+        url: undefined,
+        headers: undefined,
+        env: { FOO: 'bar' },
+        apiKey: undefined,
+        enabled: true,
+        allowAttachments: undefined,
+        maxToolCalls: undefined,
+        timeout: undefined,
+      });
+      expect(mockMcpManager.connect).toHaveBeenCalledTimes(2);
+    });
+
+    it('round-trips serializeAllServersJson (export → import)', () => {
+      const doc = serializeAllServersJson([
+        { name: 'Echo', type: 'stdio', command: 'node echo-server.mjs', maxToolCalls: 3 },
+        { name: 'Web', type: 'http', url: 'https://x', allowAttachments: false },
+      ]);
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      const imported = mcp.importServers(doc);
+
+      expect(mockDb.addMcpServer).toHaveBeenNthCalledWith(1, expect.objectContaining({ name: 'Echo', maxToolCalls: 3 }));
+      expect(mockDb.addMcpServer).toHaveBeenNthCalledWith(2, expect.objectContaining({ name: 'Web', allowAttachments: false }));
+      expect(imported).toHaveLength(2);
+    });
+
+    it('suffixed names: an existing "Echo" gets "Echo (2)"', () => {
+      mockDb.getAllMcpServers.mockReturnValue([server({ name: 'Echo' })]);
+
+      const imported = mcp.importServers(exportedDoc());
+
+      expect(imported.map((s) => s.name)).toEqual(['Echo (2)', 'Web']);
+    });
+
+    it('skips taken suffixes: existing "Echo" + "Echo (2)" gets "Echo (3)"', () => {
+      mockDb.getAllMcpServers.mockReturnValue([server({ name: 'Echo' }), server({ name: 'Echo (2)' })]);
+
+      const imported = mcp.importServers(exportedDoc());
+
+      expect(imported[0].name).toBe('Echo (3)');
+    });
+
+    it('never honours an "enabled" key in the document — imports come in enabled', () => {
+      const doc = JSON.stringify({ mcpServers: { Echo: { type: 'stdio', command: 'node echo-server.mjs', enabled: false } } });
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      const imported = mcp.importServers(doc);
+
+      expect(imported[0].enabled).toBe(true);
+      expect(mockDb.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Echo', enabled: true }),
+      );
+      expect(mockMcpManager.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('names a nameless single-server document "Imported server"', () => {
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      const imported = mcp.importServers('{ "command": "node s.js" }');
+
+      expect(imported[0].name).toBe('Imported server');
+    });
+
+    it('rejects corrupt JSON without touching persistence', () => {
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      expect(() => mcp.importServers('{ not json')).toThrow('Failed to import MCP servers:');
+      expect(mockDb.addMcpServer).not.toHaveBeenCalled();
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
+    });
+
+    it('rejects an empty mcpServers document', () => {
+      expect(() => mcp.importServers('{ "mcpServers": {} }')).toThrow("No servers found under 'mcpServers'");
+      expect(mockDb.addMcpServer).not.toHaveBeenCalled();
+    });
+
+    it('is all-or-nothing: an entry failing validation imports nothing', () => {
+      const longName = 'x'.repeat(65);
+      const doc = JSON.stringify({
+        mcpServers: {
+          Echo: { type: 'stdio', command: 'node echo-server.mjs' },
+          [longName]: { type: 'stdio', command: 'node long-name.js' },
+        },
+      });
+      mockDb.getAllMcpServers.mockReturnValue([]);
+
+      expect(() => mcp.importServers(doc)).toThrow("Name must be 64 characters or fewer");
+      expect(mockDb.addMcpServer).not.toHaveBeenCalled();
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
+    });
+
+    it('wraps a persistence failure', () => {
+      mockDb.getAllMcpServers.mockReturnValue([]);
+      mockDb.addMcpServer.mockImplementation(() => {
+        throw new Error('store down');
+      });
+
+      expect(() => mcp.importServers(exportedDoc())).toThrow('Failed to import MCP servers: Error: store down');
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
     });
   });
 });

@@ -97,12 +97,12 @@ const userVersion = (d: InstanceType<typeof Database>): number =>
   d.pragma('user_version', { simple: true }) as number;
 
 describe('initSchema — fresh install', () => {
-  it('creates the current base schema including mcp_servers, the extraction cache, messages_fts and categories', () => {
+  it('creates the current base schema including the extraction cache, messages_fts and categories — without mcp_servers (moved to the settings store in 0007)', () => {
     const file = path.join(tmpDir, 'fresh.db');
     const d = new Database(file);
     db.initSchema(d);
     expect(userVersion(d)).toBe(BASE_VERSION);
-    expect(tableNames(d)).toContain('mcp_servers');
+    expect(tableNames(d)).not.toContain('mcp_servers');
     // The FTS5 shadow table is a virtual table, but it still appears in
     // sqlite_master with type = 'table' — the existing helper sees it.
     expect(tableNames(d)).toContain('messages_fts');
@@ -110,9 +110,6 @@ describe('initSchema — fresh install', () => {
     const sessionCols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((r) => r.name);
     expect(sessionCols).toContain('sort_order');
     expect(sessionCols).toContain('category_id');
-    const cols = (d.prepare('PRAGMA table_info(mcp_servers)').all() as Array<{ name: string }>).map((r) => r.name);
-    expect(cols).toContain('config_json');
-    expect(cols).toContain('enabled');
     d.close();
   });
 
@@ -165,7 +162,7 @@ describe('runMigrations — generic mechanism', () => {
     runMigrations(d, [fakeMigration], BASE_VERSION);
 
     expect(userVersion(d)).toBe(BASE_VERSION + 1);
-    expect(tableNames(d)).toContain('mcp_servers'); // the base schema landed too
+    expect(tableNames(d)).toContain('sessions'); // the base schema landed too
     const cols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toContain('marker');
     d.close();

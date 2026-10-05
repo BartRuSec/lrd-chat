@@ -1,9 +1,9 @@
 # mcp module
 
 Purpose: owns the MCP (Model Context Protocol) runtime — connecting to configured servers,
-discovering and calling their tools — plus persisted server configuration (the `mcp_servers`
-table) and the small capability-detection/artifact/workspace-hygiene helpers the agentic loop
-and the attachment pipeline need.
+discovering and calling their tools — plus persisted server configuration (the settings store's
+`mcpServers` field — see Data & persistence below) and the small capability-detection/artifact/
+workspace-hygiene helpers the agentic loop and the attachment pipeline need.
 
 ## Public API (from `mcp.ts` — the single entry point; never import a
 ## `mcp.<subconcern>.ts` file directly, even though you can see them here)
@@ -16,9 +16,10 @@ and the attachment pipeline need.
 - `sweepWorkspace`, `sweepStaleWorkspaces` — clear this run's / stale prior runs' scratch files.
 - `outputCandidates`, `snapshotCandidates`, `detectProducedArtifacts` — notice a file a tool call
   produced, from the arguments the model passed.
-- `listServers()`, `addServer(input)`, `updateServer(id, input)`, `deleteServer(id)`,
-  `setServerEnabled(id, enabled)`, `getServerStatuses()`, `connectServer(id)`,
-  `disconnectServer(id)` — the `mcp:*` IPC orchestration, moved here from `ipc/`. Each combines
+- `listServers()`, `addServer(input)`, `importServers(contents)`, `updateServer(id, input)`,
+  `deleteServer(id)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
+  `connectServer(id)`, `disconnectServer(id)` — the `mcp:*` IPC orchestration, moved here from
+  `ipc/`. Each combines
   `@lrdchat/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
   connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the
   IPC layer used to add, folded directly into the function body — `mcp.data.ts`/`mcpManager` don't
@@ -39,11 +40,26 @@ do with MCP — it was only ever used by the attachment pipeline. It moved to `f
 re-exported from `files/files.ts`; do not add it back here.
 
 ## Data & persistence
-Owns table: `mcp_servers`. All SQL lives in `mcp.data.ts` — the single data entry point (CRUD:
-`addMcpServer`/`updateMcpServer`/`deleteMcpServer`/`getAllMcpServers`/`getMcpServer`/
-`setMcpServerEnabled`). `normalizeMaxToolCalls`/`buildConfigJson` are internal serialization
-helpers used only by this file's own CRUD — they are not re-exported through `mcp.ts`'s logic
-manifest and nothing outside `mcp.data.ts` should import them.
+Owns the settings store's `mcpServers` field (`<userData>/settings.json` — the old SQLite
+`mcp_servers` table was dropped in migration 0007; there was no data migration, pre-release).
+CRUD lives in `mcp.data.ts` — the single data entry point (`addMcpServer`/`updateMcpServer`/
+`deleteMcpServer`/`getAllMcpServers`/`getMcpServer`/`setMcpServerEnabled`) — composed on top of
+`settings.data.ts`'s two named field accessors `readStoredMcpServers`/`writeStoredMcpServers`;
+this module never sees the raw store (and `getStore` is private to `settings.data.ts` — any
+other module wanting a non-AppSettings field in that file has to get an explicit, named
+accessor there). `normalizeMaxToolCalls`/`toStored` are internal shaping helpers used only by
+this file's own CRUD — they are not re-exported through `mcp.ts`'s logic manifest and nothing
+outside `mcp.data.ts` should import them.
+
+Import/export: the GUI's Export button serializes via `serializeAllServersJson` (shared) and
+saves through `files:saveTextFile`; Import opens through `files:openTextFile` (files module)
+and hands the file contents to `importServers` (`mcp:import`) — which parses with the shared
+`parseAllServersJson` (accepts the export document AND `claude_desktop_config.json` / Claude
+Code MCP configs), validates each entry with `@lrdchat/mcpValidation`, and persists all-or-
+nothing. Imported servers come in ENABLED with fire-and-forget connects (like `addServer`);
+`enabled` is never read from the document (the shared parser's invariant — portable config
+never toggles connection state); name collisions against existing servers get deterministic
+suffixes (`"name"`, `"name (2)"`, ... — the export's own rule).
 
 ## IPC surface
 `ipc/` is a dumb registration loop (`ipc/ipc.registry.ts`'s `registerEvents`) — it owns no
@@ -82,7 +98,8 @@ sub-file directly.
   needing MIME classification; it belongs in `files/`.
 
 ## Cross-module dependencies
-- Calls into: nothing outside `mcp/`.
+- Calls into: `settings/settings.data.ts` (the `mcpServers` field accessors — the ONLY
+  storage dependency of this module).
 - Called by: `ipc/ipc.registry.ts` (CRUD + connect/disconnect), `files/files.ts` (capability detection +
   workspace, for the attachment pipeline — MIME classification is `files/`'s own now), `ai/ai.ts`
   / `ai/ai.mcp.tools.ts` (the agentic loop's tool bridge), `main.ts` (startup/shutdown:
