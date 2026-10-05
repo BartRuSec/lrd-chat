@@ -121,7 +121,7 @@ interface PendingRebuild {
   controller: AbortController | null;
 }
 
-/** Notified with the current pending-rebuild count every time it changes. No Electron dependency here — `ipc/categories.ts` wires this to a renderer broadcast. */
+/** Notified with the current pending-rebuild count every time it changes. No Electron dependency here — `ipc/ipc.registry.ts` wires this to a renderer broadcast. */
 export type CentroidRebuildListener = (pendingCount: number) => void;
 
 /**

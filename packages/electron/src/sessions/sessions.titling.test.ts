@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MockLanguageModelV4 } from 'ai/test';
 
 /**
- * Same model-swap infrastructure as `ai/ai.ts`'s own tests (`ipc/ai.test.ts`)
+ * Same model-swap infrastructure as `ai/ai.ts`'s own tests (`ipc/ipc.registry.test.ts`)
  * — duplicated per this repo's existing test-setup convention rather than
  * shared (see `db/migrations/0003-mcp-servers-config-json.test.ts`'s
  * comment on the `node:sqlite` shim for the same reasoning).

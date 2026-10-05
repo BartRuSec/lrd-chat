@@ -122,13 +122,13 @@ describe('categories', () => {
     expect(categories.getAllCategories().map((x) => x.name)).toEqual(['Work', 'Work']);
   });
 
-  it('renameCategory updates name + updated_at; returns null for unknown id', () => {
+  it('renameCategory updates name + updated_at; throws for unknown id', () => {
     const a = categories.createCategory('Alpha');
     const before = Date.now();
     const updated = categories.renameCategory(a.id, 'Alpha 2');
     expect(updated).toEqual(expect.objectContaining({ id: a.id, name: 'Alpha 2' }));
-    expect(updated?.updatedAt).toBeGreaterThanOrEqual(before);
-    expect(categories.renameCategory('ghost', 'X')).toBeNull();
+    expect(updated.updatedAt).toBeGreaterThanOrEqual(before);
+    expect(() => categories.renameCategory('ghost', 'X')).toThrow("renameCategory: unknown category id 'ghost'");
   });
 
   it('renameCategory rejects empty / whitespace-only names (row untouched)', () => {

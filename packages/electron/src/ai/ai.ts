@@ -7,6 +7,7 @@ import { buildAiSdkTools } from './ai.mcp.tools.js';
 import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
+import { getModels, testConnection } from './ai.probes.js';
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
@@ -14,6 +15,9 @@ import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } fr
  * and aborting a streaming turn) are implemented directly here; request-
  * building and the MCP tool-call bridge are genuinely separate concerns,
  * kept private and re-exported where another module needs them.
+ * `AI_EVENTS` is this module's own `ai:*` IPC channel/handler list,
+ * registered by `ipc/ipc.registry.ts` alongside `sessions/sessions.ts`'s
+ * `SESSION_AI_EVENTS` (`ai:generateTitle` — real implementer is `sessions/`).
  */
 
 // Streaming keeps a longer inline budget than the probe/listing budget so its
@@ -217,4 +221,10 @@ export const abortTurn = (sessionId: string): void => {
 
 export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 export { generateCompletion } from './ai.completion.js';
-export { getModels, testConnection } from './ai.probes.js';
+export { getModels, testConnection };
+
+/** This module's own `ai:*` IPC channel/handler pairs — `ai:stream`/`ai:abortStream` stay hand-written in `ipc/ipc.registry.ts` (they need `event.sender`/`ipcMain.on`). */
+export const AI_EVENTS = [
+  { channel: 'ai:getModels', handler: getModels },
+  { channel: 'ai:testConnection', handler: testConnection },
+] as const;

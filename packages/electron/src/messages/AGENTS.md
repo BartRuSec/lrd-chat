@@ -11,6 +11,15 @@ Purpose: owns chat messages and their attachments — persistence, full-text sea
   insertion order) — backs the "revert" action on a user message bubble.
 - `addAttachment(attachment)`, `getAttachmentForPrepare(id)`, `setAttachmentExtraction(id, text, by)`,
   `getFile(id)` — attachment CRUD and the cached-extraction read/write path.
+- `addAttachmentFromFile(messageId, fileData)` — the `files:addAttachment` orchestration: resolves
+  the stored MIME via `mimeFromFilename` (never trusts the renderer's `File.type` guess), assigns
+  the id, and trims the result to the `AttachmentMeta` shape the renderer needs.
+- `MESSAGE_EVENTS`, `MESSAGE_FILE_EVENTS`, `MESSAGE_SESSION_EVENTS` — this module's IPC
+  channel/handler pairs, all registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
+  (see "IPC surface" below). Each entry points at a private
+  `<fn>Channel` wrapper (e.g. `getMessagesChannel`), not the real function directly — the wrapper
+  restores the exact `Failed to X: ${error}` user-facing context the old `ipc/*.ts` handlers added
+  in a try/catch, kept separate so a direct/internal caller still sees the plain error.
 - `searchSessionsByContent(rawQuery)` — full-text search across all sessions, backing `session:search`.
 - `getFirstExchangeText(sessionId)` / `getFirstExchangeTextBatch(sessionIds)` — a session's first
   user message + first assistant reply. Used by `sessions/sessions.category.ts`'s
@@ -21,10 +30,11 @@ Purpose: owns chat messages and their attachments — persistence, full-text sea
   — transaction-naive primitives used only by `sessions/sessions.ts`'s `deleteSession`/`forkSession`,
   which compose them inside their own transaction.
 
-`messages.ts` has no implementation of its own today — every export is a straight re-export from
-`messages.data.ts`, since no business rule exists yet for this module. If one is ever added (e.g.
-validation, a retention policy), it goes directly in `messages.ts`, not a new private file, unless
-it's a genuinely separate concern or pushes the file over ~300 lines.
+`messages.ts` directly implements `addAttachmentFromFile` (the `files:addAttachment` orchestration
+moved here from `ipc/` — see below) plus the two `*_EVENTS` exports; everything else is a straight
+re-export from `messages.data.ts`. A further business rule (e.g. validation, a retention policy)
+goes directly in `messages.ts` too, not a new private file, unless it's a genuinely separate concern
+or pushes the file over ~300 lines.
 
 ## Data & persistence
 Owns tables: `messages`, `messages_fts`, `attachments`. All SQL lives in `messages.data.ts` — the
@@ -33,9 +43,14 @@ single data entry point. Full-text search engine plumbing (`buildLikePattern`, `
 private to `messages.search.data.ts`; only `messages.data.ts` imports it.
 
 ## IPC surface
-Registered by `ipc/messages.ts` (`messages:*`) and `ipc/files.ts` (`files:*`, for attachments).
-`session:search` (in `ipc/sessions.ts`) also calls this module's `searchSessionsByContent` directly
-— a cross-module IPC call, not a channel this module owns.
+`ipc/` is a dumb registration loop — it owns no business logic, only wiring. Every channel this app
+has is registered from one place, `ipc/ipc.registry.ts`'s `registerAllHandlers` (see its own doc
+comment for the private per-concern breakdown). It registers this module's own `MESSAGE_EVENTS`
+(`messages:*`), `files/files.ts`'s `FILE_EVENTS` plus this module's `MESSAGE_FILE_EVENTS`
+(`files:addAttachment`/`files:getFile` — real implementer is this module, not `files/`, because
+they need message/attachment persistence, not the MCP-aware prepare pipeline), and this module's
+`MESSAGE_SESSION_EVENTS` (`session:search` — a cross-module IPC channel this module implements but
+doesn't own the prefix for).
 
 ## Invariants / business rules
 - `messages_fts` indexes only `user`/`assistant` rows — `system` markers (e.g. "⏹ Generation
@@ -61,7 +76,7 @@ Registered by `ipc/messages.ts` (`messages:*`) and `ipc/files.ts` (`files:*`, fo
 
 ## Cross-module dependencies
 - Calls into: nothing outside `messages/`.
-- Called by: `ipc/messages.ts`, `ipc/files.ts`, `ipc/sessions.ts` (`searchSessionsByContent`),
+- Called by: `ipc/ipc.registry.ts` (all three event arrays above, plus `searchSessionsByContent`),
   `sessions/sessions.ts` (`deleteFtsForSession`, `getMessageIdsFromAnchor`, `copyMessageWithFts`,
   `copyAttachmentsForMessage`), `sessions/sessions.category.ts` (`getFirstExchangeText`).
   `classification/`'s raw-SQL call sites will switch to this module's `getFirstExchangeText(Batch)`

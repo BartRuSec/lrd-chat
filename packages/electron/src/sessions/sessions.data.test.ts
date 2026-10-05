@@ -301,6 +301,28 @@ describe('forkSession', () => {
   });
 });
 
+describe('createSessionFromInput', () => {
+  it('generates an id and defaults a missing systemPrompt to an empty string — the session:create IPC shape', () => {
+    const created = sessions.createSessionFromInput('Test Session', 'gpt-4');
+    expect(created.id).toBeTruthy();
+    expect(created.name).toBe('Test Session');
+    expect(created.model).toBe('gpt-4');
+    expect(created.systemPrompt).toBe('');
+  });
+});
+
+describe('forkSessionFromInput', () => {
+  it('generates a new session id and maps positional args to forkSession — the session:fork IPC shape', () => {
+    const source = sessions.createSession({ id: 's', name: 'Original', model: 'gpt-4', systemPrompt: '' });
+    messages.addMessage({ id: 'm1', sessionId: source.id, role: 'user', content: 'hi' });
+
+    const forked = sessions.forkSessionFromInput(source.id, 'm1', 'prefix', 'Forked');
+
+    expect(forked.id).not.toBe(source.id);
+    expect(forked.name).toBe('Forked');
+  });
+});
+
 describe('getSessionCountInCategory', () => {
   it('counts a category’s currently-assigned sessions', () => {
     const cat = categories.createCategory('Work');

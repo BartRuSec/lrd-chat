@@ -22,6 +22,8 @@ generic capability this module exposes. Table-less: no `ai.data.ts`.
   `ai.request.ts`. Request-building, shared by `runStreamTurn` and `generateCompletion`.
 - `getModels(apiEndpoint, apiKey?, apiType?)`, `testConnection(params)` — re-exported from
   `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent.
+- `AI_EVENTS` — this module's own `ai:*` IPC channel/handler pairs (`ai:getModels`,
+  `ai:testConnection`), registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
 
 `ai.ts` directly implements `runStreamTurn`/`abortTurn`/`computeTurnRoundBudget` (this module's
 primary job — executing and aborting a streaming turn); everything else is a genuinely separate
@@ -31,12 +33,14 @@ concern, kept private and re-exported.
 None — table-less module.
 
 ## IPC surface
-Registered by `ipc/ai.ts` (`ai:stream`, `ai:abortStream`, `ai:generateTitle` — the last one is a
-one-line delegation to `sessions/sessions.js`'s `generateSessionTitle`, see "Invariants" below) and
-`ipc/aiEndpointProbes.ts` (`ai:getModels`, `ai:testConnection`). `ipc/aiEndpointProbes.ts`'s
-`registerAIEndpointProbeHandlers()` is called directly from `main.ts`, not nested inside
-`registerAIHandlers()` — a prior double-registration trap, fixed before this module's own split so
-a stray revert can't silently reintroduce it.
+`ipc/` is a dumb registration loop — it owns no business logic, only wiring, registered from one
+place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's own `AI_EVENTS`
+(`ai:getModels`, `ai:testConnection`) plus `sessions/sessions.ts`'s `SESSION_AI_EVENTS`
+(`ai:generateTitle` — real implementer is `sessions/`, see "Invariants" below and
+`sessions/AGENTS.md`'s IPC surface note for the same exception from the other side).
+`ai:stream`/`ai:abortStream` are the two exceptions that stay hand-written inside
+`registerAllHandlers` — they need `event.sender`/`ipcMain.on`, which the generic registry loop
+doesn't support.
 
 ## Invariants / business rules
 - **No domain knowledge lives in `ai/`.** Session-title generation used to be inline here; it moved
@@ -61,12 +65,13 @@ a stray revert can't silently reintroduce it.
   tool-call/tool-result events `ai.mcp.tools.ts`'s `execute` emits through the SAME `emit` closure
   it's handed. If a future refactor ever separates where `round` is tracked from where `emit` is
   built, every envelope freezes at round 0, silently breaking the GUI's `turnReducer` (which scopes
-  preamble retraction by round). A regression test in `ipc/ai.test.ts`
+  preamble retraction by round). A regression test in `ipc/ipc.registry.test.ts`
   ("stamps every envelope with the round it was emitted in...") guards this specific failure mode —
   don't remove it when touching `runStreamTurn`.
-- `ipc/ai.ts`'s `ai:stream` listener must stay an `async` function whose returned promise resolves
-  only once `runStreamTurn` completes (not a fire-and-forget `void` call) — `ipc/ai.test.ts` calls
-  `await handler(event, payload)` and relies on that to observe the turn's full effects. Electron
+- `ipc/ipc.registry.ts`'s `ai:stream` listener must stay an `async` function whose returned promise
+  resolves only once `runStreamTurn` completes (not a fire-and-forget `void` call) —
+  `ipc/ipc.registry.test.ts` calls `await handler(event, payload)` and relies on that to observe
+  the turn's full effects. Electron
   itself never awaits an `ipcMain.on` listener's return value, so this only matters for testability,
   but breaking it silently makes every stream test resolve before the turn actually runs.
 - `ai.types.ts` exists specifically to break a cycle: `ai.mcp.tools.ts` needs `StreamEmit`, which
@@ -78,6 +83,5 @@ a stray revert can't silently reintroduce it.
 ## Cross-module dependencies
 - Calls into: `mcp/mcp.js` (`mcpManager`, for tool-call limits and — via `ai.mcp.tools.ts` — the
   actual tool bundle/calls).
-- Called by: `ipc/ai.ts`, `ipc/aiEndpointProbes.ts`, `sessions/sessions.titling.ts`
-  (`generateCompletion`).
+- Called by: `ipc/ipc.registry.ts`, `sessions/sessions.titling.ts` (`generateCompletion`).
 - Exceptions to "logic-to-logic only": none.

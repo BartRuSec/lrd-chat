@@ -19,6 +19,8 @@ tool-produced artifacts (Save As, reading a produced file back).
   (no existing source file, unlike `saveArtifact`).
 - `readArtifact(filePath)` — reads a produced file back (capped at `ATTACHMENT_ARTIFACT_MAX_BYTES`)
   so it can be attached to the conversation.
+- `FILE_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`
+  (see "IPC surface" below).
 
 `files.ts` directly implements `prepareAttachments` (this module's primary job — the MCP-aware
 attachment decision tree) and its private `prepareOne` helper; `files.io.ts` is a genuinely
@@ -31,9 +33,11 @@ this module calls `messages/messages.js`'s `getAttachmentForPrepare`/`setAttachm
 attachment-row-shaped data (logic-to-logic, not an exception).
 
 ## IPC surface
-Registered by `ipc/files.ts` (`files:*`). `files:addAttachment` and `files:getFile` stay directly
-in `ipc/files.ts` (thin delegation to `messages/messages.js`) — they're not this module's concern,
-just grouped under the same channel prefix.
+`ipc/` is a dumb registration loop — it owns no business logic, only wiring, registered from one
+place: `ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's own `FILE_EVENTS`
+(`files:prepare`/`files:saveArtifact`/`files:saveTextFile`/`files:readArtifact`) plus
+`messages/messages.ts`'s `MESSAGE_FILE_EVENTS` (`files:addAttachment`/`files:getFile` — real
+implementer is `messages/`, just grouped under this channel prefix).
 
 ## Invariants / business rules
 - `prepareOne`'s decision order is load-bearing: (1) cached extraction always wins, never
@@ -54,6 +58,6 @@ just grouped under the same channel prefix.
 ## Cross-module dependencies
 - Calls into: `messages/messages.js` (`getAttachmentForPrepare`, `setAttachmentExtraction`),
   `mcp/mcp.js` (`mcpManager`, `detectTools`, `selectHandler`, `resolveAttachmentPath`).
-- Called by: `ipc/files.ts` (`files:prepare`, `files:saveArtifact`, `files:saveTextFile`,
+- Called by: `ipc/ipc.registry.ts` (`files:prepare`, `files:saveArtifact`, `files:saveTextFile`,
   `files:readArtifact`).
 - Exceptions to "logic-to-logic only": none.

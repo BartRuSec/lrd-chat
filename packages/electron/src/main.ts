@@ -5,18 +5,10 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-import { registerSessionHandlers } from './ipc/sessions.js';
-import { registerCategoryHandlers } from './ipc/categories.js';
-import { registerLocalEmbeddingsHandlers } from './ipc/localEmbeddings.js';
-import { registerMessageHandlers } from './ipc/messages.js';
-import { registerAIHandlers } from './ipc/ai.js';
-import { registerAIEndpointProbeHandlers } from './ipc/aiEndpointProbes.js';
-import { registerFileHandlers } from './ipc/files.js';
-import { registerSettingsHandlers } from './ipc/settings.js';
-import { setMainWindow } from './ipc/app.js';
+import { registerAllHandlers } from './ipc/ipc.registry.js';
+import { setMainWindow } from './ipc/ipc.app.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
-import { registerMcpHandlers } from './ipc/mcp.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 
 const iconPath = (name: string): string =>
@@ -118,15 +110,7 @@ app.whenReady().then(() => {
     app.dock?.setIcon(iconPath('icon-transparent.png'));
   }
 
-  registerSessionHandlers();
-  registerCategoryHandlers();
-  registerLocalEmbeddingsHandlers();
-  registerMessageHandlers();
-  registerAIHandlers();
-  registerAIEndpointProbeHandlers();
-  registerFileHandlers();
-  registerSettingsHandlers();
-  registerMcpHandlers();
+  registerAllHandlers();
 
   // Auto-connect enabled MCP servers — fire-and-forget (a failing server
   // must not block startup; its status is visible in the settings UI).

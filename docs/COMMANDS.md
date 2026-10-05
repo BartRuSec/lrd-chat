@@ -98,7 +98,7 @@ npx electron . --remote-debugging-port=9222
 
 The default AI endpoint is `http://localhost:8000/v1` (OpenAI-compatible, currently MTPLX proxy). This is configured in:
 - `packages/shared/src/constants.ts` — `DEFAULT_API_ENDPOINT`
-- `packages/electron/src/ipc/ai.ts` — `DEFAULT_API_ENDPOINT`
+- `packages/electron/src/ai/ai.probes.ts` / `ai.request.ts` — `DEFAULT_API_ENDPOINT`
 
 Users can override via Settings → API Endpoint. The **API type** (OpenAI / Anthropic) is selectable in Settings too; see the [User Guide](USER-GUIDE.md#settings).
 

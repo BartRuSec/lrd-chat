@@ -35,7 +35,7 @@ export const mcpToolCallLimitMessage = (serverName: string, limit: number): stri
  * the model knows the budget upfront, before deciding how many calls to
  * make — including how many to batch in parallel within a single step,
  * which the per-turn limit's enforcement cannot fully prevent after the
- * fact (see `prepareStep` in `ipc/ai.ts`).
+ * fact (see `prepareStep` in `ai/ai.ts`).
  */
 export const mcpToolCallLimitHint = (limit: number): string =>
   ` (Note: at most ${limit} call${limit === 1 ? '' : 's'} to this MCP server are allowed per turn, across all its tools — plan your calls accordingly and avoid requesting more than that at once, including in parallel.)`;

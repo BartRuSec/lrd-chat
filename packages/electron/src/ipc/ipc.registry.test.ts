@@ -1,8 +1,25 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { DEFAULT_MODEL, mcpToolCallLimitMessage } from '@lrdchat/constants';
 import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
+
+/**
+ * `ipc/ipc.registry.ts`'s whole production surface boils down to one call —
+ * `registerAllHandlers()` — so this is the one test file for it. Three
+ * concerns, one per top-level `describe` group below:
+ * - AI streaming/generateTitle (the bulk of this file — real integration
+ *   tests driving `streamText`'s actual multi-step tool loop).
+ * - The categories centroid-rebuild-broadcast wiring.
+ * - The embeddings `embed:downloadModel` worker-bridge wiring.
+ * `ai:getModels`/`ai:testConnection` have no SDK equivalent and stay plain
+ * HTTP — their real behavior is covered in `ai/ai.probes.test.ts`, not here.
+ */
+
+let tmpDir: string;
 
 const mockIpcMain = {
   on: vi.fn(),
@@ -16,9 +33,43 @@ const mockMcpManager = {
 };
 
 const mockGenerateSessionTitle = vi.fn();
+const mockOnStatusChange = vi.fn((_listener: (pendingCount: number) => void) => () => {});
+const mockGetAllWindows = vi.fn(() => [] as Array<{ webContents: { send: ReturnType<typeof vi.fn> } }>);
+
+/** Same fake-worker shape as `embeddings/embeddings.local.test.ts` — needed only for the
+ *  `embed:downloadModel` test, which exercises the real worker bridge end-to-end through the
+ *  registered handler. */
+interface FakeWorker {
+  postMessage: ReturnType<typeof vi.fn>;
+  on: (event: string, cb: (...args: unknown[]) => void) => void;
+  emit: (event: string, ...args: unknown[]) => void;
+}
+let fakeWorkers: FakeWorker[] = [];
+const createFakeWorker = (): FakeWorker => {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  return {
+    postMessage: vi.fn(),
+    on(event, cb) {
+      const list = listeners.get(event) ?? [];
+      list.push(cb);
+      listeners.set(event, list);
+    },
+    emit(event, ...args) {
+      for (const cb of listeners.get(event) ?? []) cb(...args);
+    },
+  };
+};
+const mockFork = vi.fn((_modulePath: string) => {
+  const w = createFakeWorker();
+  fakeWorkers.push(w);
+  return w;
+});
 
 vi.mock('electron', () => ({
   ipcMain: mockIpcMain,
+  BrowserWindow: { getAllWindows: mockGetAllWindows },
+  app: { getPath: vi.fn(() => tmpDir) },
+  utilityProcess: { fork: mockFork },
 }));
 
 vi.mock('../mcp/mcp.js', async (importOriginal) => {
@@ -28,10 +79,29 @@ vi.mock('../mcp/mcp.js', async (importOriginal) => {
 
 // `generateSessionTitle`'s own behavior (title generation, extractTitle
 // cleanup) is unit-tested directly in `sessions/sessions.titling.test.ts` —
-// this file only verifies the IPC layer delegates to it.
+// this file only verifies the IPC layer delegates to it. `SESSION_EVENTS` is
+// mocked to an empty array — `registerAllHandlers` always touches it (via
+// `registerSimpleHandlers`), but no test here exercises `session:*` channels.
 vi.mock('../sessions/sessions.js', () => ({
   generateSessionTitle: mockGenerateSessionTitle,
+  SESSION_EVENTS: [],
+  SESSION_AI_EVENTS: [{ channel: 'ai:generateTitle', handler: mockGenerateSessionTitle }],
 }));
+
+// Mocked away so the categories describe block below can control the
+// centroid-rebuild broadcast directly, without a real category/classifier
+// round-trip. `registerAllHandlers` always touches these too (via
+// `registerCategoryHandlers`), regardless of which describe block is running.
+vi.mock('../categories/categories.js', () => ({ CATEGORY_EVENTS: [] }));
+vi.mock('../classification/classification.js', () => ({
+  CLASSIFICATION_CATEGORY_EVENTS: [],
+  centroidRebuildScheduler: { onStatusChange: mockOnStatusChange },
+}));
+
+// `embeddings/embeddings.js` is deliberately left UNMOCKED — the embeddings
+// describe block below exercises the real local-model lookup and worker
+// bridge end-to-end (only `utilityProcess.fork`/`app.getPath`, above, are
+// faked), same as it did as its own file before this merge.
 
 /**
  * The streaming path no longer talks to `fetch` directly — `@ai-sdk/openai-
@@ -40,15 +110,6 @@ vi.mock('../sessions/sessions.js', () => ({
  * resolves to, and drive `streamText`'s real multi-step tool loop against it.
  * This is a better test than before: it exercises the actual `ai` SDK step
  * loop, not a hand-rolled one.
- *
- * `ai:generateTitle`'s own behavior (title generation, `extractTitle`
- * cleanup) is now covered in `sessions/sessions.titling.test.ts` — it's
- * `sessions/`'s business logic, not AI mechanics (see `ai/AGENTS.md`). This
- * file only has the thin `ai:generateTitle` channel still registered here
- * (`ai.ts`'s own "AI IPC Handlers" describe block covers the handler wiring,
- * not the title logic itself). `ai:getModels` / `ai:testConnection` have no
- * SDK equivalent (no provider exposes a "list models" capability) and stay
- * plain HTTP — covered in `aiEndpointProbes.test.ts`, not here.
  */
 let currentOpenAIModel: MockLanguageModelV4;
 let currentAnthropicModel: MockLanguageModelV4;
@@ -71,8 +132,9 @@ vi.mock('ai', async (importOriginal) => {
 
 vi.stubGlobal('fetch', vi.fn());
 
-const { registerAIHandlers } = await import('./ai.js');
+const { registerAllHandlers } = await import('./ipc.registry.js');
 const { computeTurnRoundBudget, toModelMessages, buildLanguageModel } = await import('../ai/ai.js');
+const { isModelDownloaded } = await import('../embeddings/embeddings.js');
 
 /**
  * Everything now travels on ONE channel, so tests read the emitted
@@ -233,7 +295,7 @@ describe('AI IPC Handlers', () => {
     resetMcpMocks();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
-    registerAIHandlers();
+    registerAllHandlers();
   });
 
   const getStreamHandler = () =>
@@ -379,7 +441,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     resetMcpMocks();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
-    registerAIHandlers();
+    registerAllHandlers();
   });
 
   const getStreamHandler = () =>
@@ -516,7 +578,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     resetMcpMocks();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
-    registerAIHandlers();
+    registerAllHandlers();
     // The tests below assume unlimited calls unless they set their own limit.
     mockMcpManager.getToolCallLimits.mockReturnValue(new Map([['srv-1', 0]]));
   });
@@ -859,5 +921,95 @@ describe('Agentic tool-calling loop (MCP)', () => {
 
     expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
     expect(eventsOfType(event.sender.send, 'error')).toHaveLength(0);
+  });
+});
+
+describe('centroid-rebuild broadcast (registerAllHandlers → registerCategoryHandlers)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    registerAllHandlers();
+  });
+
+  it('broadcasts the centroid rebuild scheduler status to every open window', () => {
+    expect(mockOnStatusChange).toHaveBeenCalledTimes(1);
+    const statusListener = mockOnStatusChange.mock.calls[0][0];
+
+    const sendA = vi.fn();
+    const sendB = vi.fn();
+    mockGetAllWindows.mockReturnValue([{ webContents: { send: sendA } }, { webContents: { send: sendB } }]);
+
+    statusListener(2);
+
+    expect(sendA).toHaveBeenCalledWith('categor:centroid-rebuild-status', { pendingCount: 2 });
+    expect(sendB).toHaveBeenCalledWith('categor:centroid-rebuild-status', { pendingCount: 2 });
+  });
+});
+
+describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddingsHandlers)', () => {
+  const MODEL_ID = 'Xenova/multilingual-e5-small';
+
+  function seedDownloaded(modelId: string): void {
+    const onnxDir = path.join(tmpDir, 'models', modelId, 'onnx');
+    fs.mkdirSync(onnxDir, { recursive: true });
+    fs.writeFileSync(path.join(onnxDir, 'model_quantized.onnx'), 'fake-onnx-bytes');
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fakeWorkers = [];
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lrd-local-embeddings-ipc-test-'));
+    registerAllHandlers();
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const getHandler = (channel: string) => mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === channel)?.[1];
+
+  it('embed:listModels annotates the curated list with real download state', () => {
+    seedDownloaded(MODEL_ID);
+    const handler = getHandler('embed:listModels');
+    const result = handler() as Array<{ id: string; downloaded: boolean }>;
+
+    const entry = result.find((m) => m.id === MODEL_ID);
+    expect(entry?.downloaded).toBe(true);
+    expect(result.some((m) => m.id !== MODEL_ID && m.downloaded === false)).toBe(true);
+  });
+
+  it('embed:isModelReady reflects on-disk state for one model id', () => {
+    const handler = getHandler('embed:isModelReady');
+    expect(handler({}, MODEL_ID)).toBe(false);
+
+    seedDownloaded(MODEL_ID);
+    expect(handler({}, MODEL_ID)).toBe(true);
+  });
+
+  it('embed:deleteModel removes the model from disk', () => {
+    seedDownloaded(MODEL_ID);
+    const handler = getHandler('embed:deleteModel');
+
+    handler({}, MODEL_ID);
+
+    expect(isModelDownloaded(MODEL_ID)).toBe(false);
+  });
+
+  it('embed:downloadModel forwards worker progress to the renderer channel and sends ready at the end', async () => {
+    const handler = getHandler('embed:downloadModel');
+    const sent: unknown[] = [];
+    const fakeEvent = { sender: { isDestroyed: () => false, send: (_channel: string, payload: unknown) => sent.push(payload) } };
+
+    const handlerPromise = handler(fakeEvent, MODEL_ID);
+    const w = fakeWorkers[0];
+    const downloadCall = w.postMessage.mock.calls.find((c: unknown[]) => (c[0] as { type: string }).type === 'download');
+    const downloadMsg = downloadCall?.[0] as { id: number };
+    w.emit('message', { id: downloadMsg.id, type: 'progress', info: { status: 'progress', file: 'model.onnx', loaded: 10, total: 100 } });
+    w.emit('message', { id: downloadMsg.id, type: 'done' });
+    await handlerPromise;
+
+    expect(sent).toEqual([
+      { modelId: MODEL_ID, status: 'progress', file: 'model.onnx', loaded: 10, total: 100 },
+      { modelId: MODEL_ID, status: 'ready' },
+    ]);
   });
 });

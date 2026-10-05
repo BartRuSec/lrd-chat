@@ -2,7 +2,16 @@ import { getDb } from '../db/db.js';
 import { withTransaction } from '../db/transaction.js';
 import type { Session } from '../types.js';
 import type { ForkSessionParams } from './sessions.types.js';
-import { createSession, getSession, deleteSessionRow } from './sessions.data.js';
+import {
+  createSession,
+  getSession,
+  deleteSessionRow,
+  renameSession,
+  getAllSessions,
+  reorderSessions,
+} from './sessions.data.js';
+import { moveSessionToCategory } from './sessions.category.js';
+import { generateSessionTitle } from './sessions.titling.js';
 import { deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyAttachmentsForMessage } from '../messages/messages.js';
 
 /**
@@ -11,6 +20,11 @@ import { deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyA
  * lifecycle operations) are implemented directly here; `moveSessionToCategory`
  * is a much heavier, differently-shaped concern (pulls in `embeddings/` and
  * `classification/`), kept in a private sibling and re-exported below.
+ * `createSessionFromInput`/`forkSessionFromInput` adapt `session:create`'s/
+ * `session:fork`'s positional IPC args to this module's object-shaped inputs
+ * — moved here from `ipc/` so the id generation lives next to the function
+ * that needs it. `SESSION_EVENTS` is this module's own IPC channel/handler
+ * list, registered by `ipc/ipc.registry.ts`.
  */
 
 /**
@@ -74,5 +88,113 @@ export const forkSession = (params: ForkSessionParams): Session => {
 };
 
 export { createSession, renameSession, getSession, getAllSessions, reorderSessions, getSessionIdsByCategory } from './sessions.data.js';
-export { moveSessionToCategory } from './sessions.category.js';
-export { generateSessionTitle } from './sessions.titling.js';
+export { moveSessionToCategory };
+export { generateSessionTitle };
+
+/** `ai:generateTitle`'s real implementer is this module, not `ai/ai.ts` — see `ipc/ipc.registry.ts`. */
+export const SESSION_AI_EVENTS = [
+  { channel: 'ai:generateTitle', handler: generateSessionTitle },
+] as const;
+
+/** `session:create`'s positional (name, model, systemPrompt) shape → `createSession`'s object input, with a generated id. */
+export const createSessionFromInput = (name: string, model: string, systemPrompt?: string): Session =>
+  createSession({ id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt || '' });
+
+/** `session:fork`'s positional shape → `forkSession`'s `ForkSessionParams`, with a generated id for the new session. */
+export const forkSessionFromInput = (
+  sourceSessionId: string,
+  anchorMessageId: string,
+  mode: 'prefix' | 'suffix',
+  newName: string,
+): Session => forkSession({ sourceSessionId, anchorMessageId, mode, newSessionId: crypto.randomUUID(), newName });
+
+/**
+ * Channel handlers for `SESSION_EVENTS`, one per channel — each wraps its real function with the
+ * exact `Failed to X: ${error}` context the IPC layer used to add. Kept separate from the real
+ * functions (not folded into them) so a direct/internal caller still sees the plain error — only
+ * the IPC-facing path adds this generic safety-net context for whatever failure mode a function
+ * doesn't already name itself.
+ */
+const createSessionChannel = (name: string, model: string, systemPrompt?: string): Session => {
+  try {
+    return createSessionFromInput(name, model, systemPrompt);
+  } catch (error) {
+    throw new Error(`Failed to create session: ${error}`);
+  }
+};
+
+const forkSessionChannel = (
+  sourceSessionId: string,
+  anchorMessageId: string,
+  mode: 'prefix' | 'suffix',
+  newName: string,
+): Session => {
+  try {
+    return forkSessionFromInput(sourceSessionId, anchorMessageId, mode, newName);
+  } catch (error) {
+    throw new Error(`Failed to fork session: ${error}`);
+  }
+};
+
+const deleteSessionChannel = (id: string): void => {
+  try {
+    deleteSession(id);
+  } catch (error) {
+    throw new Error(`Failed to delete session: ${error}`);
+  }
+};
+
+const renameSessionChannel = (id: string, name: string): void => {
+  try {
+    renameSession(id, name);
+  } catch (error) {
+    throw new Error(`Failed to rename session: ${error}`);
+  }
+};
+
+const getSessionChannel = (id: string): Session | null => {
+  try {
+    return getSession(id);
+  } catch (error) {
+    throw new Error(`Failed to get session: ${error}`);
+  }
+};
+
+const getAllSessionsChannel = (): Session[] => {
+  try {
+    return getAllSessions();
+  } catch (error) {
+    throw new Error(`Failed to get all sessions: ${error}`);
+  }
+};
+
+const reorderSessionsChannel = (orderedIds: string[]): void => {
+  try {
+    reorderSessions(orderedIds);
+  } catch (error) {
+    throw new Error(`Failed to reorder sessions: ${error}`);
+  }
+};
+
+const setSessionCategoryChannel = (
+  sessionId: string,
+  categoryId: string | null,
+  embeddingsConfig?: Parameters<typeof moveSessionToCategory>[2],
+): Session => {
+  try {
+    return moveSessionToCategory(sessionId, categoryId, embeddingsConfig);
+  } catch (error) {
+    throw new Error(`Failed to set session category: ${error}`);
+  }
+};
+
+export const SESSION_EVENTS = [
+  { channel: 'session:create', handler: createSessionChannel },
+  { channel: 'session:fork', handler: forkSessionChannel },
+  { channel: 'session:delete', handler: deleteSessionChannel },
+  { channel: 'session:rename', handler: renameSessionChannel },
+  { channel: 'session:get', handler: getSessionChannel },
+  { channel: 'session:getAll', handler: getAllSessionsChannel },
+  { channel: 'session:reorder', handler: reorderSessionsChannel },
+  { channel: 'session:setCategory', handler: setSessionCategoryChannel },
+] as const;

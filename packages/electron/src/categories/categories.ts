@@ -6,6 +6,9 @@ import {
   getCategory,
   deleteCategoryRow,
   writeCategoryContent,
+  getAllCategories,
+  reorderCategories,
+  setCategoryCollapsed,
 } from './categories.data.js';
 import { checkActiveClassifyCap, contentChanged, RENAME_ALWAYS_INVALIDATES } from './categories.embedding.js';
 import { getSessionIdsByCategory } from '../sessions/sessions.js';
@@ -18,6 +21,9 @@ import { deleteFtsForSession } from '../messages/messages.js';
  * module's primary CRUD orchestration) are implemented directly here;
  * `categories.embedding.ts`'s embedding-invalidation decision and
  * active-classify cap check are a genuinely separate concern, kept private.
+ * `CATEGORY_EVENTS` is this module's own IPC channel/handler list, registered
+ * by `ipc/ipc.registry.ts` alongside `classification/classification.ts`'s
+ * `CLASSIFICATION_CATEGORY_EVENTS`.
  */
 
 export const createCategory = (name: string): Category => {
@@ -27,25 +33,27 @@ export const createCategory = (name: string): Category => {
 };
 
 /**
- * Renames a category and returns the refreshed row, or `null` for unknown
- * ids (so the IPC handler can surface a clean "not found" error). Sessions
+ * Renames a category and returns the refreshed row, throwing for unknown
+ * ids (same convention every sibling function here already uses). Sessions
  * are untouched — the FK references the id, not the name. Preserves the
  * existing description/auto-classify flag (a rename only ever changes the
  * name) by reading them back before writing through the same primitive
  * `setCategoryContent` uses, rather than a separate narrower UPDATE shape.
  */
-export const renameCategory = (id: string, name: string): Category | null => {
+export const renameCategory = (id: string, name: string): Category => {
   const trimmed = name.trim();
   if (trimmed.length === 0) throw new Error('renameCategory: name must not be empty');
   const existing = getCategory(id);
-  if (!existing) return null;
+  if (!existing) throw new Error(`renameCategory: unknown category id '${id}'`);
   writeCategoryContent(id, {
     name: trimmed,
     description: existing.description,
     active: existing.autoClassifyActive,
     invalidateEmbedding: RENAME_ALWAYS_INVALIDATES,
   });
-  return getCategory(id);
+  // Non-null: the id was just confirmed to exist above, and nothing else
+  // can have deleted it in between (synchronous, same call).
+  return getCategory(id)!;
 };
 
 /**
@@ -61,7 +69,7 @@ export const renameCategory = (id: string, name: string): Category | null => {
  * Activating auto-classify is rejected past the active-classify cap (see
  * `categories.embedding.ts`).
  */
-export const setCategoryContent = (id: string, content: CategoryContentInput): Category | null => {
+export const setCategoryContent = (id: string, content: CategoryContentInput): Category => {
   const existing = getCategory(id);
   if (!existing) throw new Error(`setCategoryContent: unknown category id '${id}'`);
   checkActiveClassifyCap(id, content.active);
@@ -73,7 +81,9 @@ export const setCategoryContent = (id: string, content: CategoryContentInput): C
     active: content.active,
     invalidateEmbedding: contentChanged(existing, name, description),
   });
-  return getCategory(id);
+  // Non-null: the id was just confirmed to exist above, and nothing else
+  // can have deleted it in between (synchronous, same call).
+  return getCategory(id)!;
 };
 
 /**
@@ -108,4 +118,79 @@ export const deleteCategory = (id: string, mode: 'with-sessions' | 'only'): void
   }
 };
 
-export { getAllCategories, getCategory, reorderCategories, setCategoryCollapsed } from './categories.data.js';
+export { getAllCategories, getCategory, reorderCategories, setCategoryCollapsed };
+
+/**
+ * `CATEGORY_EVENTS`'s own channel handlers, one per channel — each wraps its
+ * real function with the exact `Failed to X: ${error}` context the IPC layer
+ * used to add. Kept separate from the real functions above (not folded into
+ * them) so a direct/internal caller (and the direct-call tests) still sees
+ * the plain, specific error — only the IPC-facing path adds this generic
+ * safety-net context for whatever failure mode a function doesn't already
+ * name itself.
+ */
+const listCategoriesChannel = (): Category[] => {
+  try {
+    return getAllCategories();
+  } catch (error) {
+    throw new Error(`Failed to list categories: ${error}`);
+  }
+};
+
+const createCategoryChannel = (name: string): Category => {
+  try {
+    return createCategory(name);
+  } catch (error) {
+    throw new Error(`Failed to create category: ${error}`);
+  }
+};
+
+const renameCategoryChannel = (id: string, name: string): Category => {
+  try {
+    return renameCategory(id, name);
+  } catch (error) {
+    throw new Error(`Failed to rename category: ${error}`);
+  }
+};
+
+const deleteCategoryChannel = (id: string, mode: 'with-sessions' | 'only'): void => {
+  try {
+    deleteCategory(id, mode);
+  } catch (error) {
+    throw new Error(`Failed to delete category: ${error}`);
+  }
+};
+
+const reorderCategoriesChannel = (orderedIds: string[]): void => {
+  try {
+    reorderCategories(orderedIds);
+  } catch (error) {
+    throw new Error(`Failed to reorder categories: ${error}`);
+  }
+};
+
+const setCategoryCollapsedChannel = (id: string, collapsed: boolean): void => {
+  try {
+    setCategoryCollapsed(id, collapsed);
+  } catch (error) {
+    throw new Error(`Failed to update category: ${error}`);
+  }
+};
+
+const setCategoryContentChannel = (id: string, content: CategoryContentInput): Category => {
+  try {
+    return setCategoryContent(id, content);
+  } catch (error) {
+    throw new Error(`Failed to update category: ${error}`);
+  }
+};
+
+export const CATEGORY_EVENTS = [
+  { channel: 'categor:list', handler: listCategoriesChannel },
+  { channel: 'categor:create', handler: createCategoryChannel },
+  { channel: 'categor:rename', handler: renameCategoryChannel },
+  { channel: 'categor:delete', handler: deleteCategoryChannel },
+  { channel: 'categor:reorder', handler: reorderCategoriesChannel },
+  { channel: 'categor:setCollapsed', handler: setCategoryCollapsedChannel },
+  { channel: 'categor:setContent', handler: setCategoryContentChannel },
+] as const;

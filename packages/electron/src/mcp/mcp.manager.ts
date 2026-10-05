@@ -74,7 +74,7 @@ const buildHttpHeaders = (config: McpServer): Record<string, string> => {
 /**
  * Owns all MCP SDK interaction: spawning stdio servers, connecting to HTTP
  * servers, listing tools and calling them. The singleton `mcpManager` is
- * shared by the `mcp:*` IPC handlers and the agentic loop in `ipc/ai.ts`.
+ * shared by the `mcp:*` IPC handlers and the agentic loop in `ai/ai.ts`.
  */
 export class McpManager {
   private servers: Map<string, McpServerEntry> = new Map();

@@ -235,7 +235,7 @@ export interface Settings {
    * dependency. `'api'` reuses the chat connection's endpoint/key with a
    * manually-typed model id (`embeddingsModel`) — only viable when
    * `apiType === 'openai'` (Anthropic has no embeddings API at all — see
-   * `packages/electron/src/ipc/embeddings.ts`).
+   * `packages/electron/src/embeddings/embeddings.ts`'s `resolveEmbeddings`).
    */
   embeddingsProvider?: EmbeddingsProvider;
   /** 'local' mode: the curated model id to use — see `LOCAL_EMBEDDING_MODELS` in `@lrdchat/constants`. */

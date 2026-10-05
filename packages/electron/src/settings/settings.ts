@@ -1,7 +1,15 @@
-import { ipcMain, safeStorage } from 'electron';
+import { safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getDbDir } from '../db/db.js';
+
+/**
+ * Entry point — the only file outside `settings/` anything may import for settings logic. Owns
+ * the one piece of app settings that needs more than a renderer-local store: the API key, which
+ * must be encrypted at rest (`safeStorage`) rather than kept in `localStorage`/plain JSON. Moved
+ * here from `ipc/` — this module has real business logic (encryption, file I/O),
+ * unlike most other `ipc/` files, which were pure channel-registration wiring.
+ */
 
 // Lazy — `getDbDir()` calls `app.getPath('userData')`, and this module is
 // imported at the top of main.ts, before `app.whenReady()`.
@@ -29,9 +37,10 @@ export function loadApiKey(): string | null {
   }
 }
 
-export function saveApiKey(apiKey: string): void {
+export function saveApiKey(apiKey: string | undefined): void {
+  const key = apiKey ?? '';
   const apiKeyFile = getApiKeyFile();
-  if (!apiKey) {
+  if (!key) {
     if (fs.existsSync(apiKeyFile)) fs.unlinkSync(apiKeyFile);
     return;
   }
@@ -40,10 +49,10 @@ export function saveApiKey(apiKey: string): void {
   }
   const dbDir = getDbDir();
   if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
-  fs.writeFileSync(apiKeyFile, safeStorage.encryptString(apiKey) as unknown as Uint8Array, { mode: 0o600 });
+  fs.writeFileSync(apiKeyFile, safeStorage.encryptString(key) as unknown as Uint8Array, { mode: 0o600 });
 }
 
-export function registerSettingsHandlers(): void {
-  ipcMain.handle('settings:loadApiKey', (): string | null => loadApiKey());
-  ipcMain.handle('settings:saveApiKey', (_event, apiKey: string): void => saveApiKey(apiKey ?? ''));
-}
+export const SETTINGS_EVENTS = [
+  { channel: 'settings:loadApiKey', handler: loadApiKey },
+  { channel: 'settings:saveApiKey', handler: saveApiKey },
+] as const;

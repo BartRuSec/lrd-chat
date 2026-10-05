@@ -16,28 +16,37 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
   call to do it lazily. Fire-and-forget; never throws.
 - `checkCalibrationEligibility()`, `runCalibration(resolved, currentFloor, currentMargin)` —
   re-exported from `classification.calibration.ts`.
+- `calibrateMatching(embeddingsConfig)` — resolves the embeddings backend (via
+  `embeddings/embeddings.ts`'s `resolveEmbeddings`) and applies the floor/margin defaults, then
+  delegates to `runCalibration`. Moved here from `ipc/` — the defaulting is a classification
+  policy, not an IPC concern.
 - `centroidRebuildScheduler`, `CentroidRebuildListener` — re-exported from
-  `classification.centroid.ts`, for `ipc/categories.ts`'s renderer broadcast.
+  `classification.centroid.ts`, for `ipc/ipc.registry.ts`'s renderer broadcast.
 - `foldSessionIntoCategoryCentroid`, `unfoldSessionFromCategoryCentroid` — re-exported from
   `classification.centroid.ts`, for `sessions/sessions.category.ts`'s manual-move orchestration.
 - `sessionEmbeddingText`, `withE5Prefix` — re-exported from `classification.classifier.ts`,
   for the same caller.
+- `CLASSIFICATION_CATEGORY_EVENTS` — this module's `categor:*` IPC channel/handler list,
+  registered by `ipc/ipc.registry.ts` (see "IPC surface" below). Only `categor:calibrateMatching`
+  points at a wrapper (`calibrateMatchingChannel`, private) rather than the real function —
+  `classifySession`/`refreshCentroids` never throw (they swallow and log instead) and
+  `classifyAllSessions` already threw its own `Failed to classify sessions` message before this
+  split, so neither needed the generic IPC-era `Failed to X: ${error}` safety net restored.
 
 `classification.ts` directly implements `classifySession`/`classifyAllSessions`/
-`refreshCentroids` (this module's primary callable operations, moved here unchanged from
-`ipc/categories.ts`) — everything else is a pass-through re-export from a private sibling.
+`refreshCentroids`/`calibrateMatching` (this module's primary callable operations, moved here
+from `ipc/`) — everything else is a pass-through re-export from a private sibling.
 
 ## Data & persistence
 Owns no table. All reads/writes go through each owning module's single `.data.ts` entry point —
 see the read/write exceptions below.
 
 ## IPC surface
-Registered by `ipc/categories.ts` under the `categor:*` prefix (not `classification:*` — the
-channel groups by feature area, not by owning module): `categor:classifySession`,
-`categor:classifyAll`, `categor:refreshCentroids`, `categor:checkCalibrationEligibility`,
-`categor:calibrateMatching`. `ipc/categories.ts` resolves the embeddings backend itself for
-`calibrateMatching` (via `embeddings/embeddings.ts`'s `resolveEmbeddings`) since that's generic
-embeddings-backend plumbing, not a classification decision.
+`ipc/` is a dumb registration loop — it owns no business logic, only wiring. `ipc/ipc.registry.ts`
+registers this module's own `CLASSIFICATION_CATEGORY_EVENTS` under the `categor:*` prefix (not
+`classification:*` — the channel groups by feature area, not by owning module):
+`categor:classifySession`, `categor:classifyAll`, `categor:refreshCentroids`,
+`categor:checkCalibrationEligibility`, `categor:calibrateMatching`.
 
 ## Invariants / business rules
 - `classifySession`/`classifyAllSessions` never throw past their own boundary — a bad/unreachable
@@ -100,7 +109,7 @@ in `categories/`.
 ## Cross-module dependencies
 - Calls into: `sessions/sessions.js` (`getSession`), `embeddings/embeddings.js`
   (`resolveEmbeddings`), plus the read/write exceptions above.
-- Called by: `ipc/categories.ts` (all `categor:classify*`/`refreshCentroids`/`calibrat*`/
+- Called by: `ipc/ipc.registry.ts` (all `categor:classify*`/`refreshCentroids`/`calibrat*`/
   `checkCalibrationEligibility` channels), `sessions/sessions.category.ts` (`foldSessionIntoCategoryCentroid`,
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`, `withE5Prefix`).
 - Exceptions to "logic-to-logic only": the one read exception and the two write exceptions

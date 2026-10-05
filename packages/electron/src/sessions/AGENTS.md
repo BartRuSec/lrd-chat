@@ -13,31 +13,46 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
 - `forkSession(params)` — own implementation: copies a message range (+ attachments) from one
   session into a brand-new one, inside one transaction. Backs both "Fork" (`mode: 'prefix'`) and
   "Split" (`mode: 'suffix'`).
+- `createSessionFromInput(name, model, systemPrompt?)` / `forkSessionFromInput(sourceSessionId,
+  anchorMessageId, mode, newName)` — adapt `session:create`'s/`session:fork`'s positional IPC args
+  to `createSession`'s/`forkSession`'s object input, generating the new id(s). Moved here from
+  `ipc/` — the id generation lives next to the function that needs it, not in the registration loop.
 - `moveSessionToCategory(sessionId, categoryId, embeddingsConfig?)` — re-exported from the private
   `sessions.category.ts`. Manual category assignment (menu / drag & drop), plus a fire-and-forget
   centroid fold/unfold (or scheduled background rebuild for large categories) when an embeddings
   backend is usable.
 - `generateSessionTitle(params)` — re-exported from the private `sessions.titling.ts`. Derives a
   short session title from the first exchange via a non-streaming LLM call.
+- `SESSION_EVENTS` — this module's own `session:*` IPC channel/handler pairs, registered by
+  `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry points at a private `<fn>Channel`
+  wrapper (e.g. `deleteSessionChannel`), not the real function directly — the wrapper restores the
+  exact `Failed to X: ${error}` user-facing context the pre-consolidation `ipc/` handlers added in
+  a try/catch, kept separate so a direct/internal caller (e.g. `forkSession` calling `getSession`)
+  still sees the plain error.
+- `SESSION_AI_EVENTS` — `ai:generateTitle`'s channel/handler pair; real implementer is this
+  module, not `ai/ai.ts`, registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
 
 `sessions.ts` directly implements `deleteSession`/`forkSession` (this module's primary lifecycle
-operations — both need transaction + cross-module composition) and re-exports everything else.
-`moveSessionToCategory` lives in a private sibling because it pulls in `embeddings/` and
-`classification/` — a much heavier, different dependency profile than plain session lifecycle.
-`generateSessionTitle` lives in its own private sibling for the same reason (a different dependency
-— `ai/` — and a one-shot, not a persistence-triggering, operation).
+operations — both need transaction + cross-module composition), the two `*FromInput` IPC adapters,
+and `SESSION_EVENTS`; everything else is re-exported. `moveSessionToCategory` lives in a private
+sibling because it pulls in `embeddings/` and `classification/` — a much heavier, different
+dependency profile than plain session lifecycle. `generateSessionTitle` lives in its own private
+sibling for the same reason (a different dependency — `ai/` — and a one-shot, not a
+persistence-triggering, operation).
 
 ## Data & persistence
 Owns table: `sessions`. All SQL lives in `sessions.data.ts` — the single data entry point. Row
 shape and `ForkSessionParams` are in `sessions.types.ts`.
 
 ## IPC surface
-Registered by `ipc/sessions.ts` (`session:*`). `crypto.randomUUID()` for new session/fork ids is
-generated in the IPC handler, not here — existing tests assert on it, and it's conventionally an
-IPC-layer concern (the caller mints the id, same as `session:create`). `generateSessionTitle` is
-the one exception: it's registered under `ai:generateTitle` in `ipc/ai.ts`, not `ipc/sessions.ts` —
-the channel groups by feature area (title generation is user-visible as part of the AI flow), not
-by owning module. See `ai/AGENTS.md`'s IPC surface note for the same exception from the other side.
+`ipc/` is a dumb registration loop — it owns no business logic, only wiring, registered from one
+place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's own
+`SESSION_EVENTS` (`session:*`, including `session:create`/`session:fork` via the `*FromInput`
+adapters) plus `messages/messages.ts`'s `MESSAGE_SESSION_EVENTS` (`session:search` — real
+implementer is `messages/`, just grouped under this channel prefix). `SESSION_AI_EVENTS` is the
+one exception on the other side: `registerAllHandlers` registers it alongside `ai/ai.ts`'s own
+`AI_EVENTS` (see `ai/AGENTS.md`'s IPC surface note) — the channel groups by feature area (title
+generation is user-visible as part of the AI flow), not by owning module.
 
 ## Invariants / business rules
 - `messages_fts` has no FK to `messages`/`sessions`, so `deleteSession` clears it explicitly, in
@@ -81,8 +96,8 @@ by owning module. See `ai/AGENTS.md`'s IPC surface note for the same exception f
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`,
   `withE5Prefix` — the single classification entry point, not its private siblings), `ai/ai.ts`
   (`generateCompletion`, via `sessions.titling.ts`).
-- Called by: `ipc/sessions.ts` (all channels except title generation), `ipc/categories.ts`
-  (`getSession`, for `categor:classifySession`'s session lookup), `ipc/ai.ts`
-  (`generateSessionTitle`, for `ai:generateTitle`).
+- Called by: `ipc/ipc.registry.ts` (`SESSION_EVENTS`/`SESSION_AI_EVENTS` — every `session:*` channel
+  and `ai:generateTitle`), `classification/classification.ts` (`getSession`, for
+  `classifySession`'s session lookup).
 - Exceptions to "logic-to-logic only": the two documented above (categories'
   `deleteSessionRow` call, classification's `setSessionCategoryRow` write).

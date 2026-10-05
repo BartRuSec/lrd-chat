@@ -12,7 +12,7 @@ export default defineConfig({
         // mode accepts a `{name: path}` map and emits one output file per
         // entry into the same `outDir`, so `embeddingsWorker.js` lands right
         // next to `main.js` where `utilityProcess.fork()` expects to find it
-        // (see `ipc/localEmbeddings.ts`'s `getWorker`).
+        // (see `embeddings/embeddings.local.ts`'s `getWorker`).
         entry: {
           main: resolve(__dirname, 'packages/electron/src/main.ts'),
           embeddingsWorker: resolve(__dirname, 'packages/electron/src/embeddings/embeddings.worker.ts'),

@@ -436,7 +436,7 @@ window.electron = {
     }
     if (this._abortedSessionIds.has(sessionId)) return;
 
-    // Empty messages → ai:stream-error (mirrors packages/electron/src/ipc/ai.ts).
+    // Empty messages → ai:stream-error (mirrors packages/electron/src/ai/ai.ts).
     if (!Array.isArray(messages) || messages.length === 0) {
       setTimeout(() => {
         this._emit(sessionId, { type: 'error', kind: 'empty-messages', raw: 'Empty messages array' });
@@ -501,7 +501,7 @@ window.electron = {
 
     // MCP tool-loop scene: the user message asks for the echo tool AND a
     // connected echo server exists → one tool round before the text stream
-    // (mirrors the agentic loop in packages/electron/src/ipc/ai.ts).
+    // (mirrors the agentic loop in packages/electron/src/ai/ai.ts).
     const echoStatus = this.__mcpStatus.find(
       (st) => st.status === 'connected' && Array.isArray(st.tools) && st.tools.some((t) => t.name === 'echo'),
     );

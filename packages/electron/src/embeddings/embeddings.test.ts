@@ -12,6 +12,8 @@ vi.mock('./embeddings.api.js', () => ({
 vi.mock('./embeddings.local.js', () => ({
   embedTextsLocal: mockEmbedTextsLocal,
   isModelDownloaded: mockIsModelDownloaded,
+  requestDownload: vi.fn(),
+  deleteModel: vi.fn(),
 }));
 
 const { resolveEmbeddings } = await import('./embeddings.js');

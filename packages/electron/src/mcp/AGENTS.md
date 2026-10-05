@@ -16,11 +16,23 @@ and the attachment pipeline need.
 - `sweepWorkspace`, `sweepStaleWorkspaces` — clear this run's / stale prior runs' scratch files.
 - `outputCandidates`, `snapshotCandidates`, `detectProducedArtifacts` — notice a file a tool call
   produced, from the arguments the model passed.
+- `listServers()`, `addServer(input)`, `updateServer(id, input)`, `deleteServer(id)`,
+  `setServerEnabled(id, enabled)`, `getServerStatuses()`, `connectServer(id)`,
+  `disconnectServer(id)` — the `mcp:*` IPC orchestration, moved here from `ipc/`. Each combines
+  `@lrdchat/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
+  connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the
+  IPC layer used to add, folded directly into the function body — `mcp.data.ts`/`mcpManager` don't
+  throw messages specific enough to show the user for every failure mode on their own. (Every
+  other migrated module restores this same wrapping too, but as a separate `*Channel` function
+  next to the real one, since their real functions have other internal callers that must keep
+  seeing the plain, unwrapped error — see e.g. `categories/AGENTS.md`. `mcp.ts`'s orchestration
+  functions have no internal callers besides the IPC layer, so wrapping them directly is safe.)
+- `MCP_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`.
 
-`mcp.ts` itself has no implementation of its own — `mcp/` bundles several genuinely distinct
-runtime concerns (connections, capability detection, artifacts, workspace hygiene) rather than
-one primary operation with incidental helpers, so a pure re-export manifest is the honest shape
-here, not a gap.
+`mcp.ts` now holds this real orchestration content directly (it was a pure re-export manifest
+before — `mcp/` still bundles several genuinely distinct runtime concerns underneath it, which is
+why the connections/capability-detection/artifacts/workspace-hygiene pieces stay private siblings,
+just re-exported through here same as before).
 
 `isTextLikeMime` (MIME classification) used to live here (`mcp.mimeKind.ts`) but had nothing to
 do with MCP — it was only ever used by the attachment pipeline. It moved to `files/files.mime.ts`,
@@ -34,10 +46,14 @@ helpers used only by this file's own CRUD — they are not re-exported through `
 manifest and nothing outside `mcp.data.ts` should import them.
 
 ## IPC surface
-Registered by `ipc/mcp.ts` (`mcp:*` channels — CRUD via `mcp.data.ts`, connect/disconnect via
-`mcp.ts`'s `mcpManager`). The agentic tool-calling loop lives in `ai/` — `ai/ai.mcp.tools.ts`
-calls `mcpManager`/`outputCandidates`/`snapshotCandidates`/`detectProducedArtifacts`, all
-through this module's single `mcp.ts` entry, never a private sub-file directly.
+`ipc/` is a dumb registration loop (`ipc/ipc.registry.ts`'s `registerEvents`) — it owns no
+business logic, only wiring, registered from one place: `ipc/ipc.registry.ts`'s
+`registerAllHandlers` registers this module's own `MCP_EVENTS` (`mcp:*` channels — CRUD via
+`mcp.data.ts`, connect/disconnect via `mcp.ts`'s `mcpManager`, all now orchestrated directly in
+`mcp.ts`). The agentic tool-calling loop lives in `ai/` —
+`ai/ai.mcp.tools.ts` calls `mcpManager`/`outputCandidates`/`snapshotCandidates`/
+`detectProducedArtifacts`, all through this module's single `mcp.ts` entry, never a private
+sub-file directly.
 
 ## Invariants / business rules
 - Stdio transports are spawned with an augmented `PATH` (`mcp.shell.ts`'s `getAugmentedPath`):
@@ -67,7 +83,7 @@ through this module's single `mcp.ts` entry, never a private sub-file directly.
 
 ## Cross-module dependencies
 - Calls into: nothing outside `mcp/`.
-- Called by: `ipc/mcp.ts` (CRUD + connect/disconnect), `files/files.ts` (capability detection +
+- Called by: `ipc/ipc.registry.ts` (CRUD + connect/disconnect), `files/files.ts` (capability detection +
   workspace, for the attachment pipeline — MIME classification is `files/`'s own now), `ai/ai.ts`
   / `ai/ai.mcp.tools.ts` (the agentic loop's tool bridge), `main.ts` (startup/shutdown:
   `mcpManager`, `sweepWorkspace`, `sweepStaleWorkspaces`) — all through `mcp.ts`/`mcp.data.ts`,

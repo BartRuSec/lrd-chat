@@ -1,13 +1,17 @@
-import type { EmbeddingsConfig } from '../types.js';
+import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
-import { embedTextsLocal, isModelDownloaded } from './embeddings.local.js';
-import { LOCAL_EMBEDDING_DTYPE } from '@lrdchat/constants';
+import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel } from './embeddings.local.js';
+import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrdchat/constants';
 
 /**
  * Entry point — the only file outside `embeddings/` anything may import for
  * embeddings logic. `resolveEmbeddings` (this module's primary job) lives
  * directly here; the two backend implementations it dispatches between stay
- * private.
+ * private. `listLocalEmbeddingModels` is `embed:listModels`'s own
+ * orchestration (moved here from `ipc/`); `EMBEDDINGS_EVENTS` is this
+ * module's own IPC channel/handler list, registered by `ipc/ipc.registry.ts`
+ * (`embed:downloadModel` is the one exception — it needs `event.sender` for
+ * progress push, so it stays hand-written there).
  */
 
 export interface ResolvedEmbeddings {
@@ -38,4 +42,14 @@ export const resolveEmbeddings = (config: EmbeddingsConfig): ResolvedEmbeddings 
   return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
 };
 
-export { isModelDownloaded, requestDownload, deleteModel } from './embeddings.local.js';
+export { isModelDownloaded, requestDownload, deleteModel };
+
+/** The `embed:listModels` shape: every known local model, annotated with whether it's downloaded. */
+export const listLocalEmbeddingModels = (): LocalEmbeddingModelStatus[] =>
+  LOCAL_EMBEDDING_MODELS.map((m) => ({ ...m, downloaded: isModelDownloaded(m.id) }));
+
+export const EMBEDDINGS_EVENTS = [
+  { channel: 'embed:listModels', handler: listLocalEmbeddingModels },
+  { channel: 'embed:isModelReady', handler: isModelDownloaded },
+  { channel: 'embed:deleteModel', handler: deleteModel },
+] as const;

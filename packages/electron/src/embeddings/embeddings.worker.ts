@@ -15,7 +15,7 @@ import type { WorkerRequest } from './embeddings.protocol.js';
  * 2. It can native-crash (observed: `SIGTRAP` inside `onnxruntime::BFCArena::Extend`
  *    on a failed allocation) — in the main process, that takes the whole app with
  *    it. In this separate OS process, only this worker dies; the bridge
- *    (`ipc/localEmbeddings.ts`) sees a clean `exit` event and lazily respawns on
+ *    (`embeddings/embeddings.local.ts`) sees a clean `exit` event and lazily respawns on
  *    the next call, same as it already lazily re-forks on first use.
  *
  * Never imports `electron` — a `utilityProcess` is a plain Node environment with

@@ -1,7 +1,7 @@
 import type { ProgressInfo } from '@huggingface/transformers';
 
 /**
- * Message protocol between the main-process bridge (`ipc/localEmbeddings.ts`)
+ * Message protocol between the main-process bridge (`embeddings/embeddings.local.ts`)
  * and the `utilityProcess` worker (`embeddingsWorker.ts`) that actually loads
  * `@huggingface/transformers`/`onnxruntime-node` and runs inference. Kept in
  * its own file so both ends share the same types without the worker needing

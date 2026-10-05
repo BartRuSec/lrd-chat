@@ -57,6 +57,17 @@ vi.mock('../embeddings/embeddings.api.js', () => ({
 vi.mock('../embeddings/embeddings.local.js', () => ({
   embedTextsLocal: mockEmbedTextsLocal,
   isModelDownloaded: mockIsModelDownloaded,
+  requestDownload: vi.fn(),
+  deleteModel: vi.fn(),
+}));
+
+// `calibrateMatching`'s own concern is resolving the embeddings backend and
+// applying the floor/margin defaults — the calibration test itself (real db
+// queries) is unit-tested directly in `classification.calibration.test.ts`.
+const mockRunCalibration = vi.fn();
+vi.mock('./classification.calibration.js', () => ({
+  checkCalibrationEligibility: vi.fn(),
+  runCalibration: mockRunCalibration,
 }));
 
 const classification = await import('./classification.js');
@@ -288,6 +299,30 @@ describe('classification', () => {
       mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
 
       await expect(classification.refreshCentroids(LOCAL_CONFIG)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('calibrateMatching', () => {
+    it('resolves the embeddings backend and delegates to runCalibration with the floor/margin defaults applied', async () => {
+      mockRunCalibration.mockResolvedValue({ eligible: false });
+
+      const result = await classification.calibrateMatching(API_CONFIG);
+
+      expect(mockRunCalibration).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'api:text-embedding-3-small' }),
+        expect.any(Number),
+        expect.any(Number),
+      );
+      expect(result).toEqual({ eligible: false });
+    });
+
+    it('returns { eligible: false } without calling runCalibration when no embeddings backend resolves', async () => {
+      mockIsModelDownloaded.mockReturnValue(false);
+
+      const result = await classification.calibrateMatching(LOCAL_CONFIG);
+
+      expect(mockRunCalibration).not.toHaveBeenCalled();
+      expect(result).toEqual({ eligible: false });
     });
   });
 });

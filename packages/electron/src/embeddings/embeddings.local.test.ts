@@ -119,7 +119,7 @@ describe('deleteModel', () => {
  * own filesystem behavior is already covered above, so this block only
  * exercises the worker protocol (fork, init ordering, id correlation,
  * progress forwarding, crash → reject → respawn). The IPC-handler wiring
- * itself (`embed:downloadModel` etc.) is tested in `ipc/localEmbeddings.test.ts`.
+ * itself (`embed:downloadModel` etc.) is tested in `ipc/ipc.registry.test.ts`.
  */
 describe('embeddings worker bridge', () => {
   let bridge: typeof import('./embeddings.local.js');

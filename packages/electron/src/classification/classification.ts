@@ -10,14 +10,24 @@ import {
   foldSessionsIntoCategoryCentroid,
 } from './classification.centroid.js';
 import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classification.classifier.js';
-import type { EmbeddingsConfig, ClassifySessionResult, ClassifyAllResult } from '../types.js';
+import { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
+import type {
+  EmbeddingsConfig,
+  ClassifySessionResult,
+  ClassifyAllResult,
+  CalibrationOutcome,
+} from '../types.js';
 
 /**
  * Entry point — the only file outside `classification/` anything may import
  * for classification logic. `classifySession`/`classifyAllSessions`/
- * `refreshCentroids` (this module's primary callable operations, moved here
- * unchanged from `ipc/categories.ts`) are implemented directly here;
- * everything else is re-exported from its private siblings below.
+ * `refreshCentroids`/`calibrateMatching` (this module's primary callable
+ * operations, moved here from `ipc/`) are implemented directly
+ * here; everything else is re-exported from its private siblings below.
+ * `CLASSIFICATION_CATEGORY_EVENTS` is this module's `categor:*` IPC
+ * channel/handler list, registered by `ipc/ipc.registry.ts` alongside
+ * `categories/categories.ts`'s own `CATEGORY_EVENTS`.
  */
 
 /**
@@ -136,6 +146,23 @@ export const refreshCentroids = async (embeddingsConfig: EmbeddingsConfig): Prom
   }
 };
 
+/**
+ * "Suggest threshold/margin from my data" — resolves the embeddings backend
+ * and applies the floor/margin defaults, then runs the read-only leave-one-
+ * out calibration test (see `classification.calibration.ts`). Moved here
+ * from `ipc/` — the floor/margin defaulting is a classification
+ * policy, not an IPC concern.
+ */
+export const calibrateMatching = async (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> => {
+  const resolved = resolveEmbeddings(embeddingsConfig);
+  if (!resolved) return { eligible: false };
+  return runCalibration(
+    resolved,
+    embeddingsConfig.matchThreshold ?? EMBEDDING_MATCH_FLOOR,
+    embeddingsConfig.matchMargin ?? EMBEDDING_MATCH_MARGIN,
+  );
+};
+
 export {
   centroidRebuildScheduler,
   foldSessionIntoCategoryCentroid,
@@ -143,4 +170,25 @@ export {
 } from './classification.centroid.js';
 export type { CentroidRebuildListener } from './classification.centroid.js';
 export { sessionEmbeddingText, withE5Prefix } from './classification.classifier.js';
-export { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';
+export { checkCalibrationEligibility, runCalibration };
+
+/**
+ * `categor:calibrateMatching`'s channel handler — wraps `calibrateMatching` with the exact
+ * `Failed to calibrate matching: ${error}` context the IPC layer used to add. Kept separate from
+ * the real function so a direct/internal caller still sees the plain error.
+ */
+const calibrateMatchingChannel = async (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> => {
+  try {
+    return await calibrateMatching(embeddingsConfig);
+  } catch (error) {
+    throw new Error(`Failed to calibrate matching: ${error}`);
+  }
+};
+
+export const CLASSIFICATION_CATEGORY_EVENTS = [
+  { channel: 'categor:classifySession', handler: classifySession },
+  { channel: 'categor:classifyAll', handler: classifyAllSessions },
+  { channel: 'categor:checkCalibrationEligibility', handler: checkCalibrationEligibility },
+  { channel: 'categor:calibrateMatching', handler: calibrateMatchingChannel },
+  { channel: 'categor:refreshCentroids', handler: refreshCentroids },
+] as const;

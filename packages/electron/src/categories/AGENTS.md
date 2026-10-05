@@ -9,7 +9,7 @@ business rules around a category's embedding-based auto-classify participation
 - `createCategory(name)` — trims/validates a non-empty name, appends at the
   end of the sort order.
 - `renameCategory(id, name)` — trims/validates, preserves description/active,
-  always invalidates the cached embedding. Returns `null` for an unknown id.
+  always invalidates the cached embedding. Throws for an unknown id.
 - `setCategoryContent(id, content)` — replaces name/description/active
   wholesale; invalidates the cached embedding only if name/description
   actually changed; enforces `MAX_ACTIVE_CLASSIFY_CATEGORIES` when activating.
@@ -21,6 +21,10 @@ business rules around a category's embedding-based auto-classify participation
 - `getAllCategories()`, `getCategory(id)`, `reorderCategories(orderedIds)`,
   `setCategoryCollapsed(id, collapsed)` — plain CRUD, re-exported from
   `categories.data.ts` unchanged.
+- `CATEGORY_EVENTS` — this module's own IPC channel/handler pairs, registered
+  by `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry points at a
+  private `<fn>Channel` wrapper (e.g. `createCategoryChannel`), not the real
+  function directly — see "Known gotchas" for why both exist.
 
 `categories.ts` directly implements `createCategory`/`renameCategory`/
 `setCategoryContent`/`deleteCategory` (this module's primary job) and calls
@@ -39,12 +43,15 @@ same split as `messages.data.ts` + `messages.search.data.ts`). Row shape is
 in `categories.types.ts`.
 
 ## IPC surface
-Registered by `ipc/categories.ts` (`categor:*` — note the truncated prefix,
-pre-existing). The same file also registers `categor:classifySession`,
-`categor:classifyAll`, `categor:refreshCentroids`,
-`categor:checkCalibrationEligibility` — those call into `classification/`,
-not this module; they live in `ipc/categories.ts` only because the channel
-prefix groups by feature area, not by owning module.
+`ipc/` is a dumb registration loop (`ipc/ipc.registry.ts`'s `registerEvents`) — it owns no
+business logic, only wiring, plus one piece of genuinely IPC-only plumbing it still keeps:
+bridging `classification/`'s centroid-rebuild scheduler to a renderer broadcast channel (see
+`classification/AGENTS.md`). `ipc/ipc.registry.ts` registers this module's own `CATEGORY_EVENTS`
+(`categor:*` — note the truncated prefix, pre-existing) plus `classification/classification.ts`'s
+`CLASSIFICATION_CATEGORY_EVENTS` (`categor:classifySession`, `categor:classifyAll`,
+`categor:refreshCentroids`, `categor:checkCalibrationEligibility`, `categor:calibrateMatching` —
+those call into `classification/`, not this module; they're grouped under this channel prefix
+because it groups by feature area, not by owning module).
 
 ## Invariants / business rules
 - `MAX_ACTIVE_CLASSIFY_CATEGORIES` is enforced ONLY by `setCategoryContent`
@@ -78,13 +85,27 @@ prefix groups by feature area, not by owning module.
   exception — it calls this module's `getCategoriesNeedingEmbedding`, which
   maps rows via `rowToCategory` itself, so classification never needs its
   own copy of the mapping.
+- **`*Channel` wrappers exist alongside the real functions, not folded into
+  them.** `categor:*`'s `Failed to X: ${error}` user-facing context (what the
+  old `ipc/categories.ts` added in a try/catch around every handler) now
+  lives in `categories.ts` as a private `createCategoryChannel`/
+  `renameCategoryChannel`/etc. per channel — `CATEGORY_EVENTS` points at
+  these, never at `createCategory`/`renameCategory` directly. This is
+  deliberate, not duplication to clean up: `createCategory`/`renameCategory`/
+  `deleteCategory`/`setCategoryContent` already throw a specific message for
+  every failure case they know about (e.g. `` `renameCategory: unknown
+  category id '${id}'` ``), and a direct/internal caller (and the direct-call
+  tests in `categories.data.test.ts`) should keep seeing that plain message,
+  not a double-wrapped one. Only the IPC-facing path needs the generic
+  `Failed to X` safety net, for whatever failure mode a function doesn't
+  already name itself (e.g. an unexpected DB error).
 
 ## Cross-module dependencies
 - Calls into: `sessions/sessions.ts` (`getSessionIdsByCategory`),
   `sessions/sessions.data.ts` (`deleteSessionRow` — the documented exception
   above), `messages/messages.ts` (`deleteFtsForSession`), `db/transaction.ts`
   (`withTransaction`).
-- Called by: `ipc/categories.ts` (all `categor:list/create/rename/delete/
+- Called by: `ipc/ipc.registry.ts` (all `categor:list/create/rename/delete/
   reorder/setCollapsed/setContent` channels).
 - Exceptions to "logic-to-logic only": the one documented above (writing
   `sessions.data.ts`'s `deleteSessionRow` directly instead of going through
