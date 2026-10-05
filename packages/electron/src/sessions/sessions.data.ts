@@ -51,6 +51,19 @@ export const deleteSessionRow = (id: string): void => {
   getDb().prepare('DELETE FROM sessions WHERE id = ?').run(id);
 };
 
+/**
+ * The `rowid` of a message within its session, or null if the message isn't a
+ * member of that session. `sessions.ts`'s `forkSession` uses it to locate the
+ * fork anchor before handing the range to `messages.ts`'s
+ * `getMessageIdsFromAnchor`. Transaction-naive.
+ */
+export const getMessageRowIdInSession = (messageId: string, sessionId: string): number | null => {
+  const row = getDb()
+    .prepare('SELECT rowid AS rid FROM messages WHERE id = ? AND session_id = ?')
+    .get(messageId, sessionId) as { rid: number } | undefined;
+  return row ? row.rid : null;
+};
+
 export const renameSession = (id: string, name: string): void => {
   const db = getDb();
   const stmt = db.prepare('UPDATE sessions SET name = ?, updated_at = ? WHERE id = ?');

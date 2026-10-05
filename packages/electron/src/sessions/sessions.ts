@@ -9,6 +9,7 @@ import {
   renameSession,
   getAllSessions,
   reorderSessions,
+  getMessageRowIdInSession,
 } from './sessions.data.js';
 import { moveSessionToCategory } from './sessions.category.js';
 import { generateSessionTitle } from './sessions.titling.js';
@@ -55,18 +56,15 @@ export const deleteSession = (id: string): void => {
  * `addMessage`'s column list the way a hand-typed re-insert could.
  */
 export const forkSession = (params: ForkSessionParams): Session => {
-  const db = getDb();
   const source = getSession(params.sourceSessionId);
   if (!source) throw new Error(`forkSession: source session '${params.sourceSessionId}' not found`);
 
-  const anchorRow = db
-    .prepare('SELECT rowid AS rid FROM messages WHERE id = ? AND session_id = ?')
-    .get(params.anchorMessageId, params.sourceSessionId) as { rid: number } | undefined;
-  if (!anchorRow) {
+  const anchorRowId = getMessageRowIdInSession(params.anchorMessageId, params.sourceSessionId);
+  if (anchorRowId === null) {
     throw new Error(`forkSession: anchor message '${params.anchorMessageId}' not in session '${params.sourceSessionId}'`);
   }
 
-  return withTransaction(db, () => {
+  return withTransaction(getDb(), () => {
     // createSession() issues no transaction of its own, so it enlists in
     // this one and its sort_order/categoryId behavior applies verbatim.
     const newSession = createSession({
@@ -76,7 +74,7 @@ export const forkSession = (params: ForkSessionParams): Session => {
       systemPrompt: source.systemPrompt,
     });
 
-    const rows = getMessageIdsFromAnchor(params.sourceSessionId, anchorRow.rid, params.mode);
+    const rows = getMessageIdsFromAnchor(params.sourceSessionId, anchorRowId, params.mode);
     for (const { id: oldMessageId, role } of rows) {
       const newMessageId = crypto.randomUUID();
       copyMessageWithFts(oldMessageId, newSession.id, newMessageId, role);
