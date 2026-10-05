@@ -130,6 +130,35 @@ vi.mock('ai', async (importOriginal) => {
   return { ...actual, streamText: (options: Parameters<typeof actual.streamText>[0]) => { streamTextSpy(options); return actual.streamText(options); } };
 });
 
+// Connection/generation settings are main-process-owned — `runStreamTurn`
+// reads them from the settings store, not from the stream payload. The
+// mock is mutated per-test (the `mock` prefix is required for vi.mock
+// factory hoisting).
+const mockSettings = {
+  apiEndpoint: 'http://localhost:8000/v1',
+  temperature: undefined as number | undefined,
+  maxTokens: undefined as number | undefined,
+  selectedModel: '',
+  apiKey: undefined as string | undefined,
+  apiType: 'openai' as 'openai' | 'anthropic',
+};
+
+vi.mock('../settings/settings.js', () => ({
+  getSettings: () => mockSettings,
+  // No settings:* channel is exercised in this file — the registry just
+  // spreads the array into registerSimpleHandlers.
+  SETTINGS_EVENTS: [],
+}));
+
+const resetMockSettings = () => {
+  mockSettings.apiEndpoint = 'http://localhost:8000/v1';
+  mockSettings.temperature = undefined;
+  mockSettings.maxTokens = undefined;
+  mockSettings.selectedModel = '';
+  mockSettings.apiKey = undefined;
+  mockSettings.apiType = 'openai';
+};
+
 vi.stubGlobal('fetch', vi.fn());
 
 const { registerAllHandlers } = await import('./ipc.registry.js');
@@ -293,6 +322,7 @@ describe('AI IPC Handlers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMcpMocks();
+    resetMockSettings();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
     registerAllHandlers();
@@ -311,14 +341,14 @@ describe('AI IPC Handlers', () => {
 
     const handler = getStreamHandler();
     const event = fakeEvent();
+    mockSettings.temperature = 0.7;
+    mockSettings.maxTokens = 1024;
+    mockSettings.selectedModel = 'gpt-4';
+
     await handler(event, {
       sessionId: 's1',
       turnId: 't1',
       messages: [{ role: 'system', content: 'You are helpful' }, { role: 'user', content: 'Hello' }],
-      apiEndpoint: 'http://localhost:8000/v1',
-      temperature: 0.7,
-      maxTokens: 1024,
-      model: 'gpt-4',
     });
 
     expect(eventsOfType(event.sender.send, 'text-delta').map((e) => e.text)).toEqual(['Hello', ' world']);
@@ -343,7 +373,7 @@ describe('AI IPC Handlers', () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
     const handler = getStreamHandler();
     const event = fakeEvent();
-    await handler(event, { sessionId: 's-signal', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1' });
+    await handler(event, { sessionId: 's-signal', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }] });
 
     expect(streamTextSpy).toHaveBeenCalledTimes(1);
     const options = streamTextSpy.mock.calls[0][0];
@@ -366,7 +396,6 @@ describe('AI IPC Handlers', () => {
       sessionId: 's1',
       turnId: 't1',
       messages: [{ role: 'user', content: 'Test' }],
-      apiEndpoint: 'http://localhost:8000/v1',
     });
 
     expect(eventsOfType(event.sender.send, 'thinking-start')).toHaveLength(1);
@@ -380,12 +409,12 @@ describe('AI IPC Handlers', () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()], 'served-model')]);
     const handler = getStreamHandler();
     const event = fakeEvent();
+    mockSettings.selectedModel = 'requested-model';
+
     await handler(event, {
       sessionId: 's-model-echo',
       turnId: 't1',
       messages: [{ role: 'user', content: 'Hi' }],
-      apiEndpoint: 'http://localhost:8000/v1',
-      model: 'requested-model',
     });
     expect(eventsOfType(event.sender.send, 'done')[0].model).toBe('served-model');
   });
@@ -398,18 +427,19 @@ describe('AI IPC Handlers', () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])], 'requested-model');
     const handler = getStreamHandler();
     const event = fakeEvent();
+    mockSettings.selectedModel = 'requested-model';
+
     await handler(event, {
       sessionId: 's-model-req',
       turnId: 't1',
       messages: [{ role: 'user', content: 'Hi' }],
-      apiEndpoint: 'http://localhost:8000/v1',
-      model: 'requested-model',
     });
     expect(eventsOfType(event.sender.send, 'done')[0].model).toBe('requested-model');
 
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])], DEFAULT_MODEL);
     const event2 = fakeEvent();
-    await handler(event2, { sessionId: 's-model-default', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1' });
+    mockSettings.selectedModel = '';
+    await handler(event2, { sessionId: 's-model-default', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }] });
     expect(eventsOfType(event2.sender.send, 'done')[0].model).toBe(DEFAULT_MODEL);
   });
 
@@ -418,7 +448,8 @@ describe('AI IPC Handlers', () => {
     const handler = getStreamHandler();
     const event = { sender: { send: vi.fn(), isDestroyed: () => true } };
 
-    await handler(event, { sessionId: 's-destroyed', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }], apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' });
+    mockSettings.selectedModel = 'gpt-4';
+    await handler(event, { sessionId: 's-destroyed', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
 
     expect(event.sender.send).not.toHaveBeenCalled();
   });
@@ -426,7 +457,7 @@ describe('AI IPC Handlers', () => {
   it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {
     mockGenerateSessionTitle.mockResolvedValue('My Title');
     const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
-    const params = { userMessage: 'hi', aiResponse: 'hello', apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' };
+    const params = { userMessage: 'hi', aiResponse: 'hello' };
 
     const title = await handler(null, params);
 
@@ -439,6 +470,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMcpMocks();
+    resetMockSettings();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
     registerAllHandlers();
@@ -457,14 +489,14 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
 
     const handler = getStreamHandler();
     const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    mockSettings.selectedModel = 'claude-3-5-sonnet';
+    mockSettings.apiKey = 'sk-ant-key';
+    mockSettings.apiType = 'anthropic';
+
     await handler(event, {
       sessionId: 's-ant',
       turnId: 't1',
       messages: [{ role: 'system', content: 'You are terse' }, { role: 'user', content: 'Hi' }],
-      apiEndpoint: 'http://localhost:8000/v1',
-      model: 'claude-3-5-sonnet',
-      apiKey: 'sk-ant-key',
-      apiType: 'anthropic',
     });
 
     expect(eventsOfType(event.sender.send, 'thinking-start')).toHaveLength(1);
@@ -484,7 +516,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     it('reasoningEnabled omitted: no providerOptions at all (unchanged pre-toggle behavior)', async () => {
       currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
-      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1' });
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }] });
 
       const options = streamTextSpy.mock.calls[0][0];
       expect(options.providerOptions).toBeUndefined();
@@ -493,7 +525,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     it('reasoningEnabled: false, openai-compatible backend — disables via lrdChat.enable_thinking', async () => {
       currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
-      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1', reasoningEnabled: false });
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], reasoningEnabled: false });
 
       const options = streamTextSpy.mock.calls[0][0];
       expect(options.providerOptions).toEqual({ lrdChat: { enable_thinking: false } });
@@ -502,7 +534,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     it('reasoningEnabled: true, openai-compatible backend — enables via lrdChat.enable_thinking', async () => {
       currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
-      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], apiEndpoint: 'http://localhost:8000/v1', reasoningEnabled: true });
+      await handler(fakeEvent(), { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }], reasoningEnabled: true });
 
       const options = streamTextSpy.mock.calls[0][0];
       expect(options.providerOptions).toEqual({ lrdChat: { enable_thinking: true } });
@@ -511,9 +543,12 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     it('reasoningEnabled: false, anthropic — disables via native thinking, temperature untouched', async () => {
       currentAnthropicModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
+      mockSettings.apiType = 'anthropic';
+      mockSettings.temperature = 0.4;
+
       await handler(fakeEvent(), {
         sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
-        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', temperature: 0.4, reasoningEnabled: false,
+        reasoningEnabled: false,
       });
 
       const options = streamTextSpy.mock.calls[0][0];
@@ -526,9 +561,13 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
       // 1 (and any custom top_p) once thinking is explicitly enabled.
       currentAnthropicModel = modelWithRounds([round([...reasoningDelta('hmm'), ...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
+      mockSettings.apiType = 'anthropic';
+      mockSettings.temperature = 0.4;
+      mockSettings.maxTokens = 2048;
+
       await handler(fakeEvent(), {
         sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
-        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', temperature: 0.4, maxTokens: 2048, reasoningEnabled: true,
+        reasoningEnabled: true,
       });
 
       const options = streamTextSpy.mock.calls[0][0];
@@ -539,9 +578,11 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     it('reasoningEnabled: true, anthropic, no maxTokens given — budget derives from the 4096 default', async () => {
       currentAnthropicModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
       const handler = getStreamHandler();
+      mockSettings.apiType = 'anthropic';
+
       await handler(fakeEvent(), {
         sessionId: 's-ant', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }],
-        apiEndpoint: 'http://localhost:8000/v1', apiType: 'anthropic', reasoningEnabled: true,
+        reasoningEnabled: true,
       });
 
       const options = streamTextSpy.mock.calls[0][0];
@@ -576,6 +617,10 @@ describe('Agentic tool-calling loop (MCP)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMcpMocks();
+    resetMockSettings();
+    mockSettings.temperature = 0.7;
+    mockSettings.maxTokens = 1024;
+    mockSettings.selectedModel = 'gpt-4';
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
     registerAllHandlers();
@@ -595,14 +640,12 @@ describe('Agentic tool-calling loop (MCP)', () => {
       payload: unknown,
     ) => void;
 
+  // Connection/generation settings come from the settings-store mock (see
+  // the describe's beforeEach), not the payload.
   const basePayload = {
     sessionId: 's1',
     turnId: 'turn-1',
     messages: [{ role: 'user' as const, content: 'hi' }],
-    apiEndpoint: 'http://localhost:8000/v1',
-    temperature: 0.7,
-    maxTokens: 1024,
-    model: 'gpt-4',
   };
 
   const oneServer = (serverId = 'srv-1', originalName = 'echo', serverName = 'Echo Server', qualified = 'echo_server__echo') => {

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Session, EmbeddingsConfig } from '../types';
+import type { Session } from '../types';
 import { eventsChannel } from '../utils/eventsChannel';
 import { useChatStore } from './chatStore';
 import { isNewChatName, nextForkName } from '../utils/naming';
@@ -26,7 +26,7 @@ interface SessionState {
    * it at the END of the destination list's subsequence (mirrors the DB's
    * end-append `sort_order` write). Errors propagate to the caller.
    */
-  setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => Promise<void>;
+  setSessionCategory: (sessionId: string, categoryId: string | null) => Promise<void>;
   /**
    * Local-only patch for a session the backend auto-assigned during
    * `addMessage` (the DB write already happened inside that IPC call — this
@@ -185,8 +185,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     });
   },
 
-  setSessionCategory: async (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => {
-    const updated = await eventsChannel().setSessionCategory(sessionId, categoryId, embeddingsConfig); // throws on failure — the caller toasts
+  setSessionCategory: async (sessionId: string, categoryId: string | null) => {
+    // Embeddings config is main-process-owned — only the ids cross IPC.
+    const updated = await eventsChannel().setSessionCategory(sessionId, categoryId); // throws on failure — the caller toasts
     set((state) => {
       const originalIndex = state.sessions.findIndex((s) => s.id === sessionId);
       const others = state.sessions.filter((s) => s.id !== sessionId);

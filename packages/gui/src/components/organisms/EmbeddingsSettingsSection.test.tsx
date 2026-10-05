@@ -60,7 +60,13 @@ describe('EmbeddingsSettingsSection', () => {
     mockCheckEligibility.mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] });
     mockRefreshCentroids.mockResolvedValue(undefined);
     rebuildStatusListener = null;
-    useSettingsStore.setState({ localEmbeddingsModelReady: false });
+    // The component drives post-download readiness through the real settings
+    // store (refreshLocalEmbeddingsReadiness), which reads the store's
+    // localEmbeddingsModelId — seed it so the probe targets the expected model.
+    useSettingsStore.setState({
+      localEmbeddingsModelReady: false,
+      localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+    });
   });
 
   it('renders the Local/API toggle defaulting to Local, with the model Select and a Download button', async () => {
@@ -110,12 +116,13 @@ describe('EmbeddingsSettingsSection', () => {
     expect(props.onApiEmbeddingsModelBlur).toHaveBeenCalled();
   });
 
-  it('clicking the Local/API toggle calls onEmbeddingsProviderChange directly when few sessions are categorized, and eagerly refreshes centroids', () => {
+  it('clicking the Local/API toggle calls onEmbeddingsProviderChange directly when few sessions are categorized, and eagerly refreshes centroids', async () => {
     const props = makeProps();
     render(<EmbeddingsSettingsSection {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'API' }));
     expect(props.onEmbeddingsProviderChange).toHaveBeenCalledWith('api');
-    expect(mockRefreshCentroids).toHaveBeenCalledTimes(1);
+    // commitSwitch awaits the settings write (IPC) before re-embedding.
+    await waitFor(() => expect(mockRefreshCentroids).toHaveBeenCalledTimes(1));
   });
 
   describe('confirming a model/provider switch above the session-count threshold', () => {

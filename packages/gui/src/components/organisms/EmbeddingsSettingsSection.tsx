@@ -35,10 +35,10 @@ import SwitchEmbeddingsModelDialog from './SwitchEmbeddingsModelDialog';
 
 interface EmbeddingsSettingsSectionProps {
   embeddingsProvider: EmbeddingsProvider;
-  onEmbeddingsProviderChange: (provider: EmbeddingsProvider) => void;
+  onEmbeddingsProviderChange: (provider: EmbeddingsProvider) => Promise<void>;
   apiType: ApiType;
   localEmbeddingsModelId: string;
-  onLocalEmbeddingsModelIdChange: (modelId: string) => void;
+  onLocalEmbeddingsModelIdChange: (modelId: string) => Promise<void>;
   localApiEmbeddingsModel: string;
   onApiEmbeddingsModelChange: (value: string) => void;
   onApiEmbeddingsModelBlur: () => void;
@@ -175,30 +175,24 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   // is exactly the set that would need re-embedding if the model/provider changes.
   const activeCategorySessionCount = calibrationEligibility?.perCategory.reduce((sum, r) => sum + r.count, 0) ?? 0;
 
-  const commitSwitch = (next: NonNullable<typeof pendingSwitch>): void => {
-    if (next.kind === 'provider') onEmbeddingsProviderChange(next.value);
-    else onLocalEmbeddingsModelIdChange(next.value);
+  const commitSwitch = async (next: NonNullable<typeof pendingSwitch>): Promise<void> => {
+    // Await the settings write (IPC) before re-embedding: `refreshCentroids()`
+    // reads the main-process settings store, which only reflects the NEW
+    // provider/model after `updateSetting` resolves. Without this, nothing
+    // visibly happens until the next chat message or Autoclassify run lazily
+    // calls `ensureCategoryEmbeddings` — the re-indexing the "Switch anyway"
+    // warning promised would otherwise start silently, later.
+    if (next.kind === 'provider') await onEmbeddingsProviderChange(next.value);
+    else await onLocalEmbeddingsModelIdChange(next.value);
 
-    // `updateSetting` (behind the two callbacks above) is a synchronous zustand `set`, so the
-    // store already reflects the NEW provider/model here. Without this, nothing visibly happens
-    // until the next chat message or Autoclassify run lazily calls `ensureCategoryEmbeddings` —
-    // the re-indexing the "Switch anyway" warning promised would otherwise start silently, later.
-    const settings = useSettingsStore.getState();
-    eventsChannel().refreshCentroids({
-      embeddingsProvider: settings.embeddingsProvider,
-      localEmbeddingsModelId: settings.localEmbeddingsModelId,
-      apiEndpoint: settings.apiEndpoint,
-      apiKey: settings.apiKey,
-      apiType: settings.apiType,
-      embeddingsModel: settings.embeddingsModel,
-    }).catch((e) => console.error('Failed to refresh category centroids after switching embeddings:', e));
+    eventsChannel().refreshCentroids().catch((e) => console.error('Failed to refresh category centroids after switching embeddings:', e));
   };
 
   const guardedSwitch = (next: NonNullable<typeof pendingSwitch>): void => {
     if (activeCategorySessionCount > EMBEDDINGS_MODEL_SWITCH_CONFIRM_THRESHOLD) {
       setPendingSwitch(next);
     } else {
-      commitSwitch(next);
+      void commitSwitch(next);
     }
   };
 
@@ -228,18 +222,10 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     setCalibrateDialogOpen(true);
     setCalibrating(true);
     setCalibrationOutcome(null);
-    const settings = useSettingsStore.getState();
-    eventsChannel().calibrateMatching({
-      embeddingsProvider: settings.embeddingsProvider,
-      localEmbeddingsModelId: settings.localEmbeddingsModelId,
-      apiEndpoint: settings.apiEndpoint,
-      apiKey: settings.apiKey,
-      apiType: settings.apiType,
-      embeddingsModel: settings.embeddingsModel,
-      matchThreshold,
-      matchMargin,
-      autoClassifyEnabled,
-    })
+    // Calibration reads the main-process settings store — no config crosses
+    // IPC (matchThreshold/margin are the persisted values, not the buffered
+    // local text).
+    eventsChannel().calibrateMatching()
       .then(setCalibrationOutcome)
       .catch((e) => {
         console.error('Failed to run match calibration:', e);
@@ -425,7 +411,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
         open={pendingSwitch !== null}
         onClose={() => setPendingSwitch(null)}
         onConfirm={() => {
-          if (pendingSwitch) commitSwitch(pendingSwitch);
+          if (pendingSwitch) void commitSwitch(pendingSwitch);
           setPendingSwitch(null);
         }}
         affectedSessionCount={activeCategorySessionCount}

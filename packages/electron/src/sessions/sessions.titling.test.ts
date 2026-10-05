@@ -19,6 +19,23 @@ vi.mock('@ai-sdk/anthropic', () => ({
   createAnthropic: (options: unknown) => createAnthropicMock(options),
 }));
 
+// Connection/model settings are main-process-owned — the module reads them
+// from the settings store. The mock is mutated per-test (the `mock` prefix
+// is required for vi.mock factory hoisting).
+const mockSettings = {
+  apiEndpoint: 'http://localhost:8000/v1',
+  selectedModel: 'gpt-4',
+  systemPrompt: undefined as string | undefined,
+  temperature: undefined as number | undefined,
+  maxTokens: 4096,
+  apiKey: undefined as string | undefined,
+  apiType: 'openai' as 'openai' | 'anthropic',
+};
+
+vi.mock('../settings/settings.js', () => ({
+  getSettings: () => mockSettings,
+}));
+
 const ZERO_USAGE = {
   inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: undefined, text: undefined, reasoning: undefined },
@@ -42,12 +59,22 @@ describe('generateSessionTitle', () => {
     vi.clearAllMocks();
     currentOpenAIModel = new MockLanguageModelV4({});
     currentAnthropicModel = new MockLanguageModelV4({});
+    mockSettings.apiEndpoint = 'http://localhost:8000/v1';
+    mockSettings.selectedModel = 'gpt-4';
+    mockSettings.systemPrompt = undefined;
+    mockSettings.temperature = undefined;
+    mockSettings.maxTokens = 4096;
+    mockSettings.apiKey = undefined;
+    mockSettings.apiType = 'openai';
   });
 
   it('resolves the same way ai:stream does and disables reasoning via providerOptions', async () => {
     currentOpenAIModel = modelWithGeneratedText('My Title');
 
-    const title = await generateSessionTitle({ userMessage: 'Hello there', aiResponse: '', apiEndpoint: 'http://custom-endpoint:9000/v1', model: 'gpt-4', apiKey: 'secret-key' });
+    mockSettings.apiEndpoint = 'http://custom-endpoint:9000/v1';
+    mockSettings.apiKey = 'secret-key';
+
+    const title = await generateSessionTitle({ userMessage: 'Hello there', aiResponse: '' });
 
     expect(title).toBe('My Title');
     expect(createOpenAICompatibleMock).toHaveBeenCalledWith(expect.objectContaining({ baseURL: 'http://custom-endpoint:9000/v1', apiKey: 'secret-key' }));
@@ -62,7 +89,7 @@ describe('generateSessionTitle', () => {
 
   it('cleans up raw model output (markdown/fences/length) via extractTitle', async () => {
     currentOpenAIModel = modelWithGeneratedText('# "A very, very long title that goes on and on past the one hundred and twenty five character cap for sure this time honestly"...');
-    const title = await generateSessionTitle({ userMessage: 'hi', aiResponse: '', apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' });
+    const title = await generateSessionTitle({ userMessage: 'hi', aiResponse: '' });
     expect(title.length).toBeLessThanOrEqual(125);
     expect(title.startsWith('#')).toBe(false);
   });
@@ -70,15 +97,13 @@ describe('generateSessionTitle', () => {
   it('(anthropic): resolves via generateText, disables thinking via providerOptions', async () => {
     currentAnthropicModel = modelWithGeneratedText('My Title');
 
-    const title = await generateSessionTitle({
-      userMessage: 'Hello there',
-      aiResponse: '',
-      apiEndpoint: 'http://custom-endpoint:9000/v1',
-      model: 'claude-3',
-      systemPrompt: 'You are terse',
-      apiKey: 'sk-ant-key',
-      apiType: 'anthropic',
-    });
+    mockSettings.apiEndpoint = 'http://custom-endpoint:9000/v1';
+    mockSettings.selectedModel = 'claude-3';
+    mockSettings.systemPrompt = 'You are terse';
+    mockSettings.apiKey = 'sk-ant-key';
+    mockSettings.apiType = 'anthropic';
+
+    const title = await generateSessionTitle({ userMessage: 'Hello there', aiResponse: '' });
 
     expect(title).toBe('My Title');
     expect(createAnthropicMock).toHaveBeenCalledWith(expect.objectContaining({ baseURL: 'http://custom-endpoint:9000/v1', apiKey: 'sk-ant-key' }));
@@ -95,7 +120,7 @@ describe('generateSessionTitle', () => {
     });
 
     await expect(
-      generateSessionTitle({ userMessage: 'hi', aiResponse: '', apiEndpoint: 'http://localhost:8000/v1', model: 'gpt-4' }),
+      generateSessionTitle({ userMessage: 'hi', aiResponse: '' }),
     ).rejects.toThrow('backend exploded');
   });
 });

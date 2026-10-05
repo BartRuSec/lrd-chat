@@ -346,31 +346,29 @@ describe('categoryStore', () => {
     expect(useCategoryStore.getState().categories[0]).toEqual(updated); // untouched
   });
 
-  const embeddingsConfig = { apiEndpoint: 'http://localhost:8000/v1', apiKey: undefined, apiType: 'openai' as const, embeddingsModel: 'text-embedding-3-small' };
-
   it('classifyAll returns the summary and refreshes sessions only when something was assigned', async () => {
     mocks.classifyAll.mockResolvedValueOnce({ checked: 5, assigned: 2 });
 
     let result: { checked: number; assigned: number } | undefined;
     await act(async () => {
-      result = await useCategoryStore.getState().classifyAll(5, embeddingsConfig);
+      result = await useCategoryStore.getState().classifyAll(5);
     });
 
-    expect(mocks.classifyAll).toHaveBeenCalledWith(5, embeddingsConfig);
+    expect(mocks.classifyAll).toHaveBeenCalledWith(5);
     expect(result).toEqual({ checked: 5, assigned: 2 });
     expect(mocks.loadSessions).toHaveBeenCalledTimes(1);
 
     mocks.loadSessions.mockClear();
     mocks.classifyAll.mockResolvedValueOnce({ checked: 3, assigned: 0 });
     await act(async () => {
-      await useCategoryStore.getState().classifyAll(undefined, embeddingsConfig);
+      await useCategoryStore.getState().classifyAll(undefined);
     });
     expect(mocks.loadSessions).not.toHaveBeenCalled(); // nothing changed — no refresh needed
 
     mocks.classifyAll.mockRejectedValueOnce(new Error('db down'));
     await expect(
       act(async () => {
-        await useCategoryStore.getState().classifyAll(undefined, embeddingsConfig);
+        await useCategoryStore.getState().classifyAll(undefined);
       })
     ).rejects.toThrow('db down');
   });
@@ -380,10 +378,10 @@ describe('categoryStore', () => {
 
     let result: { checked: number; assigned: number } | undefined;
     await act(async () => {
-      result = await useCategoryStore.getState().classifyAll(25, embeddingsConfig, false);
+      result = await useCategoryStore.getState().classifyAll(25, false);
     });
 
-    expect(mocks.classifyAll).toHaveBeenCalledWith(25, embeddingsConfig);
+    expect(mocks.classifyAll).toHaveBeenCalledWith(25);
     expect(result).toEqual({ checked: 5, assigned: 2 });
     expect(mocks.loadSessions).not.toHaveBeenCalled();
   });

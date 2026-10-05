@@ -20,8 +20,11 @@ generic capability this module exposes. Table-less: no `ai.data.ts`.
   for.
 - `toModelMessages`, `buildLanguageModel`, `buildReasoningProviderOptions` — re-exported from
   `ai.request.ts`. Request-building, shared by `runStreamTurn` and `generateCompletion`.
-- `getModels(apiEndpoint, apiKey?, apiType?)`, `testConnection(params)` — re-exported from
-  `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent.
+- `getModels()`, `testConnection(params)` — re-exported from
+  `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent. `getModels` is zero-arg — the
+  main process reads its own apiEndpoint/apiKey/apiType from the settings module; `testConnection`
+  is the deliberate exception (explicit params — it probes the Settings panel's UNSAVED draft
+  values, not the persisted ones).
 - `AI_EVENTS` — this module's own `ai:*` IPC channel/handler pairs (`ai:getModels`,
   `ai:testConnection`), registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
 

@@ -8,6 +8,7 @@ import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
+import { getSettings } from '../settings/settings.js';
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
@@ -47,12 +48,6 @@ export interface StreamTurnParams {
   sessionId: string;
   turnId: string;
   messages: ChatMessage[];
-  apiEndpoint: string;
-  temperature?: number;
-  maxTokens?: number;
-  model?: string;
-  apiKey?: string;
-  apiType?: ApiType;
   reasoningEnabled?: boolean;
 }
 
@@ -65,9 +60,12 @@ export interface StreamTurnParams {
  * drift out of sync.
  */
 export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: StreamEnvelope) => void): Promise<void> => {
-  const { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, reasoningEnabled } = params;
+  const { sessionId, turnId, messages, reasoningEnabled } = params;
+  // Connection/generation settings are main-process-owned — read them from
+  // the settings store here, not per-call from the renderer.
+  const { apiEndpoint, temperature, maxTokens, selectedModel: model, apiKey, apiType } = getSettings();
   // Type guard: a missing/legacy value defaults to openai (backward compat).
-  const type: ApiType = params.apiType || DEFAULT_API_TYPE;
+  const type: ApiType = apiType || DEFAULT_API_TYPE;
   // Round = step index, bumped on the stream's `start-step` part — same
   // meaning `StreamEnvelope.round` always had, which `turnReducer` (GUI)
   // relies on to scope its preamble-retraction logic per round.

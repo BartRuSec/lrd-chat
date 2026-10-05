@@ -9,16 +9,18 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
 ## `classification.centroid.ts` / `classification.calibration.ts` / `classification.classifier.ts` directly, even though you can see them here)
 - `classifySession(params)` — classifies ONE session by embedding similarity. Never throws —
   always resolves to a result object, even on a bad/unreachable embeddings backend.
-- `classifyAllSessions(limit, embeddingsConfig)` — "Autoclassify": classifies every currently-
-  unassigned session at once, each to its own single best-matching category.
-- `refreshCentroids(embeddingsConfig)` — eagerly re-indexes stale category centroids after a
+- `classifyAllSessions(limit?)` — "Autoclassify": classifies every currently-
+  unassigned session at once, each to its own single best-matching category. Embeddings config
+  (provider/model/floor/margin/autoClassifyEnabled) is main-process-owned — read from the
+  settings module here, never passed in.
+- `refreshCentroids()` — eagerly re-indexes stale category centroids after a
   model/provider switch, instead of waiting for the next `classifySession`/`classifyAllSessions`
-  call to do it lazily. Fire-and-forget; never throws.
+  call to do it lazily. Fire-and-forget; never throws. Embeddings config read from settings.
 - `checkCalibrationEligibility()`, `runCalibration(resolved, currentFloor, currentMargin)` —
   re-exported from `classification.calibration.ts`.
-- `calibrateMatching(embeddingsConfig)` — resolves the embeddings backend (via
+- `calibrateMatching()` — resolves the embeddings backend (via
   `embeddings/embeddings.ts`'s `resolveEmbeddings`) and applies the floor/margin defaults, then
-  delegates to `runCalibration`. Moved here from `ipc/` — the defaulting is a classification
+  delegates to `runCalibration`. Floor/margin come from the settings module, not a parameter. Moved here from `ipc/` — the defaulting is a classification
   policy, not an IPC concern.
 - `centroidRebuildScheduler`, `CentroidRebuildListener` — re-exported from
   `classification.centroid.ts`, for `ipc/ipc.registry.ts`'s renderer broadcast.

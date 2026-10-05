@@ -18,7 +18,8 @@
     "@huggingface/transformers": "^4.3.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "ai": "7.0.113",
-    "better-sqlite3": "^12.11.1"
+    "better-sqlite3": "^12.11.1",
+    "electron-store": "^10.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

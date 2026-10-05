@@ -177,10 +177,9 @@ const reorderSessionsChannel = (orderedIds: string[]): void => {
 const setSessionCategoryChannel = (
   sessionId: string,
   categoryId: string | null,
-  embeddingsConfig?: Parameters<typeof moveSessionToCategory>[2],
 ): Session => {
   try {
-    return moveSessionToCategory(sessionId, categoryId, embeddingsConfig);
+    return moveSessionToCategory(sessionId, categoryId);
   } catch (error) {
     throw new Error(`Failed to set session category: ${error}`);
   }

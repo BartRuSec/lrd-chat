@@ -1,17 +1,9 @@
-import type { ApiType } from '../../types';
-
 // AI-powered title generation. The assistant's answer is the primary basis for
-// the title; the user's message is passed along as context.
+// the title; the user's message is passed along as context. Connection/model
+// settings are main-process-owned — only the turn content crosses IPC.
 export async function generateTitleWithAI(
   userMessage: string,
   aiResponse: string,
-  apiEndpoint: string,
-  model: string,
-  systemPrompt?: string,
-  temperature?: number,
-  maxTokens?: number,
-  apiKey?: string,
-  apiType?: ApiType,
 ): Promise<string | null> {
   try {
     const electron = window.electron;
@@ -20,13 +12,6 @@ export async function generateTitleWithAI(
     const title = await electron.generateTitle({
       userMessage,
       aiResponse,
-      apiEndpoint,
-      model,
-      systemPrompt,
-      temperature: temperature ?? 0.3,
-      maxTokens,
-      apiKey,
-      apiType,
     });
 
     return title && title.length >= 2 ? title : null;

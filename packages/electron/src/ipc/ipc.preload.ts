@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, EmbeddingsConfig, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome } from '../types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome } from '../types.js';
+import type { AppSettings } from '../settings/settings.types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -38,20 +39,17 @@ const lrdChatApi = {
   setCategoryContent: (id: string, content: CategoryContentInput): Promise<Category> =>
     ipcRenderer.invoke('categor:setContent', id, content),
   classifySession: (
-    params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+    params: { sessionId: string; userMsg: string; aiMsg: string },
   ): Promise<ClassifySessionResult> =>
     ipcRenderer.invoke('categor:classifySession', params),
-  classifyAll: (
-    limit?: number,
-    embeddingsConfig?: EmbeddingsConfig,
-  ): Promise<ClassifyAllResult> =>
-    ipcRenderer.invoke('categor:classifyAll', limit, embeddingsConfig),
+  classifyAll: (limit?: number): Promise<ClassifyAllResult> =>
+    ipcRenderer.invoke('categor:classifyAll', limit),
   checkCalibrationEligibility: (): Promise<CalibrationEligibility> =>
     ipcRenderer.invoke('categor:checkCalibrationEligibility'),
-  calibrateMatching: (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> =>
-    ipcRenderer.invoke('categor:calibrateMatching', embeddingsConfig),
-  refreshCentroids: (embeddingsConfig: EmbeddingsConfig): Promise<void> =>
-    ipcRenderer.invoke('categor:refreshCentroids', embeddingsConfig),
+  calibrateMatching: (): Promise<CalibrationOutcome> =>
+    ipcRenderer.invoke('categor:calibrateMatching'),
+  refreshCentroids: (): Promise<void> =>
+    ipcRenderer.invoke('categor:refreshCentroids'),
   listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
     ipcRenderer.invoke('embed:listModels'),
   isLocalEmbeddingModelReady: (modelId: string): Promise<boolean> =>
@@ -70,18 +68,18 @@ const lrdChatApi = {
     ipcRenderer.on(CENTROID_REBUILD_STATUS_CHANNEL, handler);
     return () => ipcRenderer.removeListener(CENTROID_REBUILD_STATUS_CHANNEL, handler);
   },
-  setSessionCategory: (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig): Promise<Session> =>
-    ipcRenderer.invoke('session:setCategory', sessionId, categoryId, embeddingsConfig),
+  setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
+    ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>
     ipcRenderer.invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>
     ipcRenderer.invoke('messages:add', message),
   deleteMessagesFrom: (sessionId: string, anchorMessageId: string): Promise<void> =>
     ipcRenderer.invoke('messages:deleteFrom', sessionId, anchorMessageId),
-  // apiType is optional — a required parameter may not follow `apiKey?`; the
-  // main process guards a missing value with DEFAULT_API_TYPE.
-  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], apiEndpoint: string, temperature?: number, maxTokens?: number, model?: string, apiKey?: string, apiType?: ApiType, reasoningEnabled?: boolean): void =>
-    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType, reasoningEnabled }),
+  // Connection/generation settings are main-process-owned — the stream call
+  // carries only the turn identity and the pre-built context window.
+  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], reasoningEnabled?: boolean): void =>
+    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, reasoningEnabled }),
   /**
    * The ONE streaming subscription. Every kind of progress report — text,
    * thinking, tool calls, artifacts, completion, failure — arrives here as a
@@ -111,22 +109,23 @@ const lrdChatApi = {
       return '';
     }
   },
-  loadApiKey: (): Promise<string | null> =>
-    ipcRenderer.invoke('settings:loadApiKey'),
-  saveApiKey: (apiKey: string): Promise<void> =>
-    ipcRenderer.invoke('settings:saveApiKey', apiKey),
-  getAvailableModels: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<Model[]> =>
-    ipcRenderer.invoke('ai:getModels', apiEndpoint, apiKey, apiType),
+  // App settings — the main process is the single owner; the renderer store
+  // is a mirror (load at startup, every write round-trips through
+  // settings:update).
+  getSettings: (): Promise<AppSettings> =>
+    ipcRenderer.invoke('settings:get'),
+  updateSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
+    ipcRenderer.invoke('settings:update', partial),
+  resetSettings: (): Promise<AppSettings> =>
+    ipcRenderer.invoke('settings:reset'),
+  // Zero-arg — the main process reads its OWN apiEndpoint/apiKey/apiType
+  // from the settings store (testConnection below stays explicit-param: it
+  // probes unsaved draft values from the Settings panel).
+  getAvailableModels: (): Promise<Model[]> =>
+    ipcRenderer.invoke('ai:getModels'),
   generateTitle: (params: {
     userMessage: string;
     aiResponse: string;
-    apiEndpoint: string;
-    model: string;
-    systemPrompt?: string;
-    temperature?: number;
-    maxTokens?: number;
-    apiKey?: string;
-    apiType?: ApiType;
   }): Promise<string> =>
     ipcRenderer.invoke('ai:generateTitle', params),
   testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>

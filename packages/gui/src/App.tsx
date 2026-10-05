@@ -35,12 +35,13 @@ const App: React.FC = () => {
   const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
   const apiKey = useSettingsStore((s) => s.apiKey);
   const apiType = useSettingsStore((s) => s.apiType);
-  const apiKeyLoaded = useSettingsStore((s) => s.apiKeyLoaded);
+  const settingsLoaded = useSettingsStore((s) => s.settingsLoaded);
 
-  // Restore the encrypted-at-rest API key into memory once at startup. The
-  // connectivity effect below re-runs automatically once apiKey lands.
+  // Load the full settings (including the decrypted API key) from the main
+  // process once at startup. The connectivity effect below re-runs
+  // automatically once the settings land.
   useEffect(() => {
-    void useSettingsStore.getState().loadStoredApiKey();
+    void useSettingsStore.getState().loadSettings();
   }, []);
 
   // A model downloaded in a previous session is still on disk — re-check on
@@ -52,13 +53,13 @@ const App: React.FC = () => {
 
   // Auto-attempt connection check on mount and whenever the saved
   // endpoint/apiKey/apiType changes (covers startup, post-save, endpoint
-  // switch, and API-type switch). Gated on apiKeyLoaded so this doesn't fire
-  // once with no key (spurious 401 against a backend that requires auth)
-  // before loadStoredApiKey() has restored it from the keychain.
+  // switch, and API-type switch). Gated on settingsLoaded so this doesn't
+  // fire once with no key (spurious 401 against a backend that requires auth)
+  // before loadSettings() has restored the settings.
   useEffect(() => {
-    if (!apiKeyLoaded) return;
+    if (!settingsLoaded) return;
     void useSettingsStore.getState().checkBackendConnection();
-  }, [apiEndpoint, apiKey, apiType, apiKeyLoaded]);
+  }, [apiEndpoint, apiKey, apiType, settingsLoaded]);
 
   useEffect(() => {
     // Chain startup recovery onto the load — sessions must be present before

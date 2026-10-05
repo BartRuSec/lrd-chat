@@ -1,31 +1,28 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import type { Settings, EndpointCheckResult, Model, ConnectionStatus, ApiType } from '../types';
-import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { isValidUrlFormat } from '../utils/endpoint';
 
-const defaultSettings: Settings = {
-  // Canonical default — matches SettingsPanel's reset-to-default button and
-  // the shared constant. (Previously a stray per-developer "mac-studio" value.)
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: `You are a helpful assistant. **Follow these rules:**
-
-1. **Prioritize Tools:** If you have access to tools (MCP) that can help answer the question (like a web search), **use them first** instead of relying solely on your internal knowledge.
-2. **Admit Uncertainty:** If you do not have enough information to answer confidently, **clearly state that you don't know** or that the information might be outdated. Do not hallucinate facts.
-3. **Language:** Always respond in the same language as the user's prompt.`,
-  temperature: 0.7,
-  maxTokens: 4096,
+/**
+ * The main process is the single owner of all settings (`settings.json` +
+ * the encrypted `apikey.enc`); this store is a MIRROR of it — the same
+ * pattern as `mcpStore`/`categoryStore`/`sessionStore`: load at startup via
+ * IPC, every write round-trips through `settings:update` and the local
+ * state is refreshed from the response. No `zustand` `persist`, no
+ * `localStorage`.
+ *
+ * The initial field values are empty placeholders, NOT defaults — the
+ * defaults live in the main process (`DEFAULT_SETTINGS`);
+ * `loadSettings()` replaces them, and `settingsLoaded` tells effects
+ * whether that has happened.
+ */
+const initialSettings: Settings = {
+  apiEndpoint: '',
+  systemPrompt: '',
+  temperature: 0,
+  maxTokens: 0,
   selectedModel: '',
-  apiType: DEFAULT_API_TYPE,
-  exposeAttachmentPaths: true,
-  reasoningControlEnabled: false,
-  reasoningEnabled: true,
-  embeddingsProvider: 'local',
-  localEmbeddingsModelId: DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
-  embeddingsModel: '',
-  embeddingsMatchThreshold: EMBEDDING_MATCH_FLOOR,
-  embeddingsMatchMargin: EMBEDDING_MATCH_MARGIN,
-  autoClassifyEnabled: true,
+  apiType: 'openai',
 };
 
 interface SettingsState extends Settings {
@@ -33,36 +30,39 @@ interface SettingsState extends Settings {
   /**
    * Centralized reachability indicator for the AI backend. Driven by
    * `checkBackendConnection()`; read by AppBarModelSelector for the 3-state
-   * gate. Not persisted (excluded via `partialize`).
+   * gate. Not a persisted preference — main-process state is the source of
+   * truth for everything else.
    */
   connectionStatus: ConnectionStatus;
   /**
-   * Flips to true once `loadStoredApiKey()` has resolved (whether or not a
-   * key was found). Distinguishes "not loaded yet" from "loaded, no key" —
-   * `apiKey` alone can't, since both states are falsy.
+   * Flips to true once `loadSettings()` has resolved. Distinguishes "not
+   * loaded yet" from "loaded" — the settings fields alone can't (the
+   * initial state is an empty placeholder). Gates the App's startup effects
+   * (connection check, local-embeddings readiness).
    */
-  apiKeyLoaded: boolean;
+  settingsLoaded: boolean;
   /**
    * Whether `localEmbeddingsModelId` is actually downloaded on disk — live
-   * device state, not a user preference, so it's excluded from `partialize`
-   * and refreshed via `refreshLocalEmbeddingsReadiness()` rather than
-   * persisted. Read by `CategoryDialog` to decide whether to hide (not
+   * device state, not a user preference, so it's refreshed via
+   * `refreshLocalEmbeddingsReadiness()` rather than loaded with the
+   * settings. Read by `CategoryDialog` to decide whether to hide (not
    * disable) the Auto-classify switch.
    */
   localEmbeddingsModelReady: boolean;
   /** Re-checks `localEmbeddingsModelReady` against the currently-selected model — call after a download completes or the selected model changes. */
   refreshLocalEmbeddingsReadiness: () => Promise<void>;
-  updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
-  resetSettings: () => void;
-  /** Restore the encrypted-at-rest API key (OS keychain) into memory at startup. */
-  loadStoredApiKey: () => Promise<void>;
-  switchModel: (model: string) => void;
+  /** Loads the full settings from the main process via IPC. */
+  loadSettings: () => Promise<void>;
+  updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>;
+  resetSettings: () => Promise<void>;
+  switchModel: (model: string) => Promise<void>;
   testConnection: (apiEndpoint?: string, apiKey?: string, apiType?: ApiType) => Promise<EndpointCheckResult>;
   resetForEndpointSwitch: () => Promise<void>;
   /**
-   * Canonical connectivity gate — single source of truth for the selector and
-   * the not-connected hint. Reuses `getAvailableModels` IPC as a
-   * side-effect-free probe (no model load/unload).
+   * Canonical connectivity gate — single source of truth for the selector
+   * and the not-connected hint. Reuses `getAvailableModels` IPC as a
+   * side-effect-free probe (no model load/unload); zero-arg — the main
+   * process reads its own apiEndpoint/apiKey/apiType.
    */
   checkBackendConnection: () => Promise<void>;
 }
@@ -70,163 +70,141 @@ interface SettingsState extends Settings {
 // Generation counter for `checkBackendConnection` — guards against
 // *overlapping* calls (mount effect + manual refresh + post-error recheck can
 // all fire close together with identical apiEndpoint/apiKey/apiType), not
-// just against the endpoint changing mid-flight. Without it, whichever
-// request happens to resolve LAST wins even if it was issued FIRST, so a
+// just the endpoint changing mid-flight. Without it, whichever
+// request here resolves LAST wins even if it was issued FIRST, so a
 // slower, stale response can clobber a newer, correct one.
 let connectionCheckSeq = 0;
 
 export const useSettingsStore = create<SettingsState>()(
-  persist(
-    (set, get) => ({
-      ...defaultSettings,
-      models: [],
-      connectionStatus: 'disconnected',
-      apiKeyLoaded: false,
-      localEmbeddingsModelReady: false,
+  (set, get) => ({
+    ...initialSettings,
+    models: [],
+    connectionStatus: 'disconnected',
+    settingsLoaded: false,
+    localEmbeddingsModelReady: false,
 
-      refreshLocalEmbeddingsReadiness: async (): Promise<void> => {
-        const electron = window.electron;
-        const modelId = get().localEmbeddingsModelId;
-        if (!electron || !modelId) {
-          set({ localEmbeddingsModelReady: false });
-          return;
-        }
-        try {
-          const ready = await electron.isLocalEmbeddingModelReady(modelId);
-          set({ localEmbeddingsModelReady: ready });
-        } catch {
-          set({ localEmbeddingsModelReady: false });
-        }
-      },
+    refreshLocalEmbeddingsReadiness: async (): Promise<void> => {
+      const electron = window.electron;
+      const modelId = get().localEmbeddingsModelId;
+      if (!electron || !modelId) {
+        set({ localEmbeddingsModelReady: false });
+        return;
+      }
+      try {
+        const ready = await electron.isLocalEmbeddingModelReady(modelId);
+        set({ localEmbeddingsModelReady: ready });
+      } catch {
+        set({ localEmbeddingsModelReady: false });
+      }
+    },
 
-      updateSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => {
-        set({ [key]: value });
-        // The API key is encrypted at rest via safeStorage — never localStorage.
-        if (key === 'apiKey') {
-          const electron = window.electron;
-          if (electron) {
-            electron.saveApiKey((value as string | undefined) ?? '').catch((e) => {
-              console.error('Failed to save API key:', e);
-            });
-          }
-        }
-      },
-
-      resetSettings: () => {
-        set({ ...defaultSettings, apiKey: undefined, localEmbeddingsModelReady: false });
-        const electron = window.electron;
+    loadSettings: async (): Promise<void> => {
+      const electron = window.electron;
+      try {
         if (electron) {
-          electron.saveApiKey('').catch((e) => {
-            console.error('Failed to clear API key:', e);
-          });
+          const settings = await electron.getSettings();
+          set({ ...settings });
         }
-      },
+      } catch (e) {
+        console.error('Failed to load settings:', e);
+      } finally {
+        set({ settingsLoaded: true });
+      }
+    },
 
-      loadStoredApiKey: async () => {
-        const electron = window.electron;
-        if (!electron) {
-          set({ apiKeyLoaded: true });
-          return;
-        }
-        try {
-          const stored = await electron.loadApiKey();
-          // Only populate when the user hasn't already entered a key.
-          if (stored && !get().apiKey) {
-            set({ apiKey: stored });
-          }
-        } catch (e) {
-          console.error('Failed to load stored API key:', e);
-        } finally {
-          set({ apiKeyLoaded: true });
-        }
-      },
+    // The settings store round-trips every write through the main process
+    // and refreshes the local state from the response — NOT optimistically.
+    // Any future code that needs to change a persisted setting must call
+    // this (or `electron.updateSettings`), never a bare `set`.
+    updateSetting: async <K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> => {
+      const electron = window.electron;
+      if (!electron) return;
+      const result = await electron.updateSettings({ [key]: value } as Partial<Settings>);
+      set(result);
+    },
 
-      // Pure state toggle — model management (load/unload) has been removed;
-      // the backend serves whichever model the selector picks per request.
-      switchModel: (model: string) => {
-        set({ selectedModel: model });
-      },
+    resetSettings: async (): Promise<void> => {
+      const electron = window.electron;
+      if (!electron) return;
+      const result = await electron.resetSettings();
+      set({ ...result, localEmbeddingsModelReady: false });
+    },
 
-      // F4 — thin store wrapper. Returns the authoritative result for ALL
-      // categorizable outcomes. Never rethrows on categorizable failures
-      // (invalid-url/unreachable/auth-required/not-compatible).
-      testConnection: async (apiEndpoint = DEFAULT_API_ENDPOINT, apiKey = '', apiType = get().apiType): Promise<EndpointCheckResult> => {
-        const electron = window.electron;
-        if (!electron) throw new Error('Electron API not available');
-        return electron.testConnection(apiEndpoint, apiKey, apiType);
-      },
+    // Persists through IPC — a bare local `set` would leave the main
+    // process (and therefore the next `ai:stream`) on the OLD model.
+    switchModel: async (model: string): Promise<void> => {
+      const electron = window.electron;
+      if (!electron) return;
+      const result = await electron.updateSettings({ selectedModel: model });
+      set(result);
+    },
 
-      // Plan §3.5 — endpoint-switch clean reset. Uses DYNAMIC imports for both
-      // cross-store reads to avoid static settingsStore↔chatStore↔sessionStore
-      // cycles at module load (this store stays import-cycle-free).
-      resetForEndpointSwitch: async (): Promise<void> => {
-        const { useSessionStore } = await import('./sessionStore');
-        const activeSessionId = useSessionStore.getState().activeSessionId;
+    // F4 — thin store wrapper. Returns the authoritative result for ALL
+    // categorizable outcomes. Never rethrows on categorizable failures
+    // (invalid-url/unreachable/auth-required/not-compatible). Stays
+    // explicit-param: it probes UNSAVED draft values from the Settings
+    // panel, before any settings:update.
+    testConnection: async (apiEndpoint = DEFAULT_API_ENDPOINT, apiKey = '', apiType = get().apiType): Promise<EndpointCheckResult> => {
+      const electron = window.electron;
+      if (!electron) throw new Error('Electron API not available');
+      return electron.testConnection(apiEndpoint, apiKey, apiType);
+    },
 
-        const { useChatStore } = await import('./chatStore');
-        const cs = useChatStore.getState();
+    // Plan §3.5 — endpoint-switch clean reset. Uses DYNAMIC imports for both
+    // cross-store reads to avoid static settingsStore↔chatStore↔sessionStore
+    // cycles at module load (this store stays import-cycle-free).
+    resetForEndpointSwitch: async (): Promise<void> => {
+      const { useSessionStore } = await import('./sessionStore');
+      const activeSessionId = useSessionStore.getState().activeSessionId;
 
-        // abortSession(activeSessionId) fires the backend abort AND settles the
-        // in-flight sendMessage() Promise.race (superset of a raw abortStream).
-        if (activeSessionId) {
-          cs.abortSession(activeSessionId);
-        }
-        cs.clearChat(activeSessionId ?? undefined); // reset display/streaming state
-        set({ selectedModel: '', connectionStatus: 'disconnected' });
-      },
+      const { useChatStore } = await import('./chatStore');
+      const cs = useChatStore.getState();
 
-      // Canonical connectivity gate — reuses `getAvailableModels` as a
-      // side-effect-free probe. Two guards protect against races: (1) a
-      // sequence token discards any response to a call that isn't the most
-      // recently ISSUED one, whether or not endpoint/apiKey/apiType changed —
-      // this is what protects against several overlapping calls (mount +
-      // manual refresh + post-error recheck) reordering in flight; (2) the
-      // endpoint/apiKey/apiType check additionally discards a response that
-      // resolves after those values changed mid-flight.
-      checkBackendConnection: async (): Promise<void> => {
-        const { apiEndpoint, apiKey, apiType } = get();
-        const electron = window.electron;
-        if (!electron || !isValidUrlFormat(apiEndpoint)) {
+      // abortSession(activeSessionId) fires the backend abort AND settles the
+      // in-flight sendMessage() Promise.race (superset of a raw abortStream).
+      if (activeSessionId) {
+        cs.abortSession(activeSessionId);
+      }
+      cs.clearChat(activeSessionId ?? undefined); // reset display/streaming state
+
+      // `selectedModel: ''` must reach the main process — it is a persisted
+      // setting, not transient UI state.
+      const electron = window.electron;
+      if (electron) {
+        const result = await electron.updateSettings({ selectedModel: '' });
+        set(result);
+      }
+      set({ connectionStatus: 'disconnected' });
+    },
+
+    // Canonical connectivity gate — reuses `getAvailableModels` as a
+    // side-effect-free probe. Two guards protect against races: (1) a
+    // sequence token discards any response to a call that is not the most
+    // recently ISSUED one, whether or not endpoint/apiKey/apiType changed —
+    // this is what protects against several overlapping calls (mount +
+    // manual refresh + post-error recheck) reordering in flight; (2) the
+    // endpoint/apiKey/apiType check additionally discards a response that
+    // resolves after those values changed mid-flight.
+    checkBackendConnection: async (): Promise<void> => {
+      const { apiEndpoint, apiKey, apiType } = get();
+      const electron = window.electron;
+      if (!electron || !isValidUrlFormat(apiEndpoint)) {
+        set({ connectionStatus: 'disconnected', models: [] });
+        return;
+      }
+      const seq = ++connectionCheckSeq;
+      set({ connectionStatus: 'connecting' });
+      try {
+        const models = await electron.getAvailableModels();
+        if (seq !== connectionCheckSeq) return; // superseded by a later call
+        if (get().apiEndpoint !== apiEndpoint || get().apiKey !== apiKey || get().apiType !== apiType) return;
+        set({ connectionStatus: 'connected', models, selectedModel: get().selectedModel || (models.length > 0 ? models[0].id : '') });
+      } catch {
+        if (seq !== connectionCheckSeq) return; // superseded by a later call
+        if (get().apiEndpoint === apiEndpoint && get().apiKey === apiKey && get().apiType === apiType) {
           set({ connectionStatus: 'disconnected', models: [] });
-          return;
         }
-        const seq = ++connectionCheckSeq;
-        set({ connectionStatus: 'connecting' });
-        try {
-          const models = await electron.getAvailableModels(apiEndpoint, apiKey, apiType);
-          if (seq !== connectionCheckSeq) return; // superseded by a later call
-          if (get().apiEndpoint !== apiEndpoint || get().apiKey !== apiKey || get().apiType !== apiType) return;
-          set({ connectionStatus: 'connected', models, selectedModel: get().selectedModel || (models.length > 0 ? models[0].id : '') });
-        } catch {
-          if (seq !== connectionCheckSeq) return; // superseded by a later call
-          if (get().apiEndpoint === apiEndpoint && get().apiKey === apiKey && get().apiType === apiType) {
-            set({ connectionStatus: 'disconnected', models: [] });
-          }
-        }
-      },
-    }),
-    {
-      name: 'lrd-chat-settings',
-      // apiKey is intentionally NOT persisted here — it lives encrypted in the
-      // OS keychain (safeStorage) and is restored by loadStoredApiKey().
-      partialize: (s) => ({
-        apiEndpoint: s.apiEndpoint,
-        systemPrompt: s.systemPrompt,
-        temperature: s.temperature,
-        maxTokens: s.maxTokens,
-        selectedModel: s.selectedModel,
-        apiType: s.apiType,
-        contextTokens: s.contextTokens,
-        exposeAttachmentPaths: s.exposeAttachmentPaths,
-        reasoningControlEnabled: s.reasoningControlEnabled,
-        reasoningEnabled: s.reasoningEnabled,
-        embeddingsProvider: s.embeddingsProvider,
-        localEmbeddingsModelId: s.localEmbeddingsModelId,
-        embeddingsModel: s.embeddingsModel,
-        embeddingsMatchThreshold: s.embeddingsMatchThreshold,
-        embeddingsMatchMargin: s.embeddingsMatchMargin,
-        autoClassifyEnabled: s.autoClassifyEnabled,
-      }),
-    }
-  )
+      }
+    },
+  })
 );

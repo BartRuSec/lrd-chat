@@ -1,5 +1,6 @@
 import type { Model, EndpointCheckResult, ApiType } from '../types.js';
 import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, FETCH_TIMEOUT, ANTHROPIC_VERSION } from '@lrdchat/constants';
+import { getSettings } from '../settings/settings.js';
 
 /**
  * Private, genuinely separate concern from the rest of `ai/`: plain HTTP
@@ -91,8 +92,10 @@ const dedupeModels = (models: Model[]): Model[] => {
 // Generic model listing — identical `GET {base}/models` + `data[].id` shape
 // for BOTH api types (no Anthropic-specific listing shape); only the auth
 // header scheme differs (x-api-key vs Bearer).
-export const getModels = async (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<Model[]> => {
+export const getModels = async (): Promise<Model[]> => {
   try {
+    // Main-process-owned settings — the renderer no longer sends its copy.
+    const { apiEndpoint, apiKey, apiType } = getSettings();
     const type: ApiType = apiType || DEFAULT_API_TYPE;
     const auth = type === 'anthropic' ? anthropicAuthHeaders(apiKey) : authHeaderMap(apiKey);
     const options: RequestInit = Object.keys(auth).length > 0 ? { headers: auth } : {};

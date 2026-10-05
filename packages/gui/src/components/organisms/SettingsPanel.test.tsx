@@ -14,10 +14,9 @@ const mockResetForEndpointSwitch = vi.fn().mockResolvedValue(undefined);
 const mockSettings = {
   apiEndpoint: DEFAULT_API_ENDPOINT,
   apiKey: DEFAULT_API_ENDPOINT,
-  // loadStoredApiKey() has "resolved" — required so the blur-save guard
-  // `if (apiKeyLoaded)` persists the key (and the "all guarded fields" test
-  // can assert the apiKey call).
-  apiKeyLoaded: true,
+  // loadSettings() has "resolved" — required so the panel renders at all
+  // (it early-returns a spinner until settingsLoaded).
+  settingsLoaded: true,
   systemPrompt: 'You are a helpful assistant.',
   temperature: 0.7,
   maxTokens: 4096,
@@ -43,10 +42,8 @@ vi.mock('../../hooks/useSettings', async (importOriginal) => ({
   useSettings: () => mockSettings,
 }));
 
-// Mock window.electron for model fetching. `saveApiKey` / `loadApiKey` are
-// required: on blur the panel calls updateSetting('apiKey', …) which invokes
-// electron.saveApiKey(...) synchronously — without it a TypeError is thrown
-// before the returned promise's .catch can run.
+// Mock window.electron for model fetching + the settings panel's direct
+// embed/calibration probes.
 vi.stubGlobal('electron', {
   getAvailableModels: vi.fn().mockResolvedValue([
     { id: 'm1', name: 'gpt-4', ownedBy: 'openai' },
@@ -229,26 +226,27 @@ describe('SettingsPanel', () => {
     expect(maxTokensInput).toHaveValue('32638');
   });
 
-  it('saves a maxTokens above the old 8192 cap', () => {
+  it('saves a maxTokens above the old 8192 cap', async () => {
     render(<SettingsPanel />);
 
     const maxTokensInput = getMaxTokensInput();
     fireEvent.change(maxTokensInput, { target: { value: '131072' } });
     fireEvent.blur(maxTokensInput);
 
-    expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 131072);
+    // Save-on-blur is an awaited sequential IPC round-trip.
+    await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 131072));
     expect(maxTokensInput).toHaveAttribute('aria-invalid', 'false');
   });
 
-  it('skips an emptied contextTokens instead of persisting 0', () => {
+  it('skips an emptied contextTokens instead of persisting 0', async () => {
     render(<SettingsPanel />);
 
     const contextInput = document.getElementById('context-tokens') as HTMLInputElement;
     fireEvent.change(contextInput, { target: { value: '' } });
     fireEvent.blur(contextInput);
 
+    await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096));
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('contextTokens', 0);
-    expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096);
     // The field snaps back to the stored value instead of showing an empty
     // box while the app keeps using the old one.
     expect(contextInput).toHaveValue(String(mockSettings.contextTokens));
@@ -261,18 +259,19 @@ describe('SettingsPanel', () => {
     expect(document.getElementById('context-tokens')).not.toHaveAttribute('type', 'number');
   });
 
-  it('both-valid blur saves all guarded fields', () => {
+  it('both-valid blur saves all guarded fields', async () => {
     render(<SettingsPanel />);
 
     fireEvent.blur(getEndpointInput());
 
+    // Awaiting the last write means every earlier one has landed too.
+    await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096));
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiEndpoint', DEFAULT_API_ENDPOINT);
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', DEFAULT_API_ENDPOINT);
     expect(mockUpdateSetting).toHaveBeenCalledWith('systemPrompt', 'You are a helpful assistant.');
-    expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096);
   });
 
-  it('blurring the API key field alone saves it, without touching any other field', () => {
+  it('blurring the API key field alone saves it, without touching any other field', async () => {
     // The most common real path: the user pastes a key and tabs/clicks away
     // from that field specifically — they never touch the endpoint or token
     // fields. The API Key TextField must carry its own onBlur.
@@ -281,44 +280,44 @@ describe('SettingsPanel', () => {
     fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
     fireEvent.blur(apiKeyInput);
 
-    expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new');
+    await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new'));
   });
 
-  it('clearing a previously-saved API key persists the empty value (e.g. a keyless gateway)', () => {
+  it('clearing a previously-saved API key persists the empty value (e.g. a keyless gateway)', async () => {
     // apiKey starts non-empty (a key was saved before) — clearing the field
     // and blurring must still push '' through, so the keychain file is
     // actually removed rather than silently keeping the stale key.
     mockSettings.apiKey = 'sk-existing';
-    mockSettings.apiKeyLoaded = true;
+    mockSettings.settingsLoaded = true;
     try {
       render(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
       fireEvent.change(apiKeyInput, { target: { value: '' } });
       fireEvent.blur(apiKeyInput);
 
-      expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', '');
+      await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', ''));
     } finally {
       mockSettings.apiKey = DEFAULT_API_ENDPOINT;
-      mockSettings.apiKeyLoaded = true;
+      mockSettings.settingsLoaded = true;
     }
   });
 
-  it('blur saves a brand-new API key once loadStoredApiKey has resolved, even with none stored', () => {
-    // No key was ever stored (apiKey stays falsy after load) — the guard
-    // must key off apiKeyLoaded, not apiKey, or a first-time key can never
-    // be persisted.
+  it('blur saves a brand-new API key once loadSettings has resolved, even with none stored', async () => {
+    // No key was ever stored (apiKey stays falsy after load) — the panel
+    // only renders once settingsLoaded, so the key field always starts from
+    // the restored (possibly empty) value; no separate "loaded" guard.
     mockSettings.apiKey = '';
-    mockSettings.apiKeyLoaded = true;
+    mockSettings.settingsLoaded = true;
     try {
       render(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
       fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
       fireEvent.blur(apiKeyInput);
 
-      expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new');
+      await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new'));
     } finally {
       mockSettings.apiKey = DEFAULT_API_ENDPOINT;
-      mockSettings.apiKeyLoaded = true;
+      mockSettings.settingsLoaded = true;
     }
   });
 

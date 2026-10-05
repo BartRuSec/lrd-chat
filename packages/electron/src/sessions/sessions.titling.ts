@@ -1,5 +1,6 @@
-import type { ChatMessage, ApiType } from '../types.js';
+import type { ChatMessage } from '../types.js';
 import { generateCompletion } from '../ai/ai.js';
+import { getSettings } from '../settings/settings.js';
 
 /**
  * Private: session-title generation — a business decision that merely USES
@@ -46,16 +47,11 @@ const extractTitle = (raw: string): string => {
 export const generateSessionTitle = async (params: {
   userMessage: string;
   aiResponse: string;
-  apiEndpoint: string;
-  model: string;
-  systemPrompt?: string;
-  temperature?: number;
-  maxTokens?: number;
-  apiKey?: string;
-  apiType?: ApiType;
 }): Promise<string> => {
   try {
-    const { userMessage, aiResponse, apiEndpoint, model, systemPrompt, temperature, maxTokens, apiKey, apiType } = params;
+    const { userMessage, aiResponse } = params;
+    // Connection/model settings are main-process-owned — read them here.
+    const { apiEndpoint, selectedModel: model, systemPrompt, temperature, maxTokens, apiKey, apiType } = getSettings();
 
     const titleMessages: ChatMessage[] = [];
     if (systemPrompt) {

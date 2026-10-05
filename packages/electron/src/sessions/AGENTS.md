@@ -17,12 +17,14 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
   anchorMessageId, mode, newName)` — adapt `session:create`'s/`session:fork`'s positional IPC args
   to `createSession`'s/`forkSession`'s object input, generating the new id(s). Moved here from
   `ipc/` — the id generation lives next to the function that needs it, not in the registration loop.
-- `moveSessionToCategory(sessionId, categoryId, embeddingsConfig?)` — re-exported from the private
+- `moveSessionToCategory(sessionId, categoryId)` — re-exported from the private
   `sessions.category.ts`. Manual category assignment (menu / drag & drop), plus a fire-and-forget
   centroid fold/unfold (or scheduled background rebuild for large categories) when an embeddings
-  backend is usable.
+  backend is usable. Embeddings config is main-process-owned — read from the settings module,
+  never passed in.
 - `generateSessionTitle(params)` — re-exported from the private `sessions.titling.ts`. Derives a
-  short session title from the first exchange via a non-streaming LLM call.
+  short session title from the first exchange via a non-streaming LLM call. `params` is just
+  `{ userMessage, aiResponse }` — endpoint/model/prompt/limits come from the settings module.
 - `SESSION_EVENTS` — this module's own `session:*` IPC channel/handler pairs, registered by
   `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry points at a private `<fn>Channel`
   wrapper (e.g. `deleteSessionChannel`), not the real function directly — the wrapper restores the

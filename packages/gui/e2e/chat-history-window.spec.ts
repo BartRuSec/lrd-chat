@@ -14,24 +14,17 @@ import { MOCK_ELECTRON_SCRIPT, CANNED_RESPONSE } from './helpers/mock-electron';
 const SYSTEM_PROMPT = 'You are a helpful assistant. Respond in the same language as the user.';
 
 test.beforeEach(async ({ page }) => {
-  // Seed persisted settings so the store rehydrates with the right model + endpoint.
-  await page.addInitScript((sysPrompt) => {
-    localStorage.setItem(
-      'lrd-chat-settings',
-      JSON.stringify({
-        state: {
-          apiEndpoint: 'http://localhost:8000/v1',
-          systemPrompt: sysPrompt,
-          temperature: 0.7,
-          maxTokens: 4096,
-          selectedModel: 'e2e-model',
-          modelLoaded: true,
-        },
-        version: 0,
-      }),
-    );
-  }, SYSTEM_PROMPT);
   await page.addInitScript(MOCK_ELECTRON_SCRIPT);
+  // Seed the main-process settings so the store mirror loads the right
+  // model + endpoint + system prompt (after the mock, which creates
+  // window.electron).
+  await page.addInitScript((sysPrompt) => {
+    Object.assign((window as unknown as { electron: { _settings: Record<string, unknown> } }).electron._settings, {
+      apiEndpoint: 'http://localhost:8000/v1',
+      systemPrompt: sysPrompt,
+      selectedModel: 'e2e-model',
+    });
+  }, SYSTEM_PROMPT);
   await page.addInitScript(() => {
     (window as unknown as { electron: { __models: unknown[] } }).electron.__models = [
       { id: 'e2e-model', name: 'e2e-model', ownedBy: '', maxContextTokens: 260 },

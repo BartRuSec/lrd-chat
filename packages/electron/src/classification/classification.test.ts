@@ -70,23 +70,50 @@ vi.mock('./classification.calibration.js', () => ({
   runCalibration: mockRunCalibration,
 }));
 
-const classification = await import('./classification.js');
-
-const API_CONFIG = {
-  embeddingsProvider: 'api' as const,
+// Settings are main-process-owned — the module under test reads them via
+// getSettings()/getEmbeddingsConfig(). The mock is mutated per-test (the
+// `mock` prefix is required for vi.mock factory hoisting).
+const mockSettings = {
+  embeddingsProvider: 'api' as 'api' | 'local',
   apiEndpoint: 'http://localhost:8000/v1',
-  apiKey: undefined,
-  apiType: 'openai' as const,
-  embeddingsModel: 'text-embedding-3-small',
-};
-const LOCAL_CONFIG = {
-  embeddingsProvider: 'local' as const,
+  apiKey: undefined as string | undefined,
+  apiType: 'openai' as 'openai' | 'anthropic',
+  embeddingsModel: 'text-embedding-3-small' as string | undefined,
   localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+  matchThreshold: undefined as number | undefined,
+  matchMargin: undefined as number | undefined,
+  autoClassifyEnabled: undefined as boolean | undefined,
 };
+
+vi.mock('../settings/settings.js', () => ({
+  getSettings: () => mockSettings,
+  getEmbeddingsConfig: () => ({
+    embeddingsProvider: mockSettings.embeddingsProvider,
+    apiEndpoint: mockSettings.apiEndpoint,
+    apiKey: mockSettings.apiKey,
+    apiType: mockSettings.apiType,
+    embeddingsModel: mockSettings.embeddingsModel,
+    localEmbeddingsModelId: mockSettings.localEmbeddingsModelId,
+    matchThreshold: mockSettings.matchThreshold,
+    matchMargin: mockSettings.matchMargin,
+    autoClassifyEnabled: mockSettings.autoClassifyEnabled,
+  }),
+}));
+
+const classification = await import('./classification.js');
 
 describe('classification', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSettings.embeddingsProvider = 'api';
+    mockSettings.apiEndpoint = 'http://localhost:8000/v1';
+    mockSettings.apiKey = undefined;
+    mockSettings.apiType = 'openai';
+    mockSettings.embeddingsModel = 'text-embedding-3-small';
+    mockSettings.localEmbeddingsModelId = 'Xenova/multilingual-e5-small';
+    mockSettings.matchThreshold = undefined;
+    mockSettings.matchMargin = undefined;
+    mockSettings.autoClassifyEnabled = undefined;
     mockEmbedTextsApi.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
     mockEmbedTextsLocal.mockImplementation(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
     mockIsModelDownloaded.mockReturnValue(true);
@@ -95,10 +122,11 @@ describe('classification', () => {
   });
 
   describe('classifySession', () => {
-    const baseParams = { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...API_CONFIG };
+    const baseParams = { sessionId: 's1', userMsg: 'hi', aiMsg: 'hello' };
 
     it('skips without any db/network work when apiType is anthropic (API mode)', async () => {
-      const result = await classification.classifySession({ ...baseParams, apiType: 'anthropic' as const });
+      mockSettings.apiType = 'anthropic';
+      const result = await classification.classifySession(baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
@@ -106,7 +134,8 @@ describe('classification', () => {
     });
 
     it('skips without any db/network work when autoClassifyEnabled is false — the master switch is off', async () => {
-      const result = await classification.classifySession({ ...baseParams, autoClassifyEnabled: false });
+      mockSettings.autoClassifyEnabled = false;
+      const result = await classification.classifySession(baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
@@ -114,7 +143,8 @@ describe('classification', () => {
     });
 
     it('skips when no embeddings model is configured (API mode)', async () => {
-      const result = await classification.classifySession({ ...baseParams, embeddingsModel: undefined });
+      mockSettings.embeddingsModel = undefined;
+      const result = await classification.classifySession(baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
@@ -122,7 +152,8 @@ describe('classification', () => {
 
     it('skips when the local model is not downloaded (Local mode)', async () => {
       mockIsModelDownloaded.mockReturnValue(false);
-      const result = await classification.classifySession({ sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
+      mockSettings.embeddingsProvider = 'local';
+      const result = await classification.classifySession(baseParams);
 
       expect(result).toEqual({ outcome: 'skipped', categoryId: null });
       expect(mockDb.getSession).not.toHaveBeenCalled();
@@ -167,7 +198,8 @@ describe('classification', () => {
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
       mockCentroid.commitAutoClassification.mockReturnValue('cat-1');
 
-      await classification.classifySession({ sessionId: 's1', userMsg: 'hi', aiMsg: 'hello', ...LOCAL_CONFIG });
+      mockSettings.embeddingsProvider = 'local';
+      await classification.classifySession(baseParams);
 
       expect(mockEmbedTextsLocal).toHaveBeenCalled();
       expect(mockEmbedTextsApi).not.toHaveBeenCalled();
@@ -179,7 +211,8 @@ describe('classification', () => {
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue(null);
 
-      await classification.classifySession({ ...baseParams, matchThreshold: 0.7 });
+      mockSettings.matchThreshold = 0.7;
+      await classification.classifySession(baseParams);
 
       expect(mockPickBestCategory).toHaveBeenCalledWith(expect.any(Float32Array), expect.anything(), 0.7, undefined);
     });
@@ -218,14 +251,17 @@ describe('classification', () => {
 
   describe('classifyAllSessions', () => {
     it('returns a zero summary with no db/network work when embeddings are not configured', async () => {
-      const result = await classification.classifyAllSessions(undefined, undefined);
+      mockSettings.embeddingsModel = undefined;
+
+      const result = await classification.classifyAllSessions(undefined);
 
       expect(result).toEqual({ checked: 0, assigned: 0 });
       expect(mockCentroid.getUnassignedSessionsForClassification).not.toHaveBeenCalled();
     });
 
     it('returns a zero summary with no db/network work when autoClassifyEnabled is false — the master switch is off', async () => {
-      const result = await classification.classifyAllSessions(undefined, { ...API_CONFIG, autoClassifyEnabled: false });
+      mockSettings.autoClassifyEnabled = false;
+      const result = await classification.classifyAllSessions(undefined);
 
       expect(result).toEqual({ checked: 0, assigned: 0 });
       expect(mockCentroid.getUnassignedSessionsForClassification).not.toHaveBeenCalled();
@@ -245,7 +281,7 @@ describe('classification', () => {
         .mockReturnValueOnce({ categoryId: 'cat-2', score: 0.9 }); // s2 → cat-2
       mockCentroid.commitAutoClassifications.mockReturnValue(['s1', 's2']);
 
-      const result = await classification.classifyAllSessions(25, API_CONFIG);
+      const result = await classification.classifyAllSessions(25);
 
       expect(mockCentroid.commitAutoClassifications).toHaveBeenCalledWith([
         { sessionId: 's1', categoryId: 'cat-1' },
@@ -264,7 +300,7 @@ describe('classification', () => {
       mockPickBestCategory.mockReturnValue(null);
       mockCentroid.commitAutoClassifications.mockReturnValue([]);
 
-      const result = await classification.classifyAllSessions(undefined, API_CONFIG);
+      const result = await classification.classifyAllSessions(undefined);
 
       expect(mockCentroid.commitAutoClassifications).toHaveBeenCalledWith([]);
       expect(mockCentroid.foldSessionsIntoCategoryCentroid).not.toHaveBeenCalled();
@@ -276,13 +312,14 @@ describe('classification', () => {
         throw new Error('boom');
       });
 
-      await expect(classification.classifyAllSessions(undefined, API_CONFIG)).rejects.toThrow('Failed to classify sessions:');
+      await expect(classification.classifyAllSessions(undefined)).rejects.toThrow('Failed to classify sessions:');
     });
   });
 
   describe('refreshCentroids', () => {
     it('resolves the embeddings backend and ensures every stale category is refreshed', async () => {
-      await classification.refreshCentroids(LOCAL_CONFIG);
+      mockSettings.embeddingsProvider = 'local';
+      await classification.refreshCentroids();
 
       expect(mockCentroid.ensureCategoryEmbeddings).toHaveBeenCalledWith(expect.objectContaining({ key: 'local:Xenova/multilingual-e5-small:q8' }));
     });
@@ -290,7 +327,8 @@ describe('classification', () => {
     it('no-ops when the embeddings backend cannot be resolved (e.g. the model is not downloaded)', async () => {
       mockIsModelDownloaded.mockReturnValue(false);
 
-      await classification.refreshCentroids(LOCAL_CONFIG);
+      mockSettings.embeddingsProvider = 'local';
+      await classification.refreshCentroids();
 
       expect(mockCentroid.ensureCategoryEmbeddings).not.toHaveBeenCalled();
     });
@@ -298,7 +336,8 @@ describe('classification', () => {
     it('swallows an unexpected error instead of rejecting — this is a fire-and-forget call from the renderer', async () => {
       mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
 
-      await expect(classification.refreshCentroids(LOCAL_CONFIG)).resolves.toBeUndefined();
+      mockSettings.embeddingsProvider = 'local';
+      await expect(classification.refreshCentroids()).resolves.toBeUndefined();
     });
   });
 
@@ -306,7 +345,7 @@ describe('classification', () => {
     it('resolves the embeddings backend and delegates to runCalibration with the floor/margin defaults applied', async () => {
       mockRunCalibration.mockResolvedValue({ eligible: false });
 
-      const result = await classification.calibrateMatching(API_CONFIG);
+      const result = await classification.calibrateMatching();
 
       expect(mockRunCalibration).toHaveBeenCalledWith(
         expect.objectContaining({ key: 'api:text-embedding-3-small' }),
@@ -319,7 +358,8 @@ describe('classification', () => {
     it('returns { eligible: false } without calling runCalibration when no embeddings backend resolves', async () => {
       mockIsModelDownloaded.mockReturnValue(false);
 
-      const result = await classification.calibrateMatching(LOCAL_CONFIG);
+      mockSettings.embeddingsProvider = 'local';
+      const result = await classification.calibrateMatching();
 
       expect(mockRunCalibration).not.toHaveBeenCalled();
       expect(result).toEqual({ eligible: false });

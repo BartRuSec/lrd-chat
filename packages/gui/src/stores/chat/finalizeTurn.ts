@@ -177,21 +177,12 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
   const userMsg = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
   if (!userMsg) return;
 
-  const settings = useSettingsStore.getState();
-
+  // Embeddings/connection settings are main-process-owned — the call
+  // carries only the turn content.
   eventsChannel().classifySession({
     sessionId,
     userMsg,
     aiMsg,
-    embeddingsProvider: settings.embeddingsProvider,
-    localEmbeddingsModelId: settings.localEmbeddingsModelId,
-    apiEndpoint: settings.apiEndpoint,
-    apiKey: settings.apiKey,
-    apiType: settings.apiType,
-    embeddingsModel: settings.embeddingsModel,
-    matchThreshold: settings.embeddingsMatchThreshold,
-    matchMargin: settings.embeddingsMatchMargin,
-    autoClassifyEnabled: settings.autoClassifyEnabled,
   })
     .then((result) => {
       if (result.outcome === 'classified' && result.categoryId) {
@@ -202,17 +193,7 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
     .catch((e) => console.error('Auto-classification failed:', e));
 
   try {
-    const title = await generateTitleWithAI(
-      userMsg,
-      aiMsg,
-      settings.apiEndpoint,
-      settings.selectedModel,
-      settings.systemPrompt,
-      settings.temperature,
-      settings.maxTokens, // same request config as a normal chat turn — only reasoning is turned off, in ai.ts
-      settings.apiKey,
-      settings.apiType,
-    );
+    const title = await generateTitleWithAI(userMsg, aiMsg);
     if (title && title !== 'New Chat') {
       await ss.renameSession(sessionId, title);
       return;

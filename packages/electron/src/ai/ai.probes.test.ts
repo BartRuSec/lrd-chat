@@ -1,4 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ApiType } from '../types.js';
+
+// getModels is zero-arg — it reads the main-process settings store. The
+// mock is mutated per-test (the `mock` prefix is required for vi.mock
+// factory hoisting).
+const mockSettings = {
+  apiEndpoint: 'http://localhost:8000/v1',
+  apiKey: undefined as string | undefined,
+  apiType: 'openai' as ApiType,
+};
+
+vi.mock('../settings/settings.js', () => ({
+  getSettings: () => mockSettings,
+}));
 
 vi.stubGlobal('fetch', vi.fn());
 
@@ -13,6 +27,9 @@ const { getModels, testConnection } = await import('./ai.probes.js');
 describe('AI endpoint probes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSettings.apiEndpoint = 'http://localhost:8000/v1';
+    mockSettings.apiKey = undefined;
+    mockSettings.apiType = 'openai';
   });
 
   describe('getModels', () => {
@@ -30,7 +47,7 @@ describe('AI endpoint probes', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
 
-      const result = await getModels('http://localhost:8000/v1');
+      const result = await getModels();
 
       expect(result).toEqual(
         expect.arrayContaining([
@@ -50,7 +67,8 @@ describe('AI endpoint probes', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
 
-      await getModels('http://localhost:8000/v1', 'secret-key');
+      mockSettings.apiKey = 'secret-key';
+      await getModels();
 
       expect(fetchMock).toHaveBeenCalledWith(
         'http://localhost:8000/v1/models',
@@ -63,7 +81,9 @@ describe('AI endpoint probes', () => {
         Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [{ id: 'claude-3', name: 'Claude 3', owned_by: 'anthropic' }] }) }),
       );
       vi.stubGlobal('fetch', fetchMock);
-      const result = await getModels('http://localhost:8000/v1', 'sk-ant-key', 'anthropic');
+      mockSettings.apiKey = 'sk-ant-key';
+      mockSettings.apiType = 'anthropic';
+      const result = await getModels();
       expect(result).toEqual([expect.objectContaining({ id: 'claude-3', name: 'Claude 3', ownedBy: 'anthropic' })]);
       expect(fetchMock).toHaveBeenCalledWith(
         'http://localhost:8000/v1/models',
@@ -86,7 +106,7 @@ describe('AI endpoint probes', () => {
       );
       vi.stubGlobal('fetch', fetchMock);
 
-      const result = await getModels('http://localhost:8000/v1');
+      const result = await getModels();
 
       expect(result).toEqual([
         expect.objectContaining({ id: 'qwen', ownedBy: 'dock-a' }),

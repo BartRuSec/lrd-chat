@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Category, CategoryContentInput, ClassifyAllResult, EmbeddingsConfig } from '../types';
+import type { Category, CategoryContentInput, ClassifyAllResult } from '../types';
 import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
 import { useChatStore } from './chatStore';
@@ -40,7 +40,6 @@ interface CategoryState {
    */
   classifyAll: (
     limit?: number,
-    embeddingsConfig?: EmbeddingsConfig,
     reload?: boolean,
   ) => Promise<ClassifyAllResult>;
 }
@@ -143,8 +142,9 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
     set((state) => ({ categories: state.categories.map((c) => (c.id === id ? updated : c)) }));
   },
 
-  classifyAll: async (limit, embeddingsConfig, reload = true) => {
-    const result = await eventsChannel().classifyAll(limit, embeddingsConfig); // throws on failure — the caller toasts
+  classifyAll: async (limit, reload = true) => {
+    // Embeddings config is main-process-owned — only the limit crosses IPC.
+    const result = await eventsChannel().classifyAll(limit); // throws on failure — the caller toasts
     // A bulk op can change many rows at once — unlike the single-session
     // per-turn path (sessionStore.applyAutoAssignedCategory), a full refresh
     // here is the appropriate tradeoff. Skipped when `reload` is false.

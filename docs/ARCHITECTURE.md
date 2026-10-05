@@ -64,8 +64,8 @@ webPreferences: {
   - **messages** — getMessages, addMessage, streamMessage
   - **AI streaming** — `onStreamEvent`: ONE subscription carrying every kind of progress report (see [AI Streaming Protocol](#ai-streaming-protocol))
   - **files** — addAttachment, getFile (there is no file picker in the preload)
-  - **API key** — loadApiKey, saveApiKey
-  - **AI** — getAvailableModels, generateTitle, testConnection, abortStream. `streamMessage`, `getAvailableModels`, `testConnection` and `generateTitle` take an optional `apiType` (`'openai'` | `'anthropic'`, default `openai`) selecting the request/response format + auth scheme
+  - **settings** — getSettings, updateSettings, resetSettings (the main process is the single owner; the API key rides inside `updateSettings` and is encrypted at rest in `apikey.enc`)
+  - **AI** — getAvailableModels, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
   - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
 
 ## Renderer (GUI)
@@ -111,13 +111,13 @@ Architectural wiring only:
 |---|---|---|
 | `chatStore` | Messages, `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Background sessions are written **straight to the DB** via `eventsChannel().addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
 | `sessionStore` | Session list, active + pending session, CRUD, `switchSession`, orphan detection, `reorderSessions()`, `recoverInterruptedGenerations()` | `deleteSession` removes the session synchronously and does **not** re-read the DB afterwards (a refresh resurrects ghost rows); it calls `abortSession(id)` before `eventsChannel().deleteSession(id)` so the post-abort persist path finds the session already gone. `reorderSessions(orderedIds)` persists first (rethrows to the caller for the toast), then reorders the local `sessions` by that id list; ids absent from the list — the hidden pending "New Chat" — stay on top. Recovery coalesces concurrent calls through a module-level `recoveryInFlight` promise (StrictMode double-mounts). |
-| `settingsStore` | `apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`, the fetched `models` cache, `connectionStatus`, `checkBackendConnection()` | `persist` uses a `partialize` **allow-list**: only the real settings are stored under `lrd-chat-settings`; `connectionStatus` and `models` are transient and must stay out. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
+| `settingsStore` | `apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`, the fetched `models` cache, `connectionStatus`, `checkBackendConnection()` | A **mirror** of the main-process settings module — no `persist`, no `localStorage`. `loadSettings()` fetches the full settings (decrypted key included) via `settings:get` and sets the `settingsLoaded` flag that gates App startup effects and the SettingsPanel render. Every write round-trips through `settings:update` and refreshes local state from the response — never a bare `set`. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
 | `uiStore` | `sidebarOpen`, `sidebarWidth`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` / `setSidebarWidth()`, and the app's ONE notification slot (`toasts`, `showToast()`, `dismissToast()`) | `partialize` persists `theme`, `sidebarOpen` and `sidebarWidth` — toasts are transient and must stay out. `toasts` holds **at most one** entry: `showToast` replaces what is on screen rather than queueing behind it, so a stale success never sits in front of a fresh failure — and dismissing that failure cannot bring the stale one back. |
 | `mcpStore` | MCP server list + live statuses | Not persisted — SQLite is the source of truth. `refreshUntilSettled()` is a bounded, single-flight settle-poll (1.5 s interval, ≤ 20 s cap) wired into `loadServers()` so a stuck `connecting` dot always resolves. `addServer`/`updateServer` **resolve to whether the write succeeded** (failures raise a toast) — the edit dialog uses that to decide whether to close.
 | `categoryStore` | Session categories (list, create, rename, delete both modes, reorder) | Not persisted — SQLite (the `categories` table) is the source of truth, loaded on mount (mirrors `mcpStore`). `deleteCategory(id, mode)` snapshots the category's session ids, aborts in-flight generations (`'with-sessions'` only), then purges or nulls them through `sessionStore` — `purgeSessionsFromState(ids)` for `'with-sessions'` (a no-op when the category was empty), `categoryId: null` mapping for `'only'` (store hygiene; the FK already did it in the DB). Cross-store reads via `getState()` — no import cycle. | |
 
 Pattern: `create<State>()` with selectors for granular re-renders.
-`settingsStore` uses `persist` middleware with localStorage key `lrd-chat-settings` and a **`partialize`** allow-list — only the seven real settings (`apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`) are persisted; transient `connectionStatus`/`models` are excluded.
+`settingsStore` is a thin **mirror** of the main process's settings module (`packages/electron/src/settings/` — the single owner; everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage). It loads once at startup, and every write round-trips through IPC (`settings:update`); transient `connectionStatus`/`models` are never sent back down.
 
 #### sessionStore — pending session + recovery
 
@@ -236,10 +236,10 @@ Returns `null` when idle. Each state has a distinct spinning icon animation (CSS
 Settings persist on field blur (`SettingsPanel.tsx` → `handleSaveOnBlur()`); the mechanics are in [CONVENTIONS.md](CONVENTIONS.md#autosave-on-blur--field-validation-settings). What is guarded, and why:
 
 - **Guarded fields**: `apiEndpoint` (http(s) URL via `validateEndpoint` → `isValidUrlFormat`) and `maxTokens` (integer `>= 1`, **no upper bound** — the backend decides what it can produce). `systemPrompt` / `temperature` / `selectedModel` / `apiKey` are unguarded, and are written whenever the guarded fields pass.
-- **API-key race guard**: `apiKey` is persisted only when the store already holds one (`if (apiKey) updateSetting('apiKey', localApiKey)`). `loadStoredApiKey()` populates the store asynchronously on mount, so blurring before it resolves would otherwise unlink the encrypted key file.
+- **API-key race guard**: `apiKey` is sent only when the store already holds one (`if (apiKey) updateSetting('apiKey', localApiKey)`). `loadSettings()` populates the store asynchronously on mount, so blurring before it resolves would otherwise delete the encrypted key file on main.
 - **Endpoint-switch reset** (aborts the active session, clears the chat) runs only when the endpoint is **valid** and differs from the persisted one — an invalid blur must not be able to abort a session.
 - **Connectivity re-check** is owned by `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect, never by the blur handler.
-- **Persistence** goes through `settingsStore.updateSetting` → zustand `persist` (localStorage `lrd-chat-settings`) plus the existing `settings:saveApiKey` IPC for the encrypted key. No dedicated IPC channel, preload method, DB column or type exists for this.
+- **Persistence** goes through `settingsStore.updateSetting` → the `settings:update` IPC — the main process owns the write (`settings.json` + the encrypted `apikey.enc` for the key) and returns the fresh full settings, which the store applies.
 
 ## IPC Bridge
 
@@ -269,11 +269,12 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `messages:get` | renderer→main | handle | Session messages |
 | `messages:add` | renderer→main | handle | Add message — a pure persistence primitive, returns the persisted `Message`. No categorization policy here (see `categor:classifySession`) |
 | `messages:deleteFrom` | renderer→main | handle | Delete a message and every message after it in the same session (by `rowid`) — backs the "Revert" action on a user message bubble |
-| `settings:loadApiKey` | renderer→main | handle | Read the encrypted API key from disk |
-| `settings:saveApiKey` | renderer→main | handle | Persist the API key, encrypted |
-| `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, turnId, messages: ChatMessage[], apiEndpoint, … }` (GUI builds the windowed messages array and mints the turnId) |
+| `settings:get` | renderer→main | handle | Full settings with the decrypted API key merged in |
+| `settings:update` | renderer→main | handle | Whitelist-merge a partial (`apiKey` routes to the encrypted file) → fresh full settings |
+| `settings:reset` | renderer→main | handle | Back to `DEFAULT_SETTINGS` + cleared key |
+| `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, turnId, messages: ChatMessage[], reasoningEnabled? }` (GUI builds the windowed messages array and mints the turnId; endpoint/model/key are main-process settings, read internally) |
 | `ai:stream-event` | main→renderer | send | **The only** streaming channel — a `StreamEnvelope` carrying one `StreamEvent` (`thinking-start` / `thinking-end` / `text-delta` / `tool-call` / `tool-result` / `artifact` / `done` / `error`). See [AI Streaming Protocol](#ai-streaming-protocol) |
-| `ai:getModels` | renderer→main | handle | Fetch models (type-aware auth: `x-api-key` for Anthropic, `Bearer` for OpenAI) |
+| `ai:getModels` | renderer→main | handle | Fetch models (type-aware auth: `x-api-key` for Anthropic, `Bearer` for OpenAI) — zero-arg; reads its own endpoint/key/apiType from the settings module |
 | `ai:testConnection` | renderer→main | handle | Reachability probe (`GET {base}/models`) → `{ ok, compatible, models }` |
 | `ai:generateTitle` | renderer→main | handle | Generate session title via LLM |
 | `ai:abortStream` | renderer→main | on | Abort in-flight stream |
@@ -297,17 +298,17 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `categor:reorder` | renderer→main | handle | Reorder categories — payload is the **full category-id list, top-first** |
 | `categor:setCollapsed` | renderer→main | handle | Persist a category's fold state (`id: string, collapsed: boolean`) — the `categories.collapsed` column; throws `Failed to update category: <error>` on failure |
 | `categor:setContent` | renderer→main | handle | Replace a category's name/description/auto-classify flag wholesale (`id: string, content: CategoryContentInput`) — rejects activating past `MAX_ACTIVE_CLASSIFY_CATEGORIES`; a name/description change invalidates the cached embedding |
-| `categor:classifySession` | renderer→main | handle | Classify one session by embedding similarity against all active categories (`{ sessionId, userMsg, aiMsg } & EmbeddingsConfig`) → `{ outcome: 'classified' \| 'no-match' \| 'skipped', categoryId, score?, runnerUp? }`. Never throws — an unusable/unreachable embeddings backend reports `'skipped'` instead |
-| `categor:classifyAll` | renderer→main | handle | "Autoclassify" — bulk-classify every currently-unassigned session against all active categories, each to its own best match (`limit?: number, embeddingsConfig?: EmbeddingsConfig`) → `{ checked, assigned }` |
+| `categor:classifySession` | renderer→main | handle | Classify one session by embedding similarity against all active categories (`{ sessionId, userMsg, aiMsg }`; embeddings config is main-process-owned, read from settings) → `{ outcome: 'classified' \| 'no-match' \| 'skipped', categoryId, score?, runnerUp? }`. Never throws — an unusable/unreachable embeddings backend reports `'skipped'` instead |
+| `categor:classifyAll` | renderer→main | handle | "Autoclassify" — bulk-classify every currently-unassigned session against all active categories, each to its own best match (`limit?: number`) → `{ checked, assigned }` |
 | `categor:checkCalibrationEligibility` | renderer→main | handle | Cheap, read-only — does enough categorized data exist for the "suggest values from my data" test? No embedding model touched → `CalibrationEligibility` |
-| `categor:calibrateMatching` | renderer→main | handle | Read-only leave-one-out calibration test over already-categorized sessions (`EmbeddingsConfig`) → `CalibrationOutcome` (proposed threshold/margin + current-vs-proposed correct/wrong/skipped) — never mutates a centroid or a session's category |
+| `categor:calibrateMatching` | renderer→main | handle | Read-only leave-one-out calibration test over already-categorized sessions (zero-arg — floor/margin from settings) → `CalibrationOutcome` (proposed threshold/margin + current-vs-proposed correct/wrong/skipped) — never mutates a centroid or a session's category |
 | `categor:refreshCentroids` | renderer→main | handle | Fire-and-forget — resolves the embeddings backend and calls `ensureCategoryEmbeddings`, so a model/provider switch starts re-indexing right away instead of waiting for the next `classifySession`/`classifyAll` to trigger it lazily. No-ops if the backend can't be resolved (e.g. model not downloaded) |
 | `embed:listModels` | renderer→main | handle | The curated local-embedding-model list (`LOCAL_EMBEDDING_MODELS`), each annotated with whether it's already downloaded |
 | `embed:isModelReady` | renderer→main | handle | Cheap on-disk check for one model id — does NOT load it |
 | `embed:downloadModel` | renderer→main | handle | Explicit, user-triggered download — loads (and caches) the pipeline for a model id, pushing progress over `EMBED_DOWNLOAD_PROGRESS_CHANNEL` as it goes |
 | `embed:deleteModel` | renderer→main | handle | Frees disk space — removes a downloaded model's cached files and evicts its in-memory pipeline; a no-op on a model that isn't downloaded |
 | `categor:centroid-rebuild-status` (`CENTROID_REBUILD_STATUS_CHANNEL`) | main→renderer | send | `{ pendingCount }` — `CentroidRebuildScheduler`'s current pending-rebuild count, pushed to every open window on every schedule/completion. Drives `EmbeddingsSettingsSection`'s "Re-indexing…" indicator |
-| `session:setCategory` | renderer→main | handle | Assign/unassign a session to a category (`sessionId: string, categoryId: string \| null, embeddingsConfig?: EmbeddingsConfig`) — session domain. The move is synchronous; `embeddingsConfig` (optional) drives a fire-and-forget fold/unfold of the source/destination categories' centroids after the response is sent |
+| `session:setCategory` | renderer→main | handle | Assign/unassign a session to a category (`sessionId: string, categoryId: string \| null`) — session domain. The move is synchronous; a fire-and-forget fold/unfold of the source/destination categories' centroids follows when an embeddings backend is usable (config read from settings) |
 
 
 > **Do not add a channel for the connection gate** — it reuses the existing `ai:getModels` handler as a side-effect-free `GET {endpoint}/models` probe. The heavier `ai:testConnection` probe is deliberately not used for the gate.
@@ -686,11 +687,11 @@ The stale-response guard re-compares endpoint/apiKey/apiType after the `await`; 
 
 It is triggered from: `App.tsx`'s `useEffect` on `[apiEndpoint, apiKey, apiType]` (startup plus every saved change — blur-autosave means there is no Save button to hook), the **Retry** button in the selector's hint, and `chatStore.handleStreamError` fire-and-forget (so a backend that dies mid-session flips the selector back).
 
-Switching a model calls `settingsStore.switchModel(id)` — a **persist-only** setter. There is no backend load/unload call.
+Switching a model calls `settingsStore.switchModel(id)` — an IPC round-trip (`settings:update`), never a local-only write. There is no backend load/unload call.
 
 **Constraints:**
 - The gate reuses `ai:getModels` as a side-effect-free probe — **do not add a channel for it**, and do not switch it to the heavier `ai:testConnection`.
-- `connectionStatus` lives in `settingsStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is excluded from `partialize` — never persist it.
+- `connectionStatus` lives in `settingsStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is transient mirror state — never sent back down to the main process.
 - The `ModelSelector` **inside** `SettingsPanel` is intentionally **not** gated: it is the surface where the user fixes a broken backend.
 
 ## MCP Subsystem

@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { ProgressInfo } from '@huggingface/transformers';
-import type { ChatMessage, ApiType } from '../types.js';
+import type { ChatMessage } from '../types.js';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrdchat/constants';
 
@@ -107,12 +107,6 @@ function registerAIHandlers(): void {
     sessionId: string;
     turnId: string;
     messages: ChatMessage[];
-    apiEndpoint: string;
-    temperature?: number;
-    maxTokens?: number;
-    model?: string;
-    apiKey?: string;
-    apiType?: ApiType;
     reasoningEnabled?: boolean;
   }) => {
     await runStreamTurn(params, (envelope) => {

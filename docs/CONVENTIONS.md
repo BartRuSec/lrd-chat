@@ -210,7 +210,7 @@ const handleSaveOnBlur = () => {
 
 - **create<State>()** pattern with typed interfaces
 - **Selectors** for granular re-renders
-- **persist middleware** for settingsStore
+- **mirror stores** for main-owned state — `settingsStore` mirrors the main process's settings module (load once at startup, every write round-trips through `settings:update`); `mcpStore`/`categoryStore`/`sessionStore` mirror SQLite the same way
 - **getState() calls** for cross-store reads
 
 ```typescript

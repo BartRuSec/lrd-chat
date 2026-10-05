@@ -305,16 +305,13 @@ export const useChatStore = create<ChatState>((set, get) => {
         settings.maxTokens,
       );
 
+      // Connection/generation settings are main-process-owned — the stream
+      // call carries only the turn identity, the pre-built context window,
+      // and the per-turn reasoning override.
       eventsChannel().streamMessage(
         sessionId,
         turnId,
         contextWindow,
-        settings.apiEndpoint,
-        settings.temperature,
-        settings.maxTokens,
-        settings.selectedModel,
-        settings.apiKey,
-        settings.apiType,
         reasoningEnabled,
       );
     },

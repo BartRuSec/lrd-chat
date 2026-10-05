@@ -127,7 +127,6 @@ const Sidebar: React.FC = () => {
     classifyAll,
   } = useCategories();
   const settings = useSettings();
-  const { apiEndpoint, apiKey, apiType, embeddingsProvider, localEmbeddingsModelId, embeddingsModel, embeddingsMatchThreshold, embeddingsMatchMargin, autoClassifyEnabled } = settings;
   const autoClassifyReady = isAutoClassifyEnabled(settings);
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
@@ -326,24 +325,12 @@ const Sidebar: React.FC = () => {
     }
   };
 
-  const embeddingsConfig = {
-    embeddingsProvider,
-    localEmbeddingsModelId,
-    apiEndpoint,
-    apiKey,
-    apiType,
-    embeddingsModel,
-    matchThreshold: embeddingsMatchThreshold,
-    matchMargin: embeddingsMatchMargin,
-    autoClassifyEnabled,
-  };
-
   const runAutoclassify = async (total: number) => {
     let checkedTotal = 0;
     let assignedTotal = 0;
     try {
       if (total <= CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD) {
-        const result = await classifyAll(undefined, embeddingsConfig);
+        const result = await classifyAll();
         checkedTotal = result.checked;
         assignedTotal = result.assigned;
       } else {
@@ -356,7 +343,7 @@ const Sidebar: React.FC = () => {
         // multiply the reload cost the batching was meant to keep cheap. One
         // reload after the loop (below) picks up everything at once.
         while (true) {
-          const result = await classifyAll(CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, embeddingsConfig, false);
+          const result = await classifyAll(CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
           checkedTotal += result.checked;
           assignedTotal += result.assigned;
           setApplyFilterProgress({ processed: checkedTotal, total });
@@ -416,7 +403,7 @@ const Sidebar: React.FC = () => {
 
   const handleMoveToCategory = async (sessionId: string, categoryId: string | null) => {
     try {
-      await useSessionStore.getState().setSessionCategory(sessionId, categoryId, embeddingsConfig);
+      await useSessionStore.getState().setSessionCategory(sessionId, categoryId);
       showToast({
         severity: 'success',
         message: categoryId ? 'Chat moved to category' : 'Chat moved to top level',
@@ -483,7 +470,7 @@ const Sidebar: React.FC = () => {
     if (moving.length === 0 && next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) return;
     try {
       for (const sid of moving) {
-        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId, embeddingsConfig);
+        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId);
       }
       await reorderSessions(next.map((s) => s.id));
       if (moving.length === 1) {

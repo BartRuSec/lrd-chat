@@ -289,11 +289,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello there' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
     h.fireDone('test-session', 'Hi!');
@@ -311,11 +306,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello there' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       false,
     );
     h.fireDone('test-session', 'Hi!');
@@ -408,11 +398,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
     h.fireDone('pending-1', 'Hi');
@@ -444,11 +429,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
     h.fireDone('created-1', 'Hi');
@@ -491,11 +471,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'assistant', content: 'a1' },
         { role: 'user', content: 'u2' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
     h.fireDone('test-session', 'a2');
@@ -577,11 +552,6 @@ describe('Chat Store — sendMessage', () => {
         { role: 'system', content: 'You are helpful' },
         { role: 'user', content: 'Hello fallback' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
     h.fireDone('test-session', 'Hi');
@@ -610,11 +580,6 @@ describe('Chat Store — attachments to the model', () => {
           ],
         },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
 
@@ -849,11 +814,6 @@ describe('Chat Store — attachments to the model', () => {
         { role: 'assistant', content: 'old answer' },
         { role: 'user', content: 'new question' },
       ],
-      'http://localhost:1234/v1',
-      0.7,
-      4096,
-      '',
-      '','openai',
       undefined,
     );
 
@@ -1423,16 +1383,11 @@ describe('generateTitleWithAI', () => {
       generateTitle: mockGenerateTitle,
     } as unknown as LRDChatAPI;
 
-    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
 
     expect(mockGenerateTitle).toHaveBeenCalledWith({
       userMessage: 'Hello world',
       aiResponse: 'An answer about hello world',
-      apiEndpoint: 'http://localhost:1234/v1',
-      model: 'test-model',
-      systemPrompt: undefined,
-      temperature: 0.3,
-      maxTokens: undefined,
     });
     expect(title).toBe('Test Title');
   });
@@ -1441,7 +1396,7 @@ describe('generateTitleWithAI', () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = {
       generateTitle: vi.fn().mockRejectedValue(new Error('API error')),
     } as unknown as LRDChatAPI;
-    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
     expect(title).toBeNull();
   });
 
@@ -1449,13 +1404,13 @@ describe('generateTitleWithAI', () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = {
       generateTitle: vi.fn().mockResolvedValue('X'),
     } as unknown as LRDChatAPI;
-    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
     expect(title).toBeNull();
   });
 
   it('returns null when electron is not available', async () => {
     (window as unknown as { electron?: LRDChatAPI }).electron = undefined;
-    const title = await generateTitleWithAI('Hello world', 'An answer about hello world', 'http://localhost:1234/v1', 'test-model');
+    const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
     expect(title).toBeNull();
   });
 });

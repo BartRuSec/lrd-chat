@@ -11,28 +11,22 @@ async function triggerModelLoaded(page: any) {
 
 test.describe('Model Selector on AppBar', () => {
   test.beforeEach(async ({ page }) => {
-    // Inject localStorage initialization + electron mock before page load
-    // Only initialize localStorage if it doesn't already exist (preserves persisted state across reloads)
+    // Inject the electron mock before page load, then seed the mock
+    // main-process settings — but only when no saved state exists yet
+    // (preserves the switched model across reloads).
+    await page.addInitScript({ content: MOCK_ELECTRON_SCRIPT });
     await page.addInitScript(() => {
-      if (!localStorage.getItem('lrd-chat-settings')) {
-        localStorage.setItem(
-          'lrd-chat-settings',
-          JSON.stringify({
-            state: {
-              apiEndpoint: 'http://localhost:8000/v1',
-              systemPrompt: 'You are a helpful assistant.',
-              temperature: 0.7,
-              maxTokens: 4096,
-              selectedModel: 'model-gpt4',
-              isModelLoading: false,
-              modelLoaded: false,
-            },
-            version: 0,
-          })
-        );
+      const electron = (window as unknown as {
+        electron: { _settings: Record<string, unknown>; _settingsRestored: boolean };
+      }).electron;
+      if (!electron._settingsRestored) {
+        Object.assign(electron._settings, {
+          apiEndpoint: 'http://localhost:8000/v1',
+          systemPrompt: 'You are a helpful assistant.',
+          selectedModel: 'model-gpt4',
+        });
       }
     });
-    await page.addInitScript({ content: MOCK_ELECTRON_SCRIPT });
     await page.addInitScript(() => {
       (window as unknown as { electron: { __models: unknown[] } }).electron.__models = [
         { id: 'model-gpt4', name: 'gpt-4', ownedBy: 'openai' },
@@ -224,24 +218,18 @@ test.describe('Model Selector on AppBar', () => {
   // tested in unit tests but difficult to trigger reliably in E2E due to init script
   // execution timing.
   test.skip('model selector disabled when LM Studio is unreachable', async ({ page }) => {
-    // Set up localStorage before page load (only if not already set)
+    // Seed the mock main-process settings before page load (only when no
+    // saved state exists yet — the mock script runs first, in beforeEach).
     await page.addInitScript(() => {
-      if (!localStorage.getItem('lrd-chat-settings')) {
-        localStorage.setItem(
-          'lrd-chat-settings',
-          JSON.stringify({
-            state: {
-              apiEndpoint: 'http://localhost:8000/v1',
-              systemPrompt: 'You are a helpful assistant.',
-              temperature: 0.7,
-              maxTokens: 4096,
-              selectedModel: 'model-gpt4',
-              isModelLoading: false,
-              modelLoaded: false,
-            },
-            version: 0,
-          })
-        );
+      const electron = (window as unknown as {
+        electron: { _settings: Record<string, unknown>; _settingsRestored: boolean };
+      }).electron;
+      if (!electron._settingsRestored) {
+        Object.assign(electron._settings, {
+          apiEndpoint: 'http://localhost:8000/v1',
+          systemPrompt: 'You are a helpful assistant.',
+          selectedModel: 'model-gpt4',
+        });
       }
     });
     // Patch getAvailableModels to reject — runs after default mock's addInitScript

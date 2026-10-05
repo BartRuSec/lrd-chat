@@ -864,7 +864,7 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
       await useSessionStore.getState().setSessionCategory('a', 'cat-1');
     });
 
-    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', 'cat-1', undefined);
+    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', 'cat-1');
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')).toEqual(updated);
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'b')).toEqual(makeSession('b', 'B'));
   });
@@ -881,7 +881,7 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
       await useSessionStore.getState().setSessionCategory('a', null);
     });
 
-    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', null, undefined);
+    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', null);
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBeNull();
   });
 

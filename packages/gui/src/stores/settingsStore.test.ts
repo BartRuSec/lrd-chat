@@ -2,82 +2,178 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import { renderHook, act } from '@testing-library/react';
 import { useSettingsStore } from './settingsStore';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import type { Model } from '../types';
+import type { Model, Settings } from '../types';
+
+const fullSettings = (overrides: Partial<Settings> = {}): Settings => ({
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  ...overrides,
+});
+
+/** Reset the mirror store to its initial placeholder state between tests. */
+const resetStore = () => {
+  act(() => {
+    useSettingsStore.setState({
+      apiEndpoint: '',
+      systemPrompt: '',
+      temperature: 0,
+      maxTokens: 0,
+      selectedModel: '',
+      apiType: 'openai',
+      apiKey: undefined,
+      models: [],
+      connectionStatus: 'disconnected',
+      settingsLoaded: false,
+      localEmbeddingsModelReady: false,
+    });
+  });
+};
 
 describe('Settings Store', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    resetStore();
   });
 
-  it('should have default settings', () => {
-    const { result } = renderHook(() => useSettingsStore());
-    const state = result.current;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
+  it('starts as an empty placeholder (defaults live in the main process)', () => {
+    const { result } = renderHook(() => useSettingsStore());
+    expect(result.current.apiEndpoint).toBe('');
+    expect(result.current.temperature).toBe(0);
+    expect(result.current.settingsLoaded).toBe(false);
+  });
+
+  it('loadSettings pulls the full settings via IPC and flips settingsLoaded', async () => {
+    const mockGetSettings = vi.fn().mockResolvedValue(fullSettings({ temperature: 0.9 }));
+    vi.stubGlobal('electron', { getSettings: mockGetSettings });
+
+    await act(async () => {
+      await useSettingsStore.getState().loadSettings();
+    });
+
+    expect(mockGetSettings).toHaveBeenCalledTimes(1);
+    const state = useSettingsStore.getState();
+    expect(state.temperature).toBe(0.9);
     expect(state.apiEndpoint).toBe(DEFAULT_API_ENDPOINT);
-    expect(state.temperature).toBe(0.7);
-    expect(state.maxTokens).toBe(4096);
+    expect(state.settingsLoaded).toBe(true);
   });
 
-  it('should update a setting', () => {
-    const { result } = renderHook(() => useSettingsStore());
+  it('loadSettings marks settingsLoaded even when getSettings rejects', async () => {
+    vi.stubGlobal('electron', { getSettings: vi.fn().mockRejectedValue(new Error('ipc down')) });
 
-    act(() => {
-      result.current.updateSetting('temperature', 0.9);
+    await act(async () => {
+      await useSettingsStore.getState().loadSettings();
     });
 
-    expect(result.current.temperature).toBe(0.9);
+    expect(useSettingsStore.getState().settingsLoaded).toBe(true);
+    expect(useSettingsStore.getState().apiEndpoint).toBe(''); // placeholders untouched
   });
 
-  it('should update API endpoint', () => {
-    const { result } = renderHook(() => useSettingsStore());
+  it('updateSetting round-trips through IPC and applies the response (not optimistic)', async () => {
+    const mockUpdate = vi.fn().mockResolvedValue(fullSettings({ temperature: 0.9 }));
+    vi.stubGlobal('electron', { updateSettings: mockUpdate });
 
-    act(() => {
-      result.current.updateSetting('apiEndpoint', 'http://localhost:1234/v1');
+    await act(async () => {
+      await useSettingsStore.getState().updateSetting('temperature', 0.9);
     });
 
-    expect(result.current.apiEndpoint).toBe('http://localhost:1234/v1');
+    expect(mockUpdate).toHaveBeenCalledWith({ temperature: 0.9 });
+    expect(useSettingsStore.getState().temperature).toBe(0.9);
   });
 
-  it('should have switchModel function', () => {
-    const { result } = renderHook(() => useSettingsStore());
-    expect(typeof result.current.switchModel).toBe('function');
+  it('updateSetting is a no-op when window.electron is unavailable', async () => {
+    await act(async () => {
+      await useSettingsStore.getState().updateSetting('temperature', 0.9);
+    });
+    expect(useSettingsStore.getState().temperature).toBe(0);
   });
 
-  it('should have apiType default to openai', () => {
-    const { result } = renderHook(() => useSettingsStore());
-    expect(result.current.apiType).toBe('openai');
-  });
+  it('updateSetting("apiEndpoint") round-trips the new endpoint', async () => {
+    const mockUpdate = vi.fn().mockResolvedValue(fullSettings({ apiEndpoint: 'http://localhost:1234/v1' }));
+    vi.stubGlobal('electron', { updateSettings: mockUpdate });
 
-  it('should have reasoningControlEnabled default to false', () => {
-    const { result } = renderHook(() => useSettingsStore());
-    expect(result.current.reasoningControlEnabled).toBe(false);
-  });
-
-  it('should update reasoningControlEnabled', () => {
-    const { result } = renderHook(() => useSettingsStore());
-
-    act(() => {
-      result.current.updateSetting('reasoningControlEnabled', true);
+    await act(async () => {
+      await useSettingsStore.getState().updateSetting('apiEndpoint', 'http://localhost:1234/v1');
     });
 
-    expect(result.current.reasoningControlEnabled).toBe(true);
+    expect(useSettingsStore.getState().apiEndpoint).toBe('http://localhost:1234/v1');
   });
 
-  it('switchModel sets selectedModel without any IPC load/unload', () => {
-    const mockLoadModel = vi.fn();
-    vi.stubGlobal('electron', { loadModel: mockLoadModel });
+  it('switchModel persists through IPC — a bare local set is not enough', async () => {
     act(() => {
       useSettingsStore.setState({ selectedModel: 'old-model' });
     });
+    const mockUpdate = vi.fn().mockResolvedValue(fullSettings({ selectedModel: 'new-model' }));
+    vi.stubGlobal('electron', { updateSettings: mockUpdate });
 
-    act(() => {
-      useSettingsStore.getState().switchModel('new-model');
+    await act(async () => {
+      await useSettingsStore.getState().switchModel('new-model');
     });
 
+    expect(mockUpdate).toHaveBeenCalledWith({ selectedModel: 'new-model' });
     expect(useSettingsStore.getState().selectedModel).toBe('new-model');
-    expect(mockLoadModel).not.toHaveBeenCalled();
+  });
 
+  it('resetSettings round-trips and clears live model-readiness state', async () => {
+    act(() => {
+      useSettingsStore.setState({ temperature: 0.1, localEmbeddingsModelReady: true });
+    });
+    const mockReset = vi.fn().mockResolvedValue(fullSettings());
+    vi.stubGlobal('electron', { resetSettings: mockReset });
+
+    await act(async () => {
+      await useSettingsStore.getState().resetSettings();
+    });
+
+    expect(mockReset).toHaveBeenCalledTimes(1);
+    const state = useSettingsStore.getState();
+    expect(state.temperature).toBe(0.7);
+    expect(state.localEmbeddingsModelReady).toBe(false);
+  });
+
+  it('has apiType defaulting to openai in the placeholder state', () => {
+    expect(useSettingsStore.getState().apiType).toBe('openai');
+  });
+});
+
+describe('Settings Store — API key (main-process safeStorage)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetStore();
+  });
+
+  afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('updateSetting("apiKey") round-trips the key through IPC', async () => {
+    const mockUpdate = vi.fn().mockResolvedValue(fullSettings({ apiKey: 'sk-test' }));
+    vi.stubGlobal('electron', { updateSettings: mockUpdate });
+
+    await act(async () => {
+      await useSettingsStore.getState().updateSetting('apiKey', 'sk-test');
+    });
+
+    expect(mockUpdate).toHaveBeenCalledWith({ apiKey: 'sk-test' });
+    expect(useSettingsStore.getState().apiKey).toBe('sk-test');
+  });
+
+  it('loadSettings surfaces the decrypted key from getSettings', async () => {
+    vi.stubGlobal('electron', { getSettings: vi.fn().mockResolvedValue(fullSettings({ apiKey: 'sk-restored' })) });
+
+    await act(async () => {
+      await useSettingsStore.getState().loadSettings();
+    });
+
+    expect(useSettingsStore.getState().apiKey).toBe('sk-restored');
   });
 });
 
@@ -110,6 +206,19 @@ describe('Settings Store — resetForEndpointSwitch', () => {
     },
   }));
 
+  const mockUpdateSettings = vi.fn().mockResolvedValue({ selectedModel: '' });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUpdateSettings.mockResolvedValue({ selectedModel: '' });
+    vi.stubGlobal('electron', { updateSettings: mockUpdateSettings });
+    resetStore();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('aborts the active session stream and resets model/chat state', async () => {
     shared.activeSessionId = 'sess-1';
     shared.abortStream.mockClear();
@@ -126,6 +235,10 @@ describe('Settings Store — resetForEndpointSwitch', () => {
     // Aborts the in-flight generation for the active session.
     expect(shared.abortStream).toHaveBeenCalledWith('sess-1');
     expect(shared.clearChat).toHaveBeenCalledTimes(1);
+
+    // `selectedModel: ''` must reach the main process — it is a persisted
+    // setting, not transient UI state.
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ selectedModel: '' });
 
     // Drops the previous backend's model.
     const state = useSettingsStore.getState();
@@ -155,7 +268,7 @@ describe('Settings Store — resetForEndpointSwitch', () => {
     act(() => {
       useSettingsStore.setState({
         selectedModel: 'gpt-4o',
-        connectionStatus: 'connected' as const,
+        connectionStatus: 'connected',
       });
     });
 
@@ -176,6 +289,7 @@ describe('Settings Store — checkBackendConnection', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetStore();
     act(() => {
       useSettingsStore.setState({
         apiEndpoint: DEFAULT_API_ENDPOINT,
@@ -196,7 +310,7 @@ describe('Settings Store — checkBackendConnection', () => {
     expect(state.connectionStatus).toBe('disconnected');
   });
 
-  it('sets connected when getAvailableModels resolves with models', async () => {
+  it('sets connected when getAvailableModels resolves with models (zero-arg probe)', async () => {
     const mockGetModels = vi.fn().mockResolvedValue(mockModels);
     vi.stubGlobal('electron', { getAvailableModels: mockGetModels });
 
@@ -211,8 +325,8 @@ describe('Settings Store — checkBackendConnection', () => {
     const state = useSettingsStore.getState();
     expect(state.connectionStatus).toBe('connected');
     expect(state.models).toEqual(mockModels);
-    // apiType is threaded through (defaults to 'openai')
-    expect(mockGetModels).toHaveBeenCalledWith(DEFAULT_API_ENDPOINT, '', 'openai');
+    // Zero-arg — the main process reads its own apiEndpoint/apiKey/apiType.
+    expect(mockGetModels).toHaveBeenCalledWith();
   });
 
   it('auto-selects the first model when none is selected', async () => {
@@ -357,50 +471,13 @@ describe('Settings Store — checkBackendConnection', () => {
 
 });
 
-describe('Settings Store — partialize', () => {
-  it('persist partialize excludes transient fields and keeps only real settings', () => {
-    // Trigger a state change so zustand/persist writes to localStorage.
-    // The partialize config ensures only the real settings are persisted.
-    useSettingsStore.getState().updateSetting('temperature', 0.5);
-
-    // Read the persisted blob from localStorage
-    const raw = localStorage.getItem('lrd-chat-settings');
-    expect(raw).toBeTruthy();
-    if (!raw) return;
-
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    // zustand/persist wraps the state in a `state` key
-    const persisted = (parsed.state ?? parsed) as Record<string, unknown>;
-
-    // Real settings present
-    expect(persisted).toHaveProperty('apiEndpoint');
-    expect(persisted).toHaveProperty('systemPrompt');
-    expect(persisted).toHaveProperty('temperature');
-    expect(persisted).toHaveProperty('maxTokens');
-    expect(persisted).toHaveProperty('selectedModel');
-    expect(persisted).toHaveProperty('apiType');
-    expect(persisted).toHaveProperty('reasoningControlEnabled');
-    expect(persisted).toHaveProperty('embeddingsProvider');
-    expect(persisted).toHaveProperty('localEmbeddingsModelId');
-    expect(persisted).toHaveProperty('embeddingsModel');
-
-    // apiKey is NOT persisted — it is encrypted in the OS keychain (safeStorage)
-    expect(persisted).not.toHaveProperty('apiKey');
-
-    // Transient fields excluded
-    expect(persisted).not.toHaveProperty('connectionStatus');
-    expect(persisted).not.toHaveProperty('models');
-    // Live on-disk-download state — deliberately not a persisted preference.
-    expect(persisted).not.toHaveProperty('localEmbeddingsModelReady');
-  });
-});
-
 describe('Settings Store — refreshLocalEmbeddingsReadiness', () => {
+  beforeEach(() => {
+    resetStore();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
-    act(() => {
-      useSettingsStore.setState({ localEmbeddingsModelReady: false });
-    });
   });
 
   it('sets localEmbeddingsModelReady from embed:isModelReady for the currently-selected model', async () => {
@@ -439,59 +516,5 @@ describe('Settings Store — refreshLocalEmbeddingsReadiness', () => {
     });
 
     expect(useSettingsStore.getState().localEmbeddingsModelReady).toBe(false);
-  });
-});
-
-describe('Settings Store — API key at rest (safeStorage)', () => {
-  beforeEach(() => {
-    act(() => {
-      useSettingsStore.setState({ apiKey: undefined, apiKeyLoaded: false });
-    });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('updateSetting("apiKey") pushes the key to the encrypted store', () => {
-    const mockSaveApiKey = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('electron', { saveApiKey: mockSaveApiKey });
-
-    useSettingsStore.getState().updateSetting('apiKey', 'sk-test');
-
-    expect(useSettingsStore.getState().apiKey).toBe('sk-test');
-    expect(mockSaveApiKey).toHaveBeenCalledWith('sk-test');
-  });
-
-  it('loadStoredApiKey restores a stored key into memory', async () => {
-    const mockLoadApiKey = vi.fn().mockResolvedValue('sk-restored');
-    vi.stubGlobal('electron', { loadApiKey: mockLoadApiKey });
-
-    await useSettingsStore.getState().loadStoredApiKey();
-
-    expect(mockLoadApiKey).toHaveBeenCalled();
-    expect(useSettingsStore.getState().apiKey).toBe('sk-restored');
-    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
-  });
-
-  it('loadStoredApiKey does not overwrite a key already in memory', async () => {
-    const mockLoadApiKey = vi.fn().mockResolvedValue('sk-stale');
-    vi.stubGlobal('electron', { loadApiKey: mockLoadApiKey });
-    useSettingsStore.setState({ apiKey: 'sk-typed' });
-
-    await useSettingsStore.getState().loadStoredApiKey();
-
-    expect(useSettingsStore.getState().apiKey).toBe('sk-typed');
-    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
-  });
-
-  it('loadStoredApiKey marks itself loaded even when no key was ever stored', async () => {
-    const mockLoadApiKey = vi.fn().mockResolvedValue(null);
-    vi.stubGlobal('electron', { loadApiKey: mockLoadApiKey });
-
-    await useSettingsStore.getState().loadStoredApiKey();
-
-    expect(useSettingsStore.getState().apiKey).toBeUndefined();
-    expect(useSettingsStore.getState().apiKeyLoaded).toBe(true);
   });
 });

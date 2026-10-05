@@ -16,6 +16,8 @@
  *    `__testConnectionOk`)
  *  – local embeddings models + calibration (`__embedModels`, deterministic
  *    download progress, `__calibrationEligibility`, `__calibrationOutcome`)
+ *  – main-process settings (`_settings`, mirrored by the renderer store;
+ *    it persists across reloads with the rest of the mock state)
  *
  * Timing: thinking at 100 ms, first chunk at 300 ms, then one char every
  * 20 ms (68-char canned response ≈ 1.7 s total). The MCP tool-loop scene
@@ -38,6 +40,9 @@ function __saveMockState() {
       sessions: window.electron._sessions,
       messages: window.electron._messages,
       categories: window.electron._categories,
+      // Settings persist across reload the same way (model-selector spec
+      // reloads and expects the switched model to survive).
+      settings: window.electron._settings,
     }));
   } catch (e) { /* ignore */ }
 }
@@ -56,6 +61,10 @@ function __restoreMockState() {
         description: c.description ?? '',
         autoClassifyActive: c.autoClassifyActive ?? false,
       }));
+      if (state.settings) {
+        window.electron._settings = { ...__DEFAULT_SETTINGS, ...state.settings };
+        window.electron._settingsRestored = true;
+      }
     }
   } catch (e) { /* ignore */ }
 }
@@ -64,6 +73,8 @@ window.__clearMockState = function () {
   window.electron._sessions = [];
   window.electron._messages = {};
   window.electron._categories = [];
+  window.electron._settings = { ...__DEFAULT_SETTINGS };
+  window.electron._settingsRestored = false;
 };
 
 // Mirrors the DB writer's max_tool_calls normalization (integer >= 0, else
@@ -71,6 +82,17 @@ window.__clearMockState = function () {
 function __normalizeMaxToolCalls(v) {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 8;
 }
+
+// The mock's on-disk settings (mirrors the main-process DEFAULT_SETTINGS —
+// the renderer's settingsStore mirror loads them via getSettings()).
+const __DEFAULT_SETTINGS = {
+  apiEndpoint: 'http://localhost:8000/v1',
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+};
 
 // Plain-text window of the message content around the first match (radius 40,
 // ellipsis on each clipped side) — mirrors buildSnippet in
@@ -87,6 +109,13 @@ window.electron = {
   _sessions: [],
   _messages: {},
   _categories: [],
+  // Main-process settings (the renderer store is a mirror of this object —
+  // streamMessage reads the endpoint/model from here, not from its args).
+  _settings: { ...__DEFAULT_SETTINGS },
+  // True when __restoreMockState found settings in a previously saved state —
+  // spec seed scripts only seed when this is false (reseed-after-reload would
+  // clobber a model switched in the previous load).
+  _settingsRestored: false,
   _streamIntervals: {},
   _abortedSessionIds: new Set(),
   _inFlightSessions: new Set(),
@@ -315,7 +344,7 @@ window.electron = {
     return Promise.resolve({ outcome: 'skipped', categoryId: null });
   },
 
-  classifyAll(_limit, _embeddingsConfig) {
+  classifyAll(_limit, _reload) {
     return Promise.resolve({ checked: 0, assigned: 0 });
   },
 
@@ -356,10 +385,10 @@ window.electron = {
   checkCalibrationEligibility() {
     return Promise.resolve({ ...this.__calibrationEligibility });
   },
-  calibrateMatching(_embeddingsConfig) {
+  calibrateMatching() {
     return Promise.resolve(this.__calibrationOutcome);
   },
-  refreshCentroids(_embeddingsConfig) {
+  refreshCentroids() {
     return Promise.resolve();
   },
 
@@ -385,6 +414,20 @@ window.electron = {
     return Promise.resolve({ ...session });
   },
 
+  // ── settings (main-process owner; the renderer store is a mirror) ──
+  getSettings() {
+    return Promise.resolve({ ...this._settings });
+  },
+  updateSettings(partial) {
+    Object.assign(this._settings, partial);
+    __saveMockState();
+    return Promise.resolve({ ...this._settings });
+  },
+  resetSettings() {
+    this._settings = { ...__DEFAULT_SETTINGS };
+    __saveMockState();
+    return Promise.resolve({ ...this._settings });
+  },
   // Chat content search — mirrors the real contract (case-insensitive
   // substring over user/assistant message content, grouped per session).
   // Read-only; resolves in _sessions order (the GUI re-sorts the hits).
@@ -428,7 +471,11 @@ window.electron = {
     this._streamEventCallbacks.forEach((cb) => cb(envelope));
   },
 
-  streamMessage(sessionId, turnId, messages, apiEndpoint, temperature, maxTokens, model) {
+  // 4-arg (turn identity + context window + per-turn reasoning override) —
+  // the endpoint/model live in _settings, mirroring the main process.
+  streamMessage(sessionId, turnId, messages, reasoningEnabled) {
+    const apiEndpoint = this._settings.apiEndpoint;
+    const model = this._settings.selectedModel || '';
     this._turnIds[sessionId] = turnId;
     // Record the payload BEFORE any guard (context-window regression tests).
     if (Array.isArray(messages)) {
@@ -676,7 +723,8 @@ window.electron = {
   },
 
   // ── model list / connection probe ──
-  getAvailableModels(apiEndpoint, apiKey, apiType) {
+  // Zero-arg — the main process reads its own apiEndpoint/apiKey/apiType.
+  getAvailableModels() {
     if (this.__modelsReject) return Promise.reject(new Error('Connection refused'));
     return Promise.resolve(this.__models.map((m) => ({ ...m })));
   },
@@ -723,8 +771,6 @@ window.electron = {
   getPathForFile(file) { return '/fixtures/' + file.name; },
   saveArtifact() { return Promise.resolve(true); },
   readArtifact() { return Promise.resolve(null); },
-  saveApiKey() { return Promise.resolve(); },
-  loadApiKey() { return Promise.resolve(null); },
 
   // ── legacy LM-Studio load/unload events (kept for model-selector helpers) ──
   loadModel(apiEndpoint, model) {

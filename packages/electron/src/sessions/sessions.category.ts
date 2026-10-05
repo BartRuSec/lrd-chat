@@ -1,5 +1,6 @@
-import type { EmbeddingsConfig, Session } from '../types.js';
+import type { Session } from '../types.js';
 import { setSessionCategoryRow, getSession, getSessionCountInCategory } from './sessions.data.js';
+import { getEmbeddingsConfig } from '../settings/settings.js';
 import { getFirstExchangeText } from '../messages/messages.js';
 import { resolveEmbeddings } from '../embeddings/embeddings.js';
 import {
@@ -31,14 +32,15 @@ import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
 export const moveSessionToCategory = (
   sessionId: string,
   categoryId: string | null,
-  embeddingsConfig?: EmbeddingsConfig,
 ): Session => {
   const before = getSession(sessionId);
   const fromCategoryId = before?.categoryId ?? null;
   const updated = setSessionCategoryRow(sessionId, categoryId);
 
-  if (embeddingsConfig && fromCategoryId !== categoryId) {
-    const resolved = resolveEmbeddings(embeddingsConfig);
+  // Embeddings config is main-process-owned — read it here (it was always
+  // passed in full by the renderer, so nothing changes semantically).
+  if (fromCategoryId !== categoryId) {
+    const resolved = resolveEmbeddings(getEmbeddingsConfig());
     if (resolved) {
       const fromNeedsRebuild = fromCategoryId !== null && getSessionCountInCategory(fromCategoryId) > CATEGORY_CENTROID_MAX_MEMBERS;
       const toNeedsRebuild = categoryId !== null && getSessionCountInCategory(categoryId) > CATEGORY_CENTROID_MAX_MEMBERS;

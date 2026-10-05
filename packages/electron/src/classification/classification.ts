@@ -13,11 +13,11 @@ import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classifi
 import { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';
 import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
 import type {
-  EmbeddingsConfig,
   ClassifySessionResult,
   ClassifyAllResult,
   CalibrationOutcome,
 } from '../types.js';
+import { getEmbeddingsConfig } from '../settings/settings.js';
 
 /**
  * Entry point — the only file outside `classification/` anything may import
@@ -35,12 +35,14 @@ import type {
  * throws — this runs well after the triggering turn was already persisted (`finalizeTurn.ts`).
  */
 export const classifySession = async (
-  params: { sessionId: string; userMsg: string; aiMsg: string } & EmbeddingsConfig,
+  params: { sessionId: string; userMsg: string; aiMsg: string },
 ): Promise<ClassifySessionResult> => {
   try {
-    if (params.autoClassifyEnabled === false) return { outcome: 'skipped', categoryId: null };
+    // Embeddings config is main-process-owned — read it here, not per-call.
+    const cfg = getEmbeddingsConfig();
+    if (cfg.autoClassifyEnabled === false) return { outcome: 'skipped', categoryId: null };
 
-    const resolved = resolveEmbeddings(params);
+    const resolved = resolveEmbeddings(cfg);
     if (!resolved) return { outcome: 'skipped', categoryId: null };
 
     const session = getSession(params.sessionId);
@@ -54,7 +56,7 @@ export const classifySession = async (
     const [sessionVector] = await resolved.embed(
       withE5Prefix(resolved.key, 'query', [sessionEmbeddingText(params.userMsg, params.aiMsg)]),
     );
-    const match = pickBestCategory(sessionVector, classifiable, params.matchThreshold, params.matchMargin);
+    const match = pickBestCategory(sessionVector, classifiable, cfg.matchThreshold, cfg.matchMargin);
     if (!match) return { outcome: 'no-match', categoryId: null };
 
     const assignedId = commitAutoClassification(params.sessionId, match.categoryId);
@@ -80,12 +82,13 @@ export const classifySession = async (
  */
 export const classifyAllSessions = async (
   limit: number | undefined,
-  embeddingsConfig: EmbeddingsConfig | undefined,
 ): Promise<ClassifyAllResult> => {
   try {
-    if (embeddingsConfig?.autoClassifyEnabled === false) return { checked: 0, assigned: 0 };
+    // Embeddings config is main-process-owned — read it here, not per-call.
+    const cfg = getEmbeddingsConfig();
+    if (cfg.autoClassifyEnabled === false) return { checked: 0, assigned: 0 };
 
-    const resolved = embeddingsConfig ? resolveEmbeddings(embeddingsConfig) : null;
+    const resolved = resolveEmbeddings(cfg);
     if (!resolved) return { checked: 0, assigned: 0 };
 
     await ensureCategoryEmbeddings(resolved);
@@ -106,7 +109,7 @@ export const classifyAllSessions = async (
 
     const matched: Array<{ sessionId: string; vector: Float32Array; categoryId: string }> = [];
     for (let i = 0; i < embeddable.length; i++) {
-      const match = pickBestCategory(vectors[i], classifiable, embeddingsConfig?.matchThreshold, embeddingsConfig?.matchMargin);
+      const match = pickBestCategory(vectors[i], classifiable, cfg.matchThreshold, cfg.matchMargin);
       if (match) matched.push({ sessionId: embeddable[i].id, vector: vectors[i], categoryId: match.categoryId });
     }
 
@@ -136,9 +139,9 @@ export const classifyAllSessions = async (
  * awaits a NEVER-embedded category inline; an already-embedded-but-stale one is scheduled in
  * the background and reported via `CENTROID_REBUILD_STATUS_CHANNEL`, not awaited here either.
  */
-export const refreshCentroids = async (embeddingsConfig: EmbeddingsConfig): Promise<void> => {
+export const refreshCentroids = async (): Promise<void> => {
   try {
-    const resolved = resolveEmbeddings(embeddingsConfig);
+    const resolved = resolveEmbeddings(getEmbeddingsConfig());
     if (!resolved) return;
     await ensureCategoryEmbeddings(resolved);
   } catch (error) {
@@ -153,13 +156,14 @@ export const refreshCentroids = async (embeddingsConfig: EmbeddingsConfig): Prom
  * from `ipc/` — the floor/margin defaulting is a classification
  * policy, not an IPC concern.
  */
-export const calibrateMatching = async (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> => {
-  const resolved = resolveEmbeddings(embeddingsConfig);
+export const calibrateMatching = async (): Promise<CalibrationOutcome> => {
+  const cfg = getEmbeddingsConfig();
+  const resolved = resolveEmbeddings(cfg);
   if (!resolved) return { eligible: false };
   return runCalibration(
     resolved,
-    embeddingsConfig.matchThreshold ?? EMBEDDING_MATCH_FLOOR,
-    embeddingsConfig.matchMargin ?? EMBEDDING_MATCH_MARGIN,
+    cfg.matchThreshold ?? EMBEDDING_MATCH_FLOOR,
+    cfg.matchMargin ?? EMBEDDING_MATCH_MARGIN,
   );
 };
 
@@ -177,9 +181,9 @@ export { checkCalibrationEligibility, runCalibration };
  * `Failed to calibrate matching: ${error}` context the IPC layer used to add. Kept separate from
  * the real function so a direct/internal caller still sees the plain error.
  */
-const calibrateMatchingChannel = async (embeddingsConfig: EmbeddingsConfig): Promise<CalibrationOutcome> => {
+const calibrateMatchingChannel = async (): Promise<CalibrationOutcome> => {
   try {
-    return await calibrateMatching(embeddingsConfig);
+    return await calibrateMatching();
   } catch (error) {
     throw new Error(`Failed to calibrate matching: ${error}`);
   }

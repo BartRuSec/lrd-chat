@@ -25,23 +25,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
   // ── Helpers ──────────────────────────────────────────────────────────────
 
-  // Helper: persist a valid apiEndpoint + selectedModel (zustand persist
-  // shape: { state: { apiEndpoint, ... }, version: 0 }) so store-driven sends
-  // use them after reload.
+  // Helper: persist a valid apiEndpoint + selectedModel into the mock
+  // main-process settings (settings:update — persisted with the mock state,
+  // so store-driven sends and a subsequent reload still see them).
   async function ensureSettings(page: any, apiEndpoint: string, selectedModel: string = '') {
     await page.evaluate(
-      ({ ep, sm }: { ep: string; sm: string }) => {
-        const settings = {
-          state: {
-            apiEndpoint: ep,
-            selectedModel: sm,
-            systemPrompt: '',
-            temperature: 0.7,
-            maxTokens: 2048,
-          },
-          version: 0,
-        };
-        localStorage.setItem('lrd-chat-settings', JSON.stringify(settings));
+      async ({ ep, sm }: { ep: string; sm: string }) => {
+        const electron = (window as any).electron;
+        await electron.updateSettings({ apiEndpoint: ep, selectedModel: sm });
       },
       { ep: apiEndpoint, sm: selectedModel },
     );
@@ -105,14 +96,12 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     page: any,
     sessionId: string,
     content: string,
-    temperature?: number,
-    maxTokens?: number,
     model: string = '',
     apiEndpoint: string = DEFAULT_ENDPOINT,
     timeout: number = 10000,
   ) {
     return page.evaluate(
-      async ({ sId, c, temp, mt, mdl, ep, t }: { sId: string; c: string; temp?: number; mt?: number; mdl?: string; ep: string; t: number }) => {
+      async ({ sId, c, mdl, ep, t }: { sId: string; c: string; mdl: string; ep: string; t: number }) => {
         return new Promise<{ chunks: string[]; done: boolean; error: string | null; fullContent: string; model: string | null }>((resolve) => {
           const electron = (window as any).electron;
           const chunks: string[] = [];
@@ -139,8 +128,11 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
             }
           });
 
-          // Send message AFTER setting up listeners
-          electron.streamMessage(sId, `turn-${sId}`, [{ role: 'user', content: c }], ep, temp, mt, mdl);
+          // Send message AFTER setting up listeners. Endpoint/model come from
+          // the mock's main-process settings — set them for this stream.
+          electron._settings.apiEndpoint = ep;
+          electron._settings.selectedModel = mdl;
+          electron.streamMessage(sId, `turn-${sId}`, [{ role: 'user', content: c }]);
 
           const startTime = Date.now();
           const interval = setInterval(() => {
@@ -152,7 +144,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
           }, 50);
         });
       },
-      { sId: sessionId, c: content, temp: temperature, mt: maxTokens, mdl: model, ep: apiEndpoint, t: timeout },
+      { sId: sessionId, c: content, mdl: model, ep: apiEndpoint, t: timeout },
     );
   }
 
@@ -290,8 +282,10 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
               else if (ev.type === 'error') { error = ev.kind; done = true; }
             });
 
-            // Fire the stream (listener already set up)
-            electron.streamMessage(sessionId, `turn-${sessionId}`, [{ role: 'user', content }], ep, undefined, undefined, '');
+            // Fire the stream (listener already set up). Endpoint from the
+            // mock's main-process settings.
+            electron._settings.apiEndpoint = ep;
+            electron.streamMessage(sessionId, `turn-${sessionId}`, [{ role: 'user', content }]);
 
             const startTime = Date.now();
             const interval = setInterval(() => {
@@ -588,7 +582,9 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
             { role: 'assistant', content: a1m },
             { role: 'user', content: u2m },
           ];
-          electron.streamMessage(sId, `turn-${sId}`, messages, ep, undefined, undefined, mdl);
+          electron._settings.apiEndpoint = ep;
+          electron._settings.selectedModel = mdl;
+          electron.streamMessage(sId, `turn-${sId}`, messages);
 
           const startTime = Date.now();
           const interval = setInterval(() => {
@@ -641,7 +637,9 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
             }
           });
 
-          electron.streamMessage(sId, `turn-${sId}`, [], ep, undefined, undefined, mdl);
+          electron._settings.apiEndpoint = ep;
+          electron._settings.selectedModel = mdl;
+          electron.streamMessage(sId, `turn-${sId}`, []);
 
           const startTime = Date.now();
           const interval = setInterval(() => {

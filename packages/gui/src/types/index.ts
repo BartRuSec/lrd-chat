@@ -201,60 +201,16 @@ export interface ChatMessage {
  */
 export type ApiType = 'openai' | 'anthropic';
 
-export interface Settings {
-  apiEndpoint: string;
-  systemPrompt: string;
-  temperature: number;
-  maxTokens: number;
-  selectedModel: string;
-  /**
-   * The backend's wire protocol. Defaults to `openai` (backward compatible);
-   * legacy persisted settings without this field merge to `openai`.
-   */
-  apiType: ApiType;
-  /**
-   * Context window of the selected model, in tokens. The backend's /models
-   * response does not report it, so without this the app assumes 8192 and
-   * silently wastes most of a large-context model. Unset → DEFAULT_CONTEXT_TOKENS.
-   */
-  contextTokens?: number;
-  /** Tell the model where an attached file is on disk. */
-  exposeAttachmentPaths?: boolean;
-  /** Whether the composer shows a per-message reasoning on/off toggle. No model-capability detection — sent regardless and ignored by models that don't reason. */
-  reasoningControlEnabled?: boolean;
-  /** Per-message reasoning on/off, remembered while reasoningControlEnabled is on. */
-  reasoningEnabled?: boolean;
-  // Optional bearer token / API key for hosted OpenAI-compatible backends.
-  // Held in memory only; at rest it is encrypted with the OS keychain
-  // (safeStorage) via the settings:* IPC — never persisted to localStorage.
-  apiKey?: string;
-  /**
-   * Which embeddings backend category auto-classification uses. Default
-   * `'local'` — a downloaded on-device model, zero chat-connection
-   * dependency. `'api'` reuses the chat connection's endpoint/key with a
-   * manually-typed model id (`embeddingsModel`) — only viable when
-   * `apiType === 'openai'` (Anthropic has no embeddings API at all — see
-   * `packages/electron/src/embeddings/embeddings.ts`'s `resolveEmbeddings`).
-   */
-  embeddingsProvider?: EmbeddingsProvider;
-  /** 'local' mode: the curated model id to use — see `LOCAL_EMBEDDING_MODELS` in `@lrdchat/constants`. */
-  localEmbeddingsModelId?: string;
-  /**
-   * 'api' mode: the manually-typed embedding model id (e.g.
-   * 'text-embedding-3-small'). Empty/unset → API mode is a no-op.
-   */
-  embeddingsModel?: string;
-  /** Overrides `EMBEDDING_MATCH_FLOOR` for auto-classification. Unset → the built-in default. */
-  embeddingsMatchThreshold?: number;
-  /** Overrides `EMBEDDING_MATCH_MARGIN` for auto-classification. Unset → the built-in default. */
-  embeddingsMatchMargin?: number;
-  /**
-   * Master on/off for embedding-based auto-classification — both the automatic per-turn
-   * classify and the "Autoclassify" button. Default `true`. Independent of, and layered on
-   * top of, `isEmbeddingsReady()` — see `isAutoClassifyEnabled()` in `hooks/useSettings.ts`.
-   */
-  autoClassifyEnabled?: boolean;
-}
+/**
+ * All app settings — the main process is the single owner. `AppSettings`
+ * lives ONCE in `packages/electron/src/settings/settings.types.ts` (imported
+ * through the `@lrdchat-electron/*` alias, the same way `LRDChatAPI` below
+ * comes from `@lrdchat-electron/preload`); this re-export keeps every
+ * existing `import type { Settings } from '../types'` working. The renderer
+ * store is a mirror of the main-process settings store — it no longer keeps
+ * its own copy of the fields or a `localStorage`-persisted default.
+ */
+export type { AppSettings as Settings } from '@lrdchat-electron/settings/settings.types';
 
 /**
  * Categorization of a connection-test failure. The IPC handler is the

@@ -1579,9 +1579,9 @@ describe('Sidebar — categories', () => {
     fireEvent.drop(targetHeader, { dataTransfer: { setData: vi.fn() } });
 
     await waitFor(() => {
-      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c2', expect.anything());
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c2');
     });
-    expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2', expect.anything());
+    expect(mockSetSessionCategory).toHaveBeenCalledWith('s3', 'c2');
     expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s2', 's4', 's1', 's3']);
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '2 chats moved' });
     // A move relocates the selection, it doesn't clear it — select mode
@@ -1616,7 +1616,7 @@ describe('Sidebar — categories', () => {
     fireEvent.drop(dropZone, { dataTransfer: { setData: vi.fn() } });
 
     await waitFor(() => {
-      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null, expect.anything());
+      expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null);
     });
     expect(mockStore.reorderSessions).toHaveBeenCalledWith(['s1', 's2']);
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
@@ -1628,14 +1628,14 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('Work'));
-    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c1', expect.anything()));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', 'c1'));
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to category' });
 
     await waitFor(() => expect(document.querySelectorAll('[role="menu"]')).toHaveLength(0));
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('No category'));
-    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null, expect.anything()));
+    await waitFor(() => expect(mockSetSessionCategory).toHaveBeenCalledWith('s1', null));
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat moved to top level' });
   });
 
@@ -1738,7 +1738,7 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     expect(screen.queryByText('Autoclassify')).not.toBeInTheDocument(); // no confirmation dialog title shown
 
-    await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledWith(undefined, expect.anything()));
+    await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledWith());
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '1 of 2 chats classified' });
   });
 
@@ -1790,8 +1790,8 @@ describe('Sidebar — categories', () => {
 
     await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledTimes(3));
     // `reload: false` on every batch — the sidebar reloads once itself after the loop, not per batch.
-    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(1, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
-    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(3, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, expect.anything(), false);
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(1, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(3, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({

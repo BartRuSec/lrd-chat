@@ -40,13 +40,13 @@ const mockChatState = {
 const mockSettingsState = {
   apiEndpoint: DEFAULT_API_ENDPOINT,
   apiKey: '',
-  apiKeyLoaded: true,
+  settingsLoaded: true,
   selectedModel: '',
   apiType: 'openai' as const,
   models: [],
   connectionStatus: 'disconnected' as const,
   checkBackendConnection: mockCheckBackendConnection,
-  loadStoredApiKey: vi.fn().mockResolvedValue(undefined),
+  loadSettings: vi.fn().mockResolvedValue(undefined),
   refreshLocalEmbeddingsReadiness: vi.fn().mockResolvedValue(undefined),
 };
 
@@ -139,7 +139,7 @@ describe('App', () => {
     mockUiState.closeSettings.mockClear();
     mockSettingsState.apiEndpoint = DEFAULT_API_ENDPOINT;
     mockSettingsState.apiKey = '';
-    mockSettingsState.apiKeyLoaded = true;
+    mockSettingsState.settingsLoaded = true;
     mockCheckBackendConnection.mockClear();
     mockUiState.toasts = [];
   });
@@ -225,10 +225,10 @@ describe('App', () => {
     });
   });
 
-  it('does not probe the backend before loadStoredApiKey has resolved', async () => {
+  it('does not probe the backend before loadSettings has resolved', async () => {
     // Prevents a spurious unauthenticated ai:getModels call (401) firing
-    // with an empty apiKey while the keychain restore is still in flight.
-    mockSettingsState.apiKeyLoaded = false;
+    // with an empty apiKey while the main-process settings load is still in flight.
+    mockSettingsState.settingsLoaded = false;
     const App = (await import('./App')).default;
     render(<App />);
 

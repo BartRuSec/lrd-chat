@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, Button, Typography, Paper } from '@mui/material';
+import { Box, Button, CircularProgress, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../../stores/uiStore';
@@ -34,7 +34,7 @@ const SettingsPanel: React.FC = () => {
   const {
     apiEndpoint,
     apiKey,
-    apiKeyLoaded,
+    settingsLoaded,
     systemPrompt,
     temperature,
     maxTokens,
@@ -86,6 +86,17 @@ const SettingsPanel: React.FC = () => {
     maxTokens: false,
   });
 
+  // The store is a mirror of the main-process settings — nothing meaningful
+  // renders until loadSettings() has resolved.
+  if (!settingsLoaded) {
+    return (
+      <Box sx={{ p: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <CircularProgress size={20} />
+        <Typography variant="body2">Loading settings…</Typography>
+      </Box>
+    );
+  }
+
   // Digits only, and no leading zeros — typing into a field showing "0" would
   // otherwise produce values like "032638".
   const toDigits = (value: string) => value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
@@ -122,12 +133,12 @@ const SettingsPanel: React.FC = () => {
     }
   };
 
-  const handleEmbeddingsProviderChange = (provider: EmbeddingsProvider) => {
-    updateSetting('embeddingsProvider', provider);
+  const handleEmbeddingsProviderChange = (provider: EmbeddingsProvider): Promise<void> => {
+    return updateSetting('embeddingsProvider', provider);
   };
 
-  const handleLocalEmbeddingsModelIdChange = (modelId: string) => {
-    updateSetting('localEmbeddingsModelId', modelId);
+  const handleLocalEmbeddingsModelIdChange = async (modelId: string): Promise<void> => {
+    await updateSetting('localEmbeddingsModelId', modelId);
     void refreshLocalEmbeddingsReadiness();
   };
 
@@ -157,30 +168,31 @@ const SettingsPanel: React.FC = () => {
   // guarded field (apiEndpoint / maxTokens) is invalid the whole save is
   // blocked: the offending field(s) get a red border and NOTHING is persisted
   // until every guarded field is valid.
-  const handleSaveOnBlur = (): boolean => {
+  const handleSaveOnBlur = async (): Promise<boolean> => {
     const { allValid, errors } = validateAllSettings(localEndpoint, localMaxTokens);
     if (!allValid) {
       setFieldErrors(errors);   // red borders; NOTHING is persisted
       return false;
     }
     setFieldErrors({ endpoint: false, maxTokens: false });
-    updateSetting('apiEndpoint', normalizeEndpoint(localEndpoint));
-    // Race guard: only persist the API key once loadStoredApiKey() has
-    // resolved. It populates the store asynchronously on mount — blurring
-    // before it resolves would otherwise overwrite the encrypted key file
-    // with an empty field. Gate on `apiKeyLoaded`, not `apiKey`, so a
-    // brand-new key (no key was ever stored, so `apiKey` stays falsy) can
-    // still be saved.
-    if (apiKeyLoaded) updateSetting('apiKey', localApiKey);
-    updateSetting('embeddingsModel', localEmbeddingsModel.trim());
-    updateSetting('systemPrompt', localSystemPrompt);
-    updateSetting('maxTokens', Number(localMaxTokens));
+    // The store round-trips every write through the main process and
+    // refreshes local state from the response — NOT optimistically — so each
+    // write is awaited to guarantee the on-disk state is updated before the
+    // blur returns.
+    await updateSetting('apiEndpoint', normalizeEndpoint(localEndpoint));
+    // The early return above guarantees loadSettings() has resolved, so the
+    // API key field always starts from the restored (possibly empty) value —
+    // no separate "loaded" flag needed here.
+    await updateSetting('apiKey', localApiKey);
+    await updateSetting('embeddingsModel', localEmbeddingsModel.trim());
+    await updateSetting('systemPrompt', localSystemPrompt);
+    await updateSetting('maxTokens', Number(localMaxTokens));
     // contextTokens is not a guarded field: rather than blocking the save (or
     // persisting a 0), an unparseable value snaps the field back to the stored
     // one, so what is shown never diverges from what the app uses.
     const ctx = Number(localContextTokens);
     if (Number.isInteger(ctx) && ctx >= 1) {
-      updateSetting('contextTokens', ctx);
+      await updateSetting('contextTokens', ctx);
     } else {
       setLocalContextTokens(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
     }
@@ -191,7 +203,7 @@ const SettingsPanel: React.FC = () => {
   // Endpoint blur = save-on-blur + (when the endpoint changed) reset the
   // endpoint-scoped state and reload the model list — after the reset.
   const handleEndpointBlur = async () => {
-    const saved = handleSaveOnBlur();
+    const saved = await handleSaveOnBlur();
     if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
       try {
         await resetForEndpointSwitch();
@@ -214,7 +226,7 @@ const SettingsPanel: React.FC = () => {
   };
 
   const handleReset = () => {
-    resetSettings();
+    void resetSettings();
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
     setLocalApiKey('');
     setLocalEmbeddingsModel('');

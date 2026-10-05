@@ -1,47 +1,91 @@
 # settings module
 
-Purpose: owns the one piece of app configuration that needs more than a renderer-local store — the
-AI API key, encrypted at rest via Electron's `safeStorage` rather than kept in plain
-`localStorage`/JSON.
+Purpose: the main process's single owner of ALL app settings. Everything
+except the API key lives in `<userData>/settings.json` (electron-store, via
+`settings.data.ts`); the API key alone stays encrypted at rest via
+Electron's `safeStorage` in `apikey.enc` — one module-owner, two files, so
+the encrypted key never migrates and `settings.json` holds no secret.
+Everything else the app "remembers" about its configuration used to live in
+the renderer's `localStorage` (`zustand` `persist`) — it no longer does.
 
 ## Public API (from `settings.ts` — the single entry point)
-- `loadApiKey()` — reads and decrypts the stored key; returns `null` if nothing is stored,
-  encryption isn't available, or decryption fails (never throws — logs and returns `null`).
-- `saveApiKey(apiKey)` — encrypts and writes the key; an empty/undefined key deletes the stored
-  file instead. Throws if `safeStorage` encryption isn't available on this platform.
-- `SETTINGS_EVENTS` — this module's own IPC channel/handler pairs, registered by
-  `ipc/ipc.registry.ts`'s `registerAllHandlers` (folded into its "simple" group — no
-  `event.sender` need, see "IPC surface" below).
+- `getSettings(): AppSettings` — full settings with the decrypted API key
+  merged in (in-memory plaintext; `null` key → `undefined`).
+- `updateSettings(partial: Partial<AppSettings>): AppSettings` — whitelists
+  the partial to `AppSettings` keys (junk-key guard), routes `apiKey` to
+  `saveApiKey()` (may throw when encryption is unavailable), merges the rest
+  over the current state and writes. Returns the fresh full settings.
+- `resetSettings(): AppSettings` — `DEFAULT_SETTINGS` + cleared API key
+  (mirrors the old GUI reset).
+- `getEmbeddingsConfig(): EmbeddingsConfig` — maps `AppSettings` onto the
+  existing `EmbeddingsConfig` (`embeddingsMatchThreshold` → `matchThreshold`,
+  `embeddingsMatchMargin` → `matchMargin`) so `embeddings/` needs no change.
+- `loadApiKey()` / `saveApiKey(apiKey)` — the encrypted-key pair, unchanged
+  semantics: `saveApiKey(undefined)`/`saveApiKey('')` delete the file;
+  throws when `safeStorage` encryption is unavailable.
+- `SETTINGS_EVENTS` — `settings:get` / `settings:update` / `settings:reset`,
+  each behind a `Failed to X: ${error}`
+  channel wrapper, registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
+  (folded into its "simple" group — no `event.sender` need).
 
-`settings.ts` directly implements all of the above — it's a small module with no private siblings.
+`AppSettings` + `DEFAULT_SETTINGS` live in `settings.types.ts` (the GUI
+re-exports `AppSettings` as its `Settings` type — the fields are
+hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 
 ## Data & persistence
-None (no SQLite table). The encrypted key lives at `<userData>/apikey.enc` on disk, written with
-`mode: 0o600`. `getApiKeyFile()` is lazy — it calls `db/db.ts`'s `getDbDir()` (which calls
-`app.getPath('userData')`), and this module is imported at the top of `main.ts`, before
-`app.whenReady()` — calling `app.getPath` any earlier would throw.
+- `settings.json` (electron-store, `name: 'settings'`) — every setting except
+  the API key. Atomic writes and default-merging come from electron-store;
+  a field added in a newer version gets its `DEFAULT_SETTINGS` value
+  automatically for existing installs. No SQLite table.
+- `apikey.enc` — the API key, `safeStorage`-encrypted, `mode: 0o600`,
+  unchanged.
 
 ## IPC surface
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring.
-`ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's `SETTINGS_EVENTS`
-(`settings:loadApiKey`/`settings:saveApiKey`) alongside every other channel that needs nothing
-beyond the generic loop.
+`ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's
+`SETTINGS_EVENTS` alongside every other channel that needs nothing beyond the
+generic loop. The renderer's `settingsStore` is now a thin MIRROR of this
+module (load at startup, every write round-trips through `settings:update`) —
+same pattern as `mcpStore`/`categoryStore`/`sessionStore`.
 
 ## Invariants / business rules
-- The API key is never logged or echoed back in an error message — only `console.error('Failed to
-  load API key:', error)` on a decrypt failure, which logs the underlying error, not the key.
-- `saveApiKey(undefined)` (renderer clears the field) and `saveApiKey('')` both delete the stored
-  file — there's no "stored empty string" state.
+- The API key is never written to `settings.json`, never logged, and never
+  echoed back in an error message — only `console.error('Failed to load API
+  key:', error)` on a decrypt failure (logs the underlying error, not the
+  key). It returns to the renderer in plaintext ONLY inside
+  `getSettings()`'s result (the Settings panel's Show/Hide key field needs
+  the value in memory).
+- `updateSettings` only persists keys from the `SETTING_KEYS` whitelist —
+  unknown keys are dropped, never stored.
+- `saveApiKey(undefined)` and `saveApiKey('')` both delete the stored file —
+  there is no "stored empty string" state.
+- The main process reads its OWN settings for every AI/classification/title
+  call (`ai/ai.ts`, `ai/ai.probes.ts`'s `getModels`,
+  `sessions/sessions.titling.ts`, `classification/classification.ts`,
+  `sessions/sessions.category.ts`) — those IPC calls no longer accept
+  settings as parameters. `ai:testConnection` is the deliberate exception:
+  it probes UNSAVED draft values from the Settings panel's "Test
+  connection" button, before any `settings:update`.
 
 ## Known gotchas
-- Imports `safeStorage`/`fs`/`path` from Electron/Node directly — already-precedented pattern for
-  a business module reaching into platform APIs (`db/db.ts`'s `app.getPath`,
-  `embeddings/embeddings.local.ts`'s `app`), not unique to this module.
-- If `safeStorage.isEncryptionAvailable()` itself throws (rare, platform-dependent),
-  `encryptionAvailable()` catches it and reports `false` rather than propagating — `loadApiKey`
-  then returns `null` and `saveApiKey` throws its own clear "encryption is not available" message.
+- Both `settings.data.ts`'s `getStore()` and this file's `getApiKeyFile()`
+  are LAZY singletons/callers: the electron-store `Store` constructor and
+  `getDbDir()` resolve `app.getPath('userData')` immediately, and this module
+  is imported at the top of `main.ts`, before `app.whenReady()`. Never
+  instantiate the store at module scope.
+- Imports `safeStorage`/`fs`/`path` from Electron/Node directly —
+  already-precedented pattern for a business module reaching into platform
+  APIs (`db/db.ts`'s `app.getPath`, `embeddings/embeddings.local.ts`'s
+  `app`), not unique to this module.
+- If `safeStorage.isEncryptionAvailable()` itself throws (rare,
+  platform-dependent), `encryptionAvailable()` catches it and reports `false`
+  rather than propagating — `loadApiKey` then returns `null` and
+  `saveApiKey` throws its own clear "encryption is not available" message.
 
 ## Cross-module dependencies
-- Calls into: `db/db.ts` (`getDbDir`).
-- Called by: `ipc/ipc.registry.ts` (`registerAllHandlers`).
+- Calls into: `db/db.ts` (`getDbDir`), `@lrdchat/constants` (defaults).
+- Called by: `ipc/ipc.registry.ts` (`registerAllHandlers`), and — for
+  `getSettings`/`getEmbeddingsConfig` — `ai/ai.ts`, `ai/ai.probes.ts`,
+  `sessions/sessions.titling.ts`, `sessions/sessions.category.ts`,
+  `classification/classification.ts`.
 - Exceptions to "logic-to-logic only": none.

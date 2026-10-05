@@ -39,23 +39,17 @@ const attachPdf = async (page: import('@playwright/test').Page, name = 'doc.pdf'
 };
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript((sysPrompt) => {
-    localStorage.setItem(
-      'lrd-chat-settings',
-      JSON.stringify({
-        state: {
-          apiEndpoint: 'http://localhost:8000/v1',
-          systemPrompt: sysPrompt,
-          temperature: 0.7,
-          maxTokens: 4096,
-          selectedModel: 'e2e-model',
-          exposeAttachmentPaths: true,
-        },
-        version: 0,
-      }),
-    );
-  }, SYSTEM_PROMPT);
   await page.addInitScript(MOCK_ELECTRON_SCRIPT);
+  // Seed the main-process settings (the renderer store mirrors them via
+  // getSettings) — after the mock, which creates window.electron.
+  await page.addInitScript((sysPrompt) => {
+    Object.assign((window as unknown as { electron: { _settings: Record<string, unknown> } }).electron._settings, {
+      apiEndpoint: 'http://localhost:8000/v1',
+      systemPrompt: sysPrompt,
+      selectedModel: 'e2e-model',
+      exposeAttachmentPaths: true,
+    });
+  }, SYSTEM_PROMPT);
 });
 
 test.describe('Attachments', () => {

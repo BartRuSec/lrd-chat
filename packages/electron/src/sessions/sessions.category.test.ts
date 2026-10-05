@@ -41,6 +41,12 @@ vi.mock('../embeddings/embeddings.js', () => ({
   resolveEmbeddings: mockResolveEmbeddings,
 }));
 
+// The embeddings config is main-process-owned (read from the settings store
+// inside moveSessionToCategory) — the test just needs it to be present.
+vi.mock('../settings/settings.js', () => ({
+  getEmbeddingsConfig: () => ({ embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' }),
+}));
+
 const { moveSessionToCategory } = await import('./sessions.category.js');
 
 describe('moveSessionToCategory', () => {
@@ -83,17 +89,9 @@ describe('moveSessionToCategory', () => {
     expect(() => moveSessionToCategory('s1', 'cat-1')).toThrow('boom');
   });
 
-  it('does nothing extra when no embeddingsConfig is passed', async () => {
-    seedSession(null);
-    moveSessionToCategory('s1', 'cat-1');
-    await flush();
-    expect(mockResolveEmbeddings).not.toHaveBeenCalled();
-    expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
-  });
-
   it('does nothing extra when the category is unchanged (same id)', async () => {
     seedSession('cat-1');
-    moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', 'cat-1');
     await flush();
     expect(mockResolveEmbeddings).not.toHaveBeenCalled();
   });
@@ -104,7 +102,7 @@ describe('moveSessionToCategory', () => {
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
 
-    moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', 'cat-1');
     await flush();
 
     expect(mockClassification.unfoldSessionFromCategoryCentroid).not.toHaveBeenCalled();
@@ -117,7 +115,7 @@ describe('moveSessionToCategory', () => {
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
 
-    moveSessionToCategory('s1', 'cat-new', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', 'cat-new');
     await flush();
 
     expect(mockClassification.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
@@ -130,7 +128,7 @@ describe('moveSessionToCategory', () => {
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockResolvedValue([vector]) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
 
-    moveSessionToCategory('s1', null, { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', null);
     await flush();
 
     expect(mockClassification.unfoldSessionFromCategoryCentroid).toHaveBeenCalledWith('cat-old', vector);
@@ -141,7 +139,7 @@ describe('moveSessionToCategory', () => {
     seedSession(null);
     mockResolveEmbeddings.mockReturnValue(null);
 
-    moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', 'cat-1');
     await flush();
 
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
@@ -152,7 +150,7 @@ describe('moveSessionToCategory', () => {
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn() });
     mockMessages.getFirstExchangeText.mockReturnValue(null);
 
-    moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    moveSessionToCategory('s1', 'cat-1');
     await flush();
 
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
@@ -167,7 +165,7 @@ describe('moveSessionToCategory', () => {
     });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
 
-    const result = moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' });
+    const result = moveSessionToCategory('s1', 'cat-1');
 
     expect(result).toEqual(expect.objectContaining({ id: 's1', categoryId: 'cat-1' }));
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled(); // still pending
@@ -179,7 +177,7 @@ describe('moveSessionToCategory', () => {
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockRejectedValue(new Error('boom')) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
 
-    expect(() => moveSessionToCategory('s1', 'cat-1', { embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' })).not.toThrow();
+    expect(() => moveSessionToCategory('s1', 'cat-1')).not.toThrow();
     await flush();
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
   });
