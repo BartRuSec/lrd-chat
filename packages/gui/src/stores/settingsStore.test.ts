@@ -234,7 +234,8 @@ describe('Settings Store — resetForEndpointSwitch', () => {
 
     // Aborts the in-flight generation for the active session.
     expect(shared.abortStream).toHaveBeenCalledWith('sess-1');
-    expect(shared.clearChat).toHaveBeenCalledTimes(1);
+    // The conversation stays visible across a type/endpoint switch.
+    expect(shared.clearChat).not.toHaveBeenCalled();
 
     // `selectedModel: ''` must reach the main process — it is a persisted
     // setting, not transient UI state.
@@ -329,9 +330,10 @@ describe('Settings Store — checkBackendConnection', () => {
     expect(mockGetModels).toHaveBeenCalledWith();
   });
 
-  it('auto-selects the first model when none is selected', async () => {
+  it('auto-selects the first model when none is selected — and persists it to the main process', async () => {
     const mockGetModels = vi.fn().mockResolvedValue(mockModels);
-    vi.stubGlobal('electron', { getAvailableModels: mockGetModels });
+    const mockUpdate = vi.fn().mockImplementation(async (patch) => patch);
+    vi.stubGlobal('electron', { getAvailableModels: mockGetModels, updateSettings: mockUpdate });
 
     act(() => {
       useSettingsStore.setState({ selectedModel: '' });
@@ -341,6 +343,7 @@ describe('Settings Store — checkBackendConnection', () => {
       await useSettingsStore.getState().checkBackendConnection();
     });
 
+    expect(mockUpdate).toHaveBeenCalledWith({ selectedModel: mockModels[0].id });
     expect(useSettingsStore.getState().selectedModel).toBe(mockModels[0].id);
   });
 
@@ -444,7 +447,10 @@ describe('Settings Store — checkBackendConnection', () => {
       .fn()
       .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveSecond = resolve; }));
-    vi.stubGlobal('electron', { getAvailableModels: mockGetModels });
+    vi.stubGlobal('electron', {
+      getAvailableModels: mockGetModels,
+      updateSettings: vi.fn().mockImplementation(async (patch) => patch),
+    });
 
     const firstCall = act(async () => {
       await useSettingsStore.getState().checkBackendConnection();

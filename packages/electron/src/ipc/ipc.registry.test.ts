@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { DEFAULT_MODEL, mcpToolCallLimitMessage } from '@lrdchat/constants';
+import { mcpToolCallLimitMessage } from '@lrdchat/constants';
 import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
@@ -138,7 +138,7 @@ const mockSettings = {
   apiEndpoint: 'http://localhost:8000/v1',
   temperature: undefined as number | undefined,
   maxTokens: undefined as number | undefined,
-  selectedModel: '',
+  selectedModel: 'test-model',
   apiKey: undefined as string | undefined,
   apiType: 'openai' as 'openai' | 'anthropic',
 };
@@ -154,7 +154,7 @@ const resetMockSettings = () => {
   mockSettings.apiEndpoint = 'http://localhost:8000/v1';
   mockSettings.temperature = undefined;
   mockSettings.maxTokens = undefined;
-  mockSettings.selectedModel = '';
+  mockSettings.selectedModel = 'test-model';
   mockSettings.apiKey = undefined;
   mockSettings.apiType = 'openai';
 };
@@ -419,7 +419,7 @@ describe('AI IPC Handlers', () => {
     expect(eventsOfType(event.sender.send, 'done')[0].model).toBe('served-model');
   });
 
-  it('ai:stream-done falls back to the requested model, then DEFAULT_MODEL, when the backend never overrides it', async () => {
+  it('ai:stream-done falls back to the requested model when the backend never overrides it; no model selected → no-model error', async () => {
     // The requested model id is baked into the resolved provider model
     // instance, so a silent backend still reports it via response.modelId —
     // this is what `buildLanguageModel` passes through when nothing in the
@@ -436,11 +436,11 @@ describe('AI IPC Handlers', () => {
     });
     expect(eventsOfType(event.sender.send, 'done')[0].model).toBe('requested-model');
 
-    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])], DEFAULT_MODEL);
     const event2 = fakeEvent();
     mockSettings.selectedModel = '';
-    await handler(event2, { sessionId: 's-model-default', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }] });
-    expect(eventsOfType(event2.sender.send, 'done')[0].model).toBe(DEFAULT_MODEL);
+    await handler(event2, { sessionId: 's-model-none', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }] });
+    expect(eventsOfType(event2.sender.send, 'done')).toHaveLength(0);
+    expect(eventsOfType(event2.sender.send, 'error')[0].kind).toBe('no-model');
   });
 
   it('ai:stream tolerates a destroyed sender (closed window mid-stream)', async () => {

@@ -1,4 +1,3 @@
-import { DEFAULT_MODEL } from '@lrdchat/constants';
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useSessionStore } from '../sessionStore';
 import { useSettingsStore } from '../settingsStore';
@@ -82,7 +81,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
       const model =
         status === 'done'
           ? turn.model
-          : turn.model || useSettingsStore.getState().selectedModel || DEFAULT_MODEL;
+          : turn.model || useSettingsStore.getState().selectedModel || undefined;
       await eventsChannel()
         .addMessage({
           id: crypto.randomUUID(),

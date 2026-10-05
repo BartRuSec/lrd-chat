@@ -30,6 +30,7 @@ export type GenerationErrorKind =
   | 'unreachable'
   | 'no-response'
   | 'empty-messages'
+  | 'no-model'
   | 'aborted'
   | 'other';
 

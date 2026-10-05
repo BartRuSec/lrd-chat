@@ -598,7 +598,7 @@ The `ai:stream` and `ai:stream-event` channels are identical for both API types 
 
 ### Per-Request Model in the Header
 
-The `done` event carries a `model` field: `{ type: 'done', content, model }`. The main process captures the **first non-empty chunk-level `parsed.model`** from the SSE stream (the backend echoes the model it actually served — proxies may omit it) and ships `model: echoed ?? requested ?? DEFAULT_MODEL`, which is always non-empty. The `error` event carries no model.
+The `done` event carries a `model` field: `{ type: 'done', content, model }`. The main process captures the **first non-empty chunk-level `parsed.model`** from the SSE stream (the backend echoes the model it actually served — proxies may omit it) and ships `model: echoed ?? requested`; the requested model is never empty, because a turn with no model selected fails with the `no-model` error kind instead of guessing one. The `error` event carries no model.
 
 The GUI persists it on the assistant message (`messages.model` column) and `MessageBubble` renders:
 

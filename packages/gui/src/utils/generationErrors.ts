@@ -23,6 +23,7 @@ const KIND_MESSAGES: Record<GenerationErrorKind, string> = {
   unreachable: 'AI server is not running. Start it and check the endpoint.',
   'no-response': 'The server returned no response.',
   'empty-messages': 'There are no messages to send.',
+  'no-model': 'No model selected. Choose a model and try again.',
   aborted: 'Generation stopped.',
   other: 'Something went wrong. Please try again.',
 };

@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
-import { DEFAULT_MODEL } from '@lrdchat/constants';
 import {
   useChatStore,
   generateTitleWithAI,
@@ -1474,7 +1473,7 @@ describe('Chat Store — per-request model persistence', () => {
     expect(assistants[0].model).toBeUndefined();
   });
 
-  it('abort without a configured model — the partial response is persisted with DEFAULT_MODEL', async () => {
+  it('abort without a configured model — the partial response is persisted without a model', async () => {
     const h = createStreamMock();
     await useChatStore.getState().sendMessage('Hello');
 
@@ -1487,7 +1486,7 @@ describe('Chat Store — per-request model persistence', () => {
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);
     expect(assistants[0].content).toBe('Partial');
-    expect(assistants[0].model).toBe(DEFAULT_MODEL);
+    expect(assistants[0].model).toBeUndefined();
   });
 
   it('abort with a configured model — the partial response is persisted with the configured model', async () => {

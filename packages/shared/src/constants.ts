@@ -1,5 +1,4 @@
 export const DEFAULT_API_ENDPOINT = 'http://localhost:8000/v1';
-export const DEFAULT_MODEL = 'qwen/qwen3.6-35b-a3b';
 export const FETCH_TIMEOUT = 15000;
 
 /** Default API type — OpenAI-compatible is fully backward compatible. */

@@ -108,9 +108,9 @@ describe('SettingsPanel', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
 
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiType', 'anthropic');
-    expect(mockResetForEndpointSwitch).toHaveBeenCalled();
-    // The reload check runs only after the reset settles (not synchronously).
+    // The reset runs only after apiType is persisted, the reload only after the reset settles.
     await waitFor(() => {
+      expect(mockResetForEndpointSwitch).toHaveBeenCalled();
       expect(mockCheckBackendConnection).toHaveBeenCalled();
     });
   });

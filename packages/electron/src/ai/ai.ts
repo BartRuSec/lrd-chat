@@ -1,7 +1,7 @@
 import { streamText, stepCountIs, isLoopFinished } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
-import { DEFAULT_MODEL, DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { DEFAULT_API_TYPE } from '@lrdchat/constants';
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './ai.mcp.tools.js';
 import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';
@@ -188,7 +188,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     if (fetchAbortController.signal.aborted) return;
 
     const finalStep = await result.finalStep;
-    const responseModel = finalStep.response?.modelId || model || DEFAULT_MODEL;
+    const responseModel = finalStep.response?.modelId || model;
     const finalText = await result.text;
     emit({ type: 'done', content: finalText, model: responseModel });
   } catch (error) {

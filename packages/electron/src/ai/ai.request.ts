@@ -8,8 +8,9 @@ import {
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type { ChatMessage, ChatContentPart, ApiType } from '../types.js';
-import { DEFAULT_API_ENDPOINT, DEFAULT_MODEL, computeReasoningBudget } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, computeReasoningBudget } from '@lrdchat/constants';
 import type { ReasoningProviderOptions } from './ai.types.js';
+import { NoModelSelectedError } from './ai.stream.error.js';
 
 /**
  * Private, genuinely separate concern from `ai.ts`'s turn-execution state
@@ -86,7 +87,8 @@ export const toModelMessages = (messages: ChatMessage[]): ModelMessage[] =>
  * proper reasoning part through the provider itself.
  */
 export const buildLanguageModel = (type: ApiType, apiEndpoint: string, apiKey: string | undefined, model: string | undefined): LanguageModel => {
-  const modelId = model || DEFAULT_MODEL;
+  if (!model) throw new NoModelSelectedError();
+  const modelId = model;
   const baseURL = (apiEndpoint || DEFAULT_API_ENDPOINT).replace(/\/+$/, '');
   if (type === 'anthropic') {
     const anthropic = createAnthropic({

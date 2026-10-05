@@ -165,7 +165,6 @@ export const useSettingsStore = create<SettingsState>()(
       if (activeSessionId) {
         cs.abortSession(activeSessionId);
       }
-      cs.clearChat(activeSessionId ?? undefined); // reset display/streaming state
 
       // `selectedModel: ''` must reach the main process — it is a persisted
       // setting, not transient UI state.
@@ -174,7 +173,7 @@ export const useSettingsStore = create<SettingsState>()(
         const result = await electron.updateSettings({ selectedModel: '' });
         set(result);
       }
-      set({ connectionStatus: 'disconnected' });
+      set({ connectionStatus: 'disconnected', models: [] });
     },
 
     // Canonical connectivity gate — reuses `getAvailableModels` as a
@@ -198,7 +197,15 @@ export const useSettingsStore = create<SettingsState>()(
         const models = await electron.getAvailableModels();
         if (seq !== connectionCheckSeq) return; // superseded by a later call
         if (get().apiEndpoint !== apiEndpoint || get().apiKey !== apiKey || get().apiType !== apiType) return;
-        set({ connectionStatus: 'connected', models, selectedModel: get().selectedModel || (models.length > 0 ? models[0].id : '') });
+        set({ connectionStatus: 'connected', models });
+        // The selector displays the first model when none is selected — that
+        // fallback must be persisted too, or the main process keeps '' and
+        // has no model to send (the request is refused).
+        if (!get().selectedModel && models.length > 0) {
+          const result = await electron.updateSettings({ selectedModel: models[0].id });
+          if (seq !== connectionCheckSeq) return;
+          set(result);
+        }
       } catch {
         if (seq !== connectionCheckSeq) return; // superseded by a later call
         if (get().apiEndpoint === apiEndpoint && get().apiKey === apiKey && get().apiType === apiType) {

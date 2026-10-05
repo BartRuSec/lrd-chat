@@ -37,6 +37,14 @@ export class EmptyMessagesError extends Error {
   }
 }
 
+/** Raised when a request is built with no model selected — never guess one. */
+export class NoModelSelectedError extends Error {
+  constructor() {
+    super('No model selected');
+    this.name = 'NoModelSelectedError';
+  }
+}
+
 const STATUS_KINDS: Record<number, GenerationErrorKind> = {
   401: 'unauthorized',
   403: 'forbidden',
@@ -72,6 +80,7 @@ export const toStreamError = (error: unknown): { kind: GenerationErrorKind; stat
   }
   if (error instanceof NoResponseBodyError) return { kind: 'no-response', raw };
   if (error instanceof EmptyMessagesError) return { kind: 'empty-messages', raw };
+  if (error instanceof NoModelSelectedError) return { kind: 'no-model', raw };
 
   // Everything else that reaches here is a transport failure: the timeout
   // rejection from fetchWithTimeout, or undici's opaque `fetch failed`.

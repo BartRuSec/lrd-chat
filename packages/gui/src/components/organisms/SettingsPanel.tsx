@@ -110,7 +110,7 @@ const SettingsPanel: React.FC = () => {
   // connectionStatus, then reload the model list once — after the reset.
   const handleApiTypeChange = async (value: ApiType) => {
     if (value === apiType) return;
-    updateSetting('apiType', value);
+    const persisted = updateSetting('apiType', value);
     // Anthropic has no embeddings API at all — but that only matters when
     // auto-classification is actually using it (API mode). Local mode has
     // zero dependency on the chat connection, so switching to Anthropic
@@ -126,6 +126,7 @@ const SettingsPanel: React.FC = () => {
       });
     }
     try {
+      await persisted; // the reset + model fetch must see the new type
       await resetForEndpointSwitch();
       void checkBackendConnection();
     } catch (e) {
