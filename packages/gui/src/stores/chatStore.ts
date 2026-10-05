@@ -6,7 +6,7 @@ import type {
   AttachmentMeta,
   StreamEnvelope,
 } from '../types';
-import * as db from '../db/client';
+import { requireElectron } from '../utils/requireElectron';
 import { useSessionStore } from './sessionStore';
 import { useCategoryStore } from './categoryStore';
 import { useSettingsStore } from './settingsStore';
@@ -182,7 +182,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     loadMessages: async (sessionId: string) => {
       const seq = bumpSeq(sessionId);
       try {
-        const messages = await db.getMessages(sessionId);
+        const messages = await requireElectron().getMessages(sessionId);
         // Discard if a newer operation for this session (another load, or an
         // optimistic `addMessage`) has already landed — this resolved late.
         if (messagesSeq.get(sessionId) !== seq) return;
@@ -200,7 +200,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // User messages only — assistant/system messages are persisted by the
     // generation lifecycle (see the policy table in finalizeTurn).
     addMessage: async (message) => {
-      const msg = await db.addMessage(message);
+      const msg = await requireElectron().addMessage(message);
       // Append when `messages` already holds THIS session's rows, OR when it
       // is currently empty — an empty array belongs to no session, so there
       // is nothing to corrupt (this is what keeps a brand-new chat's first
@@ -251,10 +251,6 @@ export const useChatStore = create<ChatState>((set, get) => {
       if ((!trimmed && !attachments?.length) || !activeSessionId) return;
 
       const settings = useSettingsStore.getState();
-      const electron = window.electron;
-      if (!electron) {
-        throw new Error('Electron API not available. Run with: pnpm dev (runs both GUI + Electron)');
-      }
 
       // (2) Persist the user message BEFORE streaming — the session must never
       // end with a bare user question even if the process dies mid-generation.
@@ -309,7 +305,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         settings.maxTokens,
       );
 
-      electron.streamMessage(
+      requireElectron().streamMessage(
         sessionId,
         turnId,
         contextWindow,
@@ -387,7 +383,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     revertToMessage: async (message: Message) => {
       if (isTurnActive(get().turns.get(message.sessionId))) return;
       try {
-        await db.deleteMessagesFrom(message.sessionId, message.id);
+        await requireElectron().deleteMessagesFrom(message.sessionId, message.id);
         if (messagesSessionId === message.sessionId) {
           set((state) => {
             const index = state.messages.findIndex((m) => m.id === message.id);

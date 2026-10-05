@@ -17,7 +17,8 @@
     "outDir": "dist",
     "baseUrl": ".",
     "paths": {
-      "@lrdchat/*": ["packages/shared/src/*"]
+      "@lrdchat/*": ["packages/shared/src/*"],
+      "@lrdchat-electron/*": ["packages/electron/src/*"]
     }
   },
   "exclude": ["node_modules", "dist"]

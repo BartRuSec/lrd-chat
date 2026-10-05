@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Session, EmbeddingsConfig } from '../types';
-import * as db from '../db/client';
+import { requireElectron } from '../utils/requireElectron';
 import { useChatStore } from './chatStore';
 import { isNewChatName, nextForkName } from '../utils/naming';
 
@@ -71,7 +71,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   loadSessions: async () => {
     set({ isLoading: true });
     try {
-      const sessions = await db.getAllSessions();
+      const sessions = await requireElectron().getAllSessions();
       let pendingSessionId = get().pendingSessionId;
 
       // Detect any never-renamed "New Chat" / "New Chat #N" session that is
@@ -101,12 +101,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // consistent regardless of which path created the session.
     const finalName = typeof number === 'number' ? `${name} #${number}` : name;
     try {
-      const session = await db.createSession({
-        id: crypto.randomUUID(),
-        name: finalName,
-        model,
-        systemPrompt: systemPrompt || '',
-      });
+      const session = await requireElectron().createSession(finalName, model, systemPrompt || '');
       set((state) => ({
         sessions: [session, ...state.sessions],
         // NOTE: activeSessionId is NOT set here.
@@ -125,7 +120,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const source = get().sessions.find((s) => s.id === sourceSessionId);
     const newName = nextForkName(get().sessions, source?.name ?? 'Chat', mode === 'prefix' ? 'fork' : 'split');
     try {
-      const session = await db.forkSession(sourceSessionId, anchorMessageId, mode, newName);
+      const session = await requireElectron().forkSession(sourceSessionId, anchorMessageId, mode, newName);
       set((state) => ({ sessions: [session, ...state.sessions] }));
       // Unlike createSession (which preserves activeSessionId and leaves the
       // switch to chatStore's deferred-creation dance), fork/split auto-
@@ -145,7 +140,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // session is not generating.
     useChatStore.getState().abortSession(id);
 
-    await db.deleteSession(id); // deletes messages (FK) + session row
+    await requireElectron().deleteSession(id); // deletes messages (FK) + session row
     get().purgeSessionsFromState([id]);
   },
 
@@ -161,12 +156,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       useChatStore.getState().abortSession(id);
     }
 
-    await Promise.all(ids.map((id) => db.deleteSession(id))); // deletes messages (FK) + session rows
+    await Promise.all(ids.map((id) => requireElectron().deleteSession(id))); // deletes messages (FK) + session rows
     get().purgeSessionsFromState(ids);
   },
 
   renameSession: async (id: string, name: string) => {
-    await db.renameSession(id, name);
+    await requireElectron().renameSession(id, name);
     set((state) => ({
       sessions: state.sessions.map((s) =>
         s.id === id ? { ...s, name, updatedAt: Date.now() } : s
@@ -177,7 +172,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   reorderSessions: async (orderedIds: string[]) => {
-    await db.reorderSessions(orderedIds); // throws on failure — the caller toasts
+    await requireElectron().reorderSessions(orderedIds); // throws on failure — the caller toasts
     const position = new Map(orderedIds.map((id, index) => [id, index]));
     set((state) => {
       const reordered = state.sessions
@@ -191,7 +186,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setSessionCategory: async (sessionId: string, categoryId: string | null, embeddingsConfig?: EmbeddingsConfig) => {
-    const updated = await db.setSessionCategory(sessionId, categoryId, embeddingsConfig); // throws on failure — the caller toasts
+    const updated = await requireElectron().setSessionCategory(sessionId, categoryId, embeddingsConfig); // throws on failure — the caller toasts
     set((state) => {
       const originalIndex = state.sessions.findIndex((s) => s.id === sessionId);
       const others = state.sessions.filter((s) => s.id !== sessionId);
@@ -306,12 +301,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
         for (const session of sessions) {
           try {
-            const messages = await db.getMessages(session.id); // ORDER BY created_at ASC (db.ts)
+            const messages = await requireElectron().getMessages(session.id); // ORDER BY created_at ASC (db.ts)
             if (messages.length === 0) continue; // empty session — nothing to recover
             const last = messages[messages.length - 1];
             if (last.role !== 'user') continue; // invariant: only interrupted generations end with user
 
-            await db.addMessage({
+            await requireElectron().addMessage({
               id: crypto.randomUUID(),
               sessionId: session.id,
               role: 'system',

@@ -27,7 +27,7 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
 import { useSettings, isAutoClassifyEnabled } from '../../hooks/useSettings';
-import { searchSessions as dbSearchSessions } from '../../db/client';
+import { requireElectron } from '../../utils/requireElectron';
 import { useChatStore } from '../../stores/chatStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
@@ -191,7 +191,7 @@ const Sidebar: React.FC = () => {
     if (!trimmedQuery) return;
     latestContentQuery.current = trimmedQuery;
     const timer = setTimeout(() => {
-      dbSearchSessions(trimmedQuery)
+      requireElectron().searchSessions(trimmedQuery)
         .then((hits) => {
           if (latestContentQuery.current === trimmedQuery) setContentHits(hits);
         })

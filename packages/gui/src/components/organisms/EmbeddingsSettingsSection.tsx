@@ -25,7 +25,7 @@ import {
   EMBEDDINGS_MODEL_SWITCH_CONFIRM_THRESHOLD,
 } from '@lrdchat/constants';
 import type { ApiType, CalibrationEligibility, CalibrationOutcome, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
-import * as db from '../../db/client';
+import { requireElectron } from '../../utils/requireElectron';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
@@ -100,20 +100,20 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const autoClassifyChecked = isAutoClassifyEnabled({ autoClassifyEnabled, embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
 
   const refreshModels = () => {
-    db.listLocalEmbeddingModels()
+    requireElectron().listLocalEmbeddingModels()
       .then(setModels)
       .catch((e) => console.error('Failed to list local embedding models:', e));
   };
 
   useEffect(() => {
     refreshModels();
-    db.checkCalibrationEligibility()
+    requireElectron().checkCalibrationEligibility()
       .then(setCalibrationEligibility)
       .catch((e) => console.error('Failed to check calibration eligibility:', e));
   }, []);
 
   useEffect(() => {
-    return db.onEmbedDownloadProgress((p) => {
+    return requireElectron().onEmbedDownloadProgress((p) => {
       if (p.modelId !== localEmbeddingsModelId) return;
       if (p.status === 'progress' && p.loaded !== undefined && p.total !== undefined) {
         setProgress({ loaded: p.loaded, total: p.total });
@@ -125,7 +125,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   // category) invalidates centroids silently; this is the only indicator that re-indexing is
   // happening in the background.
   useEffect(() => {
-    return db.onCentroidRebuildStatus((status) => setRebuildPendingCount(status.pendingCount));
+    return requireElectron().onCentroidRebuildStatus((status) => setRebuildPendingCount(status.pendingCount));
   }, []);
 
   const selected = models.find((m) => m.id === localEmbeddingsModelId);
@@ -133,7 +133,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const handleDownload = () => {
     setDownloading(true);
     setProgress(null);
-    db.downloadLocalEmbeddingModel(localEmbeddingsModelId)
+    requireElectron().downloadLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
         return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
@@ -147,7 +147,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
 
   const handleDelete = () => {
     setDeleting(true);
-    db.deleteLocalEmbeddingModel(localEmbeddingsModelId)
+    requireElectron().deleteLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
         return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
@@ -184,7 +184,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     // until the next chat message or Autoclassify run lazily calls `ensureCategoryEmbeddings` —
     // the re-indexing the "Switch anyway" warning promised would otherwise start silently, later.
     const settings = useSettingsStore.getState();
-    db.refreshCentroids({
+    requireElectron().refreshCentroids({
       embeddingsProvider: settings.embeddingsProvider,
       localEmbeddingsModelId: settings.localEmbeddingsModelId,
       apiEndpoint: settings.apiEndpoint,
@@ -229,7 +229,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     setCalibrating(true);
     setCalibrationOutcome(null);
     const settings = useSettingsStore.getState();
-    db.calibrateMatching({
+    requireElectron().calibrateMatching({
       embeddingsProvider: settings.embeddingsProvider,
       localEmbeddingsModelId: settings.localEmbeddingsModelId,
       apiEndpoint: settings.apiEndpoint,

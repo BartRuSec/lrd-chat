@@ -10,23 +10,25 @@ import {
 import { useSessionStore } from './sessionStore';
 import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
-import * as db from '../db/client';
-import type { Session, Message, LRDChatAPI, PendingResponseEntry, FileData, PrepareAttachmentsRequest } from '../types';
+import type { Session, Message, LRDChatAPI, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';
 import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
 import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
 
-vi.mock('../db/client', () => {
-  const store: Map<string, Omit<Message, 'createdAt'>[]> = new Map();
+// In-memory message store backing the `window.electron` db fns — mirrors the
+// real backend's per-session message semantics (append, truncate-from).
+const mockDb = vi.hoisted(() => {
+  const store: Map<string, Message[]> = new Map();
   return {
-    getMessages: vi.fn((sessionId: string) => Promise.resolve([...(store.get(sessionId) || [])])),
-    addMessage: vi.fn((msg: Omit<Message, 'createdAt'>) => {
+    getMessages: vi.fn((sessionId: string): Promise<Message[]> => Promise.resolve([...(store.get(sessionId) || [])])),
+    addMessage: vi.fn((msg: Omit<Message, 'createdAt'>): Promise<Message> => {
+      const complete: Message = { ...msg, createdAt: Date.now() };
       const arr = store.get(msg.sessionId) || [];
-      arr.push(msg);
+      arr.push(complete);
       store.set(msg.sessionId, arr);
-      return Promise.resolve({ ...msg, createdAt: Date.now() });
+      return Promise.resolve(complete);
     }),
-    addAttachment: vi.fn((messageId: string, file: { name: string; mimeType: string; data: Uint8Array }) =>
+    addAttachment: vi.fn((messageId: string, file: { name: string; mimeType: string; data: Uint8Array }): Promise<AttachmentMeta> =>
       Promise.resolve({
         id: `att-${messageId}-${file.name}`,
         messageId,
@@ -35,18 +37,20 @@ vi.mock('../db/client', () => {
         size: file.data.length,
       }),
     ),
-    getFile: vi.fn(() => Promise.resolve(null)),
-    renameSession: vi.fn(() => Promise.resolve()),
-    classifySession: vi.fn(() => Promise.resolve({ outcome: 'skipped', categoryId: null })),
-    deleteMessagesFrom: vi.fn((sessionId: string, anchorMessageId: string) => {
+    getFile: vi.fn((): Promise<{ data: Uint8Array; mime: string }> => Promise.resolve(null as unknown as { data: Uint8Array; mime: string })),
+    renameSession: vi.fn((): Promise<void> => Promise.resolve()),
+    classifySession: vi.fn((): Promise<{ outcome: 'skipped'; categoryId: null }> => Promise.resolve({ outcome: 'skipped', categoryId: null })),
+    deleteMessagesFrom: vi.fn((sessionId: string, anchorMessageId: string): Promise<void> => {
       const arr = store.get(sessionId) || [];
       const index = arr.findIndex((m) => m.id === anchorMessageId);
       if (index !== -1) store.set(sessionId, arr.slice(0, index));
       return Promise.resolve();
     }),
-    __reset: () => { store.clear(); },
+    reset: () => { store.clear(); },
   };
 });
+
+vi.stubGlobal('electron', mockDb);
 
 vi.mock('./sessionStore', () => {
   const sessionState: {
@@ -170,6 +174,7 @@ const createStreamMock = () => {
   const eventCbs: Array<(e: StreamEnvelope) => void> = [];
 
   const electron = {
+    ...mockDb,
     streamMessage: vi.fn(),
     prepareAttachments: vi.fn(async (req: PrepareAttachmentsRequest) => req.ids.map((id) => ({ id }))),
     getPathForFile: vi.fn(() => '/Users/b/Downloads/from-picker'),
@@ -224,15 +229,15 @@ const requireTurn = (sessionId: string): TurnState => {
 };
 
 const assistantCalls = () =>
-  vi.mocked(db.addMessage).mock.calls.filter((c) => c[0].role === 'assistant').map((c) => c[0]);
+  vi.mocked(mockDb.addMessage).mock.calls.filter((c) => c[0].role === 'assistant').map((c) => c[0]);
 const systemCalls = () =>
-  vi.mocked(db.addMessage).mock.calls.filter((c) => c[0].role === 'system').map((c) => c[0]);
+  vi.mocked(mockDb.addMessage).mock.calls.filter((c) => c[0].role === 'system').map((c) => c[0]);
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
   vi.clearAllMocks();
-  (vi.mocked(db) as unknown as { __reset?: () => void }).__reset?.();
+  mockDb.reset();
   const ss = mockedSessionState();
   ss.activeSessionId = 'test-session';
   ss.pendingSessionId = null;
@@ -273,7 +278,7 @@ describe('Chat Store — sendMessage', () => {
     expect(typeof turn?.startedAt).toBe('number');
 
     // User message persisted BEFORE the stream starts (D-7 invariant)
-    const userCall = vi.mocked(db.addMessage).mock.calls.find((c) => c[0].role === 'user');
+    const userCall = vi.mocked(mockDb.addMessage).mock.calls.find((c) => c[0].role === 'user');
     expect(userCall?.[0]).toMatchObject({ sessionId: 'test-session', role: 'user', content: 'Hello there' });
 
     // Stream fired with the session's own endpoint (F-06 payload) + context window
@@ -382,7 +387,7 @@ describe('Chat Store — sendMessage', () => {
   it('empty content — no persistence, no stream, no turn', async () => {
     const h = createStreamMock();
     await useChatStore.getState().sendMessage('   ');
-    expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
+    expect(vi.mocked(mockDb.addMessage)).not.toHaveBeenCalled();
     expect(h.electron.streamMessage).not.toHaveBeenCalled();
     expect(useChatStore.getState().turns.size).toBe(0);
   });
@@ -466,7 +471,7 @@ describe('Chat Store — sendMessage', () => {
 
   it('sends full persisted history as windowed messages', async () => {
     const h = createStreamMock();
-    vi.mocked(db.getMessages).mockImplementationOnce(
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(
       () =>
         Promise.resolve([
           { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'u1', createdAt: 1 },
@@ -518,7 +523,7 @@ describe('Chat Store — sendMessage', () => {
       makeMsg('user', 'turn3', 5),
       makeMsg('assistant', 'a3', 6),
     ];
-    vi.mocked(db.getMessages).mockImplementationOnce(() => Promise.resolve(history));
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => Promise.resolve(history));
 
     await useChatStore.getState().sendMessage('turn3');
 
@@ -535,7 +540,7 @@ describe('Chat Store — sendMessage', () => {
 
   it('excludes system-role DB markers from the payload', async () => {
     const h = createStreamMock();
-    vi.mocked(db.getMessages).mockImplementationOnce(
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(
       () =>
         Promise.resolve([
           { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'u1', createdAt: 1 },
@@ -557,9 +562,9 @@ describe('Chat Store — sendMessage', () => {
     await flush();
   });
 
-  it('falls back to the single current user message when db.getMessages rejects', async () => {
+  it('falls back to the single current user message when mockDb.getMessages rejects', async () => {
     const h = createStreamMock();
-    vi.mocked(db.getMessages).mockImplementationOnce(
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(
       () => Promise.reject(new Error('DB error')),
     );
 
@@ -591,7 +596,7 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('describe it', [png]);
 
-    expect(vi.mocked(db.addAttachment)).toHaveBeenCalledWith(expect.any(String), png);
+    expect(vi.mocked(mockDb.addAttachment)).toHaveBeenCalledWith(expect.any(String), png);
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
@@ -769,7 +774,7 @@ describe('Chat Store — attachments to the model', () => {
   it('still represents a file whose DB row failed to persist', async () => {
     const h = createStreamMock();
     const txt: FileData = { name: 'notes.txt', mimeType: 'text/plain', data: new TextEncoder().encode('body') };
-    vi.mocked(db.addAttachment).mockRejectedValueOnce(new Error('disk full'));
+    vi.mocked(mockDb.addAttachment).mockRejectedValueOnce(new Error('disk full'));
 
     await useChatStore.getState().sendMessage('read this', [txt]);
 
@@ -816,19 +821,19 @@ describe('Chat Store — attachments to the model', () => {
     await flush();
   });
 
-  it('resends prior turns attachments as content parts (blobs via db.getFile)', async () => {
+  it('resends prior turns attachments as content parts (blobs via mockDb.getFile)', async () => {
     const h = createStreamMock();
     const imgMeta = { id: 'att-1', messageId: 'm1', filename: 'old.png', mimeType: 'image/png', size: 7 };
-    await db.addMessage({ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old question', attachments: [imgMeta] });
-    await db.addMessage({ id: 'm2', sessionId: 'test-session', role: 'assistant', content: 'old answer' });
-    vi.mocked(db.getFile).mockImplementationOnce(async () => ({
+    await mockDb.addMessage({ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old question', attachments: [imgMeta] });
+    await mockDb.addMessage({ id: 'm2', sessionId: 'test-session', role: 'assistant', content: 'old answer' });
+    vi.mocked(mockDb.getFile).mockImplementationOnce(async () => ({
       data: new TextEncoder().encode('old-img'),
       mime: 'image/png',
     }));
 
     await useChatStore.getState().sendMessage('new question');
 
-    expect(db.getFile).toHaveBeenCalledWith('att-1');
+    expect(mockDb.getFile).toHaveBeenCalledWith('att-1');
     expect(h.electron.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
@@ -939,7 +944,7 @@ describe('Chat Store — applyStreamEvent (routing and turn isolation)', () => {
       event: { type: 'done', content: 'x' },
     });
     await flush();
-    expect(vi.mocked(db.addMessage)).not.toHaveBeenCalled();
+    expect(vi.mocked(mockDb.addMessage)).not.toHaveBeenCalled();
     expect(useChatStore.getState().pendingResponses.size).toBe(0);
   });
 
@@ -1091,14 +1096,14 @@ describe('Chat Store — clearChat (F-04: display state only)', () => {
 describe('Chat Store — messages', () => {
   it('loadMessages sets messages from the DB', async () => {
     const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(db.getMessages).mockResolvedValueOnce(msgs);
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce(msgs);
     await useChatStore.getState().loadMessages('test-session');
     expect(useChatStore.getState().messages).toEqual(msgs);
   });
 
   it('loadMessages discards a stale result when the active session changed in flight', async () => {
     const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(db.getMessages).mockResolvedValueOnce(msgs);
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce(msgs);
     mockedSessionState().activeSessionId = 'other-session';
     await useChatStore.getState().loadMessages('test-session');
     expect(useChatStore.getState().messages).toEqual([]);
@@ -1111,7 +1116,7 @@ describe('Chat Store — messages', () => {
       role: 'user',
       content: 'Hello',
     });
-    expect(vi.mocked(db.addMessage)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(mockDb.addMessage)).toHaveBeenCalledTimes(1);
     expect(useChatStore.getState().messages).toHaveLength(1);
     expect(useChatStore.getState().messages[0].content).toBe('Hello');
     expect(msg.content).toBe('Hello');
@@ -1121,7 +1126,7 @@ describe('Chat Store — messages', () => {
 
 describe('Chat Store — revertToMessage', () => {
   it('deletes the message and everything after it from the DB and from displayed messages, then stages the text for the composer', async () => {
-    vi.mocked(db.getMessages).mockResolvedValueOnce([
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
       { id: 'm2', sessionId: 'test-session', role: 'assistant', content: 'reply', createdAt: 2 },
       { id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3 },
@@ -1132,14 +1137,14 @@ describe('Chat Store — revertToMessage', () => {
       id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3,
     });
 
-    expect(vi.mocked(db.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'm3');
+    expect(vi.mocked(mockDb.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'm3');
     expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(useChatStore.getState().composerDraft?.text).toBe('second');
   });
 
   it('a second revert with the SAME message text still produces a fresh draft (distinct id)', async () => {
     const msg = { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'repeat', createdAt: 1 };
-    vi.mocked(db.getMessages).mockResolvedValueOnce([msg]);
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([msg]);
     await useChatStore.getState().loadMessages('test-session');
 
     await useChatStore.getState().revertToMessage(msg);
@@ -1156,7 +1161,7 @@ describe('Chat Store — revertToMessage', () => {
 
   it('is a no-op while the session has an active turn', async () => {
     useChatStore.setState({ turns: new Map([['test-session', createTurn('test-session', 't1', 'streaming', Date.now())]]) });
-    vi.mocked(db.getMessages).mockResolvedValueOnce([
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
     ]);
     await useChatStore.getState().loadMessages('test-session');
@@ -1165,17 +1170,17 @@ describe('Chat Store — revertToMessage', () => {
       id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
     });
 
-    expect(vi.mocked(db.deleteMessagesFrom)).not.toHaveBeenCalled();
+    expect(vi.mocked(mockDb.deleteMessagesFrom)).not.toHaveBeenCalled();
     expect(useChatStore.getState().messages).toHaveLength(1);
     expect(useChatStore.getState().composerDraft).toBeNull();
   });
 
   it('on a DB failure, shows an error toast and leaves displayed messages untouched', async () => {
-    vi.mocked(db.getMessages).mockResolvedValueOnce([
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
     ]);
     await useChatStore.getState().loadMessages('test-session');
-    vi.mocked(db.deleteMessagesFrom).mockRejectedValueOnce(new Error('boom'));
+    vi.mocked(mockDb.deleteMessagesFrom).mockRejectedValueOnce(new Error('boom'));
 
     await useChatStore.getState().revertToMessage({
       id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
@@ -1196,7 +1201,7 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
     const firstPromise = new Promise<Message[]>((resolve) => {
       resolveFirst = resolve;
     });
-    vi.mocked(db.getMessages).mockImplementationOnce(() => firstPromise).mockImplementationOnce(() => Promise.resolve(newer));
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => firstPromise).mockImplementationOnce(() => Promise.resolve(newer));
 
     // Issued first, but its IPC round-trip resolves LAST.
     const p1 = useChatStore.getState().loadMessages('test-session');
@@ -1215,14 +1220,14 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
     // Establish that `messages` already belongs to 'test-session' — the
     // realistic precondition (the user is already looking at this session)
     // before the race below begins.
-    vi.mocked(db.getMessages).mockResolvedValueOnce([]);
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([]);
     await useChatStore.getState().loadMessages('test-session');
 
     let resolveLoad: (v: Message[]) => void = () => {};
     const loadPromise = new Promise<Message[]>((resolve) => {
       resolveLoad = resolve;
     });
-    vi.mocked(db.getMessages).mockImplementationOnce(() => loadPromise);
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => loadPromise);
 
     // Issued BEFORE the optimistic append below.
     const loadDone = useChatStore.getState().loadMessages('test-session');
@@ -1239,7 +1244,7 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
   it('addMessage for a just-switched-to session does NOT append onto the still-displayed previous session — and the incoming load is not blocked', async () => {
     // The user is on session B; `messages` holds B's rows.
     mockedSessionState().activeSessionId = 'session-b';
-    vi.mocked(db.getMessages).mockResolvedValueOnce([
+    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
       { id: 'm-b', sessionId: 'session-b', role: 'user', content: 'from B', createdAt: 1 },
     ]);
     await useChatStore.getState().loadMessages('session-b');
@@ -1253,7 +1258,7 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
     const loadAPromise = new Promise<Message[]>((resolve) => {
       resolveLoadA = resolve;
     });
-    vi.mocked(db.getMessages).mockImplementationOnce(() => loadAPromise);
+    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => loadAPromise);
     const loadADone = useChatStore.getState().loadMessages('session-a');
 
     // The user sends in A before that load resolves.
@@ -1264,7 +1269,7 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
 
     // The in-flight load for A must not have been invalidated by the send —
     // it lands with A's real row (persisted by `addMessage`'s db write) once
-    // `db.getMessages` would actually return it; here the resolved value
+    // `mockDb.getMessages` would actually return it; here the resolved value
     // simulates that.
     resolveLoadA([{ id: 'm-a', sessionId: 'session-a', role: 'user', content: 'from A', createdAt: 2 }]);
     await loadADone;

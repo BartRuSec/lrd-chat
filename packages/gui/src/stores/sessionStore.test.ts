@@ -35,22 +35,37 @@ mockChatGetState.mockReturnValue({
   loadMessages: mockLoadMessages,
 });
 
-vi.mock('../db/client', () => ({
-  getAllSessions: vi.fn(() => Promise.resolve([])),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  createSession: vi.fn((session: any) => Promise.resolve({ ...session, createdAt: Date.now(), updatedAt: Date.now() })),
-  deleteSession: vi.fn(() => Promise.resolve()),
-  renameSession: vi.fn(() => Promise.resolve()),
-  reorderSessions: vi.fn(() => Promise.resolve()),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  getMessages: vi.fn(() => Promise.resolve([] as any[])),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  addMessage: vi.fn((message: any) => Promise.resolve(message)),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setSessionCategory: vi.fn((sessionId: any, categoryId: any) =>
+// The `window.electron` API surface the store talks to — module-level stub
+// (the mcpStore.test.ts pattern): default implementations survive
+// `vi.clearAllMocks()` (which clears calls/results but not implementations);
+// individual tests override per-call behavior with mockResolvedValue(Once) /
+// mockRejectedValue(Once) / mockImplementation.
+const dbMocks = vi.hoisted(() => ({
+  getAllSessions: vi.fn((): Promise<Session[]> => Promise.resolve([])),
+  createSession: vi.fn((name: string, model: string, systemPrompt?: string): Promise<Session> =>
+    Promise.resolve({
+      id: crypto.randomUUID(),
+      name,
+      model,
+      systemPrompt: systemPrompt ?? '',
+      categoryId: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }),
+  ),
+  deleteSession: vi.fn((): Promise<void> => Promise.resolve()),
+  renameSession: vi.fn((): Promise<void> => Promise.resolve()),
+  reorderSessions: vi.fn((): Promise<void> => Promise.resolve()),
+  getMessages: vi.fn((): Promise<Message[]> => Promise.resolve([])),
+  addMessage: vi.fn((message: Omit<Message, 'createdAt'>): Promise<Message> =>
+    Promise.resolve({ ...message, createdAt: Date.now() }),
+  ),
+  setSessionCategory: vi.fn((sessionId: string, categoryId: string | null): Promise<Session> =>
     Promise.resolve({ id: sessionId, name: 'x', model: 'm1', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1 }),
   ),
 }));
+
+vi.stubGlobal('electron', dbMocks);
 
 describe('Session Store', () => {
   beforeEach(async () => {
@@ -140,8 +155,7 @@ describe('Pending Session Detection', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     // Reset getAllSessions mock to default (return [])
-    const { getAllSessions } = await import('../db/client');
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getAllSessions.mockResolvedValue([]);
     await act(async () => {
       // Reset Zustand state to ensure clean slate
       useSessionStore.setState({
@@ -155,7 +169,6 @@ describe('Pending Session Detection', () => {
   });
 
   it('should detect orphan "New Chat" sessions on loadSessions', async () => {
-    const { getAllSessions } = await import('../db/client');
     const mockSession: Session = {
       id: 'orphan-1',
       name: 'New Chat',
@@ -164,7 +177,7 @@ describe('Pending Session Detection', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+    dbMocks.getAllSessions.mockResolvedValue([mockSession]);
 
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -177,7 +190,6 @@ describe('Pending Session Detection', () => {
   // session "New Chat #N" — orphan detection must recognize the numbered
   // form too, not just the bare "New Chat" string.
   it('should detect an orphan numbered "New Chat #N" session on loadSessions', async () => {
-    const { getAllSessions } = await import('../db/client');
     const mockSession: Session = {
       id: 'orphan-2',
       name: 'New Chat #3',
@@ -186,7 +198,7 @@ describe('Pending Session Detection', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+    dbMocks.getAllSessions.mockResolvedValue([mockSession]);
 
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -196,7 +208,6 @@ describe('Pending Session Detection', () => {
   });
 
   it('should NOT detect "New Chat" if it is the active session', async () => {
-    const { getAllSessions } = await import('../db/client');
     const activeSession: Session = {
       id: 'active-1',
       name: 'New Chat',
@@ -205,7 +216,7 @@ describe('Pending Session Detection', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([activeSession]);
+    dbMocks.getAllSessions.mockResolvedValue([activeSession]);
 
     // Set activeSessionId first
     await act(async () => {
@@ -220,13 +231,12 @@ describe('Pending Session Detection', () => {
   });
 
   it('should preserve existing pendingSessionId if not null', async () => {
-    const { getAllSessions } = await import('../db/client');
     const existingPending = 'existing-pending';
     await act(async () => {
       useSessionStore.getState().setPendingSessionId(existingPending);
     });
 
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getAllSessions.mockResolvedValue([]);
 
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -358,7 +368,6 @@ describe('Pending Session Detection', () => {
   });
 
   it('deleteSession removes session synchronously without DB refresh', async () => {
-    const { getAllSessions } = await import('../db/client');
     const mockSession: Session = {
       id: 'refresh-test-1',
       name: 'Refresh Test',
@@ -369,7 +378,7 @@ describe('Pending Session Detection', () => {
     };
 
     // Mock getAllSessions to return a session with the same ID (simulating stale DB data)
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([mockSession]);
+    dbMocks.getAllSessions.mockResolvedValue([mockSession]);
 
     // Create the session in the store
     await act(async () => {
@@ -380,7 +389,7 @@ describe('Pending Session Detection', () => {
     const sessionId = stateBefore.sessions[0].id;
 
     // Reset mock call history to isolate this test
-    (getAllSessions as ReturnType<typeof vi.fn>).mockClear();
+    dbMocks.getAllSessions.mockClear();
 
     // Delete the session
     await act(async () => {
@@ -390,7 +399,7 @@ describe('Pending Session Detection', () => {
     // Verify the session is removed from state (synchronous set, not DB refresh)
     expect(useSessionStore.getState().sessions).toHaveLength(0);
     // Verify getAllSessions was NOT called (DB refresh removed)
-    expect(getAllSessions).not.toHaveBeenCalled();
+    expect(dbMocks.getAllSessions).not.toHaveBeenCalled();
   });
 
   it('deleteSession sets activeSessionId to null when deleting active session', async () => {
@@ -418,8 +427,7 @@ describe('Session Recovery Edge Cases', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     // Reset getAllSessions mock to default (return [])
-    const { getAllSessions } = await import('../db/client');
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getAllSessions.mockResolvedValue([]);
     await act(async () => {
       useSessionStore.setState({
         sessions: [],
@@ -432,7 +440,6 @@ describe('Session Recovery Edge Cases', () => {
   });
 
   it('should recover renamed sessions on loadSessions', async () => {
-    const { getAllSessions } = await import('../db/client');
     const renamedSession: Session = {
       id: 'renamed-1',
       name: 'How to bake a cake',
@@ -441,7 +448,7 @@ describe('Session Recovery Edge Cases', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([renamedSession]);
+    dbMocks.getAllSessions.mockResolvedValue([renamedSession]);
 
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -455,7 +462,6 @@ describe('Session Recovery Edge Cases', () => {
   });
 
   it('should recover session with activeSessionId preserved', async () => {
-    const { getAllSessions } = await import('../db/client');
     const session: Session = {
       id: 'active-1',
       name: 'Active Session',
@@ -464,7 +470,7 @@ describe('Session Recovery Edge Cases', () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
 
     // Set activeSessionId before loadSessions (simulates reload with active session)
     await act(async () => {
@@ -480,12 +486,11 @@ describe('Session Recovery Edge Cases', () => {
   });
 
   it('should detect orphan "New Chat" while keeping normal sessions', async () => {
-    const { getAllSessions } = await import('../db/client');
     const sessions: Session[] = [
       { id: 'orphan-1', name: 'New Chat', model: '', systemPrompt: '', categoryId: null, createdAt: Date.now(), updatedAt: Date.now() },
       { id: 'normal-1', name: 'My Chat', model: '', systemPrompt: '', categoryId: null, createdAt: Date.now(), updatedAt: Date.now() },
     ];
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue(sessions);
+    dbMocks.getAllSessions.mockResolvedValue(sessions);
 
     await act(async () => {
       await useSessionStore.getState().loadSessions();
@@ -502,11 +507,10 @@ describe('createSession numbering', () => {
   });
 
   it('persists a "New Chat #N" name when a number is given', async () => {
-    const { createSession } = await import('../db/client');
     await act(async () => {
       await useSessionStore.getState().createSession('New Chat', '', '', 3);
     });
-    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ name: 'New Chat #3' }));
+    expect(dbMocks.createSession).toHaveBeenCalledWith('New Chat #3', '', '');
   });
 
   // Every real call site (the "+" button and deferred first-message creation,
@@ -514,11 +518,10 @@ describe('createSession numbering', () => {
   // now, so both produce "New Chat #N" — this only covers the primitive's own
   // fallback for a caller that omits the number.
   it('keeps the bare name when no number is given', async () => {
-    const { createSession } = await import('../db/client');
     await act(async () => {
       await useSessionStore.getState().createSession('New Chat', '');
     });
-    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ name: 'New Chat' }));
+    expect(dbMocks.createSession).toHaveBeenCalledWith('New Chat', '', '');
   });
 });
 
@@ -535,8 +538,7 @@ describe('reorderSessions', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { reorderSessions } = await import('../db/client');
-    (reorderSessions as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    dbMocks.reorderSessions.mockResolvedValue(undefined);
     await act(async () => {
       useSessionStore.setState({
         sessions: [makeSession('a', 'A'), makeSession('b', 'B'), makeSession('c', 'C')],
@@ -548,13 +550,12 @@ describe('reorderSessions', () => {
   });
 
   it('persists the id list and reorders local sessions to match', async () => {
-    const { reorderSessions } = await import('../db/client');
 
     await act(async () => {
       await useSessionStore.getState().reorderSessions(['c', 'b', 'a']);
     });
 
-    expect(reorderSessions).toHaveBeenCalledWith(['c', 'b', 'a']);
+    expect(dbMocks.reorderSessions).toHaveBeenCalledWith(['c', 'b', 'a']);
     expect(useSessionStore.getState().sessions.map((s) => s.id)).toEqual(['c', 'b', 'a']);
   });
 
@@ -578,8 +579,7 @@ describe('reorderSessions', () => {
   });
 
   it('re-throws when the db call rejects and leaves sessions in the original order', async () => {
-    const { reorderSessions } = await import('../db/client');
-    (reorderSessions as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom'));
+    dbMocks.reorderSessions.mockRejectedValue(new Error('boom'));
 
     await expect(
       act(async () => {
@@ -605,12 +605,11 @@ describe('deleteSession abort contract', () => {
       await useSessionStore.getState().deleteSession(sessionId);
     });
 
-    const { deleteSession } = await import('../db/client');
     expect(mockAbortSession).toHaveBeenCalledWith(sessionId);
-    expect(deleteSession).toHaveBeenCalledWith(sessionId);
+    expect(dbMocks.deleteSession).toHaveBeenCalledWith(sessionId);
     // abort must precede the DB delete
     expect(mockAbortSession.mock.invocationCallOrder[0]).toBeLessThan(
-      (deleteSession as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+      dbMocks.deleteSession.mock.invocationCallOrder[0]
     );
   });
 });
@@ -618,8 +617,7 @@ describe('deleteSession abort contract', () => {
 describe('recoverInterruptedGenerations', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { getAllSessions } = await import('../db/client');
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getAllSessions.mockResolvedValue([]);
     await act(async () => {
       useSessionStore.setState({
         sessions: [],
@@ -632,13 +630,12 @@ describe('recoverInterruptedGenerations', () => {
   });
 
   it('marks a session whose last persisted message is a user message', async () => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const session: Session = { id: 's-int', name: 'Int', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
     });
-    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+    dbMocks.getMessages.mockResolvedValue([
       { id: 'm1', sessionId: 's-int', role: 'user', content: 'hi', createdAt: 1 },
     ]);
 
@@ -646,19 +643,18 @@ describe('recoverInterruptedGenerations', () => {
       await useSessionStore.getState().recoverInterruptedGenerations();
     });
 
-    expect(addMessage).toHaveBeenCalledWith(
+    expect(dbMocks.addMessage).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 's-int', role: 'system', content: '⏹ Generation stopped' })
     );
   });
 
   it('does NOT mark a session whose last message is an assistant message', async () => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const session: Session = { id: 's-ok', name: 'Ok', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
     });
-    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+    dbMocks.getMessages.mockResolvedValue([
       { id: 'm1', sessionId: 's-ok', role: 'user', content: 'hi', createdAt: 1 },
       { id: 'm2', sessionId: 's-ok', role: 'assistant', content: 'hello', createdAt: 2 },
     ]);
@@ -667,33 +663,31 @@ describe('recoverInterruptedGenerations', () => {
       await useSessionStore.getState().recoverInterruptedGenerations();
     });
 
-    expect(addMessage).not.toHaveBeenCalled();
+    expect(dbMocks.addMessage).not.toHaveBeenCalled();
   });
 
   it('does NOT mark an empty session', async () => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const session: Session = { id: 's-empty', name: 'Empty', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
     });
-    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getMessages.mockResolvedValue([]);
 
     await act(async () => {
       await useSessionStore.getState().recoverInterruptedGenerations();
     });
 
-    expect(addMessage).not.toHaveBeenCalled();
+    expect(dbMocks.addMessage).not.toHaveBeenCalled();
   });
 
   it('is idempotent: does NOT re-mark a session already ending in a system marker', async () => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const session: Session = { id: 's-idem', name: 'Idem', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
     });
-    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+    dbMocks.getMessages.mockResolvedValue([
       { id: 'm1', sessionId: 's-idem', role: 'user', content: 'hi', createdAt: 1 },
       { id: 'm2', sessionId: 's-idem', role: 'system', content: '⏹ Generation stopped', createdAt: 2 },
     ]);
@@ -702,18 +696,17 @@ describe('recoverInterruptedGenerations', () => {
       await useSessionStore.getState().recoverInterruptedGenerations();
     });
 
-    expect(addMessage).not.toHaveBeenCalled();
+    expect(dbMocks.addMessage).not.toHaveBeenCalled();
   });
 
   it('is per-session isolated: one corrupt session does not block the others', async () => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const bad: Session = { id: 's-bad', name: 'Bad', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     const good: Session = { id: 's-good', name: 'Good', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([bad, good]);
+    dbMocks.getAllSessions.mockResolvedValue([bad, good]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
     });
-    (getMessages as ReturnType<typeof vi.fn>)
+    dbMocks.getMessages
       .mockRejectedValueOnce(new Error('corrupt'))
       .mockResolvedValueOnce([
         { id: 'm1', sessionId: 's-good', role: 'user', content: 'hi', createdAt: 1 },
@@ -724,20 +717,19 @@ describe('recoverInterruptedGenerations', () => {
     });
 
     // The good session is still marked despite the bad one failing.
-    expect(addMessage).toHaveBeenCalledWith(
+    expect(dbMocks.addMessage).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 's-good', role: 'system', content: '⏹ Generation stopped' })
     );
   });
 
   it('refreshes the open chat window when the active session is marked', async () => {
-    const { getAllSessions, getMessages } = await import('../db/client');
     const session: Session = { id: 's-active', name: 'Active', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
+    dbMocks.getAllSessions.mockResolvedValue([session]);
     await act(async () => {
       await useSessionStore.getState().loadSessions();
       useSessionStore.getState().switchSession('s-active');
     });
-    (getMessages as ReturnType<typeof vi.fn>).mockResolvedValue([
+    dbMocks.getMessages.mockResolvedValue([
       { id: 'm1', sessionId: 's-active', role: 'user', content: 'hi', createdAt: 1 },
     ]);
 
@@ -765,18 +757,17 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
   // single interrupted session (last message = user) and returns a getter
   // that counts the STOP markers persisted so far.
   const installCopySemanticsDb = async (sessionId: string): Promise<() => number> => {
-    const { getAllSessions, getMessages, addMessage } = await import('../db/client');
     const session: Session = { id: sessionId, name: 'Race', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 };
     const interrupted: Message[] = [
       { id: 'm1', sessionId, role: 'user', content: 'hi', createdAt: 1 },
     ];
     let stored: Message[] = interrupted;
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([session]);
-    (getMessages as ReturnType<typeof vi.fn>).mockImplementation(async (id?: string) => {
+    dbMocks.getAllSessions.mockResolvedValue([session]);
+    dbMocks.getMessages.mockImplementation(async (id?: string) => {
       await new Promise((resolve) => setTimeout(resolve, IPC_DELAY_MS)); // IPC round-trip latency
       return stored.filter((m) => m.sessionId === (id ?? '')).slice(); // fresh deserialized copy
     });
-    (addMessage as ReturnType<typeof vi.fn>).mockImplementation(
+    dbMocks.addMessage.mockImplementation(
       async (message: { id: string; sessionId: string; role: 'user' | 'assistant' | 'system'; content: string }) => {
         await new Promise((resolve) => setTimeout(resolve, IPC_DELAY_MS)); // IPC round-trip latency
         const persisted: Message = { ...message, createdAt: Date.now() };
@@ -789,8 +780,7 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { getAllSessions } = await import('../db/client');
-    (getAllSessions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    dbMocks.getAllSessions.mockResolvedValue([]);
     await act(async () => {
       useSessionStore.setState({
         sessions: [],
@@ -819,9 +809,8 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
     });
 
     expect(countMarkers()).toBe(1);
-    const { addMessage } = await import('../db/client');
-    expect(addMessage).toHaveBeenCalledTimes(1);
-    expect(addMessage).toHaveBeenCalledWith(
+    expect(dbMocks.addMessage).toHaveBeenCalledTimes(1);
+    expect(dbMocks.addMessage).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 's-race', role: 'system', content: STOP_MARKER })
     );
   });
@@ -840,8 +829,7 @@ describe('recoverInterruptedGenerations concurrency (R-1 regression)', () => {
     });
 
     expect(countMarkers()).toBe(1);
-    const { addMessage } = await import('../db/client');
-    expect(addMessage).toHaveBeenCalledTimes(1);
+    expect(dbMocks.addMessage).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -869,38 +857,35 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
   });
 
   it('replaces the matching session with the returned copy; others untouched', async () => {
-    const { setSessionCategory } = await import('../db/client');
     const updated = makeSession('a', 'A', 'cat-1');
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(updated);
+    dbMocks.setSessionCategory.mockResolvedValueOnce(updated);
 
     await act(async () => {
       await useSessionStore.getState().setSessionCategory('a', 'cat-1');
     });
 
-    expect(setSessionCategory).toHaveBeenCalledWith('a', 'cat-1', undefined);
+    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', 'cat-1', undefined);
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')).toEqual(updated);
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'b')).toEqual(makeSession('b', 'B'));
   });
 
   it('unassigns to the top level when categoryId is null', async () => {
-    const { setSessionCategory } = await import('../db/client');
     await act(async () => {
       useSessionStore.setState({
         sessions: [makeSession('a', 'A', 'cat-1'), makeSession('b', 'B')],
       });
     });
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A'));
+    dbMocks.setSessionCategory.mockResolvedValueOnce(makeSession('a', 'A'));
 
     await act(async () => {
       await useSessionStore.getState().setSessionCategory('a', null);
     });
 
-    expect(setSessionCategory).toHaveBeenCalledWith('a', null, undefined);
+    expect(dbMocks.setSessionCategory).toHaveBeenCalledWith('a', null, undefined);
     expect(useSessionStore.getState().sessions.find((s) => s.id === 'a')?.categoryId).toBeNull();
   });
 
   it('repositions at the END of the destination category subsequence (mirrors the DB end-append)', async () => {
-    const { setSessionCategory } = await import('../db/client');
     await act(async () => {
       useSessionStore.setState({
         sessions: [
@@ -911,7 +896,7 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
         ],
       });
     });
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A', 'cat-1'));
+    dbMocks.setSessionCategory.mockResolvedValueOnce(makeSession('a', 'A', 'cat-1'));
 
     await act(async () => {
       await useSessionStore.getState().setSessionCategory('a', 'cat-1');
@@ -923,13 +908,12 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
   });
 
   it('repositions at the end of the top-level subsequence when unassigning', async () => {
-    const { setSessionCategory } = await import('../db/client');
     await act(async () => {
       useSessionStore.setState({
         sessions: [makeSession('a', 'A', 'cat-1'), makeSession('b', 'B'), makeSession('c', 'C')],
       });
     });
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A'));
+    dbMocks.setSessionCategory.mockResolvedValueOnce(makeSession('a', 'A'));
 
     await act(async () => {
       await useSessionStore.getState().setSessionCategory('a', null);
@@ -940,8 +924,7 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
   });
 
   it('keeps the original index when moving into an EMPTY category (sole member)', async () => {
-    const { setSessionCategory } = await import('../db/client');
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSession('a', 'A', 'cat-empty'));
+    dbMocks.setSessionCategory.mockResolvedValueOnce(makeSession('a', 'A', 'cat-empty'));
 
     await act(async () => {
       await useSessionStore.getState().setSessionCategory('a', 'cat-empty');
@@ -954,8 +937,7 @@ describe('setSessionCategory + purgeSessionsFromState', () => {
   });
 
   it('db rejection re-throws and leaves state unchanged', async () => {
-    const { setSessionCategory } = await import('../db/client');
-    (setSessionCategory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('boom'));
+    dbMocks.setSessionCategory.mockRejectedValueOnce(new Error('boom'));
 
     await expect(
       act(async () => {

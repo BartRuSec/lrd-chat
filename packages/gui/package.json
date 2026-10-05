@@ -25,7 +25,8 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "playwright": "^1.60.0",
     "playwright-core": "^1.60.0",
-    "typescript-eslint": "^8.61.1"
+    "typescript-eslint": "^8.61.1",
+    "lrd-chat-electron": "workspace:*"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",

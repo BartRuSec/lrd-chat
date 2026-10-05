@@ -1,5 +1,5 @@
 import { DEFAULT_MODEL } from '@lrdchat/constants';
-import * as db from '../../db/client';
+import { requireElectron } from '../../utils/requireElectron';
 import { useSessionStore } from '../sessionStore';
 import { useSettingsStore } from '../settingsStore';
 import { useUiStore } from '../uiStore';
@@ -83,7 +83,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
         status === 'done'
           ? turn.model
           : turn.model || useSettingsStore.getState().selectedModel || DEFAULT_MODEL;
-      await db
+      await requireElectron()
         .addMessage({
           id: crypto.randomUUID(),
           sessionId,
@@ -97,7 +97,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
 
     const marker = status === 'aborted' ? STOPPED_MARKER : status === 'error' ? FAILED_MARKER : null;
     if (marker && sessionExists()) {
-      await db
+      await requireElectron()
         .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker })
         .catch((e) => console.error('Failed to persist turn marker:', e));
     }
@@ -168,7 +168,7 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
   const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
   if (!session || !isNewChatName(session.name)) return;
 
-  const messages = await db.getMessages(sessionId).catch(() => []);
+  const messages = await requireElectron().getMessages(sessionId).catch(() => []);
   // Title first comes from AI generation (what the session is about). When AI
   // is unavailable or unhelpful, fall back to a language-agnostic heuristic on
   // the user's own message — so a session with no assistant reply still gets a
@@ -179,7 +179,7 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
 
   const settings = useSettingsStore.getState();
 
-  db.classifySession({
+  requireElectron().classifySession({
     sessionId,
     userMsg,
     aiMsg,
