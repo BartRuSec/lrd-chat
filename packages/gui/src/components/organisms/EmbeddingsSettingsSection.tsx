@@ -25,7 +25,7 @@ import {
   EMBEDDINGS_MODEL_SWITCH_CONFIRM_THRESHOLD,
 } from '@lrdchat/constants';
 import type { ApiType, CalibrationEligibility, CalibrationOutcome, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
-import { requireElectron } from '../../utils/requireElectron';
+import { eventsChannel } from '../../utils/eventsChannel';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
@@ -100,20 +100,20 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const autoClassifyChecked = isAutoClassifyEnabled({ autoClassifyEnabled, embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
 
   const refreshModels = () => {
-    requireElectron().listLocalEmbeddingModels()
+    eventsChannel().listLocalEmbeddingModels()
       .then(setModels)
       .catch((e) => console.error('Failed to list local embedding models:', e));
   };
 
   useEffect(() => {
     refreshModels();
-    requireElectron().checkCalibrationEligibility()
+    eventsChannel().checkCalibrationEligibility()
       .then(setCalibrationEligibility)
       .catch((e) => console.error('Failed to check calibration eligibility:', e));
   }, []);
 
   useEffect(() => {
-    return requireElectron().onEmbedDownloadProgress((p) => {
+    return eventsChannel().onEmbedDownloadProgress((p) => {
       if (p.modelId !== localEmbeddingsModelId) return;
       if (p.status === 'progress' && p.loaded !== undefined && p.total !== undefined) {
         setProgress({ loaded: p.loaded, total: p.total });
@@ -125,7 +125,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   // category) invalidates centroids silently; this is the only indicator that re-indexing is
   // happening in the background.
   useEffect(() => {
-    return requireElectron().onCentroidRebuildStatus((status) => setRebuildPendingCount(status.pendingCount));
+    return eventsChannel().onCentroidRebuildStatus((status) => setRebuildPendingCount(status.pendingCount));
   }, []);
 
   const selected = models.find((m) => m.id === localEmbeddingsModelId);
@@ -133,7 +133,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const handleDownload = () => {
     setDownloading(true);
     setProgress(null);
-    requireElectron().downloadLocalEmbeddingModel(localEmbeddingsModelId)
+    eventsChannel().downloadLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
         return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
@@ -147,7 +147,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
 
   const handleDelete = () => {
     setDeleting(true);
-    requireElectron().deleteLocalEmbeddingModel(localEmbeddingsModelId)
+    eventsChannel().deleteLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
         return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
@@ -184,7 +184,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     // until the next chat message or Autoclassify run lazily calls `ensureCategoryEmbeddings` —
     // the re-indexing the "Switch anyway" warning promised would otherwise start silently, later.
     const settings = useSettingsStore.getState();
-    requireElectron().refreshCentroids({
+    eventsChannel().refreshCentroids({
       embeddingsProvider: settings.embeddingsProvider,
       localEmbeddingsModelId: settings.localEmbeddingsModelId,
       apiEndpoint: settings.apiEndpoint,
@@ -229,7 +229,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     setCalibrating(true);
     setCalibrationOutcome(null);
     const settings = useSettingsStore.getState();
-    requireElectron().calibrateMatching({
+    eventsChannel().calibrateMatching({
       embeddingsProvider: settings.embeddingsProvider,
       localEmbeddingsModelId: settings.localEmbeddingsModelId,
       apiEndpoint: settings.apiEndpoint,

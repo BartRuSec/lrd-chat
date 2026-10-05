@@ -6,7 +6,7 @@ import type { LRDChatAPI } from '../types';
  * body — never hoist the result to module scope: tests stub the global after
  * import, so a captured value would be stale.
  */
-export const requireElectron = (): LRDChatAPI => {
+export const eventsChannel = (): LRDChatAPI => {
   const electron = window.electron;
   if (!electron) {
     throw new Error(

@@ -6,7 +6,7 @@ import type {
   AttachmentMeta,
   StreamEnvelope,
 } from '../types';
-import { requireElectron } from '../utils/requireElectron';
+import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
 import { useCategoryStore } from './categoryStore';
 import { useSettingsStore } from './settingsStore';
@@ -182,7 +182,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     loadMessages: async (sessionId: string) => {
       const seq = bumpSeq(sessionId);
       try {
-        const messages = await requireElectron().getMessages(sessionId);
+        const messages = await eventsChannel().getMessages(sessionId);
         // Discard if a newer operation for this session (another load, or an
         // optimistic `addMessage`) has already landed — this resolved late.
         if (messagesSeq.get(sessionId) !== seq) return;
@@ -200,7 +200,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // User messages only — assistant/system messages are persisted by the
     // generation lifecycle (see the policy table in finalizeTurn).
     addMessage: async (message) => {
-      const msg = await requireElectron().addMessage(message);
+      const msg = await eventsChannel().addMessage(message);
       // Append when `messages` already holds THIS session's rows, OR when it
       // is currently empty — an empty array belongs to no session, so there
       // is nothing to corrupt (this is what keeps a brand-new chat's first
@@ -305,7 +305,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         settings.maxTokens,
       );
 
-      requireElectron().streamMessage(
+      eventsChannel().streamMessage(
         sessionId,
         turnId,
         contextWindow,
@@ -383,7 +383,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     revertToMessage: async (message: Message) => {
       if (isTurnActive(get().turns.get(message.sessionId))) return;
       try {
-        await requireElectron().deleteMessagesFrom(message.sessionId, message.id);
+        await eventsChannel().deleteMessagesFrom(message.sessionId, message.id);
         if (messagesSessionId === message.sessionId) {
           set((state) => {
             const index = state.messages.findIndex((m) => m.id === message.id);

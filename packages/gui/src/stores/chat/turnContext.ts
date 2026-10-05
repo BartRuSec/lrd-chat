@@ -1,4 +1,4 @@
-import { requireElectron } from '../../utils/requireElectron';
+import { eventsChannel } from '../../utils/eventsChannel';
 import { buildContentParts, buildStoredContentParts, type PreparedAttachment } from '../../utils/contentParts';
 import type { ToolBlock } from '../../utils/turnReducer';
 import type { AttachmentMeta, ChatMessage, FileData, Message } from '../../types';
@@ -31,7 +31,7 @@ export const persistAttachments = async (
   const paired: PairedAttachment[] = [];
   for (const file of attachments) {
     try {
-      paired.push({ file, meta: await requireElectron().addAttachment(userId, file) });
+      paired.push({ file, meta: await eventsChannel().addAttachment(userId, file) });
     } catch (e) {
       console.error('Failed to persist attachment:', e);
       paired.push({ file, meta: null });
@@ -76,7 +76,7 @@ export const buildTurnContext = async ({
   let history: ChatMessage[];
 
   try {
-    const dbMessages = await requireElectron().getMessages(sessionId);
+    const dbMessages = await eventsChannel().getMessages(sessionId);
     // The current turn's ids come from the rows just written, not from the
     // re-read: they are authoritative here, and relying on getMessages to
     // round-trip them would silently skip preparation if it did not.
@@ -124,7 +124,7 @@ export const buildTurnContext = async ({
       if (m.id === userId) {
         history.push({ role: m.role, content: buildContentParts(content, attachments, prepared, attachmentIds) });
       } else if (m.attachments && m.attachments.length > 0) {
-        history.push({ role: m.role, content: await buildStoredContentParts(m, (id) => requireElectron().getFile(id), prepared) });
+        history.push({ role: m.role, content: await buildStoredContentParts(m, (id) => eventsChannel().getFile(id), prepared) });
       } else {
         history.push({ role: m.role, content: m.content });
       }

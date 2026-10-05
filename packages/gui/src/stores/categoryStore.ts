@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Category, CategoryContentInput, ClassifyAllResult, EmbeddingsConfig } from '../types';
-import { requireElectron } from '../utils/requireElectron';
+import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
 import { useChatStore } from './chatStore';
 
@@ -52,7 +52,7 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
   loadCategories: async () => {
     set({ isLoading: true });
     try {
-      const categories = await requireElectron().getCategories();
+      const categories = await eventsChannel().getCategories();
       set({ categories, isLoading: false });
     } catch (e) {
       // Loading is non-fatal — the sidebar falls back to "no categories"
@@ -63,13 +63,13 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
   },
 
   createCategory: async (name: string) => {
-    const category = await requireElectron().createCategory(name); // throws on failure — the caller toasts
+    const category = await eventsChannel().createCategory(name); // throws on failure — the caller toasts
     set((state) => ({ categories: [...state.categories, category] })); // the DB appends at the end
     return category;
   },
 
   renameCategory: async (id: string, name: string) => {
-    await requireElectron().renameCategory(id, name); // throws on failure (incl. unknown id) — the caller toasts
+    await eventsChannel().renameCategory(id, name); // throws on failure (incl. unknown id) — the caller toasts
     set((state) => ({
       categories: state.categories.map((c) =>
         c.id === id ? { ...c, name, updatedAt: Date.now() } : c
@@ -93,7 +93,7 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
       }
     }
 
-    await requireElectron().deleteCategory(id, mode); // throws on failure — the caller toasts
+    await eventsChannel().deleteCategory(id, mode); // throws on failure — the caller toasts
 
     if (mode === 'with-sessions') {
       // An empty category → ids === [] → the purge's empty guard no-ops.
@@ -110,7 +110,7 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
   },
 
   reorderCategories: async (orderedIds: string[]) => {
-    await requireElectron().reorderCategories(orderedIds); // throws on failure — the caller toasts
+    await eventsChannel().reorderCategories(orderedIds); // throws on failure — the caller toasts
     const position = new Map(orderedIds.map((id, index) => [id, index]));
     set((state) => {
       const reordered = state.categories
@@ -124,7 +124,7 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
   },
 
   setCategoryCollapsed: async (id: string, collapsed: boolean) => {
-    await requireElectron().setCategoryCollapsed(id, collapsed); // throws on failure (incl. unknown id) — the caller toasts
+    await eventsChannel().setCategoryCollapsed(id, collapsed); // throws on failure (incl. unknown id) — the caller toasts
     set((state) => ({
       categories: state.categories.map((c) => (c.id === id ? { ...c, collapsed } : c)),
     }));
@@ -139,12 +139,12 @@ export const useCategoryStore = create<CategoryState>()((set, get) => ({
   },
 
   setCategoryContent: async (id: string, content: CategoryContentInput) => {
-    const updated = await requireElectron().setCategoryContent(id, content); // throws on failure (incl. unknown id, the active-classify cap) — the caller toasts
+    const updated = await eventsChannel().setCategoryContent(id, content); // throws on failure (incl. unknown id, the active-classify cap) — the caller toasts
     set((state) => ({ categories: state.categories.map((c) => (c.id === id ? updated : c)) }));
   },
 
   classifyAll: async (limit, embeddingsConfig, reload = true) => {
-    const result = await requireElectron().classifyAll(limit, embeddingsConfig); // throws on failure — the caller toasts
+    const result = await eventsChannel().classifyAll(limit, embeddingsConfig); // throws on failure — the caller toasts
     // A bulk op can change many rows at once — unlike the single-session
     // per-turn path (sessionStore.applyAutoAssignedCategory), a full refresh
     // here is the appropriate tradeoff. Skipped when `reload` is false.
