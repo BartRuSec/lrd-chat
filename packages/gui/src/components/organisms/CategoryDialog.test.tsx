@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import CategoryDialog from './CategoryDialog';
 import type { Category } from '../../types';
 import { useCategoryStore } from '../../stores/categoryStore';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 
 const makeCategory = (over: Partial<Category> = {}): Category => ({
@@ -32,10 +32,10 @@ describe('CategoryDialog', () => {
     // incidentally touch the Auto-classify switch — default to a "ready"
     // embeddings baseline (Local mode, model downloaded) so the switch is
     // visible; the hide-when-not-ready behavior gets its own describe block.
-    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
+    seedBackendSettings({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
   });
   afterEach(() => {
-    useSettingsStore.setState({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
+    seedBackendSettings({ apiType: 'openai', embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
   });
 
   it('create mode: title "New Category", empty field, Save disabled until non-empty', () => {
@@ -81,7 +81,7 @@ describe('CategoryDialog', () => {
   });
 
   it('does not default a NEW category to Auto-classify ON when embeddings are not ready', () => {
-    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
+    seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
     const { onSubmit } = renderDialog();
     fireEvent.change(screen.getByTestId('category-dialog-name'), { target: { value: 'Work' } });
     fireEvent.click(screen.getByTestId('category-dialog-save'));
@@ -153,30 +153,30 @@ describe('CategoryDialog', () => {
 
   describe('no embeddings backend usable — hidden, not disabled', () => {
     it('hides the Auto-classify switch (Local mode, no model downloaded) and shows a hint instead', () => {
-      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
+      seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
       renderDialog();
       expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
       expect(screen.getByTestId('category-dialog-no-embeddings-hint')).toBeInTheDocument();
     });
 
     it('hides the Auto-classify switch (API mode, Anthropic connection)', () => {
-      useSettingsStore.setState({ embeddingsProvider: 'api', apiType: 'anthropic', embeddingsModel: 'text-embedding-3-small' });
+      seedBackendSettings({ embeddingsProvider: 'api', apiType: 'anthropic', embeddingsModel: 'text-embedding-3-small' });
       renderDialog();
       expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
     });
 
     it('hides the Auto-classify switch (API mode, no model typed)', () => {
-      useSettingsStore.setState({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: '' });
+      seedBackendSettings({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: '' });
       renderDialog();
       expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
     });
 
     it('shows the switch again once a local model is ready', () => {
-      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
+      seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: false });
       const { utils } = renderDialog();
       expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
 
-      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      seedBackendSettings({ localEmbeddingsModelReady: true });
       utils.rerender(<CategoryDialog open onClose={vi.fn()} category={null} onSubmit={vi.fn()} />);
       expect(screen.getByLabelText('Auto-classify')).toBeInTheDocument();
     });
@@ -184,7 +184,7 @@ describe('CategoryDialog', () => {
 
   describe('global auto-classify switch (Settings → Advanced) off', () => {
     it('hides the per-category switch and shows a distinct hint, even though embeddings are ready', () => {
-      useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: false });
+      seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: false });
       renderDialog();
       expect(screen.queryByLabelText('Auto-classify')).not.toBeInTheDocument();
       expect(screen.getByText('Auto-classify is turned off in Settings.')).toBeInTheDocument();

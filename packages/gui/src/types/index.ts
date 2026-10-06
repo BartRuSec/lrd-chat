@@ -207,10 +207,10 @@ export type ApiType = 'openai' | 'anthropic';
  * through the `@lrdchat-electron/*` alias, the same way `LRDChatAPI` below
  * comes from `@lrdchat-electron/preload`); this re-export keeps every
  * existing `import type { Settings } from '../types'` working. The renderer
- * store is a mirror of the main-process settings store — it no longer keeps
- * its own copy of the fields or a `localStorage`-persisted default.
+ * reads them through `useBackendSettings` — it keeps no copy of the fields in
+ * a store and no `localStorage`-persisted default.
  */
-export type { AppSettings as Settings } from '@lrdchat-electron/settings/settings.types';
+export type { AppSettings as Settings, SettingsSnapshot } from '@lrdchat-electron/settings/settings.types';
 
 /**
  * Categorization of a connection-test failure. The IPC handler is the

@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { getDbDir } from '../db/db.js';
 import type { EmbeddingsConfig } from '../types.js';
-import { DEFAULT_SETTINGS, type AppSettings } from './settings.types.js';
+import { isModelDownloaded } from '../embeddings/embeddings.js';
+import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './settings.types.js';
 import { readSettings, writeSettings } from './settings.data.js';
 
 /**
@@ -142,27 +143,39 @@ export const getEmbeddingsConfig = (): EmbeddingsConfig => {
   };
 };
 
+/**
+ * What the renderer receives: the settings plus live device state derived
+ * here, so the renderer never has to correlate two async reads (the model id
+ * and whether that model is on disk arrive together).
+ */
+export const toSnapshot = (settings: AppSettings): SettingsSnapshot => ({
+  ...settings,
+  localEmbeddingsModelReady: Boolean(
+    settings.localEmbeddingsModelId && isModelDownloaded(settings.localEmbeddingsModelId),
+  ),
+});
+
 // Channel wrappers — the exact `Failed to X: ${error}` context the IPC layer
 // used to add (see `sessions/sessions.ts`'s `*Channel` functions).
-const getSettingsChannel = (): AppSettings => {
+const getSettingsChannel = (): SettingsSnapshot => {
   try {
-    return getSettings();
+    return toSnapshot(getSettings());
   } catch (error) {
     throw new Error(`Failed to get settings: ${error}`);
   }
 };
 
-const updateSettingsChannel = (partial: Partial<AppSettings>): AppSettings => {
+const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot => {
   try {
-    return updateSettings(partial);
+    return toSnapshot(updateSettings(partial));
   } catch (error) {
     throw new Error(`Failed to update settings: ${error}`);
   }
 };
 
-const resetSettingsChannel = (): AppSettings => {
+const resetSettingsChannel = (): SettingsSnapshot => {
   try {
-    return resetSettings();
+    return toSnapshot(resetSettings());
   } catch (error) {
     throw new Error(`Failed to reset settings: ${error}`);
   }

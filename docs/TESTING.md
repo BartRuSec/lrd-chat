@@ -8,7 +8,7 @@ The E2E suite is **fully offline** — no live AI backend, no Electron, no SQLit
 
 Test files are colocated with their source: `*.test.ts` beside stores/hooks/utils/IPC, `*.test.tsx` beside components (inside their Atomic-Design tier directory). The GUI runs in `jsdom` with `globals: true` and `setupFiles: ['./src/test/setup.ts']`; the electron package runs node-side with `include: ['src/**/*.test.ts']`.
 
-`packages/gui/src/test/setup.ts` pulls in `@testing-library/jest-dom/vitest` and mocks `localStorage` (required — `settingsStore` uses zustand `persist`).
+`packages/gui/src/test/setup.ts` pulls in `@testing-library/jest-dom/vitest` and mocks `localStorage` (required — `uiStore` uses zustand `persist`).
 
 Components render with `@testing-library/react`; stores and hooks are exercised through `renderHook` + `act()`.
 

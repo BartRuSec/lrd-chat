@@ -26,7 +26,7 @@ import {
 } from '@lrdchat/constants';
 import type { ApiType, CalibrationEligibility, CalibrationOutcome, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
 import { eventsChannel } from '../../utils/eventsChannel';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { useBackendSettings } from '../../hooks/useBackendSettings';
 import { isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
 import InfoTooltip from '../atoms/InfoTooltip';
@@ -94,8 +94,9 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const [thresholdInput, setThresholdInput] = useState(String(matchThreshold));
   const [marginInput, setMarginInput] = useState(String(matchMargin));
 
-  const localEmbeddingsModelReady = useSettingsStore((s) => s.localEmbeddingsModelReady);
-  const storedEmbeddingsModel = useSettingsStore((s) => s.embeddingsModel);
+  const { settings: backendSettings, refresh: refreshSettings } = useBackendSettings();
+  const localEmbeddingsModelReady = backendSettings?.localEmbeddingsModelReady ?? false;
+  const storedEmbeddingsModel = backendSettings?.embeddingsModel;
   const embeddingsReady = isEmbeddingsReady({ embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
   const autoClassifyChecked = isAutoClassifyEnabled({ autoClassifyEnabled, embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
 
@@ -136,7 +137,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     eventsChannel().downloadLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
-        return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+        return refreshSettings();
       })
       .catch((e) => console.error('Failed to download embedding model:', e))
       .finally(() => {
@@ -150,7 +151,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
     eventsChannel().deleteLocalEmbeddingModel(localEmbeddingsModelId)
       .then(() => {
         refreshModels();
-        return useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
+        return refreshSettings();
       })
       .catch((e) => console.error('Failed to delete embedding model:', e))
       .finally(() => setDeleting(false));

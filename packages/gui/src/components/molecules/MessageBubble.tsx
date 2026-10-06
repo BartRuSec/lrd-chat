@@ -8,7 +8,7 @@ import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
 import ToolCallList from './ToolCallList';
 import type { Message } from '../../types';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { useBackendSettings } from '../../hooks/useBackendSettings';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
@@ -37,7 +37,7 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
   const timeString = formatTime(message.createdAt);
   // Per-request model with a fallback to the last configured model, so the
   // label still shows something meaningful for legacy rows (model → NULL).
-  const selectedModel = useSettingsStore((s) => s.selectedModel);
+  const selectedModel = useBackendSettings().settings?.selectedModel ?? '';
   const forkSession = useSessionStore((s) => s.forkSession);
   const showToast = useUiStore((s) => s.showToast);
   const revertToMessage = useChatStore((s) => s.revertToMessage);

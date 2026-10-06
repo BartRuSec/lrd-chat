@@ -29,10 +29,14 @@ const mockUiState = {
 const lastToastMessage = (): string | undefined =>
   mockUiState.showToast.mock.calls[mockUiState.showToast.mock.calls.length - 1]?.[0]?.message as string | undefined;
 
-vi.mock('../../stores/settingsStore', () => ({
-  useSettingsStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
+vi.mock('../../stores/connectionStore', () => ({
+  useConnectionStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
     selector(mockStoreState as unknown as Record<string, unknown>),
   ),
+}));
+
+vi.mock('../../hooks/useBackendSettings', () => ({
+  useBackendSettings: () => ({ settings: { selectedModel: mockStoreState.selectedModel } }),
 }));
 
 vi.mock('../../stores/uiStore', () => ({

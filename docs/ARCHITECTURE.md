@@ -100,7 +100,7 @@ Architectural wiring only:
 | App shell, store/hook/theme wiring, connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]` | `App.tsx` (root) |
 | AppBar + Toolbar (menu button, model selector, theme toggle, settings gear) | `layouts/AppTopBar.tsx` |
 | Settings `Dialog` body, composed of the per-section organisms; blur-autosave | `organisms/SettingsPanel.tsx` |
-| Model selection gated on `settingsStore.connectionStatus` | `organisms/AppBarModelSelector.tsx` |
+| Model selection gated on `connectionStore.connectionStatus` | `organisms/AppBarModelSelector.tsx` |
 | Session list + categories (grouped tree: top-level block first, then one bold `CategoryHeader` per category in user-defined order; per-category collapse/expand (persisted), drag-reorder of sessions and categories — incl. moving sessions between/within categories and multi-select drag; create/rename/delete, menu + DnD move-to-category) | `organisms/Sidebar.tsx` → `molecules/SessionRow.tsx`, `molecules/CategoryHeader` |
 | Message area, streaming/thinking bubble, tool chips, artifacts | `organisms/ChatWindow.tsx` → `organisms/MessageList.tsx` |
 | React error boundary (the one class component) | `layouts/ErrorBoundary.tsx` |
@@ -111,13 +111,13 @@ Architectural wiring only:
 |---|---|---|
 | `chatStore` | Messages, `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Background sessions are written **straight to the DB** via `eventsChannel().addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
 | `sessionStore` | Session list, active + pending session, CRUD, `switchSession`, orphan detection, `reorderSessions()`, `recoverInterruptedGenerations()` | `deleteSession` removes the session synchronously and does **not** re-read the DB afterwards (a refresh resurrects ghost rows); it calls `abortSession(id)` before `eventsChannel().deleteSession(id)` so the post-abort persist path finds the session already gone. `reorderSessions(orderedIds)` persists first (rethrows to the caller for the toast), then reorders the local `sessions` by that id list; ids absent from the list — the hidden pending "New Chat" — stay on top. Recovery coalesces concurrent calls through a module-level `recoveryInFlight` promise (StrictMode double-mounts). |
-| `settingsStore` | `apiEndpoint`, `apiKey`, `apiType`, `systemPrompt`, `temperature`, `maxTokens`, `selectedModel`, the fetched `models` cache, `connectionStatus`, `checkBackendConnection()` | A **mirror** of the main-process settings module — no `persist`, no `localStorage`. `loadSettings()` fetches the full settings (decrypted key included) via `settings:get` and sets the `settingsLoaded` flag that gates App startup effects and the SettingsPanel render. Every write round-trips through `settings:update` and refreshes local state from the response — never a bare `set`. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
+| `connectionStore` | `models` (fetched cache), `connectionStatus`, `checkBackendConnection()`, `switchModel`, `testConnection`, `resetForEndpointSwitch` | Transient renderer state about the AI backend — **not** settings. Settings are read through the `useBackendSettings` hook (see below), never a store. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
 | `uiStore` | `sidebarOpen`, `sidebarWidth`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` / `setSidebarWidth()`, and the app's ONE notification slot (`toasts`, `showToast()`, `dismissToast()`) | `partialize` persists `theme`, `sidebarOpen` and `sidebarWidth` — toasts are transient and must stay out. `toasts` holds **at most one** entry: `showToast` replaces what is on screen rather than queueing behind it, so a stale success never sits in front of a fresh failure — and dismissing that failure cannot bring the stale one back. |
 | `mcpStore` | MCP server list + live statuses | Not persisted — the settings store (main process) is the source of truth. `refreshUntilSettled()` is a bounded, single-flight settle-poll (1.5 s interval, ≤ 20 s cap) wired into `loadServers()` so a stuck `connecting` dot always resolves. `addServer`/`updateServer` **resolve to whether the write succeeded** (failures raise a toast) — the edit dialog uses that to decide whether to close.
 | `categoryStore` | Session categories (list, create, rename, delete both modes, reorder) | Not persisted — SQLite (the `categories` table) is the source of truth, loaded on mount (mirrors `mcpStore`). `deleteCategory(id, mode)` snapshots the category's session ids, aborts in-flight generations (`'with-sessions'` only), then purges or nulls them through `sessionStore` — `purgeSessionsFromState(ids)` for `'with-sessions'` (a no-op when the category was empty), `categoryId: null` mapping for `'only'` (store hygiene; the FK already did it in the DB). Cross-store reads via `getState()` — no import cycle. | |
 
 Pattern: `create<State>()` with selectors for granular re-renders.
-`settingsStore` is a thin **mirror** of the main process's settings module (`packages/electron/src/settings/` — the single owner; everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage). It loads once at startup, and every write round-trips through IPC (`settings:update`); transient `connectionStatus`/`models` are never sent back down.
+Settings are owned by the main process (`packages/electron/src/settings/` — everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage) and are **not** held in zustand. `hooks/useBackendSettings.ts` keeps a module-level copy of the last `settings:get`/`update`/`reset` response (shared via `useSyncExternalStore`; no initial values, `settings` is `null` until the first response, every write round-trips). Each response is a `SettingsSnapshot`: the settings plus `localEmbeddingsModelReady`, derived in main from the on-disk model check, so the model id and its readiness always arrive together. Non-React code uses `fetchSettings()` / `updateBackendSettings()` instead of a cached copy. `useSettings()` is a facade over `useBackendSettings` + `connectionStore`.
 
 #### sessionStore — pending session + recovery
 
@@ -210,7 +210,7 @@ interface StreamEnvelope { sessionId: string; turnId: string; round: number; eve
 | `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration** |
 | `useStreamEvents` | The app's single `onStreamEvent` subscription, mounted once in `App.tsx`; forwards every envelope to `chatStore.applyStreamEvent` |
 | `useSessions` | Selectors from sessionStore + loadSessions, createSession, **filtered displayedSessions**, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (all derived from `chatStore.turns` and `pendingResponses`) |
-| `useSettings` | Selectors from settingsStore (incl. `apiKey`, `connectionStatus`) + updateSetting, resetSettings, switchModel, testConnection, resetForEndpointSwitch, **checkBackendConnection** |
+| `useSettings` | `useBackendSettings` snapshot (incl. `apiKey`, `localEmbeddingsModelReady`) + `connectionStore.connectionStatus` + updateSetting, resetSettings, switchModel, testConnection, resetForEndpointSwitch, **checkBackendConnection** |
 | `useAutoResolveIndicators` | Interval-based cleanup (30s) for `pendingResponses` entries older than 5 minutes (TTL backstop — the normal path is viewing the session, see above); returns cleanup function for unmount |
 | `useCategories` | Selectors from `categoryStore` + `loadCategories`, `createCategory`, `renameCategory`, `deleteCategory`, `reorderCategories`, `setCategoryCollapsed` |
 
@@ -239,7 +239,7 @@ Settings persist on field blur (`SettingsPanel.tsx` → `handleSaveOnBlur()`); t
 - **API-key race guard**: `apiKey` is sent only when the store already holds one (`if (apiKey) updateSetting('apiKey', localApiKey)`). `loadSettings()` populates the store asynchronously on mount, so blurring before it resolves would otherwise delete the encrypted key file on main.
 - **Endpoint-switch reset** (aborts the active session, clears the chat) runs only when the endpoint is **valid** and differs from the persisted one — an invalid blur must not be able to abort a session.
 - **Connectivity re-check** is owned by `App.tsx`'s `[apiEndpoint, apiKey, apiType]` effect, never by the blur handler.
-- **Persistence** goes through `settingsStore.updateSetting` → the `settings:update` IPC — the main process owns the write (`settings.json` + the encrypted `apikey.enc` for the key) and returns the fresh full settings, which the store applies.
+- **Persistence** goes through `useSettings().updateSetting` (`useBackendSettings.update`) → the `settings:update` IPC — the main process owns the write (`settings.json` + the encrypted `apikey.enc` for the key) and returns the fresh full settings, which the hook applies.
 
 ## IPC Bridge
 
@@ -576,7 +576,7 @@ App reload / SPA navigation
 ### AI Backend (OpenAI / Anthropic-compatible)
 
 - **Endpoint**: `http://localhost:8000/v1` (OpenAI-compatible by default, currently MTPLX proxy) — defined in `DEFAULT_API_ENDPOINT` (`packages/shared/src/constants.ts`)
-- **API type**: user-selectable in Settings — `openai` (default, `POST /v1/chat/completions`) or `anthropic` (Standard Messages API, `POST /v1/messages`); stored in `settingsStore.apiType`, defaults to `DEFAULT_API_TYPE` (`'openai'`). The app talks to one endpoint; `apiType` only switches the request/response format and auth scheme
+- **API type**: user-selectable in Settings — `openai` (default, `POST /v1/chat/completions`) or `anthropic` (Standard Messages API, `POST /v1/messages`); stored in the main-process settings (`apiType`), defaults to `DEFAULT_API_TYPE` (`'openai'`). The app talks to one endpoint; `apiType` only switches the request/response format and auth scheme
 - **Auth**: OpenAI — `Authorization: Bearer <apiKey>`; Anthropic — `x-api-key: <apiKey>` + `anthropic-version: <ANTHROPIC_VERSION>`
 - **Anthropic pure module**: `packages/electron/src/ipc/anthropic.ts` (URL builder, auth headers, `buildAnthropicRequestBody` — hoists the system prompt to top-level `system`, requires `max_tokens`, normalizes content blocks — and SSE parsers `parseAnthropicSSEData`/`parseAnthropicTitleText`)
 - **Dynamic endpoint**: Users can configure a custom endpoint (and API key) via the Settings dialog (gear icon in the AppBar); the app re-checks connectivity whenever the saved endpoint/key/API type changes
@@ -632,7 +632,7 @@ eventsChannel().getMessages(sessionId) [DB = source of truth; current user turn 
   → electron.streamMessage(sessionId, turnId, window, ...)   [ai:stream payload `messages: ChatMessage[]`]
 ```
 
-**Token budget source:** `maxContextTokens` comes from the endpoint's `/v1/models` (`max_context_tokens`), cached in `settingsStore.models` (populated by the `App.tsx` connection effect and the Settings panel fetch — no extra IPC round-trip). Endpoints not reporting it fall back to `DEFAULT_CONTEXT_TOKENS = 8192`.
+**Token budget source:** `maxContextTokens` comes from the endpoint's `/v1/models` (`max_context_tokens`), cached in `connectionStore.models` (populated by the `App.tsx` connection effect and the Settings panel fetch — no extra IPC round-trip). Endpoints not reporting it fall back to `DEFAULT_CONTEXT_TOKENS = 8192`.
 
 **Guards:** an empty `messages` array is rejected in main with an `error` event (`kind: 'empty-messages'`) before any fetch. The heuristic can under-estimate tokens for CJK/code-heavy text; such requests surface through the same `error` path (a toast plus a `⚠ Generation failed` marker — see [Turn settlement policy](#turn-settlement-policy)).
 
@@ -671,11 +671,11 @@ Since `AbortController` signals cannot cross IPC boundaries, a dedicated event i
 
 ### Backend connectivity gate
 
-`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `settingsStore` (`selectedModel`, `models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). It takes no props: a failed switch goes to `uiStore.showToast`, the app's one notification surface.
+`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `useBackendSettings` (`selectedModel`) and `connectionStore` (`models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). It takes no props: a failed switch goes to `uiStore.showToast`, the app's one notification surface.
 
 `isDisabled = connectionStatus !== 'connected' || isSwitching || models.length === 0`, so a connected backend reporting zero models still disables the selector. The three rendered states are described in [USER-GUIDE.md](USER-GUIDE.md#model-selection).
 
-**`settingsStore.checkBackendConnection()`:**
+**`connectionStore.checkBackendConnection()`:**
 
 ```
 → no window.electron / invalid URL format → 'disconnected' (no IPC call at all)
@@ -689,11 +689,11 @@ The stale-response guard re-compares endpoint/apiKey/apiType after the `await`; 
 
 It is triggered from: `App.tsx`'s `useEffect` on `[apiEndpoint, apiKey, apiType]` (startup plus every saved change — blur-autosave means there is no Save button to hook), the **Retry** button in the selector's hint, and `chatStore.handleStreamError` fire-and-forget (so a backend that dies mid-session flips the selector back).
 
-Switching a model calls `settingsStore.switchModel(id)` — an IPC round-trip (`settings:update`), never a local-only write. There is no backend load/unload call.
+Switching a model calls `connectionStore.switchModel(id)` — an IPC round-trip (`settings:update`), never a local-only write. There is no backend load/unload call.
 
 **Constraints:**
 - The gate reuses `ai:getModels` as a side-effect-free probe — **do not add a channel for it**, and do not switch it to the heavier `ai:testConnection`.
-- `connectionStatus` lives in `settingsStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is transient mirror state — never sent back down to the main process.
+- `connectionStatus` lives in `connectionStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is transient mirror state — never sent back down to the main process.
 - The `ModelSelector` **inside** `SettingsPanel` is intentionally **not** gated: it is the surface where the user fixes a broken backend.
 
 ## MCP Subsystem

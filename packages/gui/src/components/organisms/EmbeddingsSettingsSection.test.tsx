@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 import type { LocalEmbeddingModelStatus } from '../../types';
 
 const MODELS: LocalEmbeddingModelStatus[] = [
@@ -10,7 +10,7 @@ const MODELS: LocalEmbeddingModelStatus[] = [
 ];
 
 const mockListModels = vi.fn().mockResolvedValue(MODELS);
-const mockIsModelReady = vi.fn().mockResolvedValue(false);
+const mockGetSettings = vi.fn();
 const mockDownloadModel = vi.fn().mockResolvedValue(undefined);
 const mockOnProgress = vi.fn(() => () => {});
 const mockCheckEligibility = vi.fn().mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] });
@@ -26,7 +26,7 @@ const mockOnCentroidRebuildStatus = vi.fn((cb: (status: { pendingCount: number }
 
 vi.stubGlobal('electron', {
   listLocalEmbeddingModels: mockListModels,
-  isLocalEmbeddingModelReady: mockIsModelReady,
+  getSettings: mockGetSettings,
   downloadLocalEmbeddingModel: mockDownloadModel,
   onEmbedDownloadProgress: mockOnProgress,
   checkCalibrationEligibility: mockCheckEligibility,
@@ -60,10 +60,19 @@ describe('EmbeddingsSettingsSection', () => {
     mockCheckEligibility.mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] });
     mockRefreshCentroids.mockResolvedValue(undefined);
     rebuildStatusListener = null;
-    // The component drives post-download readiness through the real settings
-    // store (refreshLocalEmbeddingsReadiness), which reads the store's
-    // localEmbeddingsModelId — seed it so the probe targets the expected model.
-    useSettingsStore.setState({
+    // Post-download readiness comes from the main process: the component
+    // re-reads `settings:get`, whose snapshot carries `localEmbeddingsModelReady`.
+    mockGetSettings.mockResolvedValue({
+      apiEndpoint: '',
+      systemPrompt: '',
+      temperature: 0,
+      maxTokens: 0,
+      selectedModel: '',
+      apiType: 'openai',
+      localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+      localEmbeddingsModelReady: true,
+    });
+    seedBackendSettings({
       localEmbeddingsModelReady: false,
       localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
     });
@@ -92,7 +101,7 @@ describe('EmbeddingsSettingsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
 
     expect(mockDownloadModel).toHaveBeenCalledWith('Xenova/multilingual-e5-small');
-    await waitFor(() => expect(mockIsModelReady).toHaveBeenCalled());
+    await waitFor(() => expect(mockGetSettings).toHaveBeenCalled());
   });
 
   it('switching to API mode shows the manual model-id text field instead of the picker', () => {
@@ -217,7 +226,7 @@ describe('EmbeddingsSettingsSection', () => {
     });
 
     it('is enabled and reflects the setting once an embeddings backend is ready', () => {
-      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      seedBackendSettings({ localEmbeddingsModelReady: true });
       render(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
       const toggle = screen.getByLabelText('Enable auto-classification');
       expect(toggle).not.toBeDisabled();
@@ -225,7 +234,7 @@ describe('EmbeddingsSettingsSection', () => {
     });
 
     it('clicking it forwards the new value to the parent', () => {
-      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      seedBackendSettings({ localEmbeddingsModelReady: true });
       const props = makeProps();
       render(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
       fireEvent.click(screen.getByLabelText('Enable auto-classification'));
@@ -268,7 +277,7 @@ describe('EmbeddingsSettingsSection', () => {
     });
 
     it('is enabled once eligible AND an embeddings backend is ready, and running it shows the proposed values', async () => {
-      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      seedBackendSettings({ localEmbeddingsModelReady: true });
       mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
       mockCalibrateMatching.mockResolvedValue({
         eligible: true,
@@ -284,7 +293,7 @@ describe('EmbeddingsSettingsSection', () => {
     });
 
     it('Apply forwards the proposed threshold/margin to the parent and closes the dialog', async () => {
-      useSettingsStore.setState({ localEmbeddingsModelReady: true });
+      seedBackendSettings({ localEmbeddingsModelReady: true });
       mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
       mockCalibrateMatching.mockResolvedValue({
         eligible: true,

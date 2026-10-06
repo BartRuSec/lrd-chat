@@ -1,6 +1,7 @@
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useSessionStore } from '../sessionStore';
-import { useSettingsStore } from '../settingsStore';
+import { useConnectionStore } from '../connectionStore';
+import { fetchSettings } from '../../hooks/useBackendSettings';
 import { useUiStore } from '../uiStore';
 import { isNewChatName } from '../../utils/naming';
 import { formatGenerationError } from '../../utils/generationErrors';
@@ -81,7 +82,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
       const model =
         status === 'done'
           ? turn.model
-          : turn.model || useSettingsStore.getState().selectedModel || undefined;
+          : turn.model || (await fetchSettings())?.selectedModel || undefined;
       await eventsChannel()
         .addMessage({
           id: crypto.randomUUID(),
@@ -104,8 +105,8 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
 
   if (status === 'error') {
     // The backend may have gone away mid-session — re-check connectivity
-    // (fire-and-forget; only mutates settingsStore).
-    useSettingsStore.getState().checkBackendConnection().catch(() => {});
+    // (fire-and-forget; only mutates connectionStore).
+    useConnectionStore.getState().checkBackendConnection().catch(() => {});
 
     const message = formatGenerationError(turn.error?.kind ?? 'other', turn.error?.status);
     const session = sessionStore.sessions.find((s) => s.id === sessionId);

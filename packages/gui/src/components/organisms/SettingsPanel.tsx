@@ -46,7 +46,6 @@ const SettingsPanel: React.FC = () => {
     embeddingsMatchThreshold,
     embeddingsMatchMargin,
     autoClassifyEnabled,
-    refreshLocalEmbeddingsReadiness,
     updateSetting,
     resetSettings,
     testConnection,
@@ -140,7 +139,6 @@ const SettingsPanel: React.FC = () => {
 
   const handleLocalEmbeddingsModelIdChange = async (modelId: string): Promise<void> => {
     await updateSetting('localEmbeddingsModelId', modelId);
-    void refreshLocalEmbeddingsReadiness();
   };
 
   const handleTest = async () => {
@@ -237,7 +235,6 @@ const SettingsPanel: React.FC = () => {
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
     setEmbeddingsSectionKey((k) => k + 1);
-    void refreshLocalEmbeddingsReadiness();
     openSnackbar('Settings reset to defaults', 'success');
   };
 

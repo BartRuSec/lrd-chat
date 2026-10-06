@@ -32,7 +32,12 @@ vi.mock('electron', () => ({
   safeStorage: mockSafeStorage,
 }));
 
-const { getSettings, updateSettings, resetSettings, getEmbeddingsConfig } =
+const mockIsModelDownloaded = vi.fn((_id: string) => false);
+vi.mock('../embeddings/embeddings.js', () => ({
+  isModelDownloaded: (id: string) => mockIsModelDownloaded(id),
+}));
+
+const { getSettings, updateSettings, resetSettings, getEmbeddingsConfig, toSnapshot, SETTINGS_EVENTS } =
   await import('./settings.js');
 
 const apiKeyFile = () => path.join(tmpDir, 'apikey.enc');
@@ -134,6 +139,35 @@ describe('settings (main-process owner)', () => {
       expect(cfg.autoClassifyEnabled).toBe(true);
       // No `embeddingsMatchThreshold`-shaped key leaks into EmbeddingsConfig.
       expect(cfg).not.toHaveProperty('embeddingsMatchThreshold');
+    });
+  });
+
+  describe('settings snapshot (derived device state)', () => {
+    const channel = (name: string) => SETTINGS_EVENTS.find((e) => e.channel === name)!.handler as (...a: unknown[]) => { localEmbeddingsModelReady: boolean };
+
+    it('reports localEmbeddingsModelReady from the on-disk check for the stored model id', () => {
+      state.settings = { localEmbeddingsModelId: 'Xenova/multilingual-e5-small' };
+      mockIsModelDownloaded.mockReturnValue(true);
+      expect(toSnapshot(getSettings()).localEmbeddingsModelReady).toBe(true);
+      expect(mockIsModelDownloaded).toHaveBeenCalledWith('Xenova/multilingual-e5-small');
+    });
+
+    it('is false when the model is not downloaded or no model id is stored', () => {
+      state.settings = { localEmbeddingsModelId: 'm' };
+      mockIsModelDownloaded.mockReturnValue(false);
+      expect(toSnapshot(getSettings()).localEmbeddingsModelReady).toBe(false);
+      state.settings = { localEmbeddingsModelId: undefined };
+      mockIsModelDownloaded.mockReturnValue(true);
+      expect(toSnapshot({ ...getSettings(), localEmbeddingsModelId: undefined }).localEmbeddingsModelReady).toBe(false);
+    });
+
+    it('settings:get / update / reset all return the snapshot, and readiness is never persisted', () => {
+      state.settings = { localEmbeddingsModelId: 'm' };
+      mockIsModelDownloaded.mockReturnValue(true);
+      expect(channel('settings:get')().localEmbeddingsModelReady).toBe(true);
+      expect(channel('settings:update')({ temperature: 0.1 }).localEmbeddingsModelReady).toBe(true);
+      expect(channel('settings:reset')()).toHaveProperty('localEmbeddingsModelReady');
+      expect(state.settings).not.toHaveProperty('localEmbeddingsModelReady');
     });
   });
 });

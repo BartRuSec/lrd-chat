@@ -64,7 +64,7 @@ const TOP_LEVEL_DROP_ID = '__top-level__';
  *
  * Multi-select mode + selection, the category dialogs and the drag state are
  * transient view state (local `useState`, deliberately NOT a store — no new
- * store, no cycle with the settingsStore → sessionStore dynamic import).
+ * store, no cycle with the connectionStore → sessionStore dynamic import).
  *
  * Search: the name filter is synchronous; the message-CONTENT search is a
  * debounced (300 ms) main-process FTS call, unioned with the name filter,

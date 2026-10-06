@@ -10,7 +10,8 @@ import {
 } from '@mui/material';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { useConnectionStore } from '../../stores/connectionStore';
+import { useBackendSettings } from '../../hooks/useBackendSettings';
 import { useUiStore } from '../../stores/uiStore';
 import type { Model } from '../../types';
 import ConnectionHint from '../molecules/ConnectionHint';
@@ -28,11 +29,11 @@ const AppBarModelSelector: React.FC = () => {
   const [customOpen, setCustomOpen] = useState(false);
   const [customModel, setCustomModel] = useState('');
 
-  const switchModel = useSettingsStore((s) => s.switchModel);
-  const selectedModel = useSettingsStore((s) => s.selectedModel);
-  const models = useSettingsStore((s) => s.models);
-  const connectionStatus = useSettingsStore((s) => s.connectionStatus);
-  const checkBackendConnection = useSettingsStore((s) => s.checkBackendConnection);
+  const switchModel = useConnectionStore((s) => s.switchModel);
+  const selectedModel = useBackendSettings().settings?.selectedModel ?? '';
+  const models = useConnectionStore((s) => s.models);
+  const connectionStatus = useConnectionStore((s) => s.connectionStatus);
+  const checkBackendConnection = useConnectionStore((s) => s.checkBackendConnection);
   const openSettings = useUiStore((s) => s.openSettings);
 
   const selectedModelObj = models.find(

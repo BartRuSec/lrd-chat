@@ -57,8 +57,8 @@ export default defineConfig({
       emptyOutDir: true,
       rollupOptions: {
         input: resolve(__dirname, 'packages/gui/index.html'),
-        // sessionStore is deliberately dynamic-imported in settingsStore to break
-        // the settingsStore↔chatStore↔sessionStore cycle, but it is also statically
+        // sessionStore is deliberately dynamic-imported in connectionStore to break
+        // the connectionStore↔chatStore↔sessionStore cycle, but it is also statically
         // imported, so Rollup notes it won't be split into a lazy chunk. That is
         // expected and harmless — filter out this specific warning.
         onwarn(warning, defaultHandler) {

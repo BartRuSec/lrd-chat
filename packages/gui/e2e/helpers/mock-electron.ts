@@ -84,7 +84,7 @@ function __normalizeMaxToolCalls(v) {
 }
 
 // The mock's on-disk settings (mirrors the main-process DEFAULT_SETTINGS —
-// the renderer's settingsStore mirror loads them via getSettings()).
+// the renderer reads them via getSettings() through useBackendSettings).
 const __DEFAULT_SETTINGS = {
   apiEndpoint: 'http://localhost:8000/v1',
   systemPrompt: '',
@@ -414,19 +414,25 @@ window.electron = {
     return Promise.resolve({ ...session });
   },
 
-  // ── settings (main-process owner; the renderer store is a mirror) ──
+  // ── settings (main-process owner; the renderer reads them via useBackendSettings) ──
+  // Like the real settings:* channels, every response carries the derived
+  // localEmbeddingsModelReady (is the selected local model downloaded).
+  __settingsSnapshot() {
+    const m = this.__embedModels.find((x) => x.id === this._settings.localEmbeddingsModelId);
+    return { ...this._settings, localEmbeddingsModelReady: !!(m && m.downloaded) };
+  },
   getSettings() {
-    return Promise.resolve({ ...this._settings });
+    return Promise.resolve(this.__settingsSnapshot());
   },
   updateSettings(partial) {
     Object.assign(this._settings, partial);
     __saveMockState();
-    return Promise.resolve({ ...this._settings });
+    return Promise.resolve(this.__settingsSnapshot());
   },
   resetSettings() {
     this._settings = { ...__DEFAULT_SETTINGS };
     __saveMockState();
-    return Promise.resolve({ ...this._settings });
+    return Promise.resolve(this.__settingsSnapshot());
   },
   // Chat content search — mirrors the real contract (case-insensitive
   // substring over user/assistant message content, grouped per session).

@@ -9,7 +9,8 @@ import type {
 import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
 import { useCategoryStore } from './categoryStore';
-import { useSettingsStore } from './settingsStore';
+import { useConnectionStore } from './connectionStore';
+import { fetchSettings } from '../hooks/useBackendSettings';
 import { buildContextWindow } from '../utils/messageWindow';
 import {
   applyStreamEvent as reduceTurn,
@@ -250,7 +251,9 @@ export const useChatStore = create<ChatState>((set, get) => {
       const trimmed = content.trim();
       if ((!trimmed && !attachments?.length) || !activeSessionId) return;
 
-      const settings = useSettingsStore.getState();
+      // The main process owns the settings — read them fresh at send time.
+      const settings = await fetchSettings();
+      const models = useConnectionStore.getState().models;
 
       // (2) Persist the user message BEFORE streaming — the session must never
       // end with a bare user question even if the process dies mid-generation.
@@ -283,7 +286,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         content: trimmed,
         attachments,
         paired,
-        exposeLocalPaths: settings.exposeAttachmentPaths ?? true,
+        exposeLocalPaths: settings?.exposeAttachmentPaths ?? true,
         fallbackMessages: get().messages,
         onPreparingChange: (preparing) => {
           const turn = get().turns.get(sessionId);
@@ -297,12 +300,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       putTurn(sessionId, withPreparedTools(openTurn, preparedTools));
 
       const { window: contextWindow } = buildContextWindow(
-        settings.systemPrompt,
+        settings?.systemPrompt ?? '',
         history,
-        settings.contextTokens ??
-          settings.models.find((m) => m.id === settings.selectedModel || m.name === settings.selectedModel)
+        settings?.contextTokens ??
+          models.find((m) => m.id === settings?.selectedModel || m.name === settings?.selectedModel)
             ?.maxContextTokens,
-        settings.maxTokens,
+        settings?.maxTokens ?? 0,
       );
 
       // Connection/generation settings are main-process-owned — the stream

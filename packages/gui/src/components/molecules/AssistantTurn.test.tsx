@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import AssistantTurn from './AssistantTurn';
 import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 
 const turnWith = (overrides: Partial<TurnState>): TurnState => ({
   ...createTurn('s1', 't1', 'streaming', 0),
@@ -11,7 +11,7 @@ const turnWith = (overrides: Partial<TurnState>): TurnState => ({
 
 describe('AssistantTurn', () => {
   beforeEach(() => {
-    useSettingsStore.setState({ selectedModel: 'local-model' });
+    seedBackendSettings({ selectedModel: 'local-model' });
   });
 
   it('streams the answer text with a cursor while the turn is open', () => {

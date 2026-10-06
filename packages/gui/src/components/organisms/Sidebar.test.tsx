@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
 import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -1373,7 +1373,7 @@ describe('Sidebar — categories', () => {
     // "Autoclassify" needs SOME embeddings backend usable, same gate as
     // CategoryDialog's Auto-classify switch — default this suite to "ready"
     // (Local mode, model downloaded) so it isn't hidden in every test here.
-    useSettingsStore.setState({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
+    seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (window as any).electron = {
       createSession: vi.fn(),
@@ -1752,7 +1752,7 @@ describe('Sidebar — categories', () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
-    useSettingsStore.setState({ autoClassifyEnabled: false });
+    seedBackendSettings({ autoClassifyEnabled: false });
     render(<Sidebar />);
     expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });

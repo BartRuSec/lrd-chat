@@ -46,8 +46,6 @@ const mockSettingsState = {
   models: [],
   connectionStatus: 'disconnected' as const,
   checkBackendConnection: mockCheckBackendConnection,
-  loadSettings: vi.fn().mockResolvedValue(undefined),
-  refreshLocalEmbeddingsReadiness: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock('./stores/uiStore', () => ({
@@ -78,13 +76,24 @@ vi.mock('./stores/chatStore', () => ({
   ),
 }));
 
-vi.mock('./stores/settingsStore', () => ({
-  useSettingsStore: Object.assign(
+vi.mock('./stores/connectionStore', () => ({
+  useConnectionStore: Object.assign(
     vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
       selector(mockSettingsState as unknown as Record<string, unknown>),
     ),
     { getState: () => mockSettingsState },
   ),
+}));
+
+vi.mock('./hooks/useBackendSettings', () => ({
+  useBackendSettings: () => ({
+    settings: {
+      apiEndpoint: mockSettingsState.apiEndpoint,
+      apiKey: mockSettingsState.apiKey,
+      apiType: mockSettingsState.apiType,
+    },
+    loaded: mockSettingsState.settingsLoaded,
+  }),
 }));
 
 const mockLoadCategories = vi.fn().mockResolvedValue(undefined);
@@ -225,7 +234,7 @@ describe('App', () => {
     });
   });
 
-  it('does not probe the backend before loadSettings has resolved', async () => {
+  it('does not probe the backend before the settings have loaded', async () => {
     // Prevents a spurious unauthenticated ai:getModels call (401) firing
     // with an empty apiKey while the main-process settings load is still in flight.
     mockSettingsState.settingsLoaded = false;

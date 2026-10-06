@@ -1,58 +1,42 @@
-import { useSettingsStore } from '../stores/settingsStore';
+import { useBackendSettings } from './useBackendSettings';
+import { useConnectionStore } from '../stores/connectionStore';
+import type { SettingsSnapshot } from '../types';
 
+/**
+ * Placeholder shown by consumers BEFORE the main process has answered (gate
+ * on `settingsLoaded`). Empty values, not defaults — the defaults live in the
+ * main process (`DEFAULT_SETTINGS`).
+ */
+const UNLOADED: SettingsSnapshot = {
+  apiEndpoint: '',
+  systemPrompt: '',
+  temperature: 0,
+  maxTokens: 0,
+  selectedModel: '',
+  apiType: 'openai',
+  localEmbeddingsModelReady: false,
+};
+
+/**
+ * Facade over the two sources a settings consumer needs: the backend-owned
+ * settings (`useBackendSettings`) and the renderer's transient connection
+ * state (`connectionStore`).
+ */
 export const useSettings = () => {
-  const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
-  const apiKey = useSettingsStore((s) => s.apiKey);
-  const settingsLoaded = useSettingsStore((s) => s.settingsLoaded);
-  const systemPrompt = useSettingsStore((s) => s.systemPrompt);
-  const temperature = useSettingsStore((s) => s.temperature);
-  const maxTokens = useSettingsStore((s) => s.maxTokens);
-  const contextTokens = useSettingsStore((s) => s.contextTokens);
-  const exposeAttachmentPaths = useSettingsStore((s) => s.exposeAttachmentPaths);
-  const reasoningControlEnabled = useSettingsStore((s) => s.reasoningControlEnabled);
-  const reasoningEnabled = useSettingsStore((s) => s.reasoningEnabled);
-  const selectedModel = useSettingsStore((s) => s.selectedModel);
-  const apiType = useSettingsStore((s) => s.apiType);
-  const embeddingsProvider = useSettingsStore((s) => s.embeddingsProvider);
-  const localEmbeddingsModelId = useSettingsStore((s) => s.localEmbeddingsModelId);
-  const localEmbeddingsModelReady = useSettingsStore((s) => s.localEmbeddingsModelReady);
-  const refreshLocalEmbeddingsReadiness = useSettingsStore((s) => s.refreshLocalEmbeddingsReadiness);
-  const embeddingsModel = useSettingsStore((s) => s.embeddingsModel);
-  const embeddingsMatchThreshold = useSettingsStore((s) => s.embeddingsMatchThreshold);
-  const embeddingsMatchMargin = useSettingsStore((s) => s.embeddingsMatchMargin);
-  const autoClassifyEnabled = useSettingsStore((s) => s.autoClassifyEnabled);
-  const connectionStatus = useSettingsStore((s) => s.connectionStatus);
-  const updateSetting = useSettingsStore((s) => s.updateSetting);
-  const resetSettings = useSettingsStore((s) => s.resetSettings);
-  const switchModel = useSettingsStore((s) => s.switchModel);
-  const testConnection = useSettingsStore((s) => s.testConnection);
-  const resetForEndpointSwitch = useSettingsStore((s) => s.resetForEndpointSwitch);
-  const checkBackendConnection = useSettingsStore((s) => s.checkBackendConnection);
+  const { settings, loaded, update, reset, refresh } = useBackendSettings();
+  const connectionStatus = useConnectionStore((s) => s.connectionStatus);
+  const switchModel = useConnectionStore((s) => s.switchModel);
+  const testConnection = useConnectionStore((s) => s.testConnection);
+  const resetForEndpointSwitch = useConnectionStore((s) => s.resetForEndpointSwitch);
+  const checkBackendConnection = useConnectionStore((s) => s.checkBackendConnection);
 
   return {
-    apiEndpoint,
-    apiKey,
-    settingsLoaded,
-    systemPrompt,
-    temperature,
-    maxTokens,
-    contextTokens,
-    exposeAttachmentPaths,
-    reasoningControlEnabled,
-    reasoningEnabled,
-    selectedModel,
-    apiType,
-    embeddingsProvider,
-    localEmbeddingsModelId,
-    localEmbeddingsModelReady,
-    refreshLocalEmbeddingsReadiness,
-    embeddingsModel,
-    embeddingsMatchThreshold,
-    embeddingsMatchMargin,
-    autoClassifyEnabled,
+    ...(settings ?? UNLOADED),
+    settingsLoaded: loaded,
     connectionStatus,
-    updateSetting,
-    resetSettings,
+    updateSetting: update,
+    resetSettings: reset,
+    refreshSettings: refresh,
     switchModel,
     testConnection,
     resetForEndpointSwitch,

@@ -11,7 +11,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * Electron IPC bridge — full user flow (mock profile).
  *
- * Drives the REAL renderer code (chatStore / sessionStore / settingsStore)
+ * Drives the REAL renderer code (chatStore / sessionStore / connectionStore)
  * against the shared deterministic window.electron mock
  * (e2e/helpers/mock-electron.ts): no Electron, no backend, no CDP. Every
  * stream yields the same canned response, so all assertions are exact and

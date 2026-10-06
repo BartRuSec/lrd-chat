@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import MessageBubble from './MessageBubble';
-import { useSettingsStore } from '../../stores/settingsStore';
+import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { createTurn } from '../../utils/turnReducer';
@@ -117,7 +117,7 @@ describe('MessageBubble', () => {
   });
 
   it('assistant messages without a model fall back to the configured model', () => {
-    useSettingsStore.setState({ selectedModel: 'configured-model' });
+    seedBackendSettings({ selectedModel: 'configured-model' });
     try {
       const message = createMessage({ role: 'assistant', content: 'Reply' });
       render(<MessageBubble message={message} />);
@@ -125,19 +125,19 @@ describe('MessageBubble', () => {
       expect(screen.getByText('configured-model')).toBeInTheDocument();
       expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
     } finally {
-      useSettingsStore.setState({ selectedModel: '' });
+      seedBackendSettings({ selectedModel: '' });
     }
   });
 
   it('assistant messages without a model or configured model fall back to Assistant', () => {
-    useSettingsStore.setState({ selectedModel: '' });
+    seedBackendSettings({ selectedModel: '' });
     try {
       const message = createMessage({ role: 'assistant', content: 'Reply' });
       render(<MessageBubble message={message} />);
 
       expect(screen.getByText('Assistant')).toBeInTheDocument();
     } finally {
-      useSettingsStore.setState({ selectedModel: '' });
+      seedBackendSettings({ selectedModel: '' });
     }
   });
 

@@ -58,9 +58,11 @@ hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring.
 `ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's
 `SETTINGS_EVENTS` alongside every other channel that needs nothing beyond the
-generic loop. The renderer's `settingsStore` is now a thin MIRROR of this
-module (load at startup, every write round-trips through `settings:update`) —
-same pattern as `mcpStore`/`categoryStore`/`sessionStore`.
+generic loop. The renderer reads this through `useBackendSettings` (no zustand copy; every
+write round-trips through `settings:update`). The three `settings:*` channels
+return a `SettingsSnapshot` (`AppSettings` + derived `localEmbeddingsModelReady`,
+computed via `embeddings/`'s `isModelDownloaded` in `toSnapshot`) — never
+persisted, not in `SETTING_KEYS`.
 
 ## Invariants / business rules
 - The API key is never written to `settings.json`, never logged, and never

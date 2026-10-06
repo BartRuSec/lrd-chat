@@ -9,7 +9,8 @@ import SidebarResizeHandle from './components/atoms/SidebarResizeHandle';
 import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
-import { useSettingsStore } from './stores/settingsStore';
+import { useConnectionStore } from './stores/connectionStore';
+import { useBackendSettings } from './hooks/useBackendSettings';
 import { useCategoryStore } from './stores/categoryStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
@@ -32,33 +33,19 @@ const App: React.FC = () => {
   // The app's single AI-stream subscription — mounted once, for every session.
   useStreamEvents();
 
-  const apiEndpoint = useSettingsStore((s) => s.apiEndpoint);
-  const apiKey = useSettingsStore((s) => s.apiKey);
-  const apiType = useSettingsStore((s) => s.apiType);
-  const settingsLoaded = useSettingsStore((s) => s.settingsLoaded);
-
-  // Load the full settings (including the decrypted API key) from the main
-  // process once at startup. The connectivity effect below re-runs
-  // automatically once the settings land.
-  useEffect(() => {
-    void useSettingsStore.getState().loadSettings();
-  }, []);
-
-  // A model downloaded in a previous session is still on disk — re-check on
-  // every launch rather than trusting stale persisted state (there is none;
-  // this is live device state, deliberately not persisted).
-  useEffect(() => {
-    void useSettingsStore.getState().refreshLocalEmbeddingsReadiness();
-  }, []);
+  const { settings, loaded: settingsLoaded } = useBackendSettings();
+  const apiEndpoint = settings?.apiEndpoint;
+  const apiKey = settings?.apiKey;
+  const apiType = settings?.apiType;
 
   // Auto-attempt connection check on mount and whenever the saved
   // endpoint/apiKey/apiType changes (covers startup, post-save, endpoint
   // switch, and API-type switch). Gated on settingsLoaded so this doesn't
   // fire once with no key (spurious 401 against a backend that requires auth)
-  // before loadSettings() has restored the settings.
+  // before the main-process settings have loaded.
   useEffect(() => {
     if (!settingsLoaded) return;
-    void useSettingsStore.getState().checkBackendConnection();
+    void useConnectionStore.getState().checkBackendConnection();
   }, [apiEndpoint, apiKey, apiType, settingsLoaded]);
 
   useEffect(() => {

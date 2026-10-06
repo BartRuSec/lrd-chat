@@ -7,7 +7,6 @@ import {
   autoResolveIndicators,
 } from './chatStore';
 import { useSessionStore } from './sessionStore';
-import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
 import type { Session, Message, LRDChatAPI, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';
 import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
@@ -93,34 +92,30 @@ vi.mock('./categoryStore', () => {
   };
 });
 
-vi.mock('./settingsStore', () => {
-  const settingsState: {
-    apiEndpoint: string;
-    apiKey: string;
-    systemPrompt: string;
-    temperature: number;
-    maxTokens: number;
-    selectedModel: string;
-    apiType: string;
-    models: Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>;
-    checkBackendConnection: Mock;
-  } = {
-    apiEndpoint: 'http://localhost:1234/v1',
-    apiKey: '',
-    systemPrompt: 'You are helpful',
-    temperature: 0.7,
-    maxTokens: 4096,
-    selectedModel: '',
-    apiType: 'openai',
-    models: [],
-    checkBackendConnection: vi.fn().mockResolvedValue(undefined),
-  };
-  return {
-    useSettingsStore: {
-      getState: () => settingsState,
-    },
-  };
-});
+// One mutable bag stands in for both the main-process settings (fetchSettings)
+// and the connection store's models/checkBackendConnection.
+const settingsState = vi.hoisted(() => ({
+  apiEndpoint: 'http://localhost:1234/v1',
+  apiKey: '',
+  systemPrompt: 'You are helpful',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  models: [] as Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>,
+  checkBackendConnection: vi.fn(),
+}));
+settingsState.checkBackendConnection.mockResolvedValue(undefined);
+
+vi.mock('../hooks/useBackendSettings', () => ({
+  fetchSettings: vi.fn(async () => settingsState),
+}));
+
+vi.mock('./connectionStore', () => ({
+  useConnectionStore: {
+    getState: () => settingsState,
+  },
+}));
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -159,7 +154,7 @@ const mockedSettings = (): {
   apiType: string;
   models: Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>;
   checkBackendConnection: Mock;
-} => useSettingsStore.getState() as unknown as ReturnType<typeof mockedSettings>;
+} => settingsState;
 
 /**
  * Stream harness — deterministic per-session event driving.
@@ -1499,6 +1494,7 @@ describe('Chat Store — per-request model persistence', () => {
     await flush();
 
     useChatStore.getState().stopGeneration();
+    await flush(); // the configured model is read from the main process before persisting
 
     const assistants = assistantCalls();
     expect(assistants).toHaveLength(1);

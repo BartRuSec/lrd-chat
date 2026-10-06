@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome } from '../types.js';
-import type { AppSettings } from '../settings/settings.types.js';
+import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
@@ -109,14 +109,14 @@ const lrdChatApi = {
       return '';
     }
   },
-  // App settings — the main process is the single owner; the renderer store
-  // is a mirror (load at startup, every write round-trips through
+  // App settings — the main process is the single owner; the renderer reads
+  // them through `useBackendSettings` (every write round-trips through
   // settings:update).
-  getSettings: (): Promise<AppSettings> =>
+  getSettings: (): Promise<SettingsSnapshot> =>
     ipcRenderer.invoke('settings:get'),
-  updateSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
+  updateSettings: (partial: Partial<AppSettings>): Promise<SettingsSnapshot> =>
     ipcRenderer.invoke('settings:update', partial),
-  resetSettings: (): Promise<AppSettings> =>
+  resetSettings: (): Promise<SettingsSnapshot> =>
     ipcRenderer.invoke('settings:reset'),
   // Zero-arg — the main process reads its OWN apiEndpoint/apiKey/apiType
   // from the settings store (testConnection below stays explicit-param: it

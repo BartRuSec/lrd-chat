@@ -78,6 +78,15 @@ export interface AppSettings {
  * writes them, and the GUI's "reset to defaults" button expects the same
  * values.
  */
+/**
+ * `AppSettings` plus live device state derived in the main process on every
+ * `settings:*` response. Never persisted — `SETTING_KEYS` doesn't include it.
+ */
+export interface SettingsSnapshot extends AppSettings {
+  /** Whether `localEmbeddingsModelId` is downloaded on disk. */
+  localEmbeddingsModelReady: boolean;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   apiEndpoint: DEFAULT_API_ENDPOINT,
   systemPrompt: `You are a helpful assistant. **Follow these rules:**
