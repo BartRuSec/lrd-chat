@@ -1,3 +1,5 @@
+import { eventsChannel } from '../../utils/eventsChannel';
+
 // AI-powered title generation. The assistant's answer is the primary basis for
 // the title; the user's message is passed along as context. Connection/model
 // settings are main-process-owned — only the turn content crosses IPC.
@@ -6,8 +8,7 @@ export async function generateTitleWithAI(
   aiResponse: string,
 ): Promise<string | null> {
   try {
-    const electron = window.electron;
-    if (!electron) return null;
+    const electron = eventsChannel();
 
     const title = await electron.generateTitle({
       userMessage,

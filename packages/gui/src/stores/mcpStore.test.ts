@@ -4,6 +4,7 @@ import { MCP_SETTLE_POLL_INTERVAL_MS } from '@lrdchat/constants';
 import { useMcpStore } from './mcpStore';
 import { useUiStore } from './uiStore';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
+import { setEventsChannel } from '../test/eventsChannel';
 
 const mockMcpList = vi.fn();
 const mockMcpStatus = vi.fn();
@@ -13,7 +14,7 @@ const mockMcpDelete = vi.fn();
 const mockMcpSetEnabled = vi.fn();
 const mockMcpConnect = vi.fn();
 
-vi.stubGlobal('electron', {
+setEventsChannel({
   mcpList: mockMcpList,
   mcpStatus: mockMcpStatus,
   mcpAdd: mockMcpAdd,
@@ -338,25 +339,5 @@ describe('mcpStore', () => {
     // 14 polls at most — a duplicated poller would double the count.
     expect(mockMcpStatus.mock.calls.length).toBeLessThanOrEqual(14);
     expect(useMcpStore.getState().polling).toBe(false);
-  });
-
-  it('all actions no-op when window.electron is absent', async () => {
-    const saved = (globalThis as Record<string, unknown>).electron;
-    vi.stubGlobal('electron', undefined);
-
-    await act(async () => {
-      await useMcpStore.getState().loadServers();
-      await useMcpStore.getState().addServer(newInput);
-      await useMcpStore.getState().updateServer('s1', newInput);
-      await useMcpStore.getState().removeServer('s1');
-      await useMcpStore.getState().setEnabled('s1', true);
-      await useMcpStore.getState().connectServer('s1');
-    });
-
-    expect(mockMcpList).not.toHaveBeenCalled();
-    expect(mockMcpAdd).not.toHaveBeenCalled();
-    expect(mockMcpUpdate).not.toHaveBeenCalled();
-    expect(mockMcpConnect).not.toHaveBeenCalled();
-    vi.stubGlobal('electron', saved);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { setEventsChannel } from './test/eventsChannel';
 
 // ── Mock stores ─────────────────────────────────────────────────────────────
 const mockCheckBackendConnection = vi.fn().mockResolvedValue(undefined);
@@ -134,9 +135,9 @@ vi.mock('./components/organisms/AppBarModelSelector', () => ({
   default: () => <div data-testid="model-selector">Model Selector</div>,
 }));
 
-// Mock window.electron
-vi.stubGlobal('electron', {
+setEventsChannel({
   getAvailableModels: vi.fn().mockResolvedValue([]),
+  onStreamEvent: vi.fn(() => () => {}),
 });
 
 describe('App', () => {

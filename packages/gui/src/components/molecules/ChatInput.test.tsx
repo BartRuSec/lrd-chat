@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, createEvent, waitFor, act } from '@testing-library/react';
 import ChatInput from './ChatInput';
 import { useChatStore } from '../../stores/chatStore';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockSendMessage = vi.fn(() => Promise.resolve());
 const mockStopGeneration = vi.fn();
@@ -22,6 +23,8 @@ const mockSettings: { reasoningControlEnabled: boolean; reasoningEnabled: boolea
     (mockSettings as Record<string, unknown>)[key] = value;
   },
 };
+
+setEventsChannel({ getPathForFile: () => '' });
 
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockChat,

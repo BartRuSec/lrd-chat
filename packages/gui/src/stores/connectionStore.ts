@@ -3,6 +3,7 @@ import type { EndpointCheckResult, Model, ConnectionStatus, ApiType } from '../t
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { isValidUrlFormat } from '../utils/endpoint';
 import { fetchSettings, updateBackendSettings } from '../hooks/useBackendSettings';
+import { eventsChannel } from '../utils/eventsChannel';
 
 /**
  * Transient renderer state about the AI backend: which models it reported and
@@ -52,9 +53,7 @@ export const useConnectionStore = create<ConnectionState>()((set) => ({
   },
 
   testConnection: async (apiEndpoint = DEFAULT_API_ENDPOINT, apiKey = '', apiType): Promise<EndpointCheckResult> => {
-    const electron = window.electron;
-    if (!electron) throw new Error('Electron API not available');
-    return electron.testConnection(apiEndpoint, apiKey, apiType ?? (await fetchSettings())?.apiType ?? 'openai');
+    return eventsChannel().testConnection(apiEndpoint, apiKey, apiType ?? (await fetchSettings())?.apiType ?? 'openai');
   },
 
   // Plan §3.5 — endpoint-switch clean reset. Uses DYNAMIC imports for both
@@ -84,16 +83,15 @@ export const useConnectionStore = create<ConnectionState>()((set) => ({
   checkBackendConnection: async (): Promise<void> => {
     // Claim the sequence number BEFORE any await, so call order == issue order.
     const seq = ++connectionCheckSeq;
-    const electron = window.electron;
     const settings = await fetchSettings();
     if (seq !== connectionCheckSeq) return; // superseded while reading settings
-    if (!electron || !settings || !isValidUrlFormat(settings.apiEndpoint)) {
+    if (!settings || !isValidUrlFormat(settings.apiEndpoint)) {
       set({ connectionStatus: 'disconnected', models: [] });
       return;
     }
     set({ connectionStatus: 'connecting' });
     try {
-      const models = await electron.getAvailableModels();
+      const models = await eventsChannel().getAvailableModels();
       if (seq !== connectionCheckSeq) return; // superseded by a later call
       set({ connectionStatus: 'connected', models });
       // The selector displays the first model when none is selected — that

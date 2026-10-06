@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useSessionStore } from './sessionStore';
 import type { Session, Message } from '../types';
+import { setEventsChannel } from '../test/eventsChannel';
 
 // ChatStore is a dependency of deleteSession (abort-before-DB) and
 // recoverInterruptedGenerations (refresh active window). Mocked so we can
@@ -35,7 +36,7 @@ mockChatGetState.mockReturnValue({
   loadMessages: mockLoadMessages,
 });
 
-// The `window.electron` API surface the store talks to — module-level stub
+// The backend API surface the store talks to — module-level stub
 // (the mcpStore.test.ts pattern): default implementations survive
 // `vi.clearAllMocks()` (which clears calls/results but not implementations);
 // individual tests override per-call behavior with mockResolvedValue(Once) /
@@ -65,7 +66,7 @@ const dbMocks = vi.hoisted(() => ({
   ),
 }));
 
-vi.stubGlobal('electron', dbMocks);
+setEventsChannel(dbMocks);
 
 describe('Session Store', () => {
   beforeEach(async () => {

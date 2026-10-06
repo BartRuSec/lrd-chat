@@ -17,6 +17,7 @@ import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
 import AddMcpDialog from './AddMcpDialog';
 import McpServerRow from '../molecules/McpServerRow';
 import SettingsSection from '../atoms/SettingsSection';
+import { eventsChannel } from '../../utils/eventsChannel';
 
 const DISCONNECTED_FALLBACK = (serverId: string): McpServerStatus => ({ serverId, status: 'disconnected' });
 
@@ -46,14 +47,14 @@ const McpServersSection: React.FC = () => {
 
   const handleExport = async (): Promise<void> => {
     const json = serializeAllServersJson(servers);
-    await window.electron?.saveTextFile?.(json, 'mcp-servers.json');
+    await eventsChannel().saveTextFile(json, 'mcp-servers.json');
   };
 
   const handleImport = async (): Promise<void> => {
-    const picked = await window.electron?.openTextFile?.();
+    const picked = await eventsChannel().openTextFile();
     if (!picked) return;
     try {
-      await window.electron?.mcpImport?.(picked.contents);
+      await eventsChannel().mcpImport(picked.contents);
       await loadServers();
     } catch (error) {
       showToast({ severity: 'error', message: error instanceof Error ? error.message : 'Failed to import MCP servers' });

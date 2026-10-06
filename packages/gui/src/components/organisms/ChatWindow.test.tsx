@@ -4,6 +4,7 @@ import ChatWindow from './ChatWindow';
 import { useChatStore } from '../../stores/chatStore';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
 import type { PendingResponseEntry } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockMessages = [
   { id: 'm1', sessionId: 's1', role: 'user' as const, content: 'Hello', createdAt: Date.now() },
@@ -215,8 +216,7 @@ describe('ChatWindow', () => {
   });
 
   it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = makeElectronMock();
+    setEventsChannel(makeElectronMock());
 
     // Active session (s1) is idle — the useChat mock reports isStreaming: false —
     // but s2 still has a turn open, so the indicator must derive

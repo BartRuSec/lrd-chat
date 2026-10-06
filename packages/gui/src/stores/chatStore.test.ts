@@ -8,12 +8,13 @@ import {
 } from './chatStore';
 import { useSessionStore } from './sessionStore';
 import { useUiStore } from './uiStore';
-import type { Session, Message, LRDChatAPI, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';
+import type { Session, Message, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';
 import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
 import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
 import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
+import { setEventsChannel } from '../test/eventsChannel';
 
-// In-memory message store backing the `window.electron` db fns — mirrors the
+// In-memory message store backing the backend db fns — mirrors the
 // real backend's per-session message semantics (append, truncate-from).
 const mockDb = vi.hoisted(() => {
   const store: Map<string, Message[]> = new Map();
@@ -48,7 +49,7 @@ const mockDb = vi.hoisted(() => {
   };
 });
 
-vi.stubGlobal('electron', mockDb);
+setEventsChannel(mockDb);
 
 vi.mock('./sessionStore', () => {
   const sessionState: {
@@ -180,7 +181,7 @@ const createStreamMock = () => {
     },
   };
 
-  (window as unknown as { electron?: LRDChatAPI }).electron = electron as unknown as LRDChatAPI;
+  setEventsChannel(electron);
 
   /** The turn the store opened for this session, from its streamMessage call. */
   const turnIdFor = (sessionId: string): string => {
@@ -1371,11 +1372,11 @@ describe('autoResolveIndicators (pure TTL check)', () => {
 });
 
 describe('generateTitleWithAI', () => {
-  it('calls window.electron.generateTitle with correct params', async () => {
+  it('calls generateTitle with correct params', async () => {
     const mockGenerateTitle = vi.fn().mockResolvedValue('Test Title');
-    (window as unknown as { electron?: LRDChatAPI }).electron = {
+    setEventsChannel({
       generateTitle: mockGenerateTitle,
-    } as unknown as LRDChatAPI;
+    });
 
     const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
 
@@ -1387,23 +1388,17 @@ describe('generateTitleWithAI', () => {
   });
 
   it('returns null on failure', async () => {
-    (window as unknown as { electron?: LRDChatAPI }).electron = {
+    setEventsChannel({
       generateTitle: vi.fn().mockRejectedValue(new Error('API error')),
-    } as unknown as LRDChatAPI;
+    });
     const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
     expect(title).toBeNull();
   });
 
   it('returns null when the title is too short', async () => {
-    (window as unknown as { electron?: LRDChatAPI }).electron = {
+    setEventsChannel({
       generateTitle: vi.fn().mockResolvedValue('X'),
-    } as unknown as LRDChatAPI;
-    const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
-    expect(title).toBeNull();
-  });
-
-  it('returns null when electron is not available', async () => {
-    (window as unknown as { electron?: LRDChatAPI }).electron = undefined;
+    });
     const title = await generateTitleWithAI('Hello world', 'An answer about hello world');
     expect(title).toBeNull();
   });

@@ -94,7 +94,7 @@ export const buildTurnContext = async ({
         for (const { file, meta } of paired) {
           if (meta && file.sourcePath) sourcePaths[meta.id] = file.sourcePath;
         }
-        const results = (await window.electron?.prepareAttachments({ ids, sourcePaths, exposeLocalPaths })) ?? [];
+        const results = (await eventsChannel().prepareAttachments({ ids, sourcePaths, exposeLocalPaths })) ?? [];
         prepared = new Map(results.map((r) => [r.id, r]));
         // Pre-processing runs before the stream opens, so it never passes
         // through the agentic loop. Without these chips the user sees no sign

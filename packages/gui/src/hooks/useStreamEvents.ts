@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useChatStore } from '../stores/chatStore';
+import { eventsChannel } from '../utils/eventsChannel';
 
 /**
  * The app's single subscription to the AI stream.
@@ -11,9 +12,8 @@ import { useChatStore } from '../stores/chatStore';
  */
 export const useStreamEvents = (): void => {
   useEffect(() => {
-    const electron = window.electron;
-    if (!electron?.onStreamEvent) return;
-    return electron.onStreamEvent((envelope) => {
+    const electron = eventsChannel();
+        return electron.onStreamEvent((envelope) => {
       useChatStore.getState().applyStreamEvent(envelope);
     });
   }, []);

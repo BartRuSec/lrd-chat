@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
 import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
 import type { LocalEmbeddingModelStatus } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const MODELS: LocalEmbeddingModelStatus[] = [
   { id: 'Xenova/multilingual-e5-small', label: 'Multilingual (recommended)', approxSizeMb: 118, languageNote: '~100 languages', downloaded: false },
@@ -24,7 +25,7 @@ const mockOnCentroidRebuildStatus = vi.fn((cb: (status: { pendingCount: number }
   };
 });
 
-vi.stubGlobal('electron', {
+setEventsChannel({
   listLocalEmbeddingModels: mockListModels,
   getSettings: mockGetSettings,
   downloadLocalEmbeddingModel: mockDownloadModel,

@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import type { AttachmentMeta } from '../../types';
 import { formatBytes } from '../../utils/contentParts';
+import { eventsChannel } from '../../utils/eventsChannel';
 
 
 interface AttachmentChipProps {
@@ -17,8 +18,7 @@ const AttachmentChip: React.FC<AttachmentChipProps> = ({ attachment }) => {
   // an object URL. Non-images render a plain chip with icon + name + size.
   useEffect(() => {
     if (!isImage) return;
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     let objectUrl: string | null = null;
     let cancelled = false;
     electron

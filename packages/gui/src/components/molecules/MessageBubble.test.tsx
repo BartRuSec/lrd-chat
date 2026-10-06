@@ -185,7 +185,7 @@ describe('MessageBubble', () => {
       expect(revert).toHaveBeenCalledWith(message);
     });
 
-    it('confirming against the REAL action fails with no window.electron in jsdom, proving the wiring (not the spy) actually runs', async () => {
+    it('confirming against the REAL action fails with the default (empty) backend mock, proving the wiring (not the spy) actually runs', async () => {
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
       render(<MessageBubble message={message} />);
 

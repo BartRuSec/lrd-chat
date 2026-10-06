@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ArtifactList from './ArtifactList';
-import type { ArtifactEvent, LRDChatAPI } from '../../types';
+import type { ArtifactEvent } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const addPendingFiles = vi.fn();
 let artifacts: ArtifactEvent[] = [];
@@ -27,10 +28,10 @@ const readArtifact = vi.fn().mockResolvedValue({
 beforeEach(() => {
   vi.clearAllMocks();
   artifacts = [];
-  (window as unknown as { electron?: Partial<LRDChatAPI> }).electron = {
+  setEventsChannel({
     saveArtifact,
     readArtifact,
-  } as unknown as LRDChatAPI;
+  });
 });
 
 describe('ArtifactList', () => {

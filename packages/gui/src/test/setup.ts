@@ -1,4 +1,12 @@
 import '@testing-library/jest-dom/vitest';
+import { vi } from 'vitest';
+
+// The GUI reaches the backend only through `eventsChannel()`; tests swap in
+// their own API via `setEventsChannel` (see ./eventsChannel).
+vi.mock('../utils/eventsChannel', async () => {
+  const { currentEventsChannel } = await import('./eventsChannel');
+  return { eventsChannel: currentEventsChannel };
+});
 
 // Mock localStorage for zustand persist middleware
 const localStorageMock = (() => {

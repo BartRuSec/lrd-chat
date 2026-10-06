@@ -3,6 +3,7 @@ import { Box } from '@mui/material';
 import { useChatStore } from '../../stores/chatStore';
 import ArtifactRow from '../atoms/ArtifactRow';
 import type { ArtifactEvent } from '../../types';
+import { eventsChannel } from '../../utils/eventsChannel';
 
 interface ArtifactListProps {
   /** Files this turn's tools produced. */
@@ -23,7 +24,7 @@ const ArtifactList: React.FC<ArtifactListProps> = ({ artifacts }) => {
   const save = async (path: string, filename: string): Promise<void> => {
     setBusy(path);
     try {
-      await window.electron?.saveArtifact?.(path, filename);
+      await eventsChannel().saveArtifact(path, filename);
     } finally {
       setBusy(null);
     }
@@ -34,7 +35,7 @@ const ArtifactList: React.FC<ArtifactListProps> = ({ artifacts }) => {
   const attach = async (path: string, mimeType: string): Promise<void> => {
     setBusy(path);
     try {
-      const file = await window.electron?.readArtifact?.(path);
+      const file = await eventsChannel().readArtifact(path);
       if (file) addPendingFiles([new File([file.data as BlobPart], file.name, { type: mimeType })]);
     } finally {
       setBusy(null);

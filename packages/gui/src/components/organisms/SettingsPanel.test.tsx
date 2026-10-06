@@ -4,6 +4,7 @@ import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useUiStore } from '../../stores/uiStore';
 import { useCategoryStore } from '../../stores/categoryStore';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockUpdateSetting = vi.fn();
 const mockResetSettings = vi.fn();
@@ -42,9 +43,9 @@ vi.mock('../../hooks/useSettings', async (importOriginal) => ({
   useSettings: () => mockSettings,
 }));
 
-// Mock window.electron for model fetching + the settings panel's direct
+// Mock the backend API for model fetching + the settings panel's direct
 // embed/calibration probes.
-vi.stubGlobal('electron', {
+setEventsChannel({
   getAvailableModels: vi.fn().mockResolvedValue([
     { id: 'm1', name: 'gpt-4', ownedBy: 'openai' },
   ]),

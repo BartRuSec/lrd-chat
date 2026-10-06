@@ -4,6 +4,7 @@ import { useConnectionStore } from './connectionStore';
 import { __resetBackendSettingsForTests } from '../hooks/useBackendSettings';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import type { Model, SettingsSnapshot } from '../types';
+import { setEventsChannel } from '../test/eventsChannel';
 
 const snapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
   apiEndpoint: DEFAULT_API_ENDPOINT,
@@ -34,7 +35,7 @@ describe('connectionStore — switchModel', () => {
 
   it('persists through IPC — a bare local set is not enough', async () => {
     const mockUpdate = vi.fn().mockResolvedValue(snapshot({ selectedModel: 'llama-3' }));
-    vi.stubGlobal('electron', { updateSettings: mockUpdate });
+    setEventsChannel({ updateSettings: mockUpdate });
 
     await act(async () => {
       await useConnectionStore.getState().switchModel('llama-3');
@@ -78,7 +79,7 @@ describe('connectionStore — resetForEndpointSwitch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUpdateSettings.mockResolvedValue(snapshot());
-    vi.stubGlobal('electron', { updateSettings: mockUpdateSettings });
+    setEventsChannel({ updateSettings: mockUpdateSettings });
     resetStore();
   });
 
@@ -148,7 +149,7 @@ describe('connectionStore — checkBackendConnection', () => {
 
   it('sets connected when getAvailableModels resolves with models (zero-arg probe)', async () => {
     const mockGetModels = vi.fn().mockResolvedValue(mockModels);
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: 'm1' })),
       getAvailableModels: mockGetModels,
     });
@@ -166,7 +167,7 @@ describe('connectionStore — checkBackendConnection', () => {
 
   it('auto-selects the first model when none is selected — and persists it to the main process', async () => {
     const mockUpdate = vi.fn().mockResolvedValue(snapshot({ selectedModel: mockModels[0].id }));
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: '' })),
       getAvailableModels: vi.fn().mockResolvedValue(mockModels),
       updateSettings: mockUpdate,
@@ -181,7 +182,7 @@ describe('connectionStore — checkBackendConnection', () => {
 
   it('does not overwrite an already-selected model', async () => {
     const mockUpdate = vi.fn();
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: 'm2' })),
       getAvailableModels: vi.fn().mockResolvedValue(mockModels),
       updateSettings: mockUpdate,
@@ -195,7 +196,7 @@ describe('connectionStore — checkBackendConnection', () => {
   });
 
   it('sets disconnected when getAvailableModels rejects', async () => {
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot()),
       getAvailableModels: vi.fn().mockRejectedValue(new Error('Connection refused')),
     });
@@ -209,8 +210,8 @@ describe('connectionStore — checkBackendConnection', () => {
     expect(state.models).toEqual([]);
   });
 
-  it('sets disconnected when window.electron is undefined', async () => {
-    vi.stubGlobal('electron', undefined);
+  it('sets disconnected when the backend call fails (no models API)', async () => {
+    setEventsChannel({});
 
     await act(async () => {
       await useConnectionStore.getState().checkBackendConnection();
@@ -221,7 +222,7 @@ describe('connectionStore — checkBackendConnection', () => {
 
   it('sets disconnected when the stored apiEndpoint fails isValidUrlFormat (no probe)', async () => {
     const mockGetModels = vi.fn();
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot({ apiEndpoint: 'not-a-url' })),
       getAvailableModels: mockGetModels,
     });
@@ -236,7 +237,7 @@ describe('connectionStore — checkBackendConnection', () => {
 
   it('endpoint switch mid-flight: a response resolving after resetForEndpointSwitch is discarded', async () => {
     let resolvePromise!: (models: Model[]) => void;
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot()),
       getAvailableModels: vi.fn().mockReturnValue(
         new Promise<Model[]>((resolve) => {
@@ -277,7 +278,7 @@ describe('connectionStore — checkBackendConnection', () => {
       .fn()
       .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise<Model[]>((resolve) => { resolveSecond = resolve; }));
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: 'x' })),
       getAvailableModels: mockGetModels,
       updateSettings: vi.fn().mockResolvedValue(snapshot()),

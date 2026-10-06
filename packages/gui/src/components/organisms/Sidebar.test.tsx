@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within, act } from '@testing-librar
 import Sidebar from './Sidebar';
 import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -142,8 +143,7 @@ vi.mock('../../stores/sessionStore', () => ({
 describe('Sidebar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -151,7 +151,7 @@ describe('Sidebar', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('renders session list with the header action row (select / collapse)', () => {
@@ -362,8 +362,7 @@ describe('Sidebar', () => {
 describe('Sidebar — Multi-select', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -371,7 +370,7 @@ describe('Sidebar — Multi-select', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('entering select mode renders one checkbox per session and hides the row menus', () => {
@@ -504,8 +503,7 @@ describe('Sidebar — Collapsed strip', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -513,7 +511,7 @@ describe('Sidebar — Collapsed strip', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('collapsed render shows the Expand + New chat icon buttons and no Chats label or search', async () => {
@@ -837,30 +835,6 @@ describe('Sidebar — Background Streaming Badges', () => {
   });
 });
 
-describe('Sidebar — Error Handling', () => {
-  it('handleNewChat shows error snackbar when electron is undefined', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const originalElectron = (window as any).electron;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = undefined;
-
-    const { container } = render(<Sidebar />);
-
-    const addIcon = container.querySelector('[data-testid="AddIcon"]');
-    const addButton = addIcon?.closest('button');
-    expect(addButton).toBeInTheDocument();
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    fireEvent.click(addButton!);
-
-    await waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Electron API not available' });
-    });
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = originalElectron;
-  });
-});
-
 describe('Sidebar — Content search', () => {
   /** Controllable IPC mock for the debounced content search. */
   const mockSearchSessions = vi.fn();
@@ -868,8 +842,7 @@ describe('Sidebar — Content search', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockSearchSessions.mockImplementation(() => Promise.resolve([]));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -877,7 +850,7 @@ describe('Sidebar — Content search', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: mockSearchSessions,
-    };
+    });
   });
 
   it('debounces the query and calls searchSessions once with the trimmed query', async () => {
@@ -1181,8 +1154,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -1190,7 +1162,7 @@ describe('Sidebar — drag & drop reorder', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('rows are draggable when no search and no select mode', async () => {
@@ -1374,8 +1346,7 @@ describe('Sidebar — categories', () => {
     // CategoryDialog's Auto-classify switch — default this suite to "ready"
     // (Local mode, model downloaded) so it isn't hidden in every test here.
     seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -1383,7 +1354,7 @@ describe('Sidebar — categories', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('"Add category" opens the New Category dialog; submit creates the category, toasts, and renders the header', async () => {
@@ -1935,8 +1906,7 @@ describe('Sidebar — category drag & drop', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCategories.list = [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (window as any).electron = {
+    setEventsChannel({
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -1944,7 +1914,7 @@ describe('Sidebar — category drag & drop', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
-    };
+    });
   });
 
   it('category headers are draggable when no search and no select mode', async () => {

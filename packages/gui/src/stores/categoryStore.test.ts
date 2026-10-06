@@ -4,7 +4,7 @@ import type { Category } from '../types';
 
 /**
  * Mocked seams — everything else is the REAL categoryStore:
- * - `window.electron` (the IPC API) — per-test resolved/rejected values
+ * - the backend API (via `setEventsChannel`) — per-test resolved/rejected values
  * - `./sessionStore` — stateful fake so the cross-store contracts
  *   (abort-before-delete, purge vs unassign) are observable
  * - `./chatStore` — `abortSession` spy
@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.stubGlobal('electron', {
+setEventsChannel({
   getCategories: mocks.getCategories,
   createCategory: mocks.createCategory,
   renameCategory: mocks.renameCategory,
@@ -64,6 +64,7 @@ vi.mock('./chatStore', () => ({
 }));
 
 import { useCategoryStore } from './categoryStore';
+import { setEventsChannel } from '../test/eventsChannel';
 
 const flushPromises = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 

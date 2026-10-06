@@ -2,11 +2,12 @@ import { create } from 'zustand';
 import { MCP_SETTLE_POLL_CAP_MS, MCP_SETTLE_POLL_INTERVAL_MS } from '@lrdchat/constants';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
 import { useUiStore } from './uiStore';
+import { eventsChannel } from '../utils/eventsChannel';
 
 /**
  * MCP server management state. Deliberately NOT persisted — the settings
  * store (main process) is the source of truth, loaded on mount. All actions
- * null-guard `window.electron` (unit tests / non-Electron contexts).
+ * go through `eventsChannel()`.
  *
  * Live status: the main-process manager's statuses are only observable via
  * `mcp:status`, so while any status is `connecting` we poll on a bounded
@@ -42,8 +43,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   polling: false,
 
   loadServers: async (): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     set({ isLoading: true });
     try {
       const [servers, statuses] = await Promise.all([electron.mcpList(), electron.mcpStatus()]);
@@ -62,8 +62,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   // whether to close, and the message itself goes to the shared toast queue
   // rather than a store field the section has to render and clear.
   addServer: async (input: NewMcpServerInput): Promise<boolean> => {
-    const electron = window.electron;
-    if (!electron) return false;
+    const electron = eventsChannel();
     try {
       await electron.mcpAdd(input);
       await get().loadServers();
@@ -75,8 +74,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   },
 
   updateServer: async (id: string, input: NewMcpServerInput): Promise<boolean> => {
-    const electron = window.electron;
-    if (!electron) return false;
+    const electron = eventsChannel();
     try {
       await electron.mcpUpdate(id, input);
       await get().loadServers();
@@ -88,8 +86,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   },
 
   removeServer: async (id: string): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     try {
       await electron.mcpDelete(id);
       await get().loadServers();
@@ -99,8 +96,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   },
 
   setEnabled: async (id: string, enabled: boolean): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     try {
       await electron.mcpSetEnabled(id, enabled);
       await get().loadServers();
@@ -110,8 +106,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   },
 
   connectServer: async (id: string): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     try {
       await electron.mcpConnect(id);
       await get().loadServers();
@@ -121,8 +116,7 @@ export const useMcpStore = create<McpState>()((set, get) => ({
   },
 
   refreshStatus: async (): Promise<void> => {
-    const electron = window.electron;
-    if (!electron) return;
+    const electron = eventsChannel();
     try {
       const statuses = await electron.mcpStatus();
       set({ statuses: new Map(statuses.map((s) => [s.serverId, s])) });

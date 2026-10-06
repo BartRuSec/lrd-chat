@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Settings, SettingsSnapshot } from '../types';
+import { eventsChannel } from '../utils/eventsChannel';
 
 /**
  * Read/write access to the settings the main process owns. NOT a zustand
@@ -33,13 +34,8 @@ const publish = (settings: SettingsSnapshot | null): void => {
 
 /** Fetches the current settings from the main process and shares them with every consumer. */
 export const fetchSettings = async (): Promise<SettingsSnapshot | null> => {
-  const electron = window.electron;
-  if (!electron) {
-    publish(null);
-    return null;
-  }
   try {
-    const settings = await electron.getSettings();
+    const settings = await eventsChannel().getSettings();
     publish(settings);
     return settings;
   } catch (e) {
@@ -51,16 +47,14 @@ export const fetchSettings = async (): Promise<SettingsSnapshot | null> => {
 
 /** Writes a partial through the main process; resolves with the fresh snapshot. */
 export const updateBackendSettings = async (partial: Partial<Settings>): Promise<SettingsSnapshot | null> => {
-  const electron = window.electron;
-  if (!electron) return null;
+  const electron = eventsChannel();
   const settings = await electron.updateSettings(partial);
   publish(settings);
   return settings;
 };
 
 export const resetBackendSettings = async (): Promise<SettingsSnapshot | null> => {
-  const electron = window.electron;
-  if (!electron) return null;
+  const electron = eventsChannel();
   const settings = await electron.resetSettings();
   publish(settings);
   return settings;

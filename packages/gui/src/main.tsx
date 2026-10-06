@@ -16,7 +16,7 @@ import { useChatStore } from './stores/chatStore';
 import { useUiStore } from './stores/uiStore';
 
 // Expose stores on window for E2E test mocks to update Zustand state directly.
-// The mock `window.electron` calls these store methods so that sidebar and
+// The mock backend calls these store methods so that sidebar and
 // chat window re-render when sessions are created or messages are streamed.
 if (typeof window !== 'undefined') {
   const w = window as unknown as {

@@ -3,11 +3,11 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import {
   useBackendSettings,
   fetchSettings,
-  updateBackendSettings,
   __resetBackendSettingsForTests,
 } from './useBackendSettings';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import type { SettingsSnapshot } from '../types';
+import { setEventsChannel } from '../test/eventsChannel';
 
 const snapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
   apiEndpoint: DEFAULT_API_ENDPOINT,
@@ -32,7 +32,7 @@ describe('useBackendSettings', () => {
 
   it('is unloaded (no fabricated defaults) until the main process answers, then loads on first use', async () => {
     const mockGet = vi.fn().mockResolvedValue(snapshot({ temperature: 0.9 }));
-    vi.stubGlobal('electron', { getSettings: mockGet });
+    setEventsChannel({ getSettings: mockGet });
 
     const { result } = renderHook(() => useBackendSettings());
     expect(result.current.settings).toBeNull();
@@ -44,7 +44,7 @@ describe('useBackendSettings', () => {
   });
 
   it('REGRESSION: the model id and its on-disk readiness arrive together, so a downloaded model is active right after load', async () => {
-    vi.stubGlobal('electron', {
+    setEventsChannel({
       getSettings: vi.fn().mockResolvedValue(
         snapshot({ localEmbeddingsModelId: 'Xenova/multilingual-e5-small', localEmbeddingsModelReady: true }),
       ),
@@ -59,7 +59,7 @@ describe('useBackendSettings', () => {
 
   it('marks loaded even when getSettings rejects, leaving settings null', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.stubGlobal('electron', { getSettings: vi.fn().mockRejectedValue(new Error('ipc down')) });
+    setEventsChannel({ getSettings: vi.fn().mockRejectedValue(new Error('ipc down')) });
 
     const { result } = renderHook(() => useBackendSettings());
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -68,7 +68,7 @@ describe('useBackendSettings', () => {
 
   it('update round-trips through IPC and applies the response (not optimistic)', async () => {
     const mockUpdate = vi.fn().mockResolvedValue(snapshot({ temperature: 1.2 }));
-    vi.stubGlobal('electron', { getSettings: vi.fn().mockResolvedValue(snapshot()), updateSettings: mockUpdate });
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(snapshot()), updateSettings: mockUpdate });
 
     const { result } = renderHook(() => useBackendSettings());
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -81,14 +81,9 @@ describe('useBackendSettings', () => {
     expect(result.current.settings?.temperature).toBe(1.2);
   });
 
-  it('update is a no-op when window.electron is unavailable', async () => {
-    vi.stubGlobal('electron', undefined);
-    await expect(updateBackendSettings({ temperature: 1 })).resolves.toBeNull();
-  });
-
   it('update("apiKey") round-trips the key through IPC and surfaces the decrypted key', async () => {
     const mockUpdate = vi.fn().mockResolvedValue(snapshot({ apiKey: 'sk-secret' }));
-    vi.stubGlobal('electron', { getSettings: vi.fn().mockResolvedValue(snapshot()), updateSettings: mockUpdate });
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(snapshot()), updateSettings: mockUpdate });
 
     const { result } = renderHook(() => useBackendSettings());
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -102,7 +97,7 @@ describe('useBackendSettings', () => {
 
   it('reset round-trips and takes the readiness the main process reports', async () => {
     const mockReset = vi.fn().mockResolvedValue(snapshot({ localEmbeddingsModelReady: true }));
-    vi.stubGlobal('electron', { getSettings: vi.fn().mockResolvedValue(snapshot()), resetSettings: mockReset });
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(snapshot()), resetSettings: mockReset });
 
     const { result } = renderHook(() => useBackendSettings());
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -119,7 +114,7 @@ describe('useBackendSettings', () => {
       .fn()
       .mockResolvedValueOnce(snapshot({ localEmbeddingsModelReady: false }))
       .mockResolvedValueOnce(snapshot({ localEmbeddingsModelReady: true }));
-    vi.stubGlobal('electron', { getSettings: mockGet });
+    setEventsChannel({ getSettings: mockGet });
 
     const { result } = renderHook(() => useBackendSettings());
     await waitFor(() => expect(result.current.loaded).toBe(true));
@@ -132,7 +127,7 @@ describe('useBackendSettings', () => {
   });
 
   it('shares one copy across consumers and across the imperative helpers', async () => {
-    vi.stubGlobal('electron', { getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: 'm1' })) });
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(snapshot({ selectedModel: 'm1' })) });
 
     const a = renderHook(() => useBackendSettings());
     const b = renderHook(() => useBackendSettings());

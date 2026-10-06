@@ -346,9 +346,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const turn = get().turns.get(sessionId);
       if (!isTurnActive(turn) || !turn) return;
 
-      const electron = window.electron;
-      if (electron) electron.abortStream(sessionId);
-      else console.warn('Electron API not available — cannot abort stream');
+      eventsChannel().abortStream(sessionId);
 
       const aborted: TurnState = { ...turn, status: 'aborted' };
       putTurn(sessionId, aborted);

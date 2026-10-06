@@ -206,10 +206,6 @@ const Sidebar: React.FC = () => {
 
   const handleNewChat = async () => {
     try {
-      const electron = window.electron;
-      if (!electron) {
-        throw new Error('Electron API not available');
-      }
       const nextNumber = nextNewChatNumber(useSessionStore.getState().sessions);
       const session = await createSession('New Chat', '', '', nextNumber); // persisted as `New Chat #${nextNumber}`
       switchSession(session.id);

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import McpServersSection from './McpServersSection';
 import type { McpServer, McpServerStatus } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
 
 const { mockShowToast } = vi.hoisted(() => ({ mockShowToast: vi.fn() }));
 
@@ -151,7 +152,7 @@ describe('McpServersSection', () => {
 
   describe('export all servers', () => {
     afterEach(() => {
-      delete window.electron;
+      setEventsChannel({});
     });
 
     it('the export button is disabled when there are no servers', () => {
@@ -167,7 +168,7 @@ describe('McpServersSection', () => {
 
     it('clicking export calls saveTextFile with a mcpServers-shaped JSON document', async () => {
       const saveTextFile = vi.fn().mockResolvedValue(true);
-      window.electron = { saveTextFile } as unknown as typeof window.electron;
+      setEventsChannel({ saveTextFile });
       resetStore({ servers: [serverA, serverB] });
       render(<McpServersSection />);
 
@@ -184,7 +185,7 @@ describe('McpServersSection', () => {
 
   describe('import servers', () => {
     afterEach(() => {
-      delete window.electron;
+      setEventsChannel({});
     });
 
     it('the import button is enabled even with no servers configured', () => {
@@ -197,7 +198,7 @@ describe('McpServersSection', () => {
         .fn()
         .mockResolvedValue({ path: '/tmp/mcp-servers.json', contents: '{ "mcpServers": {} }' });
       const mcpImport = vi.fn().mockResolvedValue([]);
-      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      setEventsChannel({ openTextFile, mcpImport });
       render(<McpServersSection />);
 
       fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));
@@ -211,7 +212,7 @@ describe('McpServersSection', () => {
     it('a cancelled file pick imports nothing and does not reload', async () => {
       const openTextFile = vi.fn().mockResolvedValue(null);
       const mcpImport = vi.fn();
-      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      setEventsChannel({ openTextFile, mcpImport });
       render(<McpServersSection />);
 
       fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));
@@ -226,7 +227,7 @@ describe('McpServersSection', () => {
         .fn()
         .mockResolvedValue({ path: '/tmp/bad.json', contents: '{ not json' });
       const mcpImport = vi.fn().mockRejectedValue(new Error('Failed to import MCP servers: Invalid JSON'));
-      window.electron = { openTextFile, mcpImport } as unknown as typeof window.electron;
+      setEventsChannel({ openTextFile, mcpImport });
       render(<McpServersSection />);
 
       fireEvent.click(screen.getByRole('button', { name: 'Import MCP servers' }));

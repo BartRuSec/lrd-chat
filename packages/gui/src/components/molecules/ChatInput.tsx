@@ -12,6 +12,7 @@ import { useUiStore } from '../../stores/uiStore';
 import { useSettings } from '../../hooks/useSettings';
 import type { FileData } from '../../types';
 import PendingAttachmentChips from './PendingAttachmentChips';
+import { eventsChannel } from '../../utils/eventsChannel';
 
 interface ChatInputProps {
   isStreaming?: boolean;
@@ -82,7 +83,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
           // The file already exists on disk; the real path lets an MCP tool
           // act on it instead of on a copy. Empty when unavailable — the main
           // process then falls back to the stored bytes.
-          sourcePath: window.electron?.getPathForFile?.(file) || undefined,
+          sourcePath: eventsChannel().getPathForFile(file) || undefined,
         });
       reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
       reader.readAsArrayBuffer(file);
