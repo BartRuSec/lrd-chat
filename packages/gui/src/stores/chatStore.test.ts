@@ -18,7 +18,17 @@ import { setEventsChannel } from '../test/eventsChannel';
 // real backend's per-session message semantics (append, truncate-from).
 const mockDb = vi.hoisted(() => {
   const store: Map<string, Message[]> = new Map();
+  // The main process's cached connection state — `sendMessage` reads the
+  // model list from here (a cheap read, never a fresh probe).
+  const connectionState = {
+    status: 'connected' as const,
+    models: [] as Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>,
+  };
   return {
+    connectionState,
+    getConnectionState: vi.fn((): Promise<{ status: string; models: Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }> }> =>
+      Promise.resolve({ status: connectionState.status, models: connectionState.models }),
+    ),
     getMessages: vi.fn((sessionId: string): Promise<Message[]> => Promise.resolve([...(store.get(sessionId) || [])])),
     addMessage: vi.fn((msg: Omit<Message, 'createdAt'>): Promise<Message> => {
       const complete: Message = { ...msg, createdAt: Date.now() };
@@ -92,8 +102,7 @@ vi.mock('../hooks/useCategories', () => {
   };
 });
 
-// One mutable bag stands in for both the main-process settings (fetchSettings)
-// and the connection store's models/checkBackendConnection.
+// One mutable bag stands in for the main-process settings (fetchSettings).
 const settingsState = vi.hoisted(() => ({
   apiEndpoint: 'http://localhost:1234/v1',
   apiKey: '',
@@ -102,19 +111,10 @@ const settingsState = vi.hoisted(() => ({
   maxTokens: 4096,
   selectedModel: '',
   apiType: 'openai',
-  models: [] as Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>,
-  checkBackendConnection: vi.fn(),
 }));
-settingsState.checkBackendConnection.mockResolvedValue(undefined);
 
 vi.mock('../hooks/useBackendSettings', () => ({
   fetchSettings: vi.fn(async () => settingsState),
-}));
-
-vi.mock('./connectionStore', () => ({
-  useConnectionStore: {
-    getState: () => settingsState,
-  },
 }));
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -152,8 +152,6 @@ const mockedSettings = (): {
   maxTokens: number;
   selectedModel: string;
   apiType: string;
-  models: Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }>;
-  checkBackendConnection: Mock;
 } => settingsState;
 
 /**
@@ -238,6 +236,8 @@ beforeEach(() => {
   ss.sessions = [makeSession('test-session', 'My Chat')];
   const settings = mockedSettings();
   settings.selectedModel = '';
+  mockDb.connectionState.status = 'connected';
+  mockDb.connectionState.models = [];
   useChatStore.setState({
     messages: [],
     turns: new Map(),
@@ -475,7 +475,7 @@ describe('Chat Store — sendMessage', () => {
     const h = createStreamMock();
     const settings = mockedSettings();
     settings.selectedModel = 'm1';
-    settings.models = [{ id: 'm1', name: 'm1', ownedBy: '', maxContextTokens: 260 }];
+    mockDb.connectionState.models = [{ id: 'm1', name: 'm1', ownedBy: '', maxContextTokens: 260 }];
 
     const makeMsg = (role: 'user' | 'assistant', label: string, ts: number): Message => ({
       id: `${role}-${label}`,
@@ -922,34 +922,6 @@ describe('Chat Store — applyStreamEvent (routing and turn isolation)', () => {
     await flush();
   });
 
-  it('a failure re-checks backend connectivity (fire-and-forget)', async () => {
-    const settings = mockedSettings();
-    settings.checkBackendConnection.mockClear();
-    settings.checkBackendConnection.mockResolvedValue(undefined);
-
-    const h = createStreamMock();
-    await useChatStore.getState().sendMessage('Hello');
-    h.fireError('test-session', 'unreachable');
-    await flush();
-
-    expect(settings.checkBackendConnection).toHaveBeenCalledTimes(1);
-  });
-
-  it('a dropped failure event does NOT re-check connectivity', async () => {
-    const settings = mockedSettings();
-    settings.checkBackendConnection.mockClear();
-    settings.checkBackendConnection.mockResolvedValue(undefined);
-
-    useChatStore.getState().applyStreamEvent({
-      sessionId: 'ghost',
-      turnId: 'whatever',
-      round: 0,
-      event: { type: 'error', kind: 'other', raw: 'boom' },
-    });
-    await flush();
-
-    expect(settings.checkBackendConnection).not.toHaveBeenCalled();
-  });
 });
 
 describe('Chat Store — abort', () => {

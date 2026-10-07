@@ -134,6 +134,18 @@ vi.mock('ai', async (importOriginal) => {
 // reads them from the settings store, not from the stream payload. The
 // mock is mutated per-test (the `mock` prefix is required for vi.mock
 // factory hoisting).
+// The connection state is main-process-owned — mock it so the
+// stream-error re-check (and the `ai:connectionState`/`ai:checkConnection`
+// channels the registry registers from it) never reaches fetch.
+const mockRefreshConnectionState = vi.fn().mockResolvedValue(undefined);
+const mockGetConnectionState = vi.fn(() => ({ status: 'disconnected' as const, models: [] as Array<{ id: string; name: string; ownedBy: string }> }));
+const mockCheckConnection = vi.fn(async () => ({ status: 'disconnected' as const, models: [] as Array<{ id: string; name: string; ownedBy: string }> }));
+vi.mock('../ai/ai.connection.js', () => ({
+  refreshConnectionState: () => mockRefreshConnectionState(),
+  getConnectionState: () => mockGetConnectionState(),
+  checkConnection: () => mockCheckConnection(),
+}));
+
 const mockSettings = {
   apiEndpoint: 'http://localhost:8000/v1',
   temperature: undefined as number | undefined,
@@ -452,6 +464,35 @@ describe('AI IPC Handlers', () => {
     await handler(event, { sessionId: 's-destroyed', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
 
     expect(event.sender.send).not.toHaveBeenCalled();
+  });
+
+  it('a non-abort stream error triggers a connection re-check (fire-and-forget)', async () => {
+    // The backend died mid-session — the stream errors out and the main
+    // process re-probes connectivity (the GUI observes it via the `models`
+    // broadcast once the check settles).
+    currentOpenAIModel = new MockLanguageModelV4({
+      doStream: (() => Promise.resolve({
+        stream: new ReadableStream<V4Part>({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.error(new Error('backend down'));
+          },
+        }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      })) as any,
+    });
+
+    const handler = getStreamHandler();
+    const event = fakeEvent();
+
+    await handler(event, {
+      sessionId: 's-recheck',
+      turnId: 't1',
+      messages: [{ role: 'user', content: 'Hi' }],
+    });
+
+    expect(eventsOfType(event.sender.send, 'error')).toHaveLength(1);
+    expect(mockRefreshConnectionState).toHaveBeenCalledTimes(1);
   });
 
   it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {

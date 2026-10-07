@@ -9,7 +9,6 @@ import type {
 import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
 import { expandCategoryIfCollapsed } from '../hooks/useCategories';
-import { useConnectionStore } from './connectionStore';
 import { fetchSettings } from '../hooks/useBackendSettings';
 import { buildContextWindow } from '../utils/messageWindow';
 import {
@@ -253,7 +252,11 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       // The main process owns the settings — read them fresh at send time.
       const settings = await fetchSettings();
-      const models = useConnectionStore.getState().models;
+      // The model list for the context-window lookup below — the main
+      // process's CACHED connection state (a cheap read), never a fresh
+      // probe: a send must not pay the /models round trip.
+      const connectionState = await eventsChannel().getConnectionState().catch(() => null);
+      const models = connectionState?.models ?? [];
 
       // (2) Persist the user message BEFORE streaming — the session must never
       // end with a bare user question even if the process dies mid-generation.

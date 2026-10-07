@@ -96,7 +96,7 @@ Patterns and the mock profile: `docs/TESTING.md`.
 ## Gotchas
 
 - Ports: Vite `5173`, Electron CDP `9222`, AI backend `8000`.
-- `sessionStore` is deliberately dynamic-imported inside `connectionStore` to break a store cycle — **do not "fix" the resulting Rollup warning.**
+- `settings.ts` ↔ `ai.ts` is a **deliberate module cycle** (the connection-state trigger lives in the settings write path; the connection state reads settings) — all cross-references are runtime-only; see `packages/electron/src/ai/AGENTS.md` → Cross-module dependencies before "fixing" it.
 - `better-sqlite3` is a native module (allowed build in `pnpm-workspace.yaml`); it needs a rebuild after an Electron/Node upgrade.
 - DB file: `app.getPath('userData')` + `lrd-chat.db` (WAL; on macOS today, `~/Library/Application Support/LRD Chat/lrd-chat.db`) — base schema in `db/schema/baseSchema.ts`, migrations applied by `db/migrate.ts`.
 - `ctx/**` is gitignored — never rely on it existing in a fresh clone.

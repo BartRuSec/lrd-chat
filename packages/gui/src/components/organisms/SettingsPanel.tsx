@@ -2,8 +2,12 @@ import React, { useState } from 'react';
 import { Box, Button, CircularProgress, Typography, Paper } from '@mui/material';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
+import { checkConnection } from '../../hooks/useConnection';
 import { useUiStore } from '../../stores/uiStore';
+import { useSessionStore } from '../../stores/sessionStore';
+import { useChatStore } from '../../stores/chatStore';
 import { useCategories } from '../../hooks/useCategories';
+import { eventsChannel } from '../../utils/eventsChannel';
 import type { EndpointCheckResult, ApiType, EmbeddingsProvider, SettingsSnapshot } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
@@ -31,7 +35,7 @@ const DEFAULT_SYSTEM_PROMPT = `You are a helpful assistant. **Follow these rules
  * `AdvancedSettingsSection` organisms.
  */
 const SettingsPanel: React.FC = () => {
-  const { settings, settingsLoaded, updateSetting, resetSettings, testConnection, resetForEndpointSwitch, checkBackendConnection } = useSettings();
+  const { settings, settingsLoaded, updateSetting, resetSettings } = useSettings();
 
   // Settings mirror the main process — nothing meaningful renders until the
   // first response lands. The body — which owns every blur-autosave
@@ -51,9 +55,6 @@ const SettingsPanel: React.FC = () => {
       settings={settings}
       updateSetting={updateSetting}
       resetSettings={resetSettings}
-      testConnection={testConnection}
-      resetForEndpointSwitch={resetForEndpointSwitch}
-      checkBackendConnection={checkBackendConnection}
     />
   );
 };
@@ -62,8 +63,8 @@ const SettingsPanelBody: React.FC<{
   settings: SettingsSnapshot;
 } & Pick<
   ReturnType<typeof useSettings>,
-  'updateSetting' | 'resetSettings' | 'testConnection' | 'resetForEndpointSwitch' | 'checkBackendConnection'
->> = ({ settings, updateSetting, resetSettings, testConnection, resetForEndpointSwitch, checkBackendConnection }) => {
+  'updateSetting' | 'resetSettings'
+>> = ({ settings, updateSetting, resetSettings }) => {
   const {
     apiEndpoint,
     apiKey,
@@ -82,6 +83,19 @@ const SettingsPanelBody: React.FC<{
   const { categories } = useCategories();
   const themeSkin = useUiStore((s) => s.theme.skin);
   const setThemeSkin = useUiStore((s) => s.setThemeSkin);
+
+  // Endpoint-scoped clean reset (the old connectionStore.resetForEndpointSwitch):
+  // abort the active session's in-flight generation and clear the selected
+  // model — a persisted setting, so it goes through the settings write.
+  const resetForEndpointSwitch = async (): Promise<void> => {
+    const activeSessionId = useSessionStore.getState().activeSessionId;
+    if (activeSessionId) {
+      // abortSession fires the backend abort AND settles the in-flight
+      // sendMessage() Promise.race (superset of a raw abortStream).
+      useChatStore.getState().abortSession(activeSessionId);
+    }
+    await updateSetting('selectedModel', '');
+  };
 
   const [localEndpoint, setLocalEndpoint] = useState(apiEndpoint);
   const [localApiKey, setLocalApiKey] = useState(apiKey || '');
@@ -144,7 +158,7 @@ const SettingsPanelBody: React.FC<{
     try {
       await persisted; // the reset + model fetch must see the new type
       await resetForEndpointSwitch();
-      void checkBackendConnection();
+      void checkConnection();
     } catch (e) {
       console.error('Failed to reset state after API type switch:', e);
     }
@@ -165,7 +179,7 @@ const SettingsPanelBody: React.FC<{
     setIsTesting(true);
     const endpoint = normalizeEndpoint(localEndpoint);
     try {
-      const result = await testConnection(endpoint, localApiKey);
+      const result = await eventsChannel().testConnection(endpoint, localApiKey, apiType);
       setLastCheck(result);
       if (result.ok) {
         openSnackbar('Connected.', 'success');
@@ -223,7 +237,7 @@ const SettingsPanelBody: React.FC<{
     if (saved && normalizeEndpoint(localEndpoint) !== apiEndpoint) {
       try {
         await resetForEndpointSwitch();
-        void checkBackendConnection();
+        void checkConnection();
       } catch (e) {
         console.error('Failed to reset state after endpoint switch:', e);
       }

@@ -1,5 +1,4 @@
 import { useBackendSettings } from './useBackendSettings';
-import { useConnectionStore } from '../stores/connectionStore';
 import type { SettingsSnapshot } from '../types';
 
 /**
@@ -18,31 +17,22 @@ const UNLOADED: SettingsSnapshot = {
 };
 
 /**
- * Facade over the two sources a settings consumer needs: the backend-owned
- * settings (`useBackendSettings`) and the renderer's transient connection
- * state (`connectionStore`).
+ * Facade over the backend-owned settings (`useBackendSettings`) — spreads the
+ * snapshot (or the UNLOADED placeholders) so consumers can destructure fields
+ * directly. Connection state is NOT part of this: it is a main-process-owned
+ * domain now, read through `useConnection` (`hooks/useConnection.ts`).
  */
 export const useSettings = () => {
   const { settings, loaded, update, reset, refresh } = useBackendSettings();
-  const connectionStatus = useConnectionStore((s) => s.connectionStatus);
-  const switchModel = useConnectionStore((s) => s.switchModel);
-  const testConnection = useConnectionStore((s) => s.testConnection);
-  const resetForEndpointSwitch = useConnectionStore((s) => s.resetForEndpointSwitch);
-  const checkBackendConnection = useConnectionStore((s) => s.checkBackendConnection);
 
   return {
     /** The raw snapshot — `null` until the first response lands; consumers that seed `useState` from it must gate on `settingsLoaded` first. */
     settings,
     ...(settings ?? UNLOADED),
     settingsLoaded: loaded,
-    connectionStatus,
     updateSetting: update,
     resetSettings: reset,
     refreshSettings: refresh,
-    switchModel,
-    testConnection,
-    resetForEndpointSwitch,
-    checkBackendConnection,
   };
 };
 

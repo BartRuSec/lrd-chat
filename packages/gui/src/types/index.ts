@@ -218,10 +218,23 @@ export type { AppSettings as Settings, SettingsSnapshot } from '@lrdchat-electro
  * formats a received errorKind into a human-readable string.
  */
 /**
- * GUI-only reachability indicator for the AI backend. Derived from a
- * GUI-initiated `getAvailableModels` fetch; never serialized over IPC.
+ * The backend reachability indicator — `disconnected` (not reached or
+ * invalid endpoint), `connecting` (a check is in flight), `connected`
+ * (models fetched). Owned by the main process and served over
+ * `ai:connectionState`. (Duplicated in electron/src/types.ts — the packages
+ * cannot import from each other.)
  */
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
+
+/**
+ * The main process's cached backend connection state — which models the
+ * configured endpoint last reported and whether it is reachable. Read through
+ * the `useConnection` hook (mount + `data:changed` domain `models`).
+ */
+export interface ConnectionState {
+  status: ConnectionStatus;
+  models: Model[];
+}
 
 export type EndpointErrorKind =
   | 'invalid-url'

@@ -5,24 +5,13 @@ import type { EndpointErrorKind } from '../types';
  *
  * Ownership boundary: this module is NOT the authoritative error-categorization
  * owner — that lives in the IPC handler (`ai:testConnection`). It only owns
- * (a) synchronous URL-format validation and (b) formatting a *received*
- * `errorKind` into a human-readable string. It never inspects HTTP status.
+ * (a) URL-format validation — shared with the main process through
+ * `@lrdchat/endpoint` (re-exported here so existing imports keep working) —
+ * and (b) formatting a *received* `errorKind` into a human-readable string.
+ * It never inspects HTTP status.
  */
 
-/**
- * Synchronous URL-format guard (GUI-owned validation, F1). Returns true only
- * for a parseable absolute http(s) URL. Used inline on the field / at save.
- */
-export const isValidUrlFormat = (raw: string): boolean => {
-  if (!raw || typeof raw !== 'string') return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    return false;
-  }
-  return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-};
+export { isValidUrlFormat } from '@lrdchat/endpoint';
 
 /** Trim trailing slashes so `<base>/models` doesn't become `<base>//models`. */
 export const normalizeEndpoint = (raw: string): string => (raw || '').replace(/\/+$/, '');

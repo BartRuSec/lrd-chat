@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { useSettings, isEmbeddingsReady, isAutoClassifyEnabled } from './useSettings';
 
 const mockBackendSettings: { current: Record<string, unknown> | null } = {
   current: {
@@ -15,65 +16,44 @@ const mockBackendSettings: { current: Record<string, unknown> | null } = {
   },
 };
 
-const mockStoreState = {
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  apiKey: '',
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7,
-  maxTokens: 4096,
-  selectedModel: '',
-  apiType: 'openai' as const,
-  connectionStatus: 'disconnected' as const,
-  updateSetting: vi.fn(),
-  resetSettings: vi.fn(),
-  switchModel: vi.fn(),
-  testConnection: vi.fn(),
-  resetForEndpointSwitch: vi.fn(),
-  checkBackendConnection: vi.fn(),
-};
-
-vi.mock('../stores/connectionStore', () => ({
-  useConnectionStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-    selector(mockStoreState as unknown as Record<string, unknown>),
-  ),
-}));
+const mockUpdate = vi.fn();
+const mockReset = vi.fn();
+const mockRefresh = vi.fn();
 
 vi.mock('./useBackendSettings', () => ({
   useBackendSettings: () => ({
     settings: mockBackendSettings.current,
     loaded: mockBackendSettings.current !== null,
-    update: mockStoreState.updateSetting,
-    reset: mockStoreState.resetSettings,
-    refresh: vi.fn(),
+    update: mockUpdate,
+    reset: mockReset,
+    refresh: mockRefresh,
   }),
 }));
 
-import { useSettings } from './useSettings';
-
-describe('useSettings hook', () => {
+describe('useSettings hook (thin facade over useBackendSettings)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockBackendSettings.current = {
+      apiEndpoint: DEFAULT_API_ENDPOINT,
+      apiKey: '',
+      systemPrompt: 'You are a helpful assistant.',
+      temperature: 0.7,
+      maxTokens: 4096,
+      selectedModel: '',
+      apiType: 'openai',
+      localEmbeddingsModelReady: true,
+    };
   });
 
-  it('returns apiEndpoint from the store', () => {
+  it('spreads the snapshot fields (apiEndpoint, apiKey, …)', () => {
     const { result } = renderHook(() => useSettings());
     expect(result.current.apiEndpoint).toBe(DEFAULT_API_ENDPOINT);
-  });
-
-  it('returns apiKey from the store', () => {
-    const { result } = renderHook(() => useSettings());
     expect(result.current.apiKey).toBe('');
-  });
-
-  it('returns connectionStatus from the store', () => {
-    const { result } = renderHook(() => useSettings());
-    expect(result.current.connectionStatus).toBe('disconnected');
-  });
-
-  it('returns checkBackendConnection from the store', () => {
-    const { result } = renderHook(() => useSettings());
-    expect(result.current.checkBackendConnection).toBe(mockStoreState.checkBackendConnection);
-    expect(typeof result.current.checkBackendConnection).toBe('function');
+    expect(result.current.systemPrompt).toBe('You are a helpful assistant.');
+    expect(result.current.temperature).toBe(0.7);
+    expect(result.current.maxTokens).toBe(4096);
+    expect(result.current.selectedModel).toBe('');
+    expect(result.current.apiType).toBe('openai');
   });
 
   it('exposes the main-process embeddings readiness and loaded state', () => {
@@ -82,31 +62,46 @@ describe('useSettings hook', () => {
     expect(result.current.settingsLoaded).toBe(true);
   });
 
+  it('maps update/reset/refresh to the backend-settings round trip', () => {
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.updateSetting).toBe(mockUpdate);
+    expect(result.current.resetSettings).toBe(mockReset);
+    expect(result.current.refreshSettings).toBe(mockRefresh);
+  });
+
+  it('no longer exposes connection state (main-process domain now)', () => {
+    const { result } = renderHook(() => useSettings());
+    expect(result.current).not.toHaveProperty('connectionStatus');
+    expect(result.current).not.toHaveProperty('checkBackendConnection');
+    expect(result.current).not.toHaveProperty('switchModel');
+    expect(result.current).not.toHaveProperty('testConnection');
+    expect(result.current).not.toHaveProperty('resetForEndpointSwitch');
+  });
+
   it('falls back to empty placeholders (not defaults) before the main process answers', () => {
-    const saved = mockBackendSettings.current;
     mockBackendSettings.current = null;
     const { result } = renderHook(() => useSettings());
     expect(result.current.settingsLoaded).toBe(false);
     expect(result.current.apiEndpoint).toBe('');
     expect(result.current.localEmbeddingsModelReady).toBe(false);
-    mockBackendSettings.current = saved;
+  });
+});
+
+describe('isEmbeddingsReady / isAutoClassifyEnabled', () => {
+  it('local provider is ready when the model is downloaded', () => {
+    expect(isEmbeddingsReady({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(true);
+    expect(isEmbeddingsReady({ embeddingsProvider: 'local', localEmbeddingsModelReady: false, apiType: 'openai' })).toBe(false);
   });
 
-  it('returns all expected fields', () => {
-    const { result } = renderHook(() => useSettings());
-    expect(result.current).toHaveProperty('apiEndpoint');
-    expect(result.current).toHaveProperty('apiKey');
-    expect(result.current).toHaveProperty('systemPrompt');
-    expect(result.current).toHaveProperty('temperature');
-    expect(result.current).toHaveProperty('maxTokens');
-    expect(result.current).toHaveProperty('selectedModel');
-    expect(result.current).toHaveProperty('apiType');
-    expect(result.current).toHaveProperty('connectionStatus');
-    expect(result.current).toHaveProperty('updateSetting');
-    expect(result.current).toHaveProperty('resetSettings');
-    expect(result.current).toHaveProperty('switchModel');
-    expect(result.current).toHaveProperty('testConnection');
-    expect(result.current).toHaveProperty('resetForEndpointSwitch');
-    expect(result.current).toHaveProperty('checkBackendConnection');
+  it('api provider needs an OpenAI-type backend and a configured model', () => {
+    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'openai', embeddingsModel: 'text-embedding-3-small' })).toBe(true);
+    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'anthropic', embeddingsModel: 'text-embedding-3-small' })).toBe(false);
+    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'openai', embeddingsModel: '  ' })).toBe(false);
+  });
+
+  it('auto-classify is on by default and needs embeddings readiness', () => {
+    expect(isAutoClassifyEnabled({ autoClassifyEnabled: undefined, embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(true);
+    expect(isAutoClassifyEnabled({ autoClassifyEnabled: true, embeddingsProvider: 'local', localEmbeddingsModelReady: false, apiType: 'openai' })).toBe(false);
+    expect(isAutoClassifyEnabled({ autoClassifyEnabled: false, embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(false);
   });
 });

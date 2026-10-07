@@ -1,14 +1,17 @@
 # ai module
 
 Purpose: pure LLM-communication mechanics — executing a streaming agentic turn, a generic
-one-shot completion, request-building, the MCP tool-call bridge, and plain-HTTP endpoint probes.
-No business decision about any domain lives here (see "Invariants" below) — a caller that wants to
-use the model for something specific (e.g. a session title) owns that decision itself and calls a
-generic capability this module exposes. Table-less: no `ai.data.ts`.
+one-shot completion, request-building, the MCP tool-call bridge, plain-HTTP endpoint probes, and
+the main process's OWNED backend connection state (`ai.connection.ts` — which models the
+configured endpoint last reported, whether it is reachable, and the sequence token that keeps a
+superseded check from settling stale state). No business decision about any domain lives here (see
+"Invariants" below) — a caller that wants to use the model for something specific (e.g. a session
+title) owns that decision itself and calls a generic capability this module exposes. Table-less:
+no `ai.data.ts`.
 
 ## Public API (from `ai.ts` — the single entry point; never import
 ## `ai.request.ts` / `ai.completion.ts` / `ai.mcp.tools.ts` / `ai.stream.error.ts` /
-## `ai.probes.ts` / `ai.types.ts` directly, even though you can see them here)
+## `ai.probes.ts` / `ai.types.ts` / `ai.connection.ts` directly, even though you can see them here)
 - `runStreamTurn(params, send)` — executes one agentic streaming turn (the multi-step tool-calling
   loop), sending every envelope through the caller-supplied `send` sink. `round` and the `emit`
   closure that stamps it both live inside this one function — see "Known gotchas" for why that
@@ -25,8 +28,20 @@ generic capability this module exposes. Table-less: no `ai.data.ts`.
   main process reads its own apiEndpoint/apiKey/apiType from the settings module; `testConnection`
   is the deliberate exception (explicit params — it probes the Settings panel's UNSAVED draft
   values, not the persisted ones).
+- `refreshConnectionState()` — runs the connection check (validate the endpoint URL, probe
+  `GET /models` via `getModels`, auto-select `selectedModel = models[0].id` when none is selected,
+  publish the settled state and broadcast `data:changed` domain `models`). Fire-and-forget from
+  `main.ts` at startup, from `settings/` on connection-relevant writes, and from `runStreamTurn`'s
+  catch on a non-abort stream error. Never throws — a probe failure settles the state to
+  `disconnected`.
+- `getConnectionState()` — zero-arg read of the CACHED state (`{ status, models }`, a copy) — the
+  cheap read for `ai:connectionState`; it never probes.
+- `checkConnection()` — triggers a fresh check and resolves with the state once it settles — the
+  explicit re-check behind `ai:checkConnection` (model-selector refresh, the not-connected hint's
+  retry, the Settings panel's endpoint-reset path).
 - `AI_EVENTS` — this module's own `ai:*` IPC channel/handler pairs (`ai:getModels`,
-  `ai:testConnection`), registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
+  `ai:testConnection`, `ai:connectionState`, `ai:checkConnection`), registered by
+  `ipc/ipc.registry.ts` (see "IPC surface" below).
 
 `ai.ts` directly implements `runStreamTurn`/`abortTurn`/`computeTurnRoundBudget` (this module's
 primary job — executing and aborting a streaming turn); everything else is a genuinely separate
@@ -38,7 +53,7 @@ None — table-less module.
 ## IPC surface
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring, registered from one
 place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's own `AI_EVENTS`
-(`ai:getModels`, `ai:testConnection`) plus `sessions/sessions.ts`'s `SESSION_AI_EVENTS`
+(`ai:getModels`, `ai:testConnection`, `ai:connectionState`, `ai:checkConnection`) plus `sessions/sessions.ts`'s `SESSION_AI_EVENTS`
 (`ai:generateTitle` — real implementer is `sessions/`, see "Invariants" below and
 `sessions/AGENTS.md`'s IPC surface note for the same exception from the other side).
 `ai:stream`/`ai:abortStream` are the two exceptions that stay hand-written inside
@@ -61,6 +76,20 @@ doesn't support.
   kill any answer that takes longer than the budget to finish streaming, with no `done`/`error` sent.
 - Anthropic rejects a custom `temperature`/`top_p` once extended thinking is explicitly enabled —
   `runStreamTurn` forces `temperature: 1` whenever `apiType === 'anthropic' && reasoningEnabled === true`.
+- **The connection state is main-owned; the renderer is a read-only observer.** The state (and the
+  sequence token that guards it) lives in `ai.connection.ts` precisely because a superseded
+  check's late response must be discarded no matter which component triggered the newer check —
+  a per-component hook cannot see across components. The renderer reads it through the
+  `useConnection` hook (mount read + `data:changed` domain `models`) and the `checkConnection`
+  IPC; it never probes on its own.
+- **A stream error re-checks connectivity** — `runStreamTurn`'s catch (non-abort errors only)
+  fires `void refreshConnectionState()`; the GUI observes the result through the `models`
+  broadcast, not a returned value.
+- **The auto-select write is the one place this module persists a setting**: when the probe
+  returns models and `selectedModel` is empty, `refreshConnectionState` writes
+  `selectedModel = models[0].id` through the PLAIN `updateSettings` (which skips the channel
+  wrapper's broadcast) and then emits `notifyChanged('settings')` itself — otherwise every window
+  keeps the stale `''` and the selector's persisted fallback never lands.
 
 ## Known gotchas
 - **The round-stamping trap**: `round` (bumped on each `start-step`) and the `emit` closure that
@@ -85,6 +114,15 @@ doesn't support.
 
 ## Cross-module dependencies
 - Calls into: `mcp/mcp.js` (`mcpManager`, for tool-call limits and — via `ai.mcp.tools.ts` — the
-  actual tool bundle/calls).
-- Called by: `ipc/ipc.registry.ts`, `sessions/sessions.titling.ts` (`generateCompletion`).
+  actual tool bundle/calls); `settings/settings.js` (the connection state reads the settings
+  store; `ai.connection.ts` also writes `selectedModel` on auto-select).
+- Called by: `ipc/ipc.registry.ts`, `sessions/sessions.titling.ts` (`generateCompletion`),
+  `main.ts` (the startup `void refreshConnectionState()`), `settings/settings.ts` (the
+  connection-relevant-write trigger).
+- **Known module cycle, deliberately safe**: `settings.ts` → `ai.ts` → `ai.connection.ts` →
+  `settings.ts`. Every cross-reference is runtime-only (inside function bodies — the trigger
+  reads `refreshConnectionState` when a channel write happens; `ai.connection` reads
+  `getSettings`/`updateSettings` inside the check), never at module top level, so neither module
+  evaluates the other during initialization. Don't "fix" it by hoisting a call to top level —
+  the cycle exists because the settings write IS the connection-state invalidation.
 - Exceptions to "logic-to-logic only": none.

@@ -10,8 +10,8 @@ import {
 } from '@mui/material';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { useConnectionStore } from '../../stores/connectionStore';
-import { useBackendSettings } from '../../hooks/useBackendSettings';
+import { useConnection, checkConnection } from '../../hooks/useConnection';
+import { useBackendSettings, updateBackendSettings } from '../../hooks/useBackendSettings';
 import { useUiStore } from '../../stores/uiStore';
 import type { Model } from '../../types';
 import ConnectionHint from '../molecules/ConnectionHint';
@@ -29,11 +29,8 @@ const AppBarModelSelector: React.FC = () => {
   const [customOpen, setCustomOpen] = useState(false);
   const [customModel, setCustomModel] = useState('');
 
-  const switchModel = useConnectionStore((s) => s.switchModel);
+  const { status: connectionStatus, models } = useConnection();
   const selectedModel = useBackendSettings().settings?.selectedModel ?? '';
-  const models = useConnectionStore((s) => s.models);
-  const connectionStatus = useConnectionStore((s) => s.connectionStatus);
-  const checkBackendConnection = useConnectionStore((s) => s.checkBackendConnection);
   const openSettings = useUiStore((s) => s.openSettings);
 
   const selectedModelObj = models.find(
@@ -61,8 +58,10 @@ const AppBarModelSelector: React.FC = () => {
 
   const handleSwitch = (modelId: string) => {
     setIsSwitching(true);
+    // A persisted setting, not transient UI state — the write goes through
+    // the settings round trip; the `data:changed` broadcast re-reads the view.
     Promise.resolve()
-      .then(() => switchModel(modelId))
+      .then(() => updateBackendSettings({ selectedModel: modelId }))
       .then(
         () => {},
         (error: unknown) => {
@@ -81,9 +80,7 @@ const AppBarModelSelector: React.FC = () => {
   const handleRefresh = () => {
     if (connectionStatus !== 'connected' || isSwitching) return;
     setRefreshing(true);
-    void Promise.resolve(checkBackendConnection()).finally(() =>
-      setRefreshing(false),
-    );
+    void checkConnection().finally(() => setRefreshing(false));
   };
 
   const loadCustom = () => {
@@ -111,7 +108,7 @@ const AppBarModelSelector: React.FC = () => {
       {connectionStatus === 'disconnected' && (
         <ConnectionHint
           onOpenSettings={openSettings}
-          onRetry={() => void checkBackendConnection()}
+          onRetry={() => void checkConnection()}
         />
       )}
 

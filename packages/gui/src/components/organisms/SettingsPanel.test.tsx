@@ -8,9 +8,10 @@ import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockUpdateSetting = vi.fn();
 const mockResetSettings = vi.fn();
-const mockSwitchModel = vi.fn().mockResolvedValue(undefined);
-const mockCheckBackendConnection = vi.fn().mockResolvedValue(undefined);
-const mockResetForEndpointSwitch = vi.fn().mockResolvedValue(undefined);
+// The endpoint-switch reset is now a body-local function (abort + clear the
+// persisted selectedModel via updateSetting) — the test controls its
+// settling through mockUpdateSetting.
+const mockCheckConnection = vi.fn().mockResolvedValue({ status: 'connected', models: [] });
 
 const mockSettings = {
   // The loaded snapshot: the shell gates on it, the body seeds its
@@ -34,15 +35,16 @@ const mockSettings = {
   settingsLoaded: true,
   updateSetting: mockUpdateSetting,
   resetSettings: mockResetSettings,
-  switchModel: mockSwitchModel,
-  testConnection: vi.fn().mockResolvedValue({ ok: true }),
-  resetForEndpointSwitch: mockResetForEndpointSwitch,
-  checkBackendConnection: mockCheckBackendConnection,
 };
 
 vi.mock('../../hooks/useSettings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useSettings')>()),
   useSettings: () => mockSettings,
+}));
+
+vi.mock('../../hooks/useConnection', () => ({
+  useConnection: () => ({ status: 'connected', models: [] }),
+  checkConnection: (...args: unknown[]) => mockCheckConnection(...args),
 }));
 
 // The panel's (and its EmbeddingsSettingsSection's) mount-time reads:
@@ -65,6 +67,7 @@ setEventsChannel({
     apiType: 'openai',
     localEmbeddingsModelReady: false,
   }),
+  testConnection: vi.fn().mockResolvedValue({ ok: true, errorKind: null }),
   getCategories: vi.fn(async () => [...categoryList]),
   saveApiKey: vi.fn().mockResolvedValue(undefined),
   loadApiKey: vi.fn().mockResolvedValue(null),
@@ -86,7 +89,7 @@ const getMaxTokensInput = () => document.getElementById('max-tokens') as HTMLInp
 describe('SettingsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockCheckBackendConnection.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connected', models: [] });
     useUiStore.setState({ theme: { mode: 'dark', skin: 'graphite' }, toasts: [] });
     categoryList.length = 0;
   });
@@ -128,8 +131,8 @@ describe('SettingsPanel', () => {
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiType', 'anthropic');
     // The reset runs only after apiType is persisted, the reload only after the reset settles.
     await waitFor(() => {
-      expect(mockResetForEndpointSwitch).toHaveBeenCalled();
-      expect(mockCheckBackendConnection).toHaveBeenCalled();
+      expect(mockUpdateSetting).toHaveBeenCalledWith('selectedModel', '');
+      expect(mockCheckConnection).toHaveBeenCalled();
     });
   });
 
@@ -140,7 +143,7 @@ describe('SettingsPanel', () => {
     fireEvent.click(screen.getByRole('option', { name: 'OpenAI' }));
 
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('apiType', 'openai');
-    expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
+    expect(mockUpdateSetting).not.toHaveBeenCalledWith('selectedModel', '');
   });
 
   it('switching to Anthropic while on API embeddings mode with a category active warns that categorization is now disabled', async () => {
@@ -354,8 +357,14 @@ describe('SettingsPanel', () => {
     render(<SettingsPanel />);
 
     let resolveReset!: () => void;
-    mockResetForEndpointSwitch.mockImplementationOnce(() =>
-      new Promise<void>((resolve) => { resolveReset = resolve; }));
+    // The reset's awaited step is the selectedModel write — hold ONLY that
+    // one pending (the save-on-blur writes above it must still resolve).
+    mockUpdateSetting.mockImplementation((key: string) => {
+      if (key === 'selectedModel') {
+        return new Promise<void>((resolve) => { resolveReset = resolve; });
+      }
+      return Promise.resolve();
+    });
 
     const input = getEndpointInput();
     fireEvent.change(input, { target: { value: 'http://localhost:1234/v1' } });
@@ -363,13 +372,13 @@ describe('SettingsPanel', () => {
 
     // reset must run before the reload check is scheduled
     await waitFor(() => {
-      expect(mockResetForEndpointSwitch).toHaveBeenCalledTimes(1);
-      expect(mockCheckBackendConnection).not.toHaveBeenCalled();
+      expect(mockUpdateSetting).toHaveBeenCalledWith('selectedModel', '');
+      expect(mockCheckConnection).not.toHaveBeenCalled();
     });
 
     resolveReset();
     await waitFor(() => {
-      expect(mockCheckBackendConnection).toHaveBeenCalledTimes(1);
+      expect(mockCheckConnection).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -381,8 +390,8 @@ describe('SettingsPanel', () => {
     // flush the async onBlur handler's synchronous portion
     await Promise.resolve();
 
-    expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
-    expect(mockCheckBackendConnection).not.toHaveBeenCalled();
+    expect(mockUpdateSetting).not.toHaveBeenCalledWith('selectedModel', '');
+    expect(mockCheckConnection).not.toHaveBeenCalled();
   });
 
   it('invalid endpoint does not trigger endpoint-switch reset', () => {
@@ -393,7 +402,7 @@ describe('SettingsPanel', () => {
     fireEvent.change(endpointInput, { target: { value: 'not-a-valid-url' } });
     fireEvent.blur(endpointInput);
 
-    expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
+    expect(mockUpdateSetting).not.toHaveBeenCalledWith('selectedModel', '');
   });
 
   it('renders API key field', () => {

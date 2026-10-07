@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome } from '../types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
@@ -141,6 +141,13 @@ const lrdChatApi = {
     ipcRenderer.invoke('ai:generateTitle', params),
   testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>
     ipcRenderer.invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
+  // The main process's OWNED connection state (`{ status, models }`) — a
+  // cheap cache read; `checkConnection` triggers a fresh probe and resolves
+  // with the state once it settles.
+  getConnectionState: (): Promise<ConnectionState> =>
+    ipcRenderer.invoke('ai:connectionState'),
+  checkConnection: (): Promise<ConnectionState> =>
+    ipcRenderer.invoke('ai:checkConnection'),
   abortStream: (sessionId: string): void =>
     ipcRenderer.send('ai:abortStream', { sessionId }),
   // MCP (Model Context Protocol) server management.

@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { setEventsChannel } from './test/eventsChannel';
 
 // ── Mock stores ─────────────────────────────────────────────────────────────
-const mockCheckBackendConnection = vi.fn().mockResolvedValue(undefined);
 const mockLoadSessions = vi.fn().mockResolvedValue(undefined);
 const mockLoadMessages = vi.fn().mockResolvedValue(undefined);
 
@@ -38,17 +36,6 @@ const mockChatState = {
   applyStreamEvent: vi.fn(),
 };
 
-const mockSettingsState = {
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  apiKey: '',
-  settingsLoaded: true,
-  selectedModel: '',
-  apiType: 'openai' as const,
-  models: [],
-  connectionStatus: 'disconnected' as const,
-  checkBackendConnection: mockCheckBackendConnection,
-};
-
 vi.mock('./stores/uiStore', () => ({
   useUiStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
     selector(mockUiState as unknown as Record<string, unknown>),
@@ -75,26 +62,6 @@ vi.mock('./stores/chatStore', () => ({
       setState: vi.fn(),
     },
   ),
-}));
-
-vi.mock('./stores/connectionStore', () => ({
-  useConnectionStore: Object.assign(
-    vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-      selector(mockSettingsState as unknown as Record<string, unknown>),
-    ),
-    { getState: () => mockSettingsState },
-  ),
-}));
-
-vi.mock('./hooks/useBackendSettings', () => ({
-  useBackendSettings: () => ({
-    settings: {
-      apiEndpoint: mockSettingsState.apiEndpoint,
-      apiKey: mockSettingsState.apiKey,
-      apiType: mockSettingsState.apiType,
-    },
-    loaded: mockSettingsState.settingsLoaded,
-  }),
 }));
 
 vi.mock('./hooks/useAutoResolveIndicators', () => ({
@@ -132,14 +99,9 @@ setEventsChannel({
 describe('App', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockCheckBackendConnection.mockResolvedValue(undefined);
     mockUiState.settingsOpen = false;
     mockUiState.openSettings.mockClear();
     mockUiState.closeSettings.mockClear();
-    mockSettingsState.apiEndpoint = DEFAULT_API_ENDPOINT;
-    mockSettingsState.apiKey = '';
-    mockSettingsState.settingsLoaded = true;
-    mockCheckBackendConnection.mockClear();
     mockUiState.toasts = [];
   });
 
@@ -213,25 +175,6 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByTestId('settings-panel')).toBeInTheDocument();
     });
-  });
-
-  it('on mount, checkBackendConnection is invoked (auto-attempt)', async () => {
-    const App = (await import('./App')).default;
-    render(<App />);
-
-    await waitFor(() => {
-      expect(mockCheckBackendConnection).toHaveBeenCalled();
-    });
-  });
-
-  it('does not probe the backend before the settings have loaded', async () => {
-    // Prevents a spurious unauthenticated ai:getModels call (401) firing
-    // with an empty apiKey while the main-process settings load is still in flight.
-    mockSettingsState.settingsLoaded = false;
-    const App = (await import('./App')).default;
-    render(<App />);
-
-    expect(mockCheckBackendConnection).not.toHaveBeenCalled();
   });
 
   it('clicking Settings while open calls closeSettings', async () => {

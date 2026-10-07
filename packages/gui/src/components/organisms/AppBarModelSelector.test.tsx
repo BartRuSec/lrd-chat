@@ -13,12 +13,17 @@ const mockModels: Model[] = [
 
 const mockStoreState = {
   selectedModel: 'm1',
-  models: mockModels,
-  connectionStatus: 'connected' as ConnectionStatus,
-  apiKey: '',
-  switchModel: vi.fn(),
-  checkBackendConnection: vi.fn().mockResolvedValue(undefined),
 };
+
+// The main process's OWNED connection state — the useConnection hook serves
+// this (a mount read + `data:changed` re-reads against `ai:connectionState`).
+const mockConnectionState = {
+  status: 'connected' as ConnectionStatus,
+  models: mockModels,
+};
+
+const mockUpdateBackendSettings = vi.fn().mockResolvedValue(undefined);
+const mockCheckConnection = vi.fn().mockResolvedValue({ status: 'connected', models: mockModels });
 
 const mockUiState = {
   openSettings: vi.fn(),
@@ -29,14 +34,17 @@ const mockUiState = {
 const lastToastMessage = (): string | undefined =>
   mockUiState.showToast.mock.calls[mockUiState.showToast.mock.calls.length - 1]?.[0]?.message as string | undefined;
 
-vi.mock('../../stores/connectionStore', () => ({
-  useConnectionStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-    selector(mockStoreState as unknown as Record<string, unknown>),
-  ),
+vi.mock('../../hooks/useConnection', () => ({
+  useConnection: () => ({
+    status: mockConnectionState.status,
+    models: mockConnectionState.models,
+  }),
+  checkConnection: (...args: unknown[]) => mockCheckConnection(...args),
 }));
 
 vi.mock('../../hooks/useBackendSettings', () => ({
   useBackendSettings: () => ({ settings: { selectedModel: mockStoreState.selectedModel } }),
+  updateBackendSettings: (...args: unknown[]) => mockUpdateBackendSettings(...args),
 }));
 
 vi.mock('../../stores/uiStore', () => ({
@@ -52,11 +60,10 @@ describe('AppBarModelSelector — connected state', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = 'm1';
-    mockStoreState.models = mockModels;
-    mockStoreState.connectionStatus = 'connected';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = mockModels;
+    mockConnectionState.status = 'connected';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connected', models: mockConnectionState.models });
     mockUiState.openSettings.mockClear();
   });
 
@@ -112,7 +119,7 @@ describe('AppBarModelSelector — connected state', () => {
     fireEvent.click(llamaOption);
 
     await waitFor(() => {
-      expect(mockStoreState.switchModel).toHaveBeenCalledWith('m3');
+      expect(mockUpdateBackendSettings).toHaveBeenCalledWith({ selectedModel: 'm3' });
     });
   });
 
@@ -159,11 +166,11 @@ describe('AppBarModelSelector — connected state', () => {
     const gptOption = screen.getByRole('option', { name: /gpt-4/i });
     fireEvent.click(gptOption);
 
-    expect(mockStoreState.switchModel).not.toHaveBeenCalled();
+    expect(mockUpdateBackendSettings).not.toHaveBeenCalled();
   });
 
   it('raises an error toast when switchModel fails', async () => {
-    mockStoreState.switchModel.mockRejectedValue(new Error('Failed to load model'));
+    mockUpdateBackendSettings.mockRejectedValue(new Error('Failed to load model'));
 
     render(<AppBarModelSelector />);
 
@@ -179,7 +186,7 @@ describe('AppBarModelSelector — connected state', () => {
   });
 
   it('Autocomplete is disabled during model switch', async () => {
-    mockStoreState.switchModel.mockImplementation(
+    mockUpdateBackendSettings.mockImplementation(
       () => new Promise((resolve) => setTimeout(resolve, 100)),
     );
 
@@ -201,11 +208,10 @@ describe('AppBarModelSelector — connected but empty', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = '';
-    mockStoreState.models = [];
-    mockStoreState.connectionStatus = 'connected';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = [];
+    mockConnectionState.status = 'connected';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connected', models: [] });
   });
 
   it('Autocomplete is disabled when connected but no models', async () => {
@@ -222,11 +228,10 @@ describe('AppBarModelSelector — connecting state', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = '';
-    mockStoreState.models = [];
-    mockStoreState.connectionStatus = 'connecting';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = [];
+    mockConnectionState.status = 'connecting';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connecting', models: [] });
   });
 
   it('Autocomplete is disabled during connecting', () => {
@@ -253,11 +258,10 @@ describe('AppBarModelSelector — disconnected state', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = '';
-    mockStoreState.models = [];
-    mockStoreState.connectionStatus = 'disconnected';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = [];
+    mockConnectionState.status = 'disconnected';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'disconnected', models: [] });
     mockUiState.openSettings.mockClear();
   });
 
@@ -300,7 +304,7 @@ describe('AppBarModelSelector — disconnected state', () => {
     const retryBtn = screen.getByText('Retry');
     fireEvent.click(retryBtn);
 
-    expect(mockStoreState.checkBackendConnection).toHaveBeenCalledTimes(1);
+    expect(mockCheckConnection).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -308,11 +312,10 @@ describe('AppBarModelSelector — keyboard navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = 'm1';
-    mockStoreState.models = mockModels;
-    mockStoreState.connectionStatus = 'connected';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = mockModels;
+    mockConnectionState.status = 'connected';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connected', models: mockConnectionState.models });
   });
 
   it('opens dropdown with click on focused combobox', async () => {
@@ -340,7 +343,7 @@ describe('AppBarModelSelector — keyboard navigation', () => {
     await userEvent.keyboard('{Enter}');
 
     await waitFor(() => {
-      expect(mockStoreState.switchModel).toHaveBeenCalledWith('m2');
+      expect(mockUpdateBackendSettings).toHaveBeenCalledWith({ selectedModel: 'm2' });
     });
   });
 
@@ -366,11 +369,10 @@ describe('AppBarModelSelector — refresh & custom model', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockStoreState.selectedModel = 'm1';
-    mockStoreState.models = mockModels;
-    mockStoreState.connectionStatus = 'connected';
-    mockStoreState.apiKey = '';
-    mockStoreState.switchModel.mockResolvedValue(undefined);
-    mockStoreState.checkBackendConnection.mockResolvedValue(undefined);
+    mockConnectionState.models = mockModels;
+    mockConnectionState.status = 'connected';
+    mockUpdateBackendSettings.mockResolvedValue(undefined);
+    mockCheckConnection.mockResolvedValue({ status: 'connected', models: mockConnectionState.models });
   });
 
   it('refresh button re-fetches models via checkBackendConnection', async () => {
@@ -380,7 +382,7 @@ describe('AppBarModelSelector — refresh & custom model', () => {
     await userEvent.click(refresh);
 
     await waitFor(() => {
-      expect(mockStoreState.checkBackendConnection).toHaveBeenCalledTimes(1);
+      expect(mockCheckConnection).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -409,14 +411,14 @@ describe('AppBarModelSelector — refresh & custom model', () => {
     await userEvent.click(screen.getByRole('button', { name: /load model/i }));
 
     await waitFor(() => {
-      expect(mockStoreState.switchModel).toHaveBeenCalledWith(
-        'meta/llama-3.1-405b-instruct',
+      expect(mockUpdateBackendSettings).toHaveBeenCalledWith(
+        { selectedModel: 'meta/llama-3.1-405b-instruct' },
       );
     });
   });
 
   it('surfaces a custom load failure via a toast', async () => {
-    mockStoreState.switchModel.mockRejectedValue(new Error('Model not found'));
+    mockUpdateBackendSettings.mockRejectedValue(new Error('Model not found'));
 
     render(<AppBarModelSelector />);
 

@@ -777,6 +777,24 @@ window.electron = {
       message: 'Connection refused',
     });
   },
+  // The main process's OWNED connection state — served from the same
+  // __models/__modelsReject flags getAvailableModels uses (a rejecting
+  // backend reads as disconnected with no models).
+  getConnectionState() {
+    const status = this.__modelsReject ? 'disconnected' : 'connected';
+    return Promise.resolve({
+      status,
+      models: this.__modelsReject ? [] : this.__models.map((m) => ({ ...m })),
+    });
+  },
+  checkConnection() {
+    // A fresh probe that settles on the same state (the mock never flaps) -
+    // like the main process, the settled check broadcasts the models domain
+    // so every mounted useConnection hook re-reads the (possibly new) state.
+    const state = this.getConnectionState();
+    this.__emitDataChanged({ domain: 'models' });
+    return state;
+  },
   generateTitle(options) {
     // Deterministic title for E2E assertions.
     return Promise.resolve('AI: ' + String(options.userMessage).slice(0, 24));

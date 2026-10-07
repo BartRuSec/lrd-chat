@@ -239,6 +239,27 @@ export interface EndpointCheckResult {
   message?: string;
 }
 
+/**
+ * The backend reachability indicator — `disconnected` (not reached or
+ * invalid endpoint), `connecting` (a check is in flight), `connected`
+ * (models fetched). Owned by the main process and served over
+ * `ai:connectionState`. (Duplicated in the GUI types — the packages cannot
+ * import from each other.)
+ */
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
+
+/**
+ * The main process's cached backend connection state — which models the
+ * configured endpoint last reported and whether it is reachable. Read over
+ * `ai:connectionState` (cheap cache read), refreshed by a main-side check
+ * (startup, a connection-relevant settings write, a stream error, or an
+ * explicit `ai:checkConnection`).
+ */
+export interface ConnectionState {
+  status: ConnectionStatus;
+  models: Model[];
+}
+
 export interface FileData {
   name: string;
   mimeType: string;

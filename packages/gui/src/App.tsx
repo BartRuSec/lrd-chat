@@ -9,8 +9,6 @@ import SidebarResizeHandle from './components/atoms/SidebarResizeHandle';
 import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
-import { useConnectionStore } from './stores/connectionStore';
-import { useBackendSettings } from './hooks/useBackendSettings';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
 
@@ -31,21 +29,6 @@ const App: React.FC = () => {
   useAutoResolveIndicators();
   // The app's single AI-stream subscription — mounted once, for every session.
   useStreamEvents();
-
-  const { settings, loaded: settingsLoaded } = useBackendSettings();
-  const apiEndpoint = settings?.apiEndpoint;
-  const apiKey = settings?.apiKey;
-  const apiType = settings?.apiType;
-
-  // Auto-attempt connection check on mount and whenever the saved
-  // endpoint/apiKey/apiType changes (covers startup, post-save, endpoint
-  // switch, and API-type switch). Gated on settingsLoaded so this doesn't
-  // fire once with no key (spurious 401 against a backend that requires auth)
-  // before the main-process settings have loaded.
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    void useConnectionStore.getState().checkBackendConnection();
-  }, [apiEndpoint, apiKey, apiType, settingsLoaded]);
 
   useEffect(() => {
     // Chain startup recovery onto the load — sessions must be present before

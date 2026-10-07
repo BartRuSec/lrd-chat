@@ -7,6 +7,7 @@ import { isModelDownloaded } from '../embeddings/embeddings.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './settings.types.js';
 import { readSettings, writeSettings } from './settings.data.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
+import { refreshConnectionState } from '../ai/ai.js';
 
 /**
  * Entry point — the only file outside `settings/` anything may import for
@@ -156,6 +157,15 @@ export const toSnapshot = (settings: AppSettings): SettingsSnapshot => ({
   ),
 });
 
+// The three settings that change WHICH backend the app talks to — a write
+// to any of them invalidates the main process's cached connection state, so
+// the channel wrappers re-probe in the background (the check broadcasts
+// `models` when it settles).
+const CONNECTION_RELEVANT_KEYS: ReadonlyArray<keyof AppSettings> = ['apiEndpoint', 'apiKey', 'apiType'];
+
+const connectionSettingsChanged = (before: AppSettings, after: AppSettings): boolean =>
+  CONNECTION_RELEVANT_KEYS.some((key) => before[key] !== after[key]);
+
 // Channel wrappers — the exact `Failed to X: ${error}` context the IPC layer
 // used to add (see `sessions/sessions.ts`'s `*Channel` functions).
 const getSettingsChannel = (): SettingsSnapshot => {
@@ -168,10 +178,14 @@ const getSettingsChannel = (): SettingsSnapshot => {
 
 const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot => {
   try {
+    const before = getSettings();
     const snapshot = toSnapshot(updateSettings(partial));
     // The write is committed (settings.json + apikey.enc) — tell every
     // window its settings copy may be stale.
     notifyChanged('settings');
+    // A connection-relevant change (endpoint/key/type) invalidates the
+    // cached connection state — re-probe in the background.
+    if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();
     return snapshot;
   } catch (error) {
     throw new Error(`Failed to update settings: ${error}`);
@@ -180,8 +194,12 @@ const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot 
 
 const resetSettingsChannel = (): SettingsSnapshot => {
   try {
+    const before = getSettings();
     const snapshot = toSnapshot(resetSettings());
     notifyChanged('settings');
+    // A reset that moves endpoint/key/type re-probes like any other
+    // connection-relevant write.
+    if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();
     return snapshot;
   } catch (error) {
     throw new Error(`Failed to reset settings: ${error}`);

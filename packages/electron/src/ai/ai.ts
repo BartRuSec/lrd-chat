@@ -9,6 +9,7 @@ import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
 import { getSettings } from '../settings/settings.js';
+import { getConnectionState, checkConnection, refreshConnectionState } from './ai.connection.js';
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
@@ -198,6 +199,9 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
     console.error('AI stream failed:', streamError.raw);
     emit({ type: 'error', ...streamError });
+    // The backend may have gone away mid-session — re-check connectivity
+    // (fire-and-forget; it broadcasts `models` when the check settles).
+    void refreshConnectionState();
   } finally {
     // Only clear the entry if it is still ours — a later turn for the same
     // session must not have its abort handle removed by an older one.
@@ -220,9 +224,12 @@ export const abortTurn = (sessionId: string): void => {
 export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 export { generateCompletion } from './ai.completion.js';
 export { getModels, testConnection };
+export { getConnectionState, checkConnection, refreshConnectionState } from './ai.connection.js';
 
 /** This module's own `ai:*` IPC channel/handler pairs — `ai:stream`/`ai:abortStream` stay hand-written in `ipc/ipc.registry.ts` (they need `event.sender`/`ipcMain.on`). */
 export const AI_EVENTS = [
   { channel: 'ai:getModels', handler: getModels },
   { channel: 'ai:testConnection', handler: testConnection },
+  { channel: 'ai:connectionState', handler: getConnectionState },
+  { channel: 'ai:checkConnection', handler: checkConnection },
 ] as const;

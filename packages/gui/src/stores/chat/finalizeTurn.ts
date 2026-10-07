@@ -1,6 +1,5 @@
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useSessionStore } from '../sessionStore';
-import { useConnectionStore } from '../connectionStore';
 import { fetchSettings } from '../../hooks/useBackendSettings';
 import { useUiStore } from '../uiStore';
 import { isNewChatName } from '../../utils/naming';
@@ -104,10 +103,6 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   }
 
   if (status === 'error') {
-    // The backend may have gone away mid-session — re-check connectivity
-    // (fire-and-forget; only mutates connectionStore).
-    useConnectionStore.getState().checkBackendConnection().catch(() => {});
-
     const message = formatGenerationError(turn.error?.kind ?? 'other', turn.error?.status);
     const session = sessionStore.sessions.find((s) => s.id === sessionId);
     useUiStore.getState().showToast({

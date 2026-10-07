@@ -6,6 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 import { registerAllHandlers } from './ipc/ipc.registry.js';
+import { refreshConnectionState } from './ai/ai.js';
 import { setMainWindow } from './ipc/ipc.app.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
@@ -111,6 +112,12 @@ app.whenReady().then(() => {
   }
 
   registerAllHandlers();
+
+  // First connection probe — fire-and-forget (an unreachable backend must
+  // not block startup; the state is visible in the model selector, whose
+  // refresh button re-probes on demand). It broadcasts `models` when it
+  // settles, so every window's copy lands with it.
+  void refreshConnectionState();
 
   // Auto-connect enabled MCP servers — fire-and-forget (a failing server
   // must not block startup; its status is visible in the settings UI).
