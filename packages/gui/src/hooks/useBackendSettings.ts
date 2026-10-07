@@ -1,82 +1,67 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Settings, SettingsSnapshot } from '../types';
-import { eventsChannel } from '../utils/eventsChannel';
+import { eventsChannel, subscribeDataChanged } from '../utils/eventsChannel';
 
 /**
- * Read/write access to the settings the main process owns. NOT a zustand
- * store: the main process is the single source of truth, so this keeps only a
- * module-level copy of its last response (shared by every consumer so they
- * never drift) — no initial values, no defaults, no persistence. Every write
- * round-trips through `settings:update` and replaces the copy with the
- * response; nothing is optimistic.
+ * Read/write access to the settings the main process owns — NOT a zustand
+ * store and NOT a shared cache: the main process is the single source of
+ * truth, and each mounted `useBackendSettings` keeps plain component state —
+ * fetch `settings:get` on mount, re-fetch on the main process's
+ * `data:changed` broadcast (domain `settings`). Every write round-trips
+ * through `settings:update` / `settings:reset` and patches nothing locally;
+ * the broadcast is what re-reads the views. Nothing is optimistic.
  *
  * The response is a `SettingsSnapshot`: the settings plus
  * `localEmbeddingsModelReady`, derived by the main process, so the model id
  * and whether that model is on disk always arrive together.
  *
- * Non-React callers (stores) use the exported `fetchSettings` /
- * `updateBackendSettings` instead of reading a cached copy.
+ * Non-React callers (stores) use `fetchSettings` / `updateBackendSettings` —
+ * plain IPC, no state.
  */
 
-interface BackendSettingsState {
-  settings: SettingsSnapshot | null;
-  loaded: boolean;
-}
-
-let state: BackendSettingsState = { settings: null, loaded: false };
-let loading: Promise<SettingsSnapshot | null> | null = null;
-const listeners = new Set<() => void>();
-
-const publish = (settings: SettingsSnapshot | null): void => {
-  state = { settings: settings ?? state.settings, loaded: true };
-  listeners.forEach((l) => l());
-};
-
-/** Fetches the current settings from the main process and shares them with every consumer. */
+/**
+ * Reads the current settings from the main process. Non-throwing for the
+ * non-React read path: a failed read resolves `null` (and logs) — the caller
+ * degrades (no endpoint, no apiType) instead of rejecting.
+ */
 export const fetchSettings = async (): Promise<SettingsSnapshot | null> => {
   try {
-    const settings = await eventsChannel().getSettings();
-    publish(settings);
-    return settings;
+    return await eventsChannel().getSettings();
   } catch (e) {
-    console.error('Failed to load settings:', e);
-    publish(null);
-    return state.settings;
+    console.error('Failed to load settings from main process:', e);
+    return null;
   }
 };
 
-/** Writes a partial through the main process; resolves with the fresh snapshot. */
-export const updateBackendSettings = async (partial: Partial<Settings>): Promise<SettingsSnapshot | null> => {
-  const electron = eventsChannel();
-  const settings = await electron.updateSettings(partial);
-  publish(settings);
-  return settings;
-};
+/**
+ * Writes a partial through the main process. The main process's
+ * `data:changed` broadcast re-reads the mounted views; resolves with the
+ * write's own response (always fresh — the main process computes it after
+ * the commit).
+ */
+export const updateBackendSettings = async (partial: Partial<Settings>): Promise<SettingsSnapshot> =>
+  eventsChannel().updateSettings(partial);
 
-export const resetBackendSettings = async (): Promise<SettingsSnapshot | null> => {
-  const electron = eventsChannel();
-  const settings = await electron.resetSettings();
-  publish(settings);
-  return settings;
-};
-
-const ensureLoaded = (): void => {
-  if (state.loaded || loading) return;
-  loading = fetchSettings().finally(() => {
-    loading = null;
-  });
-};
-
-const subscribe = (listener: () => void): (() => void) => {
-  listeners.add(listener);
-  ensureLoaded();
-  return () => listeners.delete(listener);
-};
-
-const getSnapshot = (): BackendSettingsState => state;
+/** Restores the defaults through the main process; see `updateBackendSettings` for the refresh path. */
+const resetBackendSettings = async (): Promise<SettingsSnapshot> => eventsChannel().resetSettings();
 
 export const useBackendSettings = () => {
-  const { settings, loaded } = useSyncExternalStore(subscribe, getSnapshot);
+  const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const refresh = useCallback((): Promise<void> =>
+    fetchSettings().then((next) => {
+      if (next) setSettings(next); // a failed read keeps the previous value — it must never blank a populated view
+      setLoaded(true);
+    }), []);
+
+  useEffect(() => {
+    void refresh();
+    return subscribeDataChanged((payload) => {
+      if (payload.domain === 'settings') void refresh();
+    });
+  }, [refresh]);
+
   return {
     /** `null` until the first response from the main process lands. */
     settings,
@@ -88,29 +73,6 @@ export const useBackendSettings = () => {
       await resetBackendSettings();
     },
     /** Re-reads from the main process — call after something outside `settings:*` changed derived state (model downloaded/deleted). */
-    refresh: async (): Promise<void> => {
-      await fetchSettings();
-    },
+    refresh,
   };
-};
-
-/** Test-only: drops the shared copy so tests start unloaded. */
-export const __resetBackendSettingsForTests = (): void => {
-  state = { settings: null, loaded: false };
-  loading = null;
-  listeners.forEach((l) => l());
-};
-
-/** Test-only: merges `partial` over the current snapshot (or an empty one) and marks it loaded, without touching IPC. */
-export const __seedBackendSettingsForTests = (partial: Partial<SettingsSnapshot>): void => {
-  const base: SettingsSnapshot = state.settings ?? {
-    apiEndpoint: '',
-    systemPrompt: '',
-    temperature: 0,
-    maxTokens: 0,
-    selectedModel: '',
-    apiType: 'openai',
-    localEmbeddingsModelReady: false,
-  };
-  publish({ ...base, ...partial });
 };

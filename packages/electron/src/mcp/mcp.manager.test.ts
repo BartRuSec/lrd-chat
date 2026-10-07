@@ -60,6 +60,12 @@ vi.mock('./mcp.shell.js', () => ({
   getAugmentedPath: vi.fn(async (): Promise<string> => process.env.PATH ?? ''),
 }));
 
+// setStatus broadcasts `data:changed` — with no open windows in the test
+// env the broadcast is a no-op.
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+}));
+
 const { McpManager } = await import('./mcp.manager.js');
 const { getAugmentedPath } = await import('./mcp.shell.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');

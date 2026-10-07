@@ -8,9 +8,9 @@ export async function generateTitleWithAI(
   aiResponse: string,
 ): Promise<string | null> {
   try {
-    const electron = eventsChannel();
+    const channel = eventsChannel();
 
-    const title = await electron.generateTitle({
+    const title = await channel.generateTitle({
       userMessage,
       aiResponse,
     });

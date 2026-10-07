@@ -18,7 +18,7 @@ const RUN_SUFFIX = Date.now().toString(36);
 /**
  * MCP IPC — full user flow (mock profile).
  *
- * Drives the real mcpStore + chatStore against the shared deterministic
+ * Drives the MCP IPC surface (mcp:* channels) against the shared deterministic
  * window.electron mock (e2e/helpers/mock-electron.ts):
  *  – add / list / delete / toggle persistence
  *  – connect rules: echo fixture → connected + `echo` tool; known runtime →

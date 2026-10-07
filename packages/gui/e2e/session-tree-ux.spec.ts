@@ -65,7 +65,7 @@ const dragSession = async (
   dstTestId: string,
   clientY: number | null,
 ): Promise<void> => {
-  await page.evaluate(
+  const dragHandle = await page.evaluateHandle(
     async ({ src, dst, y }) => {
       const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
       const source = document.querySelector(`[data-testid="session-row-${src}"]`);
@@ -85,6 +85,11 @@ const dragSession = async (
     },
     { src: srcRowId, dst: dstTestId, y: clientY },
   );
+  // evaluateHandle pins the drag Promise as a DevTools remote object — a bare
+  // page.evaluate leaves it unowned, so V8 GC can collect it mid-flight under
+  // load (CDP 'Promise was collected', misreported as 'context was destroyed').
+  await dragHandle.evaluate((p) => p);
+  await dragHandle.dispose();
 };
 
 test.describe('Session Tree UX', () => {
@@ -103,8 +108,7 @@ test.describe('Session Tree UX', () => {
     const aId = await seedSession(page, 'chat a');
     await assignSession(page, aId, categoryId);
     await assignSession(page, bId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${categoryId}`,
       `session-row-${aId}`,
@@ -130,23 +134,20 @@ test.describe('Session Tree UX', () => {
     const categoryId = await seedCategory(page, 'Work');
     const aId = await seedSession(page, 'chat a');
     await assignSession(page, aId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await page.getByRole('button', { name: 'Collapse category Work' }).click();
     await expect.poll(() => listOrder(page)).toEqual([`category-row-${categoryId}`]);
 
     // Reload: still collapsed (the flag rides `categories.collapsed`, v12).
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([`category-row-${categoryId}`]);
     await expect(page.getByRole('button', { name: 'Expand category Work' })).toBeVisible();
 
     // Expand + reload: still expanded.
     await page.getByRole('button', { name: 'Expand category Work' }).click();
     await expect.poll(() => listOrder(page)).toContain(`session-row-${aId}`);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${categoryId}`,
       `session-row-${aId}`,
@@ -158,8 +159,7 @@ test.describe('Session Tree UX', () => {
     const topId = await seedSession(page, 'top level');
     const inId = await seedSession(page, 'in category');
     await assignSession(page, inId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // Default ListItemButton gutter (16px) for the header AND top-level
     // rows; pl: 8 (8 × 4px theme unit = 32px) for in-category rows.
@@ -173,8 +173,7 @@ test.describe('Session Tree UX', () => {
     const existingId = await seedSession(page, 'existing');
     const movedId = await seedSession(page, 'moved');
     await assignSession(page, existingId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await dragSession(page, movedId, `category-row-${categoryId}`, null);
 
@@ -194,8 +193,7 @@ test.describe('Session Tree UX', () => {
     const cId = await seedSession(page, 'chat c');
     await assignSession(page, aId, categoryId);
     await assignSession(page, bId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // TOP half of B: C inserts between A and B (cross-list move).
     const topHalf = (await page.locator(`[data-testid="session-row-${bId}"]`).boundingBox())!;
@@ -223,8 +221,7 @@ test.describe('Session Tree UX', () => {
     const topId = await seedSession(page, 'top level');
     const movedId = await seedSession(page, 'moved');
     await assignSession(page, movedId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     const box = (await page.locator(`[data-testid="session-row-${topId}"]`).boundingBox())!;
     await dragSession(page, movedId, `session-row-${topId}`, box.y + box.height - 2);
@@ -244,8 +241,7 @@ test.describe('Session Tree UX', () => {
     const categoryId = await seedCategory(page, 'Work');
     const movedId = await seedSession(page, 'moved');
     await assignSession(page, movedId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await expect(page.getByTestId('top-level-drop-zone')).toBeVisible();
     await dragSession(page, movedId, 'top-level-drop-zone', null);
@@ -268,8 +264,7 @@ test.describe('Session Tree UX', () => {
     const bId = await seedSession(page, 'chat b');
     await assignSession(page, aId, categoryId);
     await assignSession(page, bId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // Drag A over B's TOP half → A first, B after (same-list reorder —
     // no toast: only the sort_order write, no category change).
@@ -290,8 +285,7 @@ test.describe('Session Tree UX', () => {
     const bId = await seedSession(page, 'chat b');
     await assignSession(page, aId, cat1Id);
     await assignSession(page, bId, cat2Id);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // TOP half of B → A becomes the first row of cat-2.
     const box = (await page.locator(`[data-testid="session-row-${bId}"]`).boundingBox())!;
@@ -313,8 +307,7 @@ test.describe('Session Tree UX', () => {
     const topId = await seedSession(page, 'top level');
     const inCat1Id = await seedSession(page, 'in one');
     await assignSession(page, inCat1Id, cat1Id);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // Select mode + check both rows (one top-level, one in cat-1).
     await page.getByRole('button', { name: 'Select chats' }).click();
@@ -348,8 +341,7 @@ test.describe('Session Tree UX', () => {
     await assignSession(page, aId, cat1Id);
     await assignSession(page, bId, cat1Id);
     await assignSession(page, cId, cat1Id);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await page.getByRole('button', { name: 'Select chats' }).click();
     await page.getByTestId(`session-checkbox-${aId}`).click();
@@ -375,8 +367,7 @@ test.describe('Session Tree UX', () => {
 
   test('rows stay draggable in select mode and while searching', async ({ page }) => {
     const aId = await seedSession(page, 'alpha');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     const row = page.locator(`[data-testid="session-row-${aId}"]`);
     await expect(row).toHaveAttribute('draggable', 'true');
 

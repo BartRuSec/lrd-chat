@@ -14,7 +14,7 @@ import {
   ToggleButtonGroup,
 } from '@mui/material';
 import type { McpServer, McpTransportType, NewMcpServerInput } from '../../types';
-import { useMcpStore } from '../../stores/mcpStore';
+import { useMcp } from '../../hooks/useMcp';
 import { validateMcpServerInput } from '@lrdchat/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
 import McpConnectionFields from '../molecules/McpConnectionFields';
@@ -54,9 +54,7 @@ type FormMode = 'visual' | 'json';
  * on a Visual view of broken JSON.
  */
 const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
-  const addServer = useMcpStore((s) => s.addServer);
-  const updateServer = useMcpStore((s) => s.updateServer);
-  const servers = useMcpStore((s) => s.servers);
+  const { servers, addServer, updateServer } = useMcp();
 
   const [mode, setMode] = useState<FormMode>('visual');
   const [jsonText, setJsonText] = useState('');

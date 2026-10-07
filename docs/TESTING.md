@@ -8,7 +8,7 @@ The E2E suite is **fully offline** — no live AI backend, no Electron, no SQLit
 
 Test files are colocated with their source: `*.test.ts` beside stores/hooks/utils/IPC, `*.test.tsx` beside components (inside their Atomic-Design tier directory). The GUI runs in `jsdom` with `globals: true` and `setupFiles: ['./src/test/setup.ts']`; the electron package runs node-side with `include: ['src/**/*.test.ts']`.
 
-`packages/gui/src/test/setup.ts` pulls in `@testing-library/jest-dom/vitest` and mocks `localStorage` (required — `uiStore` uses zustand `persist`).
+`packages/gui/src/test/setup.ts` pulls in `@testing-library/jest-dom/vitest`, mocks `localStorage` (required — `uiStore` uses zustand `persist`), and mocks `utils/eventsChannel`: a test installs the backend API surface it needs with `src/test/eventsChannel.ts`'s `setEventsChannel({...})` instead of touching `window.electron`, and simulates the main process's `data:changed` broadcast with `emitDataChanged({ domain, ... })`.
 
 Components render with `@testing-library/react`; stores and hooks are exercised through `renderHook` + `act()`.
 
@@ -99,6 +99,15 @@ Do not add `electron-playwright-helpers` or a CDP-based profile back — the sui
 ### Known skip
 
 `model-selector.spec.ts` — "model selector disabled when LM Studio is unreachable" is statically skipped: Playwright init-script ordering makes the assertion unreliable. It is the only skip in the suite.
+
+### Flaky 'context destroyed' without a navigation
+
+Intermittent `Execution context was destroyed, most likely because of a navigation` failures in the drag specs (no navigation actually happens) trace to two patterns:
+
+- **Long async `page.evaluate`**: the Promise the evaluate returns is unowned in the page, so under `--workers=10` CPU contention V8 GC can collect it mid-flight — CDP `Promise was collected`, which Playwright's error rewriter reports as 'context destroyed'. The drag helpers therefore use `page.evaluateHandle(fn)` (pins the Promise as a DevTools remote object), then `await handle.evaluate((p) => p)` and `handle.dispose()`.
+- **`page.reload()` + `waitForLoadState('networkidle')`**: the load-state tracking can still hold `networkidle` from the pre-reload document, so the wait resolves ~1 s early and the next ops run while the new document is still loading. Use `page.reload({ waitUntil: 'networkidle' })` instead.
+
+When you see 'Execution context was destroyed' with no navigation, debug with `DEBUG=pw:protocol` and read the real CDP error for the failing call (`Promise was collected` / `Could not find object with given id`) — the reported message is Playwright's fallback, not the cause.
 
 ## CDP
 

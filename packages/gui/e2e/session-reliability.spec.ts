@@ -233,8 +233,7 @@ test.describe('Session Reliability', () => {
     await page.waitForTimeout(200);
 
     // Reload the page — mock state is restored from localStorage
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await new Promise((r) => setTimeout(r, 2000));
 
     // Verify the session is restored in the sidebar
@@ -269,8 +268,7 @@ test.describe('Session Reliability', () => {
     await page.waitForTimeout(200);
 
     // First reload
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await new Promise((r) => setTimeout(r, 2000));
 
     // First recovery: system message added (verify via DB)
@@ -282,8 +280,7 @@ test.describe('Session Reliability', () => {
     expect(systemMessages[0].content).toContain('Generation stopped');
 
     // Second reload — recovery should be idempotent (no duplicate system message)
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await new Promise((r) => setTimeout(r, 2000));
 
     dbMessages = await page.evaluate(async (id: string) => {

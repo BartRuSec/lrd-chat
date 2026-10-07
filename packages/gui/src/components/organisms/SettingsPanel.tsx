@@ -3,8 +3,8 @@ import { Box, Button, CircularProgress, Typography, Paper } from '@mui/material'
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../../stores/uiStore';
-import { useCategoryStore } from '../../stores/categoryStore';
-import type { EndpointCheckResult, ApiType, EmbeddingsProvider } from '../../types';
+import { useCategories } from '../../hooks/useCategories';
+import type { EndpointCheckResult, ApiType, EmbeddingsProvider, SettingsSnapshot } from '../../types';
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
@@ -31,10 +31,42 @@ const DEFAULT_SYSTEM_PROMPT = `You are a helpful assistant. **Follow these rules
  * `AdvancedSettingsSection` organisms.
  */
 const SettingsPanel: React.FC = () => {
+  const { settings, settingsLoaded, updateSetting, resetSettings, testConnection, resetForEndpointSwitch, checkBackendConnection } = useSettings();
+
+  // Settings mirror the main process — nothing meaningful renders until the
+  // first response lands. The body — which owns every blur-autosave
+  // `useState` field — mounts only AFTER load, so the field initializers run
+  // against the real values, never the UNLOADED placeholders.
+  if (!settingsLoaded || !settings) {
+    return (
+      <Box sx={{ p: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <CircularProgress size={20} />
+        <Typography variant="body2">Loading settings…</Typography>
+      </Box>
+    );
+  }
+
+  return (
+    <SettingsPanelBody
+      settings={settings}
+      updateSetting={updateSetting}
+      resetSettings={resetSettings}
+      testConnection={testConnection}
+      resetForEndpointSwitch={resetForEndpointSwitch}
+      checkBackendConnection={checkBackendConnection}
+    />
+  );
+};
+
+const SettingsPanelBody: React.FC<{
+  settings: SettingsSnapshot;
+} & Pick<
+  ReturnType<typeof useSettings>,
+  'updateSetting' | 'resetSettings' | 'testConnection' | 'resetForEndpointSwitch' | 'checkBackendConnection'
+>> = ({ settings, updateSetting, resetSettings, testConnection, resetForEndpointSwitch, checkBackendConnection }) => {
   const {
     apiEndpoint,
     apiKey,
-    settingsLoaded,
     systemPrompt,
     temperature,
     maxTokens,
@@ -46,12 +78,8 @@ const SettingsPanel: React.FC = () => {
     embeddingsMatchThreshold,
     embeddingsMatchMargin,
     autoClassifyEnabled,
-    updateSetting,
-    resetSettings,
-    testConnection,
-    resetForEndpointSwitch,
-    checkBackendConnection,
-  } = useSettings();
+  } = settings;
+  const { categories } = useCategories();
   const themeSkin = useUiStore((s) => s.theme.skin);
   const setThemeSkin = useUiStore((s) => s.setThemeSkin);
 
@@ -85,17 +113,6 @@ const SettingsPanel: React.FC = () => {
     maxTokens: false,
   });
 
-  // The store is a mirror of the main-process settings — nothing meaningful
-  // renders until loadSettings() has resolved.
-  if (!settingsLoaded) {
-    return (
-      <Box sx={{ p: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
-        <CircularProgress size={20} />
-        <Typography variant="body2">Loading settings…</Typography>
-      </Box>
-    );
-  }
-
   // Digits only, and no leading zeros — typing into a field showing "0" would
   // otherwise produce values like "032638".
   const toDigits = (value: string) => value.replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, '');
@@ -117,7 +134,7 @@ const SettingsPanel: React.FC = () => {
     if (
       value === 'anthropic' &&
       embeddingsProvider === 'api' &&
-      useCategoryStore.getState().categories.some((c) => c.autoClassifyActive)
+      categories.some((c) => c.autoClassifyActive)
     ) {
       useUiStore.getState().showToast({
         severity: 'warning',
@@ -179,9 +196,9 @@ const SettingsPanel: React.FC = () => {
     // write is awaited to guarantee the on-disk state is updated before the
     // blur returns.
     await updateSetting('apiEndpoint', normalizeEndpoint(localEndpoint));
-    // The early return above guarantees loadSettings() has resolved, so the
-    // API key field always starts from the restored (possibly empty) value —
-    // no separate "loaded" flag needed here.
+    // The shell mounts this body only after the first settings response, so
+    // the API key field always starts from the restored (possibly empty)
+    // value — no separate "loaded" flag needed here.
     await updateSetting('apiKey', localApiKey);
     await updateSetting('embeddingsModel', localEmbeddingsModel.trim());
     await updateSetting('systemPrompt', localSystemPrompt);

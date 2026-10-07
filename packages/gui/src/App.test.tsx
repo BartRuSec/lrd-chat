@@ -97,17 +97,6 @@ vi.mock('./hooks/useBackendSettings', () => ({
   }),
 }));
 
-const mockLoadCategories = vi.fn().mockResolvedValue(undefined);
-
-vi.mock('./stores/categoryStore', () => ({
-  useCategoryStore: Object.assign(
-    vi.fn((selector: (s: Record<string, unknown>) => unknown) =>
-      selector({ loadCategories: mockLoadCategories } as unknown as Record<string, unknown>),
-    ),
-    { getState: () => ({ loadCategories: mockLoadCategories }) },
-  ),
-}));
-
 vi.mock('./hooks/useAutoResolveIndicators', () => ({
   useAutoResolveIndicators: vi.fn(),
 }));

@@ -4,7 +4,7 @@ import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.j
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL } from '@lrdchat/constants';
+import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrdchat/constants';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
 
 const lrdChatApi = {
@@ -67,6 +67,17 @@ const lrdChatApi = {
     const handler = (_event: Electron.IpcRendererEvent, status: { pendingCount: number }) => cb(status);
     ipcRenderer.on(CENTROID_REBUILD_STATUS_CHANNEL, handler);
     return () => ipcRenderer.removeListener(CENTROID_REBUILD_STATUS_CHANNEL, handler);
+  },
+  /**
+   * The ONE backend-data-change subscription. The main process broadcasts
+   * `{ domain, sessionId? }` here after every write to a backend-owned
+   * domain, so every window's read caches refresh from the single source of
+   * truth — no polling, no drift between windows.
+   */
+  onDataChanged: (cb: (payload: DataChangedPayload) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: DataChangedPayload) => cb(payload);
+    ipcRenderer.on(DATA_CHANGED_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(DATA_CHANGED_CHANNEL, handler);
   },
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId),

@@ -329,8 +329,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     // Wire the store-driven path to the in-mock backend endpoint (persist-
     // then-reload — the app reads settings once at mount).
     await ensureSettings(page, DEFAULT_ENDPOINT, '');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await sleep(2000);
 
     const s1 = await createSession(page, 'IPC Abort Test 1');
@@ -461,8 +460,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     // as the F-06 regression guard: if streamMessage ignored the endpoint it
     // is handed, it would hit the healthy default and would NOT fail here.
     await ensureSettings(page, DEAD_ENDPOINT, '');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await sleep(2000);
 
     await page.evaluate((id: string) => {
@@ -497,8 +495,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     // error for s1 (dead endpoint) and a full response for s2 (healthy
     // endpoint), so the outcome follows each session's own request.
     await ensureSettings(page, DEFAULT_ENDPOINT, '');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await sleep(2000);
 
     await page.evaluate((id: string) => {
@@ -683,8 +680,7 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     });
 
     await ensureSettings(page, DEFAULT_ENDPOINT, '');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await sleep(2000);
 
     const session = await createSession(page, 'E2E Model Header Test');

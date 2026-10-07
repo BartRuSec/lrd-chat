@@ -66,7 +66,7 @@ const listOrder = (page: Page): Promise<string[]> =>
   );
 
 const dragCategory = async (page: Page, srcId: string, dstId: string, edge: 'top' | 'bottom') => {
-  await page.evaluate(
+  const dragHandle = await page.evaluateHandle(
     async ({ src, dst, edge: edgeName }) => {
       const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
       const source = document.querySelector(`[data-testid="category-row-${src}"]`);
@@ -86,6 +86,11 @@ const dragCategory = async (page: Page, srcId: string, dstId: string, edge: 'top
     },
     { src: srcId, dst: dstId, edge },
   );
+  // evaluateHandle pins the drag Promise as a DevTools remote object — a bare
+  // page.evaluate leaves it unowned, so V8 GC can collect it mid-flight under
+  // load (CDP 'Promise was collected', misreported as 'context was destroyed').
+  await dragHandle.evaluate((p) => p);
+  await dragHandle.dispose();
 };
 
 /** Creates a category through the UI (Add category → dialog → Save). */
@@ -139,8 +144,7 @@ test.describe('Session Categories', () => {
   test('S1/S5 — moving a chat to a category relocates the row under the header', async ({ page }) => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await moveToCategoryViaUi(page, 'Chat A', 'Work');
 
@@ -159,8 +163,7 @@ test.describe('Session Categories', () => {
     // (v12 end-append), not recency.
     await assignSession(page, olderId, categoryId);
     await assignSession(page, newerId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // The first-assigned session stays first.
     await expect.poll(() => listOrder(page)).toEqual([
@@ -174,8 +177,7 @@ test.describe('Session Categories', () => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
     await assignSession(page, sessionId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([`category-row-${categoryId}`, `session-row-${sessionId}`]);
 
     await moveToCategoryViaUi(page, 'Chat A', 'No category');
@@ -188,8 +190,7 @@ test.describe('Session Categories', () => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
     await assignSession(page, sessionId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await openCategoryMenu(page, categoryId);
     await page.getByText('Edit').click();
@@ -206,8 +207,7 @@ test.describe('Session Categories', () => {
 
   test('S7 — deleting an empty category confirms with a single Delete button', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await openCategoryMenu(page, categoryId);
     await page.getByText('Delete').click();
@@ -230,8 +230,7 @@ test.describe('Session Categories', () => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
     await assignSession(page, sessionId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await openCategoryMenu(page, categoryId);
     await page.getByText('Delete').click();
@@ -253,8 +252,7 @@ test.describe('Session Categories', () => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
     await assignSession(page, sessionId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await openCategoryMenu(page, categoryId);
     await page.getByText('Delete').click();
@@ -269,8 +267,7 @@ test.describe('Session Categories', () => {
     const sessionId = await seedSession(page, 'Chat A');
     const categoryId = await seedCategory(page, 'Work');
     await assignSession(page, sessionId, categoryId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await openCategoryMenu(page, categoryId);
     await page.getByText('Delete').click();
@@ -291,8 +288,7 @@ test.describe('Session Categories', () => {
     await assignSession(page, workChat, workId);
     await assignSession(page, homeChat, homeId);
     await assignSession(page, gymChat, gymId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${workId}`, `session-row-${workChat}`,
       `category-row-${homeId}`, `session-row-${homeChat}`,
@@ -335,8 +331,7 @@ test.describe('Session Categories', () => {
     const firstId = await seedCategory(page, 'Work');
     const secondId = await seedCategory(page, 'Home');
     await assignSession(page, sessionId, firstId);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // Reorder through the UI: Work → bottom edge of Home.
     await dragCategory(page, firstId, secondId, 'bottom');
@@ -345,8 +340,7 @@ test.describe('Session Categories', () => {
       `category-row-${firstId}`, `session-row-${sessionId}`,
     ]);
 
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${secondId}`,
       `category-row-${firstId}`, `session-row-${sessionId}`,
@@ -356,8 +350,7 @@ test.describe('Session Categories', () => {
 
   test('S4 — category headers stay draggable while searching and in select mode', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     const header = page.getByTestId(`category-row-${categoryId}`);
     await expect(header).toHaveAttribute('draggable', 'true');
 
@@ -385,8 +378,7 @@ test.describe('Session Categories', () => {
     const quantumTwoId = await seedSession(page, 'Quantum Two');
     await assignSession(page, quantumTwoId, workId);
     await setCategoryCollapsed(page, workId, true);
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     // Work starts collapsed — its session is hidden.
     await expect(page.getByRole('button', { name: 'Expand category Work' })).toBeVisible();

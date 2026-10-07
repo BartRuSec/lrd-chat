@@ -12,8 +12,8 @@ import { eventsChannel } from '../utils/eventsChannel';
  */
 export const useStreamEvents = (): void => {
   useEffect(() => {
-    const electron = eventsChannel();
-        return electron.onStreamEvent((envelope) => {
+    const channel = eventsChannel();
+        return channel.onStreamEvent((envelope) => {
       useChatStore.getState().applyStreamEvent(envelope);
     });
   }, []);

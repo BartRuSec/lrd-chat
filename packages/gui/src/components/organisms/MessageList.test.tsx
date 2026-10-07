@@ -2,7 +2,20 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import MessageList from './MessageList';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
-import type { Message } from '../../types';
+import type { Message, SettingsSnapshot } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
+import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+
+const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  localEmbeddingsModelReady: false,
+  ...overrides,
+});
 
 const mockMessages: Message[] = [
   { id: 'm1', sessionId: 's1', role: 'user', content: 'Hello', createdAt: 1 },
@@ -28,6 +41,7 @@ let scrollTopValue = 0;
 let scrollHeightValue = 1000;
 let clientHeightValue = 500;
 beforeEach(() => {
+  setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot()) });
   scrollTopValue = 0;
   scrollHeightValue = 1000;
   clientHeightValue = 500;

@@ -436,8 +436,7 @@ test.describe('LRD Chat GUI E2E', () => {
     expect(after).toBeGreaterThan(before + 40);
 
     // The width is persisted (localStorage) and survives a reload.
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     await new Promise((r) => setTimeout(r, 500));
     const reloaded = (await column.boundingBox())!.width;
     expect(reloaded).toBeGreaterThan(before + 40);

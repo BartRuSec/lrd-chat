@@ -31,6 +31,8 @@ export const useSettings = () => {
   const checkBackendConnection = useConnectionStore((s) => s.checkBackendConnection);
 
   return {
+    /** The raw snapshot — `null` until the first response lands; consumers that seed `useState` from it must gate on `settingsLoaded` first. */
+    settings,
     ...(settings ?? UNLOADED),
     settingsLoaded: loaded,
     connectionStatus,

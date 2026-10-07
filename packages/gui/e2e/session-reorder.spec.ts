@@ -30,8 +30,7 @@ const seedAndReload = async (page: Page) => {
   const alphaId = await seedSession(page, 'alpha');
   const betaId = await seedSession(page, 'beta');
   const gammaId = await seedSession(page, 'gamma');
-  await page.reload();
-  await page.waitForLoadState('networkidle');
+  await page.reload({ waitUntil: 'networkidle' });
   return { alphaId, betaId, gammaId };
 };
 
@@ -124,8 +123,7 @@ test.describe('Session Reorder (drag & drop)', () => {
     await dragRow(page, gammaId, alphaId, 'bottom');
     await expect.poll(() => domOrder(page)).toEqual([betaId, alphaId, gammaId]);
 
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
 
     await expect.poll(() => domOrder(page)).toEqual([betaId, alphaId, gammaId]);
   });

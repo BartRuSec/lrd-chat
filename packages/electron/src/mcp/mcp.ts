@@ -10,6 +10,7 @@ import {
   setMcpServerEnabled,
 } from './mcp.data.js';
 import { mcpManager } from './mcp.manager.js';
+import { notifyChanged } from '../ipc/ipc.notify.js';
 
 /**
  * Entry point — the only file outside `mcp/` anything may import for MCP
@@ -46,6 +47,7 @@ export const addServer = (input: NewMcpServerInput): McpServer => {
   }
   try {
     const server = addMcpServer(input);
+    notifyChanged('mcp');
     if (server.enabled) {
       // Fire-and-forget — a failing server must not block the Add dialog;
       // the resulting status is surfaced via `mcp:status`.
@@ -67,6 +69,7 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
   try {
     const updated = updateMcpServer(id, input);
     if (!updated) throw new Error(`MCP server not found: ${id}`);
+    notifyChanged('mcp');
     // Drop any live connection so the new config (incl. a type switch) is
     // what gets used; then reconnect if enabled — fire-and-forget, exactly
     // like `addServer`; the resulting status is surfaced via `mcp:status`.
@@ -90,6 +93,7 @@ export const deleteServer = async (id: string): Promise<void> => {
       // Ignore — the server may not be connected.
     });
     deleteMcpServer(id);
+    notifyChanged('mcp');
   } catch (error) {
     throw new Error(`Failed to delete MCP server: ${error}`);
   }
@@ -100,6 +104,7 @@ export const setServerEnabled = async (id: string, enabled: boolean): Promise<vo
     const server = getMcpServer(id);
     if (!server) throw new Error(`MCP server not found: ${id}`);
     setMcpServerEnabled(id, enabled);
+    notifyChanged('mcp');
     if (enabled) {
       const updated = { ...server, enabled: true };
       mcpManager.connect(updated).catch((error: unknown) => {
@@ -199,6 +204,7 @@ export const importServers = (contents: string): McpServer[] => {
   }
   try {
     const imported = inputs.map((input) => addMcpServer(input));
+    notifyChanged('mcp');
     for (const server of imported) {
       mcpManager.connect(server).catch((error: unknown) => {
         console.error('Failed to connect MCP server:', error);

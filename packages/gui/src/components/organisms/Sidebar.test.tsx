@@ -1,9 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import Sidebar from './Sidebar';
-import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
-import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import type { SettingsSnapshot } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
+
+const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  localEmbeddingsModelReady: false,
+  ...overrides,
+});
 
 const mockChatStoreClearChat = vi.fn();
 
@@ -151,6 +162,7 @@ describe('Sidebar', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 
@@ -370,6 +382,7 @@ describe('Sidebar — Multi-select', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 
@@ -511,6 +524,7 @@ describe('Sidebar — Collapsed strip', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 
@@ -850,6 +864,7 @@ describe('Sidebar — Content search', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: mockSearchSessions,
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 
@@ -1162,6 +1177,7 @@ describe('Sidebar — drag & drop reorder', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 
@@ -1345,8 +1361,8 @@ describe('Sidebar — categories', () => {
     // "Autoclassify" needs SOME embeddings backend usable, same gate as
     // CategoryDialog's Auto-classify switch — default this suite to "ready"
     // (Local mode, model downloaded) so it isn't hidden in every test here.
-    seedBackendSettings({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true });
     setEventsChannel({
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: true })),
       createSession: vi.fn(),
       deleteSession: vi.fn(),
       renameSession: vi.fn(),
@@ -1706,6 +1722,7 @@ describe('Sidebar — categories', () => {
     mockCategoryActions.classifyAll.mockResolvedValueOnce({ checked: 2, assigned: 1 });
     render(<Sidebar />);
 
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     expect(screen.queryByText('Autoclassify')).not.toBeInTheDocument(); // no confirmation dialog title shown
 
@@ -1719,12 +1736,14 @@ describe('Sidebar — categories', () => {
     expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });
 
-  it('the global auto-classify switch (Settings → Advanced) off — no "Autoclassify" button, even with an active category', () => {
+  it('the global auto-classify switch (Settings → Advanced) off — no "Autoclassify" button, even with an active category', async () => {
     mockCategories.list = [
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
-    seedBackendSettings({ autoClassifyEnabled: false });
+    const mockGet = vi.fn().mockResolvedValue(settingsSnapshot({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: false }));
+    setEventsChannel({ getSettings: mockGet });
     render(<Sidebar />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });
 
@@ -1734,6 +1753,7 @@ describe('Sidebar — categories', () => {
     ];
     mockCategoryActions.classifyAll.mockRejectedValueOnce(new Error('boom'));
     render(<Sidebar />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to classify chats' });
@@ -1754,6 +1774,7 @@ describe('Sidebar — categories', () => {
       .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: 0 });
 
     render(<Sidebar />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     expect(screen.getByText('Autoclassify')).toBeInTheDocument(); // dialog title
 
@@ -1914,6 +1935,7 @@ describe('Sidebar — category drag & drop', () => {
       onStreamEvent: vi.fn(() => () => {}),
       abortStream: vi.fn(),
       searchSessions: vi.fn(() => Promise.resolve([])),
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
     });
   });
 

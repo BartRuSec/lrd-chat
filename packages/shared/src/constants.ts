@@ -297,3 +297,23 @@ export const EMBED_DOWNLOAD_PROGRESS_CHANNEL = 'embed:download-progress';
  * `ensureCategoryEmbeddings` run, can silently queue several of these).
  */
 export const CENTROID_REBUILD_STATUS_CHANNEL = 'categor:centroid-rebuild-status';
+
+// ── Backend data-change push ─────────────────────────────────────────────────
+/**
+ * The single main→renderer push channel by which every backend-owned read
+ * cache learns its copy may be stale. One channel, a discriminated payload —
+ * a domain that can change in the background gets a value added to
+ * `DataChangedDomain`, never a new channel (the same rule as
+ * `STREAM_EVENT_CHANNEL`). Broadcast to EVERY open window after each write
+ * (not just the writer's), so a second window never drifts from the first.
+ */
+export const DATA_CHANGED_CHANNEL = 'data:changed';
+
+/** Which backend-owned domain was written. */
+export type DataChangedDomain = 'sessions' | 'categories' | 'mcp' | 'settings' | 'models' | 'messages';
+
+/** `data:changed` payload; `sessionId` narrows the invalidation for per-session domains. */
+export interface DataChangedPayload {
+  domain: DataChangedDomain;
+  sessionId?: string;
+}

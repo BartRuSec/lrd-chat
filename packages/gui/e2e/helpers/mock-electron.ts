@@ -129,6 +129,7 @@ window.electron = {
   _turnIds: {},
   _modelLoadedCallbacks: [],
   _modelUnloadedCallbacks: [],
+  _dataChangedCallbacks: [],
 
   // ── scene hooks (settable from specs via page.evaluate / init snippets) ──
   __timeOffset: 0,
@@ -264,6 +265,7 @@ window.electron = {
     // End of the list — mirrors the v11 DB (sort_order = MAX + 1).
     this._categories.push(category);
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve({ ...category });
   },
 
@@ -273,6 +275,7 @@ window.electron = {
     category.name = name;
     category.updatedAt = Date.now();
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve();
   },
 
@@ -293,6 +296,7 @@ window.electron = {
     }
     this._categories = this._categories.filter((c) => c.id !== id);
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve();
   },
 
@@ -304,6 +308,7 @@ window.electron = {
     const kept = this._categories.filter((c) => !orderedIds.includes(c.id));
     this._categories = kept.concat(orderedIds.map((id) => this._categories.find((c) => c.id === id)));
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve();
   },
 
@@ -312,6 +317,7 @@ window.electron = {
     if (!category) return Promise.reject(new Error('Category not found: ' + id));
     category.collapsed = collapsed;
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve();
   },
 
@@ -332,6 +338,7 @@ window.electron = {
     category.autoClassifyActive = content.active;
     category.updatedAt = Date.now();
     __saveMockState();
+    this.__emitDataChanged({ domain: 'categories' });
     return Promise.resolve({ ...category });
   },
 
@@ -382,6 +389,15 @@ window.electron = {
     this.__centroidRebuildCallbacks.push(cb);
     return () => { this.__centroidRebuildCallbacks = this.__centroidRebuildCallbacks.filter((c) => c !== cb); };
   },
+  // Backend data-change push (mirrors the main process's notifyChanged —
+  // broadcast to every window after a backend-owned write).
+  onDataChanged(cb) {
+    this._dataChangedCallbacks.push(cb);
+    return () => { this._dataChangedCallbacks = this._dataChangedCallbacks.filter((c) => c !== cb); };
+  },
+  __emitDataChanged(payload) {
+    this._dataChangedCallbacks.forEach((cb) => cb(payload));
+  },
   checkCalibrationEligibility() {
     return Promise.resolve({ ...this.__calibrationEligibility });
   },
@@ -427,11 +443,13 @@ window.electron = {
   updateSettings(partial) {
     Object.assign(this._settings, partial);
     __saveMockState();
+    this.__emitDataChanged({ domain: 'settings' });
     return Promise.resolve(this.__settingsSnapshot());
   },
   resetSettings() {
     this._settings = { ...__DEFAULT_SETTINGS };
     __saveMockState();
+    this.__emitDataChanged({ domain: 'settings' });
     return Promise.resolve(this.__settingsSnapshot());
   },
   // Chat content search — mirrors the real contract (case-insensitive
@@ -638,18 +656,21 @@ window.electron = {
       st.status = 'connected';
       delete st.error;
       if (rule.tools) st.tools = rule.tools; else delete st.tools;
+      this.__emitDataChanged({ domain: 'mcp' });
       return Promise.resolve({ ...st });
     }
     if (rule.kind === 'connecting') {
       st.status = 'connecting';
       delete st.error;
       delete st.tools;
+      this.__emitDataChanged({ domain: 'mcp' });
       return Promise.resolve({ ...st });
     }
     // Async ENOENT-style error (mirrors describeMcpConnectError).
     st.status = 'connecting';
     delete st.error;
     delete st.tools;
+    this.__emitDataChanged({ domain: 'mcp' });
     return new Promise((resolve) => {
       if (this.__mcpConnectTimers[server.id]) clearTimeout(this.__mcpConnectTimers[server.id]);
       this.__mcpConnectTimers[server.id] = setTimeout(() => {
@@ -658,6 +679,7 @@ window.electron = {
         if (st.status === 'connecting') {
           st.status = 'error';
           st.error = 'Command not found: ' + rule.token + '. Check that it is installed and available on PATH.';
+          this.__emitDataChanged({ domain: 'mcp' });
         }
         resolve({ ...st });
       }, settleMs || 500);
@@ -683,6 +705,7 @@ window.electron = {
     };
     this.__mcpServers.push(server);
     this.__mcpApplyConnect(server); // fire-and-forget (mirrors the main handler)
+    this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve({ ...server });
   },
   mcpUpdate(id, input) {
@@ -700,6 +723,7 @@ window.electron = {
     } else {
       this.__mcpApplyConnect(s, 200); // fire-and-forget reconnect (mirrors the main handler)
     }
+    this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve({ ...s });
   },
   mcpDelete(id) {
@@ -709,12 +733,14 @@ window.electron = {
       clearTimeout(this.__mcpConnectTimers[id]);
       delete this.__mcpConnectTimers[id];
     }
+    this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve();
   },
   mcpSetEnabled(id, enabled) {
     this.__setEnabledCalls.push({ id, enabled });
     const s = this.__mcpServers.find((x) => x.id === id);
     if (s) { s.enabled = enabled; s.updatedAt = Date.now(); }
+    this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve();
   },
   mcpConnect(id) {
@@ -725,6 +751,7 @@ window.electron = {
   mcpDisconnect(id) {
     const st = this.__mcpStatus.find((x) => x.serverId === id);
     if (st) { st.status = 'disconnected'; delete st.error; delete st.tools; }
+    this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve();
   },
 

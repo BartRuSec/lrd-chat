@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import ChatWindow from './ChatWindow';
+import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useChatStore } from '../../stores/chatStore';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
 import type { PendingResponseEntry } from '../../types';
@@ -91,11 +92,21 @@ const makeElectronMock = () => ({
   getAllSessions: vi.fn(() => Promise.resolve([])),
   getMessages: vi.fn(() => Promise.resolve([])),
   addMessage: vi.fn((msg: { content: string }) => Promise.resolve({ ...msg, createdAt: Date.now() })),
+  getSettings: vi.fn().mockResolvedValue({
+    apiEndpoint: DEFAULT_API_ENDPOINT,
+    systemPrompt: '',
+    temperature: 0.7,
+    maxTokens: 4096,
+    selectedModel: '',
+    apiType: 'openai',
+    localEmbeddingsModelReady: false,
+  }),
 });
 
 describe('ChatWindow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setEventsChannel(makeElectronMock());
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       value: vi.fn(),
       writable: true,
@@ -216,8 +227,6 @@ describe('ChatWindow', () => {
   });
 
   it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', () => {
-    setEventsChannel(makeElectronMock());
-
     // Active session (s1) is idle — the useChat mock reports isStreaming: false —
     // but s2 still has a turn open, so the indicator must derive
     // backgroundGenerating from the per-session turn map, not a stale boolean.

@@ -63,14 +63,17 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
   const autoClassifyReady = isAutoClassifyEnabled(settings);
   // A brand-new category defaults to Auto-classify ON whenever it's actually usable — an
   // existing category always keeps its saved value. Never defaults ON past the cap, since
-  // that would propose a state the save is guaranteed to reject.
-  const [active, setActive] = useState(category ? category.autoClassifyActive : autoClassifyReady && !atCap);
-  const activeSwitchDisabled = !active && atCap;
+  // that would propose a state the save is guaranteed to reject. `null` = the switch is
+  // untouched, so the create-mode default is derived from the (async-loaded) settings on
+  // every render instead of a one-shot initializer.
+  const [active, setActive] = useState<boolean | null>(category ? category.autoClassifyActive : null);
+  const activeEffective = active === null ? autoClassifyReady && !atCap : active;
+  const activeSwitchDisabled = !activeEffective && atCap;
   const activeSwitchTooltip = activeSwitchDisabled ? `Maximum of ${MAX_ACTIVE_CLASSIFY_CATEGORIES} auto-classify categories reached` : '';
 
   const submit = () => {
     if (!name.trim()) return;
-    onSubmit(name.trim(), { name: name.trim(), description: description.trim(), active });
+    onSubmit(name.trim(), { name: name.trim(), description: description.trim(), active: activeEffective });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -116,7 +119,7 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
                 sx={{ display: 'block', mt: 2 }}
                 control={
                   <Switch
-                    checked={active}
+                    checked={activeEffective}
                     disabled={activeSwitchDisabled}
                     onChange={(e) => setActive(e.target.checked)}
                     inputProps={{ 'aria-label': 'Auto-classify' }}

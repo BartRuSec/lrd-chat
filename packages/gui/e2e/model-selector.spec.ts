@@ -194,8 +194,7 @@ test.describe('Model Selector on AppBar', () => {
     expect(inputValue).toBe('claude-3');
 
     // Reload the page — persist middleware should restore selectedModel
-    await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.reload({ waitUntil: 'networkidle' });
     // Re-trigger model loaded event after reload
     await triggerModelLoaded(page);
     await new Promise((r) => setTimeout(r, 1000));

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Button,
@@ -11,7 +11,7 @@ import {
 import DownloadIcon from '@mui/icons-material/Download';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import type { McpServer, McpServerStatus } from '../../types';
-import { useMcpStore } from '../../stores/mcpStore';
+import { useMcp } from '../../hooks/useMcp';
 import { useUiStore } from '../../stores/uiStore';
 import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
 import AddMcpDialog from './AddMcpDialog';
@@ -23,27 +23,18 @@ const DISCONNECTED_FALLBACK = (serverId: string): McpServerStatus => ({ serverId
 
 /**
  * MCP server management UI (list + add + edit + enable/disable + delete +
- * retry on error + export/import as JSON). The settings store is the source
- * of truth; the store loads on mount and settles `connecting` statuses via
- * its bounded status poll. Each row is a `McpServerRow` molecule; the dialog
- * is the `AddMcpDialog` wrapper around the `McpServerForm` organism.
+ * retry on error + export/import as JSON). The main process is the source of
+ * truth; the `useMcp` state loads on mount and re-reads on the
+ * `data:changed` broadcast (including background status transitions —
+ * no settle-poll). Each row is a `McpServerRow` molecule; the dialog is the
+ * `AddMcpDialog` wrapper around the `McpServerForm` organism.
  */
 const McpServersSection: React.FC = () => {
-  const servers = useMcpStore((s) => s.servers);
-  const statuses = useMcpStore((s) => s.statuses);
-  const isLoading = useMcpStore((s) => s.isLoading);
-  const loadServers = useMcpStore((s) => s.loadServers);
-  const setEnabled = useMcpStore((s) => s.setEnabled);
-  const removeServer = useMcpStore((s) => s.removeServer);
-  const connectServer = useMcpStore((s) => s.connectServer);
+  const { servers, statuses, isLoading, setEnabled, connectServer, removeServer, importServers } = useMcp();
   const showToast = useUiStore((s) => s.showToast);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<McpServer | null>(null);
-
-  useEffect(() => {
-    void loadServers();
-  }, [loadServers]);
 
   const handleExport = async (): Promise<void> => {
     const json = serializeAllServersJson(servers);
@@ -54,8 +45,7 @@ const McpServersSection: React.FC = () => {
     const picked = await eventsChannel().openTextFile();
     if (!picked) return;
     try {
-      await eventsChannel().mcpImport(picked.contents);
-      await loadServers();
+      await importServers(picked.contents);
     } catch (error) {
       showToast({ severity: 'error', message: error instanceof Error ? error.message : 'Failed to import MCP servers' });
     }
@@ -106,7 +96,7 @@ const McpServersSection: React.FC = () => {
         </Typography>
       ) : (
         servers.map((server) => {
-          const status = statuses.get(server.id) ?? DISCONNECTED_FALLBACK(server.id);
+          const status = statuses?.get(server.id) ?? DISCONNECTED_FALLBACK(server.id);
           return (
             <McpServerRow
               key={server.id}

@@ -2,20 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import AddMcpDialog from './AddMcpDialog';
 import type { McpServer } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
 
-// Both resolve to whether the write succeeded — the dialog closes only on true.
-const mockAddServer = vi.fn().mockResolvedValue(true);
-const mockUpdateServer = vi.fn().mockResolvedValue(true);
 const mockOnClose = vi.fn();
-
-const storeState: { servers: McpServer[] } = { servers: [] };
-
-vi.mock('../../stores/mcpStore', () => ({
-  useMcpStore: (selector?: (s: unknown) => unknown) => {
-    const state = { addServer: mockAddServer, updateServer: mockUpdateServer, servers: storeState.servers };
-    return selector ? selector(state) : state;
-  },
-}));
 
 const editServer: McpServer = {
   id: 'srv-edit',
@@ -38,9 +27,12 @@ const editServer: McpServer = {
 describe('AddMcpDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAddServer.mockResolvedValue(true);
-    mockUpdateServer.mockResolvedValue(true);
-    storeState.servers = [];
+    setEventsChannel({
+      mcpList: vi.fn().mockResolvedValue([]),
+      mcpStatus: vi.fn().mockResolvedValue([]),
+      mcpAdd: vi.fn().mockResolvedValue(true),
+      mcpUpdate: vi.fn().mockResolvedValue(true),
+    });
   });
 
   it('renders nothing when closed', () => {
@@ -49,7 +41,6 @@ describe('AddMcpDialog', () => {
   });
 
   it('closing edit mode (Cancel) and reopening resets to the server values (not empty)', () => {
-    storeState.servers = [editServer];
     const { rerender } = render(
       <AddMcpDialog open onClose={() => mockOnClose()} server={editServer} />,
     );

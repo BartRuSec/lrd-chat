@@ -5,7 +5,17 @@ import { vi } from 'vitest';
 // their own API via `setEventsChannel` (see ./eventsChannel).
 vi.mock('../utils/eventsChannel', async () => {
   const { currentEventsChannel } = await import('./eventsChannel');
-  return { eventsChannel: currentEventsChannel };
+  return {
+    eventsChannel: currentEventsChannel,
+    // Same shape as the real `subscribeDataChanged`: routes through the
+    // installed double's push surface (the double defaults one when the test
+    // didn't pass its own), no-op unsubscribe for a bare double.
+    subscribeDataChanged: (cb: (payload: unknown) => void): (() => void) => {
+      const channel = currentEventsChannel() as { onDataChanged?: (cb: (payload: unknown) => void) => () => void };
+      if (typeof channel.onDataChanged !== 'function') return () => {};
+      return channel.onDataChanged(cb);
+    },
+  };
 });
 
 // Mock localStorage for zustand persist middleware

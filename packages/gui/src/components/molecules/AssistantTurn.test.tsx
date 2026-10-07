@@ -1,8 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import AssistantTurn from './AssistantTurn';
 import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
-import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
+import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import type { SettingsSnapshot } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
+
+const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  localEmbeddingsModelReady: false,
+  ...overrides,
+});
 
 const turnWith = (overrides: Partial<TurnState>): TurnState => ({
   ...createTurn('s1', 't1', 'streaming', 0),
@@ -11,7 +24,7 @@ const turnWith = (overrides: Partial<TurnState>): TurnState => ({
 
 describe('AssistantTurn', () => {
   beforeEach(() => {
-    seedBackendSettings({ selectedModel: 'local-model' });
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: 'local-model' })) });
   });
 
   it('streams the answer text with a cursor while the turn is open', () => {

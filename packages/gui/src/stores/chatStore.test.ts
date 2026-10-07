@@ -82,13 +82,12 @@ vi.mock('./sessionStore', () => {
   };
 });
 
-vi.mock('./categoryStore', () => {
-  const categoryState: { expandCategoryIfCollapsed: Mock } = {
-    expandCategoryIfCollapsed: vi.fn(),
-  };
+vi.mock('../hooks/useCategories', () => {
+  const expandCategoryIfCollapsed: Mock = vi.fn();
   return {
+    expandCategoryIfCollapsed,
     useCategoryStore: {
-      getState: () => categoryState,
+      getState: () => ({ expandCategoryIfCollapsed }),
     },
   };
 });
@@ -168,7 +167,7 @@ const mockedSettings = (): {
 const createStreamMock = () => {
   const eventCbs: Array<(e: StreamEnvelope) => void> = [];
 
-  const electron = {
+  const channel = {
     ...mockDb,
     streamMessage: vi.fn(),
     prepareAttachments: vi.fn(async (req: PrepareAttachmentsRequest) => req.ids.map((id) => ({ id }))),
@@ -181,11 +180,11 @@ const createStreamMock = () => {
     },
   };
 
-  setEventsChannel(electron);
+  setEventsChannel(channel);
 
   /** The turn the store opened for this session, from its streamMessage call. */
   const turnIdFor = (sessionId: string): string => {
-    const call = [...electron.streamMessage.mock.calls].reverse().find((c) => c[0] === sessionId);
+    const call = [...channel.streamMessage.mock.calls].reverse().find((c) => c[0] === sessionId);
     return (call?.[1] as string) ?? 'unknown-turn';
   };
 
@@ -196,7 +195,7 @@ const createStreamMock = () => {
   };
 
   return {
-    electron,
+    channel,
     emit,
     turnIdFor,
     fireChunk: (sessionId: string, chunk: string, round = 0) => emit(sessionId, { type: 'text-delta', text: chunk }, round),
@@ -277,7 +276,7 @@ describe('Chat Store — sendMessage', () => {
     expect(userCall?.[0]).toMatchObject({ sessionId: 'test-session', role: 'user', content: 'Hello there' });
 
     // Stream fired with the session's own endpoint (F-06 payload) + context window
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -294,7 +293,7 @@ describe('Chat Store — sendMessage', () => {
     const h = createStreamMock();
     await useChatStore.getState().sendMessage('Hello there', undefined, false);
 
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -373,7 +372,7 @@ describe('Chat Store — sendMessage', () => {
     const h = createStreamMock();
     await useChatStore.getState().sendMessage('   ');
     expect(vi.mocked(mockDb.addMessage)).not.toHaveBeenCalled();
-    expect(h.electron.streamMessage).not.toHaveBeenCalled();
+    expect(h.channel.streamMessage).not.toHaveBeenCalled();
     expect(useChatStore.getState().turns.size).toBe(0);
   });
 
@@ -386,7 +385,7 @@ describe('Chat Store — sendMessage', () => {
 
     await useChatStore.getState().sendMessage('Hello');
     expect(ss.createSession).not.toHaveBeenCalled();
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'pending-1',
       expect.any(String),
       [
@@ -417,7 +416,7 @@ describe('Chat Store — sendMessage', () => {
     expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '', 1);
     expect(ss.setPendingSessionId).toHaveBeenCalledWith('created-1');
     expect(ss.switchSession).toHaveBeenCalledWith('created-1');
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'created-1',
       expect.any(String),
       [
@@ -457,7 +456,7 @@ describe('Chat Store — sendMessage', () => {
 
     await useChatStore.getState().sendMessage('u2');
 
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -497,7 +496,7 @@ describe('Chat Store — sendMessage', () => {
 
     await useChatStore.getState().sendMessage('turn3');
 
-    const calls = vi.mocked(h.electron.streamMessage).mock.calls;
+    const calls = vi.mocked(h.channel.streamMessage).mock.calls;
     expect(calls.length).toBeGreaterThan(0);
     const messages = calls[0][2] as Array<{ role: string; content: string }>;
     expect(messages[0].role).toBe('system');
@@ -522,7 +521,7 @@ describe('Chat Store — sendMessage', () => {
 
     await useChatStore.getState().sendMessage('u2');
 
-    const calls = vi.mocked(h.electron.streamMessage).mock.calls;
+    const calls = vi.mocked(h.channel.streamMessage).mock.calls;
     const messages = calls[0][2] as Array<{ role: string; content: string }>;
     expect(messages.filter((m) => m.content === '⏹ Generation stopped')).toHaveLength(0);
     expect(messages[0].role).toBe('system');
@@ -540,7 +539,7 @@ describe('Chat Store — sendMessage', () => {
 
     await useChatStore.getState().sendMessage('Hello fallback');
 
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -562,7 +561,7 @@ describe('Chat Store — attachments to the model', () => {
     await useChatStore.getState().sendMessage('describe it', [png]);
 
     expect(vi.mocked(mockDb.addAttachment)).toHaveBeenCalledWith(expect.any(String), png);
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -588,7 +587,7 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('read this', [txt]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     expect(messages[0]).toEqual({ role: 'system', content: 'You are helpful' });
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[0]).toEqual({ type: 'text', text: 'read this' });
@@ -605,8 +604,8 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    expect(h.electron.prepareAttachments).toHaveBeenCalledTimes(1);
-    const req = h.electron.prepareAttachments.mock.calls[0][0];
+    expect(h.channel.prepareAttachments).toHaveBeenCalledTimes(1);
+    const req = h.channel.prepareAttachments.mock.calls[0][0];
     expect(req.ids).toContain('att-' + req.ids[0].slice(4));
     expect(req.exposeLocalPaths).toBe(true);
 
@@ -616,14 +615,14 @@ describe('Chat Store — attachments to the model', () => {
 
   it('threads extracted text into the outgoing request', async () => {
     const h = createStreamMock();
-    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+    h.channel.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
       req.ids.map((id) => ({ id, extractedText: 'THE CONTRACT BODY', extractedBy: 'tika__Extract' })),
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
     await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[1].text).toContain('THE CONTRACT BODY');
     expect(parts[1].text).not.toContain('On disk at:');
@@ -634,7 +633,7 @@ describe('Chat Store — attachments to the model', () => {
 
   it('shows a tool chip for the MCP server that read the document', async () => {
     const h = createStreamMock();
-    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+    h.channel.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
       req.ids.map((id) => ({
         id,
         extractedText: 'BODY',
@@ -664,7 +663,7 @@ describe('Chat Store — attachments to the model', () => {
 
   it('shows a failed tool chip when extraction broke', async () => {
     const h = createStreamMock();
-    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+    h.channel.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
       req.ids.map((id) => ({
         id,
         error: 'tika exploded',
@@ -700,14 +699,14 @@ describe('Chat Store — attachments to the model', () => {
 
   it('threads the on-disk path through when nothing could read the file', async () => {
     const h = createStreamMock();
-    h.electron.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
+    h.channel.prepareAttachments.mockImplementationOnce(async (req: PrepareAttachmentsRequest) =>
       req.ids.map((id) => ({ id, localPath: '/Users/b/Downloads/doc.pdf' })),
     );
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
     await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(parts[1].text).toContain('On disk at: /Users/b/Downloads/doc.pdf');
 
@@ -717,12 +716,12 @@ describe('Chat Store — attachments to the model', () => {
 
   it('still sends when preparation fails outright', async () => {
     const h = createStreamMock();
-    h.electron.prepareAttachments.mockRejectedValueOnce(new Error('main process gone'));
+    h.channel.prepareAttachments.mockRejectedValueOnce(new Error('main process gone'));
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
     await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // Degraded to the plain placeholder — never a dropped attachment.
     expect(parts[1].text).toContain('doc.pdf');
@@ -738,7 +737,7 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('read this', [txt]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // A swallowed persist error must not turn into a dropped attachment.
     expect(parts[1].text).toContain('notes.txt');
@@ -753,8 +752,8 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('', [pdf]);
 
-    expect(h.electron.streamMessage).toHaveBeenCalled();
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    expect(h.channel.streamMessage).toHaveBeenCalled();
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[messages.length - 1].content as Array<{ type: string; text: string }>;
     expect(parts[0].text).toContain('only.pdf');
 
@@ -768,7 +767,7 @@ describe('Chat Store — attachments to the model', () => {
 
     await useChatStore.getState().sendMessage('summarize', [pdf]);
 
-    const [, , messages] = h.electron.streamMessage.mock.calls[0];
+    const [, , messages] = h.channel.streamMessage.mock.calls[0];
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     expect(Array.isArray(parts)).toBe(true);
     expect(parts[0]).toEqual({ type: 'text', text: 'summarize' });
@@ -794,7 +793,7 @@ describe('Chat Store — attachments to the model', () => {
     await useChatStore.getState().sendMessage('new question');
 
     expect(mockDb.getFile).toHaveBeenCalledWith('att-1');
-    expect(h.electron.streamMessage).toHaveBeenCalledWith(
+    expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'test-session',
       expect.any(String),
       [
@@ -964,7 +963,7 @@ describe('Chat Store — abort', () => {
     useChatStore.getState().stopGeneration();
     await flush();
 
-    expect(h.electron.abortStream).toHaveBeenCalledWith('test-session');
+    expect(h.channel.abortStream).toHaveBeenCalledWith('test-session');
     expect(useChatStore.getState().turns.size).toBe(0);
 
     // Partial text survives the stop — with the old per-turn buffering it did
@@ -992,8 +991,8 @@ describe('Chat Store — abort', () => {
     // A untouched, B settled + IPC abort for B only
     expect(turnOf('A')).toBeDefined();
     expect(useChatStore.getState().turns.has('B')).toBe(false);
-    expect(h.electron.abortStream).toHaveBeenCalledTimes(1);
-    expect(h.electron.abortStream).toHaveBeenCalledWith('B');
+    expect(h.channel.abortStream).toHaveBeenCalledTimes(1);
+    expect(h.channel.abortStream).toHaveBeenCalledWith('B');
 
     // A still completes normally afterwards
     h.fireDone('A', 'A done');
@@ -1005,7 +1004,7 @@ describe('Chat Store — abort', () => {
     const h = createStreamMock();
     const turnsBefore = useChatStore.getState().turns;
     useChatStore.getState().abortSession('ghost');
-    expect(h.electron.abortStream).not.toHaveBeenCalled();
+    expect(h.channel.abortStream).not.toHaveBeenCalled();
     expect(useChatStore.getState().turns).toBe(turnsBefore);
     expect(useChatStore.getState().turns.size).toBe(0);
   });
@@ -1253,7 +1252,7 @@ describe('Chat Store — messages (sequence guard against loadMessages races)', 
 describe('Chat Store — title generation on completion', () => {
   it('renames a "New Chat" session with the AI title on successful completion', async () => {
     const h = createStreamMock();
-    h.electron.generateTitle.mockResolvedValue('My Title');
+    h.channel.generateTitle.mockResolvedValue('My Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
 
     await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
@@ -1267,7 +1266,7 @@ describe('Chat Store — title generation on completion', () => {
 
   it('also renames numbered "New Chat #1" sessions on completion (D-5)', async () => {
     const h = createStreamMock();
-    h.electron.generateTitle.mockResolvedValue('Numbered Title');
+    h.channel.generateTitle.mockResolvedValue('Numbered Title');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat #1')];
 
     await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
@@ -1288,13 +1287,13 @@ describe('Chat Store — title generation on completion', () => {
     await flush();
     await flush();
 
-    expect(h.electron.generateTitle).not.toHaveBeenCalled();
+    expect(h.channel.generateTitle).not.toHaveBeenCalled();
     expect(mockedSessionState().renameSession).not.toHaveBeenCalled();
   });
 
   it('skips the rename when both the AI title and the heuristic fallback are "New Chat"', async () => {
     const h = createStreamMock();
-    h.electron.generateTitle.mockResolvedValue('New Chat');
+    h.channel.generateTitle.mockResolvedValue('New Chat');
     mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
 
     await useChatStore.getState().sendMessage('Hi');

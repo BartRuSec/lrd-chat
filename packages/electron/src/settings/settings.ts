@@ -6,6 +6,7 @@ import type { EmbeddingsConfig } from '../types.js';
 import { isModelDownloaded } from '../embeddings/embeddings.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './settings.types.js';
 import { readSettings, writeSettings } from './settings.data.js';
+import { notifyChanged } from '../ipc/ipc.notify.js';
 
 /**
  * Entry point — the only file outside `settings/` anything may import for
@@ -167,7 +168,11 @@ const getSettingsChannel = (): SettingsSnapshot => {
 
 const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot => {
   try {
-    return toSnapshot(updateSettings(partial));
+    const snapshot = toSnapshot(updateSettings(partial));
+    // The write is committed (settings.json + apikey.enc) — tell every
+    // window its settings copy may be stale.
+    notifyChanged('settings');
+    return snapshot;
   } catch (error) {
     throw new Error(`Failed to update settings: ${error}`);
   }
@@ -175,7 +180,9 @@ const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot 
 
 const resetSettingsChannel = (): SettingsSnapshot => {
   try {
-    return toSnapshot(resetSettings());
+    const snapshot = toSnapshot(resetSettings());
+    notifyChanged('settings');
+    return snapshot;
   } catch (error) {
     throw new Error(`Failed to reset settings: ${error}`);
   }

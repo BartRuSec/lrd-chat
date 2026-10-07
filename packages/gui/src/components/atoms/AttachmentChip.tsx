@@ -18,10 +18,10 @@ const AttachmentChip: React.FC<AttachmentChipProps> = ({ attachment }) => {
   // an object URL. Non-images render a plain chip with icon + name + size.
   useEffect(() => {
     if (!isImage) return;
-    const electron = eventsChannel();
+    const channel = eventsChannel();
     let objectUrl: string | null = null;
     let cancelled = false;
-    electron
+    channel
       .getFile(attachment.id)
       .then((file) => {
         if (cancelled) return;

@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { act } from '@testing-library/react';
 import { useConnectionStore } from './connectionStore';
-import { __resetBackendSettingsForTests } from '../hooks/useBackendSettings';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import type { Model, SettingsSnapshot } from '../types';
 import { setEventsChannel } from '../test/eventsChannel';
@@ -20,7 +19,6 @@ const snapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot =
 const resetStore = () => {
   act(() => {
     useConnectionStore.setState({ models: [], connectionStatus: 'disconnected' });
-    __resetBackendSettingsForTests();
   });
 };
 
@@ -48,7 +46,7 @@ describe('connectionStore — switchModel', () => {
 describe('connectionStore — resetForEndpointSwitch', () => {
   // Hoisted spies shared between the mocked session/chat stores and the test.
   // resetForEndpointSwitch aborts generation through chatStore.abortSession,
-  // which delegates to electron.abortStream; we surface that here.
+  // which delegates to the channel's abortStream; we surface that here.
   const shared = vi.hoisted<{
     abortStream: Mock;
     clearChat: Mock;
@@ -211,6 +209,9 @@ describe('connectionStore — checkBackendConnection', () => {
   });
 
   it('sets disconnected when the backend call fails (no models API)', async () => {
+    // The empty channel is the point of this test; the expected settings
+    // failure is logged, not asserted on.
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     setEventsChannel({});
 
     await act(async () => {
@@ -218,6 +219,7 @@ describe('connectionStore — checkBackendConnection', () => {
     });
 
     expect(useConnectionStore.getState().connectionStatus).toBe('disconnected');
+    consoleError.mockRestore();
   });
 
   it('sets disconnected when the stored apiEndpoint fails isValidUrlFormat (no probe)', async () => {

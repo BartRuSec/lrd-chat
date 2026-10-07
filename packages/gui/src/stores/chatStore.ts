@@ -8,7 +8,7 @@ import type {
 } from '../types';
 import { eventsChannel } from '../utils/eventsChannel';
 import { useSessionStore } from './sessionStore';
-import { useCategoryStore } from './categoryStore';
+import { expandCategoryIfCollapsed } from '../hooks/useCategories';
 import { useConnectionStore } from './connectionStore';
 import { fetchSettings } from '../hooks/useBackendSettings';
 import { buildContextWindow } from '../utils/messageWindow';
@@ -170,7 +170,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     setPendingResponse: (sessionId: string, entry: PendingResponseEntry) =>
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
     expandCategoryIfCollapsed: (categoryId: string) =>
-      useCategoryStore.getState().expandCategoryIfCollapsed(categoryId),
+      expandCategoryIfCollapsed(categoryId),
   };
 
   return {

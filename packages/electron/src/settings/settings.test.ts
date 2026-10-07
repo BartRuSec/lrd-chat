@@ -30,6 +30,9 @@ const mockSafeStorage = {
 };
 vi.mock('electron', () => ({
   safeStorage: mockSafeStorage,
+  // The channel wrappers broadcast `data:changed` after each write — with
+  // no open windows in the test env the broadcast is a no-op.
+  BrowserWindow: { getAllWindows: () => [] },
 }));
 
 const mockIsModelDownloaded = vi.fn((_id: string) => false);

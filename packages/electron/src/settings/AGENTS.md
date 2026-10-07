@@ -58,11 +58,18 @@ hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring.
 `ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's
 `SETTINGS_EVENTS` alongside every other channel that needs nothing beyond the
-generic loop. The renderer reads this through `useBackendSettings` (no zustand copy; every
-write round-trips through `settings:update`). The three `settings:*` channels
-return a `SettingsSnapshot` (`AppSettings` + derived `localEmbeddingsModelReady`,
-computed via `embeddings/`'s `isModelDownloaded` in `toSnapshot`) — never
-persisted, not in `SETTING_KEYS`.
+generic loop. The renderer reads this through `useBackendSettings` (plain
+per-component state — no zustand copy, no local patching; the
+`data:changed` broadcast below is what re-fetches it). The three `settings:*`
+channels return a `SettingsSnapshot` (`AppSettings` + derived
+`localEmbeddingsModelReady`, computed via `embeddings/`'s `isModelDownloaded`
+in `toSnapshot`) — never persisted, not in `SETTING_KEYS`.
+
+`settings:update` and `settings:reset` call `ipc/ipc.notify.ts`'s
+`notifyChanged('settings')` to every open window — ALWAYS after the
+synchronous write has committed (the renderer's re-read must not race the
+write), and only on success. `settings:get` broadcasts nothing (a read
+invalidates nothing).
 
 ## Invariants / business rules
 - The API key is never written to `settings.json`, never logged, and never
@@ -99,7 +106,9 @@ persisted, not in `SETTING_KEYS`.
   `saveApiKey` throws its own clear "encryption is not available" message.
 
 ## Cross-module dependencies
-- Calls into: `db/db.ts` (`getDbDir`), `@lrdchat/constants` (defaults).
+- Calls into: `db/db.ts` (`getDbDir`), `ipc/ipc.notify.ts` (`notifyChanged` —
+  the `data:changed` post-write broadcast), `@lrdchat/constants`
+  (defaults + `DataChangedDomain`).
 - Called by: `ipc/ipc.registry.ts` (`registerAllHandlers`), and — for
   `getSettings`/`getEmbeddingsConfig` — `ai/ai.ts`, `ai/ai.probes.ts`,
   `sessions/sessions.titling.ts`, `sessions/sessions.category.ts`,

@@ -22,6 +22,12 @@ vi.mock('./mcp.manager.js', () => ({
   mcpManager: mockMcpManager,
 }));
 
+// The orchestration broadcasts `data:changed` after each persisted write —
+// with no open windows in the test env the broadcast is a no-op.
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+}));
+
 const mcp = await import('./mcp.js');
 
 const stdioInput = (over: Partial<NewMcpServerInput> = {}): NewMcpServerInput => ({

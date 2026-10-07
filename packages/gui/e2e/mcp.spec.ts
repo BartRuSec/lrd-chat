@@ -18,7 +18,7 @@ import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
  *  8. Add rejected by IPC → error snackbar
  *  9. Dialog type toggle switches Command ↔ URL fields
  * 10. Edit server → prefilled dialog, mcpUpdate called, row renamed
- * 11. Stuck yellow (connecting) → green without user action (settle-poll)
+ * 11. Stuck yellow (connecting) → green without user action (data:changed push)
  * 12. Error state → visible error caption + Retry → reconnect path
  * 13. Edit rejected by IPC → dialog stays open + error snackbar
  * 14. Add with tool-call limit 0 / 10000 → stored verbatim (0 = unlimited, no upper bound)
@@ -47,7 +47,7 @@ window.electron.__mcpStatus.push({
 /** Seed a deterministic connected server whose per-turn tool-call limit is 0 (unlimited).
  * The absolute-path command settles `connected` under the mock connect rule —
  * a `node …` command would stay `connecting` (manual-flip contract) and the
- * store's settle-poll would keep the Save round-trip pending. */
+ * Save round-trip would leave the dot stuck amber. */
 const SEED_ZERO_LIMIT_SNIPPET = `
 window.electron.__mcpServers.push({
   id: 'srv-seed-1',
@@ -277,8 +277,8 @@ test.describe('MCP server management (mock)', () => {
     await page.getByRole('button', { name: 'Save' }).click();
 
     // The mock's mcpUpdate set the status to `connecting` — the row text
-    // updates immediately (server reload) while the settle-poll keeps the
-    // dot amber until the status settles. No user action required.
+    // and the dot update via the `data:changed` push (no user action,
+    // no poll), and the dot stays amber until the status settles.
     await expect(page.getByText('Renamed')).toBeVisible({ timeout: 5000 });
     const dot = page.getByTestId('mcp-status-dot-srv-seed-1');
     await expect(dot).toHaveAttribute('data-status', 'connecting');
@@ -408,12 +408,17 @@ test.describe('MCP server management (mock)', () => {
     const dot = page.getByTestId('mcp-status-dot-srv-seed-1');
     await expect(dot).toHaveAttribute('data-status', 'connecting');
 
-    // The backend "connects" — the store's real-timer settle-poll (1.5 s
-    // interval) picks the status up on its next refresh; NO user action.
+    // The backend "connects" — the `data:changed` broadcast (emitted here
+    // to mirror the main process's setStatus notify) picks the status up;
+    // NO user action.
     await page.evaluate(() => {
-      const st = (window as unknown as { electron: { __mcpStatus: Array<Record<string, unknown>> } }).electron.__mcpStatus[0];
+      const electron = (window as unknown as {
+        electron: { __mcpStatus: Array<Record<string, unknown>>; __emitDataChanged: (p: { domain: string }) => void };
+      }).electron;
+      const st = electron.__mcpStatus[0];
       st.status = 'connected';
       st.tools = [{ name: 'echo', description: 'mock tool', inputSchema: { type: 'object' } }];
+      electron.__emitDataChanged({ domain: 'mcp' });
     });
 
     await expect(dot).toHaveAttribute('data-status', 'connected', { timeout: 10000 });
@@ -434,11 +439,15 @@ test.describe('MCP server management (mock)', () => {
     // The reconnect path: mcpConnect ran (mock set the entry to connecting).
     await expect(dot).toHaveAttribute('data-status', 'connecting', { timeout: 5000 });
 
-    // …and it completes: the store's settle-poll turns it green.
+    // …and it completes: the `data:changed` broadcast turns it green.
     await page.evaluate(() => {
-      const st = (window as unknown as { electron: { __mcpStatus: Array<Record<string, unknown>> } }).electron.__mcpStatus[0];
+      const electron = (window as unknown as {
+        electron: { __mcpStatus: Array<Record<string, unknown>>; __emitDataChanged: (p: { domain: string }) => void };
+      }).electron;
+      const st = electron.__mcpStatus[0];
       st.status = 'connected';
       st.tools = [{ name: 'echo', description: 'mock tool', inputSchema: { type: 'object' } }];
+      electron.__emitDataChanged({ domain: 'mcp' });
     });
     await expect(dot).toHaveAttribute('data-status', 'connected', { timeout: 10000 });
     // Settled → the Retry icon is gone (it is only rendered in the error state).

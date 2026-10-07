@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useUiStore } from '../../stores/uiStore';
-import { useCategoryStore } from '../../stores/categoryStore';
+import type { Category } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockUpdateSetting = vi.fn();
@@ -13,23 +13,25 @@ const mockCheckBackendConnection = vi.fn().mockResolvedValue(undefined);
 const mockResetForEndpointSwitch = vi.fn().mockResolvedValue(undefined);
 
 const mockSettings = {
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  apiKey: DEFAULT_API_ENDPOINT,
+  // The loaded snapshot: the shell gates on it, the body seeds its
+  // `useState` fields from it.
+  settings: {
+    apiEndpoint: DEFAULT_API_ENDPOINT,
+    apiKey: DEFAULT_API_ENDPOINT,
+    systemPrompt: 'You are a helpful assistant.',
+    temperature: 0.7,
+    maxTokens: 4096,
+    contextTokens: 32768,
+    selectedModel: '',
+    apiType: 'openai' as const,
+    embeddingsProvider: 'local' as 'local' | 'api',
+    localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+    localEmbeddingsModelReady: false,
+    embeddingsModel: '',
+  },
   // loadSettings() has "resolved" — required so the panel renders at all
-  // (it early-returns a spinner until settingsLoaded).
+  // (the shell early-returns a spinner until settingsLoaded).
   settingsLoaded: true,
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7,
-  maxTokens: 4096,
-  contextTokens: 32768,
-  selectedModel: '',
-  apiType: 'openai' as const,
-  embeddingsProvider: 'local' as 'local' | 'api',
-  localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
-  localEmbeddingsModelReady: false,
-  refreshLocalEmbeddingsReadiness: vi.fn().mockResolvedValue(undefined),
-  embeddingsModel: '',
-  connectionStatus: 'disconnected' as const,
   updateSetting: mockUpdateSetting,
   resetSettings: mockResetSettings,
   switchModel: mockSwitchModel,
@@ -43,12 +45,27 @@ vi.mock('../../hooks/useSettings', async (importOriginal) => ({
   useSettings: () => mockSettings,
 }));
 
+// The panel's (and its EmbeddingsSettingsSection's) mount-time reads:
+// categories feed the Anthropic-switch warning, settings carry the
+// embeddings readiness (default not-ready, mirroring mockSettings).
+const categoryList: Category[] = [];
+
 // Mock the backend API for model fetching + the settings panel's direct
 // embed/calibration probes.
 setEventsChannel({
   getAvailableModels: vi.fn().mockResolvedValue([
     { id: 'm1', name: 'gpt-4', ownedBy: 'openai' },
   ]),
+  getSettings: vi.fn().mockResolvedValue({
+    apiEndpoint: DEFAULT_API_ENDPOINT,
+    systemPrompt: '',
+    temperature: 0.7,
+    maxTokens: 4096,
+    selectedModel: '',
+    apiType: 'openai',
+    localEmbeddingsModelReady: false,
+  }),
+  getCategories: vi.fn(async () => [...categoryList]),
   saveApiKey: vi.fn().mockResolvedValue(undefined),
   loadApiKey: vi.fn().mockResolvedValue(null),
   mcpList: vi.fn().mockResolvedValue([]),
@@ -71,7 +88,7 @@ describe('SettingsPanel', () => {
     vi.clearAllMocks();
     mockCheckBackendConnection.mockResolvedValue(undefined);
     useUiStore.setState({ theme: { mode: 'dark', skin: 'graphite' }, toasts: [] });
-    useCategoryStore.setState({ categories: [] });
+    categoryList.length = 0;
   });
 
   it('renders settings form', () => {
@@ -126,15 +143,14 @@ describe('SettingsPanel', () => {
     expect(mockResetForEndpointSwitch).not.toHaveBeenCalled();
   });
 
-  it('switching to Anthropic while on API embeddings mode with a category active warns that categorization is now disabled', () => {
-    mockSettings.embeddingsProvider = 'api';
-    useCategoryStore.setState({
-      categories: [
-        { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
-      ],
-    });
+  it('switching to Anthropic while on API embeddings mode with a category active warns that categorization is now disabled', async () => {
+    mockSettings.settings.embeddingsProvider = 'api';
+    categoryList.push({ id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 });
     try {
       render(<SettingsPanel />);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
 
       fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
       fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
@@ -144,7 +160,7 @@ describe('SettingsPanel', () => {
         message: 'Anthropic API — automatic categorization disabled for all categories.',
       });
     } finally {
-      mockSettings.embeddingsProvider = 'local';
+      mockSettings.settings.embeddingsProvider = 'local';
     }
   });
 
@@ -157,13 +173,12 @@ describe('SettingsPanel', () => {
     expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
-  it('switching to Anthropic while on LOCAL embeddings mode shows no warning, even with a category active', () => {
-    useCategoryStore.setState({
-      categories: [
-        { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
-      ],
-    });
+  it('switching to Anthropic while on LOCAL embeddings mode shows no warning, even with a category active', async () => {
+    categoryList.push({ id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 });
     render(<SettingsPanel />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
@@ -250,7 +265,7 @@ describe('SettingsPanel', () => {
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('contextTokens', 0);
     // The field snaps back to the stored value instead of showing an empty
     // box while the app keeps using the old one.
-    expect(contextInput).toHaveValue(String(mockSettings.contextTokens));
+    expect(contextInput).toHaveValue(String(mockSettings.settings.contextTokens));
   });
 
   it('renders both token fields as plain inputs (no number spinner)', () => {
@@ -288,7 +303,7 @@ describe('SettingsPanel', () => {
     // apiKey starts non-empty (a key was saved before) — clearing the field
     // and blurring must still push '' through, so the keychain file is
     // actually removed rather than silently keeping the stale key.
-    mockSettings.apiKey = 'sk-existing';
+    mockSettings.settings.apiKey = 'sk-existing';
     mockSettings.settingsLoaded = true;
     try {
       render(<SettingsPanel />);
@@ -298,7 +313,7 @@ describe('SettingsPanel', () => {
 
       await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', ''));
     } finally {
-      mockSettings.apiKey = DEFAULT_API_ENDPOINT;
+      mockSettings.settings.apiKey = DEFAULT_API_ENDPOINT;
       mockSettings.settingsLoaded = true;
     }
   });
@@ -307,7 +322,7 @@ describe('SettingsPanel', () => {
     // No key was ever stored (apiKey stays falsy after load) — the panel
     // only renders once settingsLoaded, so the key field always starts from
     // the restored (possibly empty) value; no separate "loaded" guard.
-    mockSettings.apiKey = '';
+    mockSettings.settings.apiKey = '';
     mockSettings.settingsLoaded = true;
     try {
       render(<SettingsPanel />);
@@ -317,7 +332,7 @@ describe('SettingsPanel', () => {
 
       await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new'));
     } finally {
-      mockSettings.apiKey = DEFAULT_API_ENDPOINT;
+      mockSettings.settings.apiKey = DEFAULT_API_ENDPOINT;
       mockSettings.settingsLoaded = true;
     }
   });

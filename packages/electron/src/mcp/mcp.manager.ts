@@ -6,6 +6,7 @@ import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { parseCommandLine } from '@lrdchat/commandLine';
 import { getAugmentedPath } from './mcp.shell.js';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
+import { notifyChanged } from '../ipc/ipc.notify.js';
 
 /** Routing info for a qualified tool name. */
 export interface ToolRoute {
@@ -80,6 +81,17 @@ export class McpManager {
   private servers: Map<string, McpServerEntry> = new Map();
 
   /**
+   * Every status transition pushes a `data:changed` broadcast (domain
+   * `mcp`) — the renderer's mcpServers read-cache re-reads instead of
+   * polling, so a background transition (a connect that settles long after
+   * its invoke returned) must reach it.
+   */
+  private setStatus(entry: McpServerEntry, status: McpServerStatus): void {
+    entry.status = status;
+    notifyChanged('mcp');
+  }
+
+  /**
    * Connects (or reconnects) a single MCP server. Never throws — failures
    * are reflected in the returned `status` (`status === 'error'`).
    */
@@ -90,7 +102,7 @@ export class McpManager {
       status: { serverId: config.id, status: 'disconnected' },
     };
     entry.config = config;
-    entry.status = { serverId: config.id, status: 'connecting' };
+    this.setStatus(entry, { serverId: config.id, status: 'connecting' });
     this.servers.set(config.id, entry);
 
     const client = new Client({ name: 'lrd-chat', version: '1.0.0' });
@@ -98,12 +110,12 @@ export class McpManager {
     // the entry as error so the tool bundle excludes it.
     client.onclose = () => {
       if (this.servers.get(config.id) === entry && entry.client === client) {
-        entry.status = { serverId: config.id, status: 'error', error: 'MCP server connection closed' };
+        this.setStatus(entry, { serverId: config.id, status: 'error', error: 'MCP server connection closed' });
       }
     };
     client.onerror = (error: Error) => {
       if (this.servers.get(config.id) === entry && entry.client === client) {
-        entry.status = { serverId: config.id, status: 'error', error: error.message };
+        this.setStatus(entry, { serverId: config.id, status: 'error', error: error.message });
       }
     };
 
@@ -126,7 +138,7 @@ export class McpManager {
         `MCP server "${config.name}" connection`,
       );
       entry.client = client;
-      entry.status = {
+      this.setStatus(entry, {
         serverId: config.id,
         status: 'connected',
         tools: listed.tools.map((tool) => ({
@@ -134,7 +146,7 @@ export class McpManager {
           description: tool.description,
           inputSchema: tool.inputSchema as Record<string, unknown>,
         })),
-      };
+      });
     } catch (error) {
       entry.client = null;
       try {
@@ -142,11 +154,11 @@ export class McpManager {
       } catch {
         // Best effort — the client/transport may already be closed.
       }
-      entry.status = {
+      this.setStatus(entry, {
         serverId: config.id,
         status: 'error',
         error: describeMcpConnectError(error, config),
-      };
+      });
     }
     return entry.status;
   }
@@ -163,7 +175,7 @@ export class McpManager {
       }
     }
     entry.client = null;
-    entry.status = { serverId, status: 'disconnected' };
+    this.setStatus(entry, { serverId, status: 'disconnected' });
   }
 
   /** Disconnects every known server. */

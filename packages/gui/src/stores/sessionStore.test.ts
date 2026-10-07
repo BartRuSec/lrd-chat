@@ -37,7 +37,7 @@ mockChatGetState.mockReturnValue({
 });
 
 // The backend API surface the store talks to — module-level stub
-// (the mcpStore.test.ts pattern): default implementations survive
+// (the useMcp.test.ts pattern): default implementations survive
 // `vi.clearAllMocks()` (which clears calls/results but not implementations);
 // individual tests override per-call behavior with mockResolvedValue(Once) /
 // mockRejectedValue(Once) / mockImplementation.

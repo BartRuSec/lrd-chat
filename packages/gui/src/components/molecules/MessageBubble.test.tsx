@@ -1,7 +1,20 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import MessageBubble from './MessageBubble';
-import { __seedBackendSettingsForTests as seedBackendSettings } from '../../hooks/useBackendSettings';
+import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import type { SettingsSnapshot } from '../../types';
+import { setEventsChannel } from '../../test/eventsChannel';
+
+const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
+  apiEndpoint: DEFAULT_API_ENDPOINT,
+  systemPrompt: '',
+  temperature: 0.7,
+  maxTokens: 4096,
+  selectedModel: '',
+  apiType: 'openai',
+  localEmbeddingsModelReady: false,
+  ...overrides,
+});
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { createTurn } from '../../utils/turnReducer';
@@ -17,10 +30,9 @@ const createMessage = (overrides: Partial<Message> = {}): Message => ({
 });
 
 // Captured once, before any test replaces it with a spy, so it can be
-// restored — `window.electron` being undefined in jsdom is what makes the
-// REAL action fail-and-toast; that's a property of this test environment,
-// not something the Cancel/Confirm tests should depend on to prove whether
-// the action ran.
+// restored — the channel mock's rejected `deleteMessagesFrom` is what makes
+// the REAL action fail-and-toast, not something the Cancel/Confirm tests
+// should depend on to prove whether the action ran.
 const realRevertToMessage = useChatStore.getState().revertToMessage;
 
 describe('MessageBubble', () => {
@@ -29,6 +41,10 @@ describe('MessageBubble', () => {
     // revertToMessage spy must not leak into the next test's assertions.
     useUiStore.setState({ toasts: [] });
     useChatStore.setState({ turns: new Map(), composerDraft: null, revertToMessage: realRevertToMessage });
+    setEventsChannel({
+      getSettings: vi.fn().mockResolvedValue(settingsSnapshot()),
+      deleteMessagesFrom: vi.fn().mockRejectedValue(new Error('backend unavailable')),
+    });
   });
 
   it('user messages have correct styling (blue background)', () => {
@@ -116,29 +132,24 @@ describe('MessageBubble', () => {
     expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
   });
 
-  it('assistant messages without a model fall back to the configured model', () => {
-    seedBackendSettings({ selectedModel: 'configured-model' });
-    try {
-      const message = createMessage({ role: 'assistant', content: 'Reply' });
-      render(<MessageBubble message={message} />);
+  it('assistant messages without a model fall back to the configured model', async () => {
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: 'configured-model' })) });
+    const message = createMessage({ role: 'assistant', content: 'Reply' });
+    render(<MessageBubble message={message} />);
 
-      expect(screen.getByText('configured-model')).toBeInTheDocument();
-      expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
-    } finally {
-      seedBackendSettings({ selectedModel: '' });
-    }
+    await waitFor(() => expect(screen.getByText('configured-model')).toBeInTheDocument());
+    expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
   });
 
-  it('assistant messages without a model or configured model fall back to Assistant', () => {
-    seedBackendSettings({ selectedModel: '' });
-    try {
-      const message = createMessage({ role: 'assistant', content: 'Reply' });
-      render(<MessageBubble message={message} />);
+  it('assistant messages without a model or configured model fall back to Assistant', async () => {
+    setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: '' })) });
+    const message = createMessage({ role: 'assistant', content: 'Reply' });
+    render(<MessageBubble message={message} />);
 
-      expect(screen.getByText('Assistant')).toBeInTheDocument();
-    } finally {
-      seedBackendSettings({ selectedModel: '' });
-    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText('Assistant')).toBeInTheDocument();
   });
 
   describe('Revert confirmation', () => {
@@ -185,7 +196,7 @@ describe('MessageBubble', () => {
       expect(revert).toHaveBeenCalledWith(message);
     });
 
-    it('confirming against the REAL action fails with the default (empty) backend mock, proving the wiring (not the spy) actually runs', async () => {
+    it('confirming against the REAL action fails (the channel rejects), proving the wiring (not the spy) actually runs', async () => {
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
       render(<MessageBubble message={message} />);
 
