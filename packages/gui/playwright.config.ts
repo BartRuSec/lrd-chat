@@ -11,6 +11,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
+  // Hard cap even when invoked directly (default = 50% of cores → many Chromiums).
+  workers: 3,
   timeout: 120000,
   use: {
     baseURL: 'http://localhost:5173',

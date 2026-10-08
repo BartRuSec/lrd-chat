@@ -65,6 +65,24 @@ export const searchSessionsByContent = (rawQuery: string): SessionSearchHit[] =>
   return searchChatContent(getDb(), rawQuery);
 };
 
+/**
+ * Session ids whose LAST persisted message (by `rowid`, the stable insertion
+ * order — same convention `getMessages` reads in) is a `user` message, i.e.
+ * the process died mid-generation. The startup recovery (`messages.recovery.ts`)
+ * marks exactly these with a system marker; a second run finds nothing (the
+ * last row is then `system`), which is what makes recovery idempotent.
+ */
+export const findInterruptedSessionIds = (): string[] => {
+  const rows = getDb()
+    .prepare(
+      `SELECT m.session_id FROM messages m
+       WHERE m.role = 'user'
+         AND m.rowid = (SELECT MAX(rowid) FROM messages x WHERE x.session_id = m.session_id)`,
+    )
+    .all() as Array<{ session_id: string }>;
+  return rows.map((r) => r.session_id);
+};
+
 export const getMessages = (sessionId: string): Message[] => {
   const db = getDb();
   // rowid is the stable insertion order — two rows sharing the same

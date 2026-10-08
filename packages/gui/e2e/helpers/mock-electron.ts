@@ -53,6 +53,20 @@ function __restoreMockState() {
       const state = JSON.parse(raw);
       window.electron._sessions = state.sessions || [];
       window.electron._messages = state.messages || {};
+      // Startup recovery: a session whose last persisted row is a user
+      // message was mid-generation when the app died, so append the stopped
+      // marker. Idempotent: a re-restore sees a system last row and matches
+      // nothing.
+      for (const s of window.electron._sessions) {
+        const msgs = window.electron._messages[s.id] || [];
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'user') {
+          window.electron._messages[s.id] = [
+            ...msgs,
+            { id: 'recovered-' + s.id, sessionId: s.id, role: 'system', content: '⏹ Generation stopped', createdAt: Date.now() },
+          ];
+        }
+      }
       // State saved by a pre-feature mock lacks "collapsed" / "description" /
       // "autoClassifyActive" — fall back to their v12/v5 DB defaults.
       window.electron._categories = (state.categories || []).map((c) => ({
@@ -201,6 +215,7 @@ window.electron = {
     this._sessions.unshift(session);
     this._messages[session.id] = [];
     __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve(session);
   },
 
@@ -215,6 +230,7 @@ window.electron = {
     }
     this._inFlightSessions.delete(id);
     __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve();
   },
 
@@ -222,17 +238,23 @@ window.electron = {
     const session = this._sessions.find((s) => s.id === id);
     if (session) { session.name = name; session.updatedAt = Date.now(); }
     __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve();
   },
 
   getSession(id) {
-    return Promise.resolve(this._sessions.find((s) => s.id === id) || null);
+    // Fresh copy per fetch (mirrors the SQLite layer, which returns a new
+    // object per SELECT) — in-place mutation of the internal row would defeat
+    // TanStack's structural-sharing change detection on the renderer side.
+    const found = this._sessions.find((s) => s.id === id);
+    return Promise.resolve(found ? { ...found } : null);
   },
 
   getAllSessions() {
     // Array order IS the sort_order order (mirrors the v10 DB query) — the
-    // updatedAt sort was dropped when ordering became user-defined.
-    return Promise.resolve(this._sessions.slice());
+    // updatedAt sort was dropped when ordering became user-defined. Fresh
+    // copies per fetch, same reason as getSession.
+    return Promise.resolve(this._sessions.map((s) => ({ ...s })));
   },
 
   reorderSessions(orderedIds) {
@@ -243,6 +265,7 @@ window.electron = {
     const kept = this._sessions.filter((s) => !orderedIds.includes(s.id)); // pending stays on top
     this._sessions = kept.concat(orderedIds.map((id) => this._sessions.find((s) => s.id === id)));
     __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve();
   },
 
@@ -427,6 +450,7 @@ window.electron = {
     if (insertAt > others.length) insertAt = others.length;
     this._sessions = [...others.slice(0, insertAt), session, ...others.slice(insertAt)];
     __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve({ ...session });
   },
 

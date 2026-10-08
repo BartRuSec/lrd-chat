@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Category, CategoryContentInput, ClassifyAllResult } from '../types';
 import { eventsChannel, subscribeDataChanged } from '../utils/eventsChannel';
 import { useChatStore } from '../stores/chatStore';
-import { useSessionStore } from '../stores/sessionStore';
+import { purgeNavigation } from './useSessions';
 
 const EMPTY_CATEGORIES: Category[] = [];
 
@@ -14,8 +14,8 @@ const EMPTY_CATEGORIES: Category[] = [];
  * `categories`). The actions are plain awaited `categor:*` invokes that patch
  * nothing locally — the broadcast is what re-reads the views. Cross-store
  * side effects (deleting a category's sessions) still go through
- * `sessionStore`/`chatStore` via `getState()` — no import cycle
- * (`sessionStore` never imports this module).
+ * `chatStore` (abort) and the shared `purgeNavigation` cleanup — no import
+ * cycle (`useSessions` never imports this module).
  */
 
 /** Throws on failure (incl. empty name) — the caller toasts. */
@@ -34,15 +34,14 @@ const renameCategory = async (id: string, name: string): Promise<void> => {
  * the category views — those re-read via the `data:changed` broadcast.
  */
 const deleteCategory = async (id: string, mode: 'with-sessions' | 'only'): Promise<void> => {
-  // Snapshot the category's session ids BEFORE the DB delete.
-  const ids = useSessionStore
-    .getState()
-    .sessions.filter((s) => s.categoryId === id)
-    .map((s) => s.id);
+  // Snapshot the category's session ids BEFORE the DB delete (the list is
+  // backend-owned — read it fresh via IPC).
+  const allSessions = await eventsChannel().getAllSessions();
+  const ids = allSessions.filter((s) => s.categoryId === id).map((s) => s.id);
 
   // Abort in-flight generations BEFORE the DB delete — the same
-  // abort-before-DB-delete contract as sessionStore.deleteSession
-  // (only when the sessions are actually deleted).
+  // abort-before-DB-delete contract as a session delete (only when the
+  // sessions are actually deleted).
   if (mode === 'with-sessions') {
     for (const sessionId of ids) {
       useChatStore.getState().abortSession(sessionId);
@@ -51,15 +50,12 @@ const deleteCategory = async (id: string, mode: 'with-sessions' | 'only'): Promi
 
   await eventsChannel().deleteCategory(id, mode);
 
+  // The main process broadcasts `sessions` + `categories` — the list
+  // re-reads (FK ON DELETE SET NULL, or the deleted rows). Only navigation
+  // state (active/pending/pendingResponses) is cleaned up locally.
   if (mode === 'with-sessions') {
-    // An empty category → ids === [] → the purge's empty guard no-ops.
-    useSessionStore.getState().purgeSessionsFromState(ids);
-  } else {
-    // Store hygiene — the DB already unassigned via FK ON DELETE SET NULL.
-    const idSet = new Set(ids);
-    useSessionStore.setState((state) => ({
-      sessions: state.sessions.map((s) => (idSet.has(s.id) ? { ...s, categoryId: null } : s)),
-    }));
+    // An empty category → ids === [] → the guard inside purge no-ops.
+    purgeNavigation(ids);
   }
 };
 
@@ -81,19 +77,12 @@ const setCategoryContent = async (id: string, content: CategoryContentInput): Pr
 /**
  * "Autoclassify": classifies every currently-unassigned session by embedding similarity
  * against ALL active categories, assigning each to its single best match. Throws — the
- * caller toasts. `reload` (default true) can be set false to skip the post-assign session
- * refresh for a renderer-driven multi-batch run — the caller reloads once after the whole run.
+ * caller toasts. The main process broadcasts `sessions` + `categories` when the bulk
+ * assign commits, so the list refetches on its own — no manual reload.
  */
-const classifyAll = async (
-  limit?: number,
-  reload = true,
-): Promise<ClassifyAllResult> => {
+const classifyAll = async (limit?: number): Promise<ClassifyAllResult> => {
   // Embeddings config is main-process-owned — only the limit crosses IPC.
   const result = await eventsChannel().classifyAll(limit); // throws on failure — the caller toasts
-  // A bulk op can change many sessions at once — unlike the single-session
-  // per-turn path (sessionStore.applyAutoAssignedCategory), a full refresh
-  // here is the appropriate tradeoff. Skipped when `reload` is false.
-  if (reload && result.assigned > 0) await useSessionStore.getState().loadSessions();
   return result;
 };
 

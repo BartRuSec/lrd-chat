@@ -29,7 +29,6 @@ import { useCategories } from '../../hooks/useCategories';
 import { useSettings, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useChatStore } from '../../stores/chatStore';
-import { useSessionStore } from '../../stores/sessionStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
@@ -112,6 +111,7 @@ const Sidebar: React.FC = () => {
     deleteSessions,
     renameSession,
     reorderSessions,
+    setSessionCategory,
     switchSession,
     isSessionGenerating,
     isBackgroundGenerating,
@@ -207,7 +207,7 @@ const Sidebar: React.FC = () => {
 
   const handleNewChat = async () => {
     try {
-      const nextNumber = nextNewChatNumber(useSessionStore.getState().sessions);
+      const nextNumber = nextNewChatNumber(sessions);
       const session = await createSession('New Chat', '', '', nextNumber); // persisted as `New Chat #${nextNumber}`
       switchSession(session.id);
     } catch (e) {
@@ -234,7 +234,7 @@ const Sidebar: React.FC = () => {
   const handleDelete = async (id: string) => {
     // Direct delete — the single-session confirm dialog was removed (friction).
     // Batch delete is the only remaining dialog.
-    const wasActive = useSessionStore.getState().activeSessionId === id;
+    const wasActive = activeSessionId === id;
     try {
       await deleteSession(id);
       if (wasActive) {
@@ -334,19 +334,16 @@ const Sidebar: React.FC = () => {
         setApplyFilterProgress({ processed: 0, total });
         // Batches run sequentially (each `await`ed before the next fires) so
         // the DB never sees overlapping transactions; each batch's result
-        // bumps the progress bar the dialog is showing. `reload: false` on
-        // every batch — the dialog is modal, so a live-updating session list
-        // underneath buys nothing while it's open, and would otherwise
-        // multiply the reload cost the batching was meant to keep cheap. One
-        // reload after the loop (below) picks up everything at once.
+        // bumps the progress bar the dialog is showing. A batch that assigned
+        // anything makes the main broadcast `sessions`, so the list refetches
+        // on its own (cheap, local SQLite) — there is no manual reload.
         while (true) {
-          const result = await classifyAll(CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
+          const result = await classifyAll(CATEGORY_CLASSIFY_APPLY_BATCH_SIZE);
           checkedTotal += result.checked;
           assignedTotal += result.assigned;
           setApplyFilterProgress({ processed: checkedTotal, total });
           if (result.checked < CATEGORY_CLASSIFY_APPLY_BATCH_SIZE) break;
         }
-        if (assignedTotal > 0) await useSessionStore.getState().loadSessions();
       }
       showToast({ severity: 'success', message: `${assignedTotal} of ${checkedTotal} chats classified` });
     } catch {
@@ -386,9 +383,10 @@ const Sidebar: React.FC = () => {
     if (!target) return;
     try {
       await deleteCategory(target.category.id, mode);
-      // When the deleted category held the active session,
-      // purgeSessionsFromState (inside the store) nulls activeSessionId and
-      // the App effect clears the chat window — no extra clearChat here.
+      // When the deleted category held the active session, the navigation
+      // cleanup nulls activeSessionId and the App effect clears the chat
+      // window — no extra clearChat here. The list itself re-reads via the
+      // main's `sessions` broadcast.
       showToast({
         severity: 'success',
         message: mode === 'with-sessions' ? 'Category and its chats deleted' : 'Category deleted',
@@ -400,7 +398,7 @@ const Sidebar: React.FC = () => {
 
   const handleMoveToCategory = async (sessionId: string, categoryId: string | null) => {
     try {
-      await useSessionStore.getState().setSessionCategory(sessionId, categoryId);
+      await setSessionCategory(sessionId, categoryId);
       showToast({
         severity: 'success',
         message: categoryId ? 'Chat moved to category' : 'Chat moved to top level',
@@ -467,7 +465,7 @@ const Sidebar: React.FC = () => {
     if (moving.length === 0 && next.map((s) => s.id).join('|') === sessions.map((s) => s.id).join('|')) return;
     try {
       for (const sid of moving) {
-        await useSessionStore.getState().setSessionCategory(sid, targetCategoryId);
+        await setSessionCategory(sid, targetCategoryId);
       }
       await reorderSessions(next.map((s) => s.id));
       if (moving.length === 1) {

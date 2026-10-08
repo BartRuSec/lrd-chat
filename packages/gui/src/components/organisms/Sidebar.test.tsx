@@ -32,6 +32,10 @@ const mockChatStore = {
   }),
 };
 
+
+/** Session → category assignment (the Sidebar reads it from useSessions now). */
+const mockSetSessionCategory = vi.fn(() => Promise.resolve());
+
 const createMockSessions = (sessions: { id: string; name: string; model: string; systemPrompt: string; createdAt: number; updatedAt: number; categoryId: string | null }[], activeSessionId: string | null = 's1') => ({
   sessions,
   activeSessionId,
@@ -57,6 +61,7 @@ const mockStore = createMockSessions([
 
 vi.mock('../../hooks/useSessions', () => ({
   useSessions: () => ({
+    setSessionCategory: mockSetSessionCategory,
     ...mockStore,
     isSessionGenerating: vi.fn((_sessionId: string) => false),
     isBackgroundGenerating: vi.fn((_sessionId: string) => false),
@@ -128,9 +133,6 @@ vi.mock('../../hooks/useCategories', () => ({
     ...mockCategoryActions,
   }),
 }));
-
-/** Session → category assignment (the Sidebar calls it via getState). */
-const mockSetSessionCategory = vi.fn(() => Promise.resolve());
 
 vi.mock('../../stores/sessionStore', () => ({
   useSessionStore: {
@@ -272,6 +274,7 @@ describe('Sidebar', () => {
       isBackgroundGenerating: vi.fn((_sessionId: string) => false),
       hasPendingResponse: vi.fn((_sessionId: string) => false),
       pendingSessionId: null,
+      setSessionCategory: mockSetSessionCategory,
     };
 
     // Reset modules and re-mock
@@ -477,6 +480,7 @@ describe('Sidebar — Collapsed strip', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         isSessionGenerating: vi.fn((_id: string) => false),
         isBackgroundGenerating: vi.fn((_id: string) => false),
@@ -565,6 +569,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         sessions: [
           { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
@@ -620,6 +625,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         sessions: [
           { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
@@ -671,6 +677,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         sessions: [
           { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
@@ -732,6 +739,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         sessions: [
           { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
@@ -789,6 +797,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     vi.resetModules();
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         ...mockStore,
         sessions: [
           { id: 's1', name: 'Chat One', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 },
@@ -1074,6 +1083,7 @@ describe('Sidebar — drag & drop reorder', () => {
       });
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         sessions: holder.sessions,
         activeSessionId: 's1',
         createSession: vi.fn(),
@@ -1781,9 +1791,9 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByTestId('apply-filter-dialog-confirm'));
 
     await waitFor(() => expect(mockCategoryActions.classifyAll).toHaveBeenCalledTimes(3));
-    // `reload: false` on every batch — the sidebar reloads once itself after the loop, not per batch.
-    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(1, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
-    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(3, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, false);
+    // `reload` was dropped from classifyAll — each batch call carries only the batch size.
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(1, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE);
+    expect(mockCategoryActions.classifyAll).toHaveBeenNthCalledWith(3, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE);
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({
@@ -1833,6 +1843,7 @@ describe('Sidebar — category drag & drop', () => {
     });
     vi.doMock('../../hooks/useSessions', () => ({
       useSessions: () => ({
+        setSessionCategory: mockSetSessionCategory,
         sessions: [],
         activeSessionId: 's1',
         createSession: vi.fn(),

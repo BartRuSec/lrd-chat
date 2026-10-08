@@ -210,7 +210,7 @@ const handleSaveOnBlur = () => {
 
 - **create<State>()** pattern with typed interfaces
 - **Selectors** for granular re-renders
-- **main-owned settings are NOT in zustand** — they are read through `useBackendSettings` (per-component state: fetch `settings:get` on mount, re-fetch on the main process's `data:changed` broadcast, no initial values, no optimistic patching, every write round-trips); transient connection state lives in `connectionStore`. Other main-owned data (MCP, categories) is **not** a store either — it is plain hooks (`useMcp` / `useCategories`) the main process's `data:changed` broadcast re-fetches (see `docs/ARCHITECTURE.md` → Zustand Stores); `sessionStore`'s list mirrors the DB only because it feeds the active-session write path
+- **main-owned settings are NOT in zustand** — they are read through `useBackendSettings` (per-component state: fetch `settings:get` on mount, re-fetch on the main process's `data:changed` broadcast, no initial values, no optimistic patching, every write round-trips); the connection state is the `useConnection` hook. Other main-owned data (MCP, categories) is **not** a store either — plain hooks (`useMcp` / `useCategories`) the main process's `data:changed` broadcast re-fetches; the session list is a TanStack Query (`useSessions`) invalidated by the same broadcast (see `docs/ARCHITECTURE.md` → Zustand Stores). `sessionStore` holds only navigation (`activeSessionId`, `pendingSessionId`)
 - **getState() calls** for cross-store reads
 
 ```typescript

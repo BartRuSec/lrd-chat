@@ -12,7 +12,7 @@ async function switchSessionViaStore(page: import('@playwright/test').Page, sess
 /** Helper: get a session's id from the store by name. */
 async function getSessionIdByName(page: import('@playwright/test').Page, name: string): Promise<string | null> {
   return page.evaluate((n: string) => {
-    const sessions = (window as unknown as { _lrdChatSessionStore: { getState: () => { sessions: { id: string; name: string }[] } } })._lrdChatSessionStore.getState().sessions;
+    const sessions = (window as unknown as { electron: { _sessions: Array<{ id: string; name: string }> } }).electron._sessions;
     const found = sessions.find((s) => s.name === n);
     return found ? found.id : null;
   }, name);

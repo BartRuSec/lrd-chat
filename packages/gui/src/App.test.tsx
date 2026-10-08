@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ComponentType } from 'react';
 import { setEventsChannel } from './test/eventsChannel';
 
 // ── Mock stores ─────────────────────────────────────────────────────────────
-const mockLoadSessions = vi.fn().mockResolvedValue(undefined);
 const mockLoadMessages = vi.fn().mockResolvedValue(undefined);
 
 const mockUiState = {
@@ -25,8 +26,10 @@ const mockUiState = {
 
 const mockSessionState = {
   activeSessionId: null as string | null,
-  loadSessions: mockLoadSessions,
-  recoverInterruptedGenerations: vi.fn(),
+  pendingSessionId: null as string | null,
+  switchSession: vi.fn(),
+  setPendingSessionId: vi.fn(),
+  promotePendingToActive: vi.fn(),
 };
 
 const mockChatState = {
@@ -94,7 +97,18 @@ vi.mock('./components/organisms/AppBarModelSelector', () => ({
 setEventsChannel({
   getAvailableModels: vi.fn().mockResolvedValue([]),
   onStreamEvent: vi.fn(() => () => {}),
+  getAllSessions: vi.fn().mockResolvedValue([]),
+  getSession: vi.fn().mockResolvedValue(null),
 });
+
+// App's useSessionList uses @tanstack/react-query — wrap every render in a
+// fresh QueryClient so the query has a provider (and no cache leaks between tests).
+const renderApp = (App: ComponentType) =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <App />
+    </QueryClientProvider>,
+  );
 
 describe('App', () => {
   beforeEach(() => {
@@ -107,21 +121,21 @@ describe('App', () => {
 
   it('renders no toast surface while the queue is empty', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
     expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
   });
 
   it('renders the single ToastHost for whatever is queued', async () => {
     mockUiState.toasts = [{ id: 't1', severity: 'error', message: 'Error 401: Authentication failed. Check your API key.' }];
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
     const toast = await screen.findByTestId('toast');
     expect(toast).toHaveTextContent('Error 401: Authentication failed. Check your API key.');
   });
 
   it('renders a Settings IconButton in the AppBar', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     const settingsIcon = screen.getByRole('button', { name: 'Settings' });
     expect(settingsIcon).toBeInTheDocument();
@@ -129,7 +143,7 @@ describe('App', () => {
 
   it('renders the top-bar controls (model selector, theme toggle, settings)', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     expect(screen.getByTestId('model-selector')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Switch to white mode' })).toBeInTheDocument();
@@ -138,7 +152,7 @@ describe('App', () => {
 
   it('renders the session list as a left column preceding the chat window in DOM order', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     const sidebar = screen.getByTestId('sidebar');
     const chatWindow = screen.getByTestId('chat-window');
@@ -149,7 +163,7 @@ describe('App', () => {
 
   it('clicking the Settings icon calls openSettings', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     const settingsIcon = screen.getByRole('button', { name: 'Settings' });
     fireEvent.click(settingsIcon);
@@ -159,7 +173,7 @@ describe('App', () => {
 
   it('toggles between dark and white modes from the AppBar', async () => {
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     fireEvent.click(screen.getByRole('button', { name: 'Switch to white mode' }));
 
@@ -170,7 +184,7 @@ describe('App', () => {
     // Set the mock state BEFORE render so the component sees it on first paint
     mockUiState.settingsOpen = true;
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     await waitFor(() => {
       expect(screen.getByTestId('settings-panel')).toBeInTheDocument();
@@ -180,7 +194,7 @@ describe('App', () => {
   it('clicking Settings while open calls closeSettings', async () => {
     mockUiState.settingsOpen = true;
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     // Wait for the dialog to render
     await waitFor(() => {
@@ -199,7 +213,7 @@ describe('App', () => {
   it('Dialog does not render SettingsPanel when settingsOpen is false', async () => {
     // Default state: settingsOpen = false
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     // The settings panel should NOT be in the DOM
     expect(screen.queryByTestId('settings-panel')).toBeNull();
@@ -208,7 +222,7 @@ describe('App', () => {
   it('sizes the sidebar column from the store and shows the resize handle when open', async () => {
     mockUiState.sidebarWidth = 320;
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     expect(screen.getByTestId('sidebar-column')).toHaveStyle({ width: '320px' });
     expect(screen.getByTestId('sidebar-resize-handle')).toBeInTheDocument();
@@ -217,7 +231,7 @@ describe('App', () => {
   it('hides the resize handle when the sidebar is collapsed', async () => {
     mockUiState.sidebarOpen = false;
     const App = (await import('./App')).default;
-    render(<App />);
+    renderApp(App);
 
     expect(screen.queryByTestId('sidebar-resize-handle')).not.toBeInTheDocument();
   });

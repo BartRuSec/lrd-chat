@@ -29,6 +29,25 @@ const mockDb = vi.hoisted(() => {
     getConnectionState: vi.fn((): Promise<{ status: string; models: Array<{ id: string; name: string; ownedBy: string; maxContextTokens?: number }> }> =>
       Promise.resolve({ status: connectionState.status, models: connectionState.models }),
     ),
+    // Backend-owned session list — deferred creation numbers off this and the
+    // post-persist "still there?" check reads a single row from it. The
+    // accessors read the LIVE `sessions` property (not a captured array) so a
+    // test can reassign `mockDb.sessions = [...]` and the read follows.
+    sessions: [] as Session[],
+    getAllSessions: vi.fn((): Promise<Session[]> => Promise.resolve([...mockDb.sessions])),
+    createSession: vi.fn((name: string, model: string, systemPrompt?: string): Promise<Session> => {
+      const created: Session = {
+        id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt ?? '',
+        categoryId: null, createdAt: 1, updatedAt: 1,
+      };
+      mockDb.sessions.push(created);
+      return Promise.resolve(created);
+    }),
+    getSession: vi.fn((id: string): Promise<Session | null> =>
+      Promise.resolve(
+        mockDb.sessions.find((x) => x.id === id) ??
+          ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 }),
+      )),
     getMessages: vi.fn((sessionId: string): Promise<Message[]> => Promise.resolve([...(store.get(sessionId) || [])])),
     addMessage: vi.fn((msg: Omit<Message, 'createdAt'>): Promise<Message> => {
       const complete: Message = { ...msg, createdAt: Date.now() };
@@ -55,39 +74,53 @@ const mockDb = vi.hoisted(() => {
       if (index !== -1) store.set(sessionId, arr.slice(0, index));
       return Promise.resolve();
     }),
-    reset: () => { store.clear(); },
+    reset: () => {
+      store.clear();
+      mockDb.sessions.length = 0;
+      // clearAllMocks does NOT reset implementations, so restore the session
+      // accessors' defaults — a prior test (e.g. the "deleted while
+      // persisting" bail) may have pinned getSession to a persistent value.
+      mockDb.getAllSessions.mockImplementation((): Promise<Session[]> => Promise.resolve([...mockDb.sessions]));
+      mockDb.createSession.mockImplementation((name: string, model: string, systemPrompt?: string): Promise<Session> => {
+        const created: Session = {
+          id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt ?? '',
+          categoryId: null, createdAt: 1, updatedAt: 1,
+        };
+        mockDb.sessions.push(created);
+        return Promise.resolve(created);
+      });
+      mockDb.getSession.mockImplementation((id: string): Promise<Session | null> =>
+        Promise.resolve(
+          mockDb.sessions.find((x) => x.id === id) ??
+            ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 }),
+        ));
+    },
   };
 });
 
 setEventsChannel(mockDb);
 
 vi.mock('./sessionStore', () => {
+  // Navigation-only store (Phase 4): no session list, no CRUD — the list is
+  // backend-owned. `finalizeTurn`'s promote path uses both `getState()` and
+  // `setState()`, so the double supports both.
   const sessionState: {
     activeSessionId: string | null;
     pendingSessionId: string | null;
-    sessions: Session[];
-    createSession: Mock;
+    switchSession: Mock;
     setPendingSessionId: Mock;
     promotePendingToActive: Mock;
-    switchSession: Mock;
-    renameSession: Mock;
-    deleteSession: Mock;
-    applyAutoAssignedCategory: Mock;
   } = {
     activeSessionId: 'test-session',
     pendingSessionId: null,
-    sessions: [],
-    createSession: vi.fn(),
+    switchSession: vi.fn(),
     setPendingSessionId: vi.fn(),
     promotePendingToActive: vi.fn(),
-    switchSession: vi.fn(),
-    renameSession: vi.fn().mockResolvedValue(undefined),
-    deleteSession: vi.fn().mockResolvedValue(undefined),
-    applyAutoAssignedCategory: vi.fn(),
   };
   return {
     useSessionStore: {
       getState: () => sessionState,
+      setState: (partial: Partial<typeof sessionState>) => Object.assign(sessionState, partial),
     },
   };
 });
@@ -134,14 +167,9 @@ const makeSession = (id: string, name: string): Session => ({
 const mockedSessionState = (): {
   activeSessionId: string | null;
   pendingSessionId: string | null;
-  sessions: Session[];
-  createSession: Mock;
+  switchSession: Mock;
   setPendingSessionId: Mock;
   promotePendingToActive: Mock;
-  switchSession: Mock;
-  renameSession: Mock;
-  deleteSession: Mock;
-  applyAutoAssignedCategory: Mock;
 } => useSessionStore.getState() as unknown as ReturnType<typeof mockedSessionState>;
 
 const mockedSettings = (): {
@@ -233,7 +261,6 @@ beforeEach(() => {
   const ss = mockedSessionState();
   ss.activeSessionId = 'test-session';
   ss.pendingSessionId = null;
-  ss.sessions = [makeSession('test-session', 'My Chat')];
   const settings = mockedSettings();
   settings.selectedModel = '';
   mockDb.connectionState.status = 'connected';
@@ -379,12 +406,12 @@ describe('Chat Store — sendMessage', () => {
   it('reuses the pending session when no active session exists', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('pending-1', 'New Chat'), makeSession('other', 'Other')];
+    mockDb.sessions = [makeSession('pending-1', 'New Chat'), makeSession('other', 'Other')];
     ss.activeSessionId = null;
     ss.pendingSessionId = 'pending-1';
 
     await useChatStore.getState().sendMessage('Hello');
-    expect(ss.createSession).not.toHaveBeenCalled();
+    expect(mockDb.createSession).not.toHaveBeenCalled();
     expect(h.channel.streamMessage).toHaveBeenCalledWith(
       'pending-1',
       expect.any(String),
@@ -401,19 +428,19 @@ describe('Chat Store — sendMessage', () => {
   it('creates a numbered "New Chat #N" session when no active or pending session exists', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('other', 'Other')];
+    mockDb.sessions = [makeSession('other', 'Other')];
     ss.activeSessionId = null;
     ss.pendingSessionId = null;
-    ss.createSession.mockImplementation(async () => {
-      const s = makeSession('created-1', 'New Chat #1');
-      ss.sessions = [s, ...ss.sessions]; // createSession appends to the session list (real-store behavior)
+    vi.mocked(mockDb.createSession).mockImplementationOnce(async (name) => {
+      const s = makeSession('created-1', name);
+      mockDb.sessions.push(s); // createSession appends to the backend list
       return s;
     });
 
     await useChatStore.getState().sendMessage('Hello');
     // Numbered the same way as the "+" button — no session-naming difference
     // between deferred (first-message) creation and the "+" button.
-    expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '', 1);
+    expect(mockDb.createSession).toHaveBeenCalledWith('New Chat #1', '', '');
     expect(ss.setPendingSessionId).toHaveBeenCalledWith('created-1');
     expect(ss.switchSession).toHaveBeenCalledWith('created-1');
     expect(h.channel.streamMessage).toHaveBeenCalledWith(
@@ -432,13 +459,17 @@ describe('Chat Store — sendMessage', () => {
   it('numbers a deferred "New Chat" session past existing "New Chat #N" sessions (unified with the "+" button)', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('n1', 'New Chat #1'), makeSession('n2', 'New Chat #2')];
+    mockDb.sessions = [makeSession('n1', 'New Chat #1'), makeSession('n2', 'New Chat #2')];
     ss.activeSessionId = null;
     ss.pendingSessionId = null;
-    ss.createSession.mockImplementation(async () => makeSession('created-2', 'New Chat #3'));
+    vi.mocked(mockDb.createSession).mockImplementationOnce(async (name) => {
+      const s = makeSession('created-2', name);
+      mockDb.sessions.push(s);
+      return s;
+    });
 
     await useChatStore.getState().sendMessage('Hello');
-    expect(ss.createSession).toHaveBeenCalledWith('New Chat', '', '', 3);
+    expect(mockDb.createSession).toHaveBeenCalledWith('New Chat #3', '', '');
     h.fireDone('created-2', 'Hi');
     await flush();
   });
@@ -820,7 +851,6 @@ describe('Chat Store — concurrency (2 sessions)', () => {
   it('both sessions generate concurrently; text renders only for the active one', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
 
     await useChatStore.getState().sendMessage('message for A');
@@ -860,7 +890,7 @@ describe('Chat Store — concurrency (2 sessions)', () => {
   it('a background failure raises a toast that can take you to the session', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
+    mockDb.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
 
     await useChatStore.getState().sendMessage('message for A');
@@ -950,7 +980,6 @@ describe('Chat Store — abort', () => {
   it('abortSession(B) aborts only B — A continues generating', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
     await useChatStore.getState().sendMessage('message for A');
     ss.activeSessionId = 'B';
@@ -988,7 +1017,7 @@ describe('Chat Store — abort', () => {
     await flush();
 
     // deleteSession removed the session (it also aborts; simulate the post-state)
-    mockedSessionState().sessions = [];
+    vi.mocked(mockDb.getSession).mockResolvedValue(null);
     useChatStore.getState().stopGeneration();
     await flush();
 
@@ -1225,34 +1254,34 @@ describe('Chat Store — title generation on completion', () => {
   it('renames a "New Chat" session with the AI title on successful completion', async () => {
     const h = createStreamMock();
     h.channel.generateTitle.mockResolvedValue('My Title');
-    mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
+    mockDb.sessions = [makeSession('test-session', 'New Chat')];
 
     await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
     h.fireDone('test-session', 'Hi there');
     await flush();
 
     await vi.waitFor(() => {
-      expect(mockedSessionState().renameSession).toHaveBeenCalledWith('test-session', 'My Title');
+      expect(mockDb.renameSession).toHaveBeenCalledWith('test-session', 'My Title');
     });
   });
 
   it('also renames numbered "New Chat #1" sessions on completion (D-5)', async () => {
     const h = createStreamMock();
     h.channel.generateTitle.mockResolvedValue('Numbered Title');
-    mockedSessionState().sessions = [makeSession('test-session', 'New Chat #1')];
+    mockDb.sessions = [makeSession('test-session', 'New Chat #1')];
 
     await useChatStore.getState().sendMessage('How do I center a div using flexbox?');
     h.fireDone('test-session', 'Hi there');
     await flush();
 
     await vi.waitFor(() => {
-      expect(mockedSessionState().renameSession).toHaveBeenCalledWith('test-session', 'Numbered Title');
+      expect(mockDb.renameSession).toHaveBeenCalledWith('test-session', 'Numbered Title');
     });
   });
 
   it('does NOT rename a session with a custom (renamed) name', async () => {
     const h = createStreamMock();
-    mockedSessionState().sessions = [makeSession('test-session', 'My Custom Name')];
+    mockDb.sessions = [makeSession('test-session', 'My Custom Name')];
 
     await useChatStore.getState().sendMessage('Hello');
     h.fireDone('test-session', 'Hi there');
@@ -1260,25 +1289,24 @@ describe('Chat Store — title generation on completion', () => {
     await flush();
 
     expect(h.channel.generateTitle).not.toHaveBeenCalled();
-    expect(mockedSessionState().renameSession).not.toHaveBeenCalled();
+    expect(mockDb.renameSession).not.toHaveBeenCalled();
   });
 
   it('skips the rename when both the AI title and the heuristic fallback are "New Chat"', async () => {
     const h = createStreamMock();
     h.channel.generateTitle.mockResolvedValue('New Chat');
-    mockedSessionState().sessions = [makeSession('test-session', 'New Chat')];
+    mockDb.sessions = [makeSession('test-session', 'New Chat')];
 
     await useChatStore.getState().sendMessage('Hi');
     h.fireDone('test-session', ''); // empty response → heuristic also resolves to 'New Chat'
     await flush();
 
-    expect(mockedSessionState().renameSession).not.toHaveBeenCalled();
+    expect(mockDb.renameSession).not.toHaveBeenCalled();
   });
 
   it('promotes the pending session to active when the user is still on it when it finishes', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('P', 'New Chat')];
     ss.activeSessionId = 'P';
     ss.pendingSessionId = 'P';
 
@@ -1298,7 +1326,6 @@ describe('Chat Store — title generation on completion', () => {
   it('does NOT steal focus when the pending session finishes after the user switched away', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('P', 'New Chat'), makeSession('S', 'Other Chat')];
     ss.activeSessionId = 'P';
     ss.pendingSessionId = 'P';
 
@@ -1470,7 +1497,6 @@ describe('Chat Store — per-request model persistence', () => {
   it('background done — the direct DB write carries the model from stream-done', async () => {
     const h = createStreamMock();
     const ss = mockedSessionState();
-    ss.sessions = [makeSession('A', 'Chat A'), makeSession('B', 'Chat B')];
     ss.activeSessionId = 'A';
 
     const pA = useChatStore.getState().sendMessage('message for A');
@@ -1481,6 +1507,7 @@ describe('Chat Store — per-request model persistence', () => {
     h.fireChunk('A', 'a1');
     h.fireDone('A', 'a1', 'served-model');
     await pA;
+    await flush();
 
     const aAssistants = assistantCalls().filter((m) => m.sessionId === 'A');
     expect(aAssistants).toHaveLength(1);

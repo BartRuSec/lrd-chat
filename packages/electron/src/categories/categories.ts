@@ -162,6 +162,9 @@ const deleteCategoryChannel = (id: string, mode: 'with-sessions' | 'only'): void
   try {
     deleteCategory(id, mode);
     notifyChanged('categories');
+    // 'with-sessions' deletes sessions outright and 'only' unassigns them
+    // (FK SET NULL) — the session list is stale either way.
+    notifyChanged('sessions');
   } catch (error) {
     throw new Error(`Failed to delete category: ${error}`);
   }

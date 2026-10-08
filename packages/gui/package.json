@@ -10,8 +10,8 @@
     "test:watch": "vitest",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
-    "e2e": "playwright test --project=mock --workers=10",
-    "e2e:ui": "playwright test --ui",
+    "e2e": "playwright test --project=mock --workers=3",
+    "e2e:ui": "playwright test --ui --workers=3",
     "clean": "rimraf dist",
     "clean:build": "pnpm run clean && pnpm run build",
     "clean:deep": "pnpm run clean && rimraf node_modules"

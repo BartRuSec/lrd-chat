@@ -120,6 +120,8 @@ export const MESSAGE_SESSION_EVENTS = [
   { channel: 'session:search', handler: searchSessionsByContentChannel },
 ] as const;
 
+export { recoverInterruptedGenerations, STOPPED_MARKER } from './messages.recovery.js';
+
 export {
   getMessages,
   addMessage,

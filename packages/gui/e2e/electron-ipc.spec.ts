@@ -11,15 +11,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * Electron IPC bridge — full user flow (mock profile).
  *
- * Drives the REAL renderer code (chatStore / sessionStore / connectionStore)
+ * Drives the REAL renderer code (chatStore / sessionStore / the backend hooks)
  * against the shared deterministic window.electron mock
  * (e2e/helpers/mock-electron.ts): no Electron, no backend, no CDP. Every
  * stream yields the same canned response, so all assertions are exact and
  * the suite is fully offline.
  *
  * The former live-process scenario (kill mid-generation + restart) is
- * intentionally NOT recreated: startup recovery is GUI-side
- * (recoverInterruptedGenerations, unit-tested) and the mock profile has no
+ * intentionally NOT recreated: startup recovery runs in the main
+ * process (messages.recovery.ts, unit-tested) and the mock profile has no
  * main process to kill.
  */
 test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
@@ -335,11 +335,9 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     const s1 = await createSession(page, 'IPC Abort Test 1');
     const s2 = await createSession(page, 'IPC Abort Test 2');
 
-    // Raw IPC create happened after the mount-time loadSessions — refresh the
-    // session store's in-memory list so store-driven sends are accepted.
-    await page.evaluate(async () => {
-      await (window as any)._lrdChatSessionStore.getState().loadSessions();
-    });
+    // The raw-IPC create emitted a `sessions` data-changed broadcast, which
+    // invalidates the sessions query — give the refetch a beat to settle.
+    await sleep(300);
 
     // Raw IPC observation registered BEFORE the store fires anything —
     // captures the actual chunk/done/error events emitted by the mock.
@@ -686,11 +684,10 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
     const session = await createSession(page, 'E2E Model Header Test');
     expect(session.id).toBeTruthy();
 
-    // Raw IPC create happened after the mount-time loadSessions — refresh the
-    // session store's in-memory list, then switch the UI to the new session.
-    await page.evaluate(async () => {
-      await (window as any)._lrdChatSessionStore.getState().loadSessions();
-    });
+    // The raw-IPC create emitted a `sessions` data-changed broadcast, which
+    // invalidates the sessions query — give the refetch a beat, then switch the
+    // UI to the new session.
+    await sleep(300);
     await page.evaluate((id: string) => {
       (window as any)._lrdChatSessionStore.getState().switchSession(id);
     }, session.id);

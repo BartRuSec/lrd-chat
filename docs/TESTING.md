@@ -25,7 +25,8 @@ These four are non-obvious and cause tests that pass while the production path i
 - **Copy-semantics mocks.** Mocks for anything reading through `db` must return copies (`.slice()` plus a small async delay) to mirror real IPC deserialization. Sharing a reference makes a test pass that would fail across the IPC serialization boundary.
 - **Stale-closure tests must use `setState`.** Cross-store reads go through `useSessionStore.getState()` at call time, so tests must set state with `useSessionStore.setState()` — changing a mock's return value does nothing.
 - **Mock state must be mutable.** A frozen mock cannot record the state change an assertion is checking for.
-- **StrictMode double-mount.** `recoverInterruptedGenerations` coalesces concurrent calls through a module-level `recoveryInFlight` promise. A concurrent double-invocation must produce exactly **one** `⏹ Generation stopped` marker and **one** `addMessage` call.
+- **Query-backed hooks need a wrapper.** `useSessions` and friends run under TanStack Query: mount a fresh `QueryClient` per test (`retry: false`) inside a `QueryClientProvider`, and mount `useDataChangedInvalidation` in that wrapper so `emitDataChanged` (from `src/test`) reproduces the production invalidation path.
+- **Startup recovery is a main-process test** (`messages.recovery.test.ts`): idempotence comes from `findInterruptedSessionIds` (last row is `user`), not from a coalescing promise.
 
 ### Streaming: test the reducer, not the store
 

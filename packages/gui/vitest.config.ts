@@ -12,6 +12,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    // Hard cap (CLI/agent-proof): the default is cores-1 jsdom workers → OOM.
+    maxWorkers: 3,
+    minWorkers: 1,
     setupFiles: ['./src/test/setup.ts'],
     // An explicit `exclude` replaces Vitest's default array (which includes
     // node_modules) rather than extending it — restate node_modules here too,

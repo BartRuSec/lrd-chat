@@ -18,6 +18,7 @@ import type {
   CalibrationOutcome,
 } from '../types.js';
 import { getEmbeddingsConfig } from '../settings/settings.js';
+import { notifyChanged } from '../ipc/ipc.notify.js';
 
 /**
  * Entry point — the only file outside `classification/` anything may import
@@ -62,7 +63,13 @@ export const classifySession = async (
     const assignedId = commitAutoClassification(params.sessionId, match.categoryId);
     // Strengthens the centroid with real content — only when the commit
     // actually landed (a manual move may have won the race instead).
-    if (assignedId) foldSessionIntoCategoryCentroid(assignedId, sessionVector);
+    if (assignedId) {
+      foldSessionIntoCategoryCentroid(assignedId, sessionVector);
+      // The session's categoryId changed — the sessions list (grouping) and
+      // the categories (session counts) both need to learn it went stale.
+      notifyChanged('sessions');
+      notifyChanged('categories');
+    }
     return {
       outcome: assignedId ? 'classified' : 'skipped',
       categoryId: assignedId,
@@ -124,6 +131,11 @@ export const classifyAllSessions = async (
       vectorsByCategory.set(m.categoryId, arr);
     }
     for (const [categoryId, vecs] of vectorsByCategory) foldSessionsIntoCategoryCentroid(categoryId, vecs);
+
+    if (assignedIds.length > 0) {
+      notifyChanged('sessions');
+      notifyChanged('categories');
+    }
 
     return { checked: sessions.length, assigned: assignedIds.length };
   } catch (error) {

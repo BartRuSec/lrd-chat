@@ -15,6 +15,12 @@ const mockCentroid = {
   getUnassignedSessionsForClassification: vi.fn(() => [] as Array<{ id: string; userMsg: string; aiMsg: string }>),
 };
 
+const mockNotifyChanged = vi.fn();
+
+vi.mock('../ipc/ipc.notify.js', () => ({
+  notifyChanged: mockNotifyChanged,
+}));
+
 const mockEmbedTextsApi = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockIsModelDownloaded = vi.fn(() => true);
@@ -190,6 +196,21 @@ describe('classification', () => {
       expect(mockCentroid.commitAutoClassification).toHaveBeenCalledWith('s1', 'cat-1');
       expect(mockCentroid.foldSessionIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', expect.any(Float32Array));
       expect(result).toEqual({ outcome: 'classified', categoryId: 'cat-1', score: 0.8, runnerUp: undefined });
+      // The session's category changed: both lists went stale.
+      expect(mockNotifyChanged).toHaveBeenCalledWith('sessions');
+      expect(mockNotifyChanged).toHaveBeenCalledWith('categories');
+    });
+
+    it('does not broadcast when the commit lost the race (a manual move won)', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
+      mockCentroid.commitAutoClassification.mockReturnValue(null);
+
+      const result = await classification.classifySession(baseParams);
+
+      expect(result.outcome).toBe('skipped');
+      expect(mockNotifyChanged).not.toHaveBeenCalled();
     });
 
     it('Local mode resolves to embedTextsLocal and the "local:<id>:<dtype>" key', async () => {
@@ -292,6 +313,8 @@ describe('classification', () => {
       expect(mockCentroid.foldSessionsIntoCategoryCentroid).toHaveBeenCalledWith('cat-1', [expect.any(Float32Array)]);
       expect(mockCentroid.foldSessionsIntoCategoryCentroid).toHaveBeenCalledWith('cat-2', [expect.any(Float32Array)]);
       expect(result).toEqual({ checked: 2, assigned: 2 });
+      expect(mockNotifyChanged).toHaveBeenCalledWith('sessions');
+      expect(mockNotifyChanged).toHaveBeenCalledWith('categories');
     });
 
     it('a session with no match among any active category is neither committed nor folded', async () => {

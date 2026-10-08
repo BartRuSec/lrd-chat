@@ -10,6 +10,7 @@ import { refreshConnectionState } from './ai/ai.js';
 import { setMainWindow } from './ipc/ipc.app.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
+import { recoverInterruptedGenerations } from './messages/messages.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 
 const iconPath = (name: string): string =>
@@ -130,6 +131,17 @@ app.whenReady().then(() => {
   }
 
   setupIPCBridge();
+
+  // Startup recovery — mark sessions the previous run left mid-generation
+  // (last message a `user` row) with a system marker. Local SQLite: fast and
+  // synchronous, and it must run BEFORE the first window so that window's
+  // first history read already sees the marker. A failure must not block
+  // startup (per-session isolation lives inside the function).
+  try {
+    recoverInterruptedGenerations();
+  } catch (error) {
+    console.error('Failed to recover interrupted generations:', error);
+  }
 
   mainWindow = createWindow();
 

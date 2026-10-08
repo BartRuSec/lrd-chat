@@ -9,7 +9,7 @@ import MarkdownRenderer from './MarkdownRenderer';
 import ToolCallList from './ToolCallList';
 import type { Message } from '../../types';
 import { useBackendSettings } from '../../hooks/useBackendSettings';
-import { useSessionStore } from '../../stores/sessionStore';
+import { forkToNewChat } from '../../hooks/useSessions';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { isTurnActive } from '../../utils/turnReducer';
@@ -38,7 +38,6 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
   // Per-request model with a fallback to the last configured model, so the
   // label still shows something meaningful for legacy rows (model → NULL).
   const selectedModel = useBackendSettings().settings?.selectedModel ?? '';
-  const forkSession = useSessionStore((s) => s.forkSession);
   const showToast = useUiStore((s) => s.showToast);
   const revertToMessage = useChatStore((s) => s.revertToMessage);
   // Revert mutates this session's messages in place (unlike fork/split's
@@ -48,19 +47,19 @@ const MessageBubble = React.memo(function MessageBubble({ message }: MessageBubb
 
   const handleFork = useCallback(async () => {
     try {
-      await forkSession(message.sessionId, message.id, 'prefix');
+      await forkToNewChat(message.sessionId, message.id, 'prefix');
     } catch {
       showToast({ severity: 'error', message: 'Failed to fork chat' });
     }
-  }, [forkSession, showToast, message.sessionId, message.id]);
+  }, [showToast, message.sessionId, message.id]);
 
   const handleSplit = useCallback(async () => {
     try {
-      await forkSession(message.sessionId, message.id, 'suffix');
+      await forkToNewChat(message.sessionId, message.id, 'suffix');
     } catch {
       showToast({ severity: 'error', message: 'Failed to split chat' });
     }
-  }, [forkSession, showToast, message.sessionId, message.id]);
+  }, [showToast, message.sessionId, message.id]);
 
   // Deleting a message onward is not undoable, so the icon only opens a
   // confirmation — same reasoning as `DeleteCategoryDialog`. Error toast on

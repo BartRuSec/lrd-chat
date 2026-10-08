@@ -24,7 +24,7 @@
     "release:verify": "pnpm icons:validate && pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "version:bump": "node scripts/bump-version.mjs",
     "preview": "electron-vite preview",
-    "test": "pnpm -r test",
+    "test": "pnpm -r --workspace-concurrency=1 test",
     "test:gui": "pnpm --filter lrd-chat-gui test",
     "test:electron": "pnpm --filter lrd-chat-electron test",
     "lint": "pnpm -r lint",
@@ -65,11 +65,12 @@
     "ws": "^8.21.1"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.30.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@huggingface/transformers": "^4.3.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@mui/material": "^6.5.0",
+    "@tanstack/react-query": "^5.104.1",
     "@types/better-sqlite3": "^7.6.13",
     "better-sqlite3": "^11.5.0",
     "react": "^18.3.1",

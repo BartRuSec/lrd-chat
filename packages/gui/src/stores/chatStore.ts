@@ -126,12 +126,12 @@ interface ChatState {
 export const useChatStore = create<ChatState>((set, get) => {
   /**
    * Per-session request sequence, guarding `messages` against out-of-order
-   * async writes. Three independent call sites can issue a `loadMessages` for
-   * the same session (App.tsx on session switch, `finalizeTurn` on settle,
-   * `sessionStore` after `recoverInterruptedGenerations`) — without this, the
-   * IPC round-trip that resolves LAST wins even when it was issued first,
-   * clobbering a fresher `messages` snapshot with a stale one. Keyed per
-   * session (not global) since background sessions keep issuing loads too.
+   * async writes. Two independent call sites can issue a `loadMessages` for
+   * the same session (App.tsx on session switch, `finalizeTurn` on settle) —
+   * without this, the IPC round-trip that resolves LAST wins even when it was
+   * issued first, clobbering a fresher `messages` snapshot with a stale one.
+   * Keyed per session (not global) since background sessions keep issuing
+   * loads too.
    */
   const messagesSeq = new Map<string, number>();
   const bumpSeq = (sessionId: string): number => {
@@ -232,15 +232,18 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       // (1) Deferred session creation — numbered the same way as the "+"
       // button (`nextNewChatNumber`), so the name is "New Chat #N" regardless
-      // of which path created the session. Orphan detection in loadSessions
-      // matches on `isNewChatName`, not an exact string, so this is safe.
+      // of which path created the session. The list is backend-owned, so read
+      // it fresh via IPC (this is non-React code and must not import the
+      // `useSessions` hook — that would cycle on this store). Orphan
+      // detection (App) matches on `isNewChatName`, not an exact string.
       if (!activeSessionId) {
         const pendingSessionId = sessionStore.pendingSessionId;
         if (pendingSessionId) {
           activeSessionId = pendingSessionId;
         } else {
-          const nextNumber = nextNewChatNumber(sessionStore.sessions);
-          const session = await sessionStore.createSession('New Chat', '', '', nextNumber);
+          const list = await eventsChannel().getAllSessions();
+          const nextNumber = nextNewChatNumber(list);
+          const session = await eventsChannel().createSession(`New Chat #${nextNumber}`, '', '');
           sessionStore.setPendingSessionId(session.id);
           sessionStore.switchSession(session.id);
           activeSessionId = session.id;
@@ -273,8 +276,11 @@ export const useChatStore = create<ChatState>((set, get) => {
         }));
       }
 
-      // (3) The session may have been deleted while persisting — bail.
-      if (!useSessionStore.getState().sessions.some((s) => s.id === activeSessionId)) return;
+      // (3) The session may have been deleted while persisting — bail. A
+      // fresh read (not the (possibly stale) list cache): the session list is
+      // backend-owned and this is non-React code, so confirm via IPC.
+      const stillThere = await eventsChannel().getSession(activeSessionId).catch(() => null);
+      if (!stillThere) return;
 
       // (4) Open the turn. From here the answer bubble is on screen.
       const turnId = crypto.randomUUID();

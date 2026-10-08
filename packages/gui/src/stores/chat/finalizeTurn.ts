@@ -56,8 +56,10 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   const isActive = sessionStore.activeSessionId === sessionId;
   // Re-read per write, never captured: the delete flow aborts the turn and
   // then removes the session, so a row written from a stale snapshot would
-  // hit a session that is already gone.
-  const sessionExists = (): boolean => useSessionStore.getState().sessions.some((s) => s.id === sessionId);
+  // hit a session that is already gone. The session list is backend-owned,
+  // so this is a fresh IPC read (non-React code), not a cache lookup.
+  const sessionExists = async (): Promise<boolean> =>
+    (await eventsChannel().getSession(sessionId).catch(() => null)) !== null;
   const text = answerText(turn);
   // The turn is settled by construction here — a block still 'calling' never
   // got its matching tool-result (Stop mid-call, or the connection dropped)
@@ -72,7 +74,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     error: toolStatus === 'calling' ? (error ?? 'Interrupted before completion') : error,
   }));
 
-  if (sessionExists()) {
+  if (await sessionExists()) {
     if (text || tools.length > 0) {
       // On a completed turn the backend told us what it actually served, and
       // a legacy backend that told us nothing must stay unlabelled rather
@@ -95,7 +97,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     }
 
     const marker = status === 'aborted' ? STOPPED_MARKER : status === 'error' ? FAILED_MARKER : null;
-    if (marker && sessionExists()) {
+    if (marker && (await sessionExists())) {
       await eventsChannel()
         .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker })
         .catch((e) => console.error('Failed to persist turn marker:', e));
@@ -104,7 +106,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
 
   if (status === 'error') {
     const message = formatGenerationError(turn.error?.kind ?? 'other', turn.error?.status);
-    const session = sessionStore.sessions.find((s) => s.id === sessionId);
+    const session = await eventsChannel().getSession(sessionId).catch(() => null);
     useUiStore.getState().showToast({
       severity: 'error',
       message: isActive ? message : `${session?.name ?? 'Chat'}: ${message}`,
@@ -125,7 +127,7 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
     ctx.clearTurn(sessionId);
   } else {
     ctx.clearTurn(sessionId);
-    if (status === 'done' && sessionExists()) {
+    if (status === 'done' && (await sessionExists())) {
       // Background success: the answer is already in the DB — the sidebar's
       // green dot (pendingResponses) is the way back to it.
       ctx.setPendingResponse(sessionId, { messageId: crypto.randomUUID(), createdAt: Date.now() });
@@ -160,7 +162,8 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
     else ss.setPendingSessionId(null);
   }
 
-  const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
+  // Backend read (non-React code): the list is backend-owned.
+  const session = await eventsChannel().getSession(sessionId).catch(() => null);
   if (!session || !isNewChatName(session.name)) return;
 
   const messages = await eventsChannel().getMessages(sessionId).catch(() => []);
@@ -181,7 +184,9 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
   })
     .then((result) => {
       if (result.outcome === 'classified' && result.categoryId) {
-        useSessionStore.getState().applyAutoAssignedCategory(sessionId, result.categoryId);
+        // The main process broadcasts `sessions` + `categories` after the
+        // auto-assign commits, so the list refetches and the row regroups —
+        // no local patch. We only expand the (possibly collapsed) category.
         ctx.expandCategoryIfCollapsed(result.categoryId);
       }
     })
@@ -190,11 +195,11 @@ const promoteAndTitle = async (sessionId: string, ctx: TurnFinalizeContext): Pro
   try {
     const title = await generateTitleWithAI(userMsg, aiMsg);
     if (title && title !== 'New Chat') {
-      await ss.renameSession(sessionId, title);
+      await eventsChannel().renameSession(sessionId, title);
       return;
     }
     const fallback = await generateSessionTitle(userMsg);
-    if (fallback && fallback !== 'New Chat') await ss.renameSession(sessionId, fallback);
+    if (fallback && fallback !== 'New Chat') await eventsChannel().renameSession(sessionId, fallback);
   } catch (e) {
     console.error('Failed to generate AI title, falling back to heuristic:', e);
   }

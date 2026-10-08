@@ -91,6 +91,7 @@ Patterns and the mock profile: `docs/TESTING.md`.
 
 - Unit tests are colocated (`*.test.ts` / `*.test.tsx`). GUI runs in jsdom with `packages/gui/src/test/setup.ts` (mocks `window.electron` and `localStorage`); the electron package runs node-side.
 - E2E is a **single offline mock profile** — no live backend, no Electron CDP, no SQLite, no build step. `pnpm e2e` = `playwright test --project=mock --workers=3`.
+- Worker caps live in config (`maxWorkers` in both `vitest.config.ts`, `workers: 3` in `playwright.config.ts`) — never pass limits after `--` (Vitest treats that as a file filter). Run tests via `pnpm test:gui` / `pnpm e2e`, one run at a time, and don't leave vite/chromium processes behind.
 - **E2E takes ~2 minutes wall time.** Budget at least 300,000 ms if your shell tool's `timeout` is in milliseconds.
 
 ## Gotchas

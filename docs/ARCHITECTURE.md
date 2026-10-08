@@ -65,7 +65,7 @@ webPreferences: {
   - **AI streaming** — `onStreamEvent`: ONE subscription carrying every kind of progress report (see [AI Streaming Protocol](#ai-streaming-protocol))
   - **files** — addAttachment, getFile (there is no file picker in the preload)
   - **settings** — getSettings, updateSettings, resetSettings (the main process is the single owner; the API key rides inside `updateSettings` and is encrypted at rest in `apikey.enc`)
-  - **AI** — getAvailableModels, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
+  - **AI** — getAvailableModels, getConnectionState, checkConnection, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
   - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
 
 ## Renderer (GUI)
@@ -100,7 +100,7 @@ Architectural wiring only:
 | App shell, store/hook/theme wiring, connectivity `useEffect` on `[apiEndpoint, apiKey, apiType]` | `App.tsx` (root) |
 | AppBar + Toolbar (menu button, model selector, theme toggle, settings gear) | `layouts/AppTopBar.tsx` |
 | Settings `Dialog` body, composed of the per-section organisms; blur-autosave | `organisms/SettingsPanel.tsx` |
-| Model selection gated on `connectionStore.connectionStatus` | `organisms/AppBarModelSelector.tsx` |
+| Model selection gated on the `useConnection` status (main-owned connection state) | `organisms/AppBarModelSelector.tsx` |
 | Session list + categories (grouped tree: top-level block first, then one bold `CategoryHeader` per category in user-defined order; per-category collapse/expand (persisted), drag-reorder of sessions and categories — incl. moving sessions between/within categories and multi-select drag; create/rename/delete, menu + DnD move-to-category) | `organisms/Sidebar.tsx` → `molecules/SessionRow.tsx`, `molecules/CategoryHeader` |
 | Message area, streaming/thinking bubble, tool chips, artifacts | `organisms/ChatWindow.tsx` → `organisms/MessageList.tsx` |
 | React error boundary (the one class component) | `layouts/ErrorBoundary.tsx` |
@@ -110,23 +110,23 @@ Architectural wiring only:
 | Store | Responsibility | Invariants worth knowing |
 |---|---|---|
 | `chatStore` | Messages, `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Background sessions are written **straight to the DB** via `eventsChannel().addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
-| `sessionStore` | Session list, active + pending session, CRUD, `switchSession`, orphan detection, `reorderSessions()`, `recoverInterruptedGenerations()` | `deleteSession` removes the session synchronously and does **not** re-read the DB afterwards (a refresh resurrects ghost rows); it calls `abortSession(id)` before `eventsChannel().deleteSession(id)` so the post-abort persist path finds the session already gone. `reorderSessions(orderedIds)` persists first (rethrows to the caller for the toast), then reorders the local `sessions` by that id list; ids absent from the list — the hidden pending "New Chat" — stay on top. Recovery coalesces concurrent calls through a module-level `recoveryInFlight` promise (StrictMode double-mounts). |
-| `connectionStore` | `models` (fetched cache), `connectionStatus`, `checkBackendConnection()`, `switchModel`, `testConnection`, `resetForEndpointSwitch` | Transient renderer state about the AI backend — **not** settings. Settings are read through the `useBackendSettings` hook (see below), never a store. `sessionStore` is **dynamic-imported** here to break a store cycle — do not "fix" the resulting Rollup warning. |
+| `sessionStore` | **Navigation only**: `activeSessionId`, `pendingSessionId`, `switchSession`, `setPendingSessionId`, `promotePendingToActive` | The session LIST is backend-owned and is **not** here — it is read through the `useSessions` TanStack Query hook (see below). `switchSession(id)` also clears that session's `pendingResponses` entry (the green dot's one pre-TTL dismissal). Delete flows live in `useSessions` (`deleteSession` calls `abortSession(id)` **before** `eventsChannel().deleteSession(id)` so the post-abort persist path finds the session already gone; `purgeNavigation(ids)` then clears active/pending/pendingResponses). |
 | `uiStore` | `sidebarOpen`, `sidebarWidth`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` / `setSidebarWidth()`, and the app's ONE notification slot (`toasts`, `showToast()`, `dismissToast()`) | `partialize` persists `theme`, `sidebarOpen` and `sidebarWidth` — toasts are transient and must stay out. `toasts` holds **at most one** entry: `showToast` replaces what is on screen rather than queueing behind it, so a stale success never sits in front of a fresh failure — and dismissing that failure cannot bring the stale one back. |
 
-Pattern: `create<State>()` with selectors for granular re-renders — for GUI-owned state. Backend-owned data (settings, MCP, categories) is **not** a store: each is a plain hook holding per-component state — fetch on mount, re-fetch on the main process's `data:changed` broadcast, nothing optimistic (see below).
-Settings are owned by the main process (`packages/electron/src/settings/` — everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage) and are **not** held in zustand. `hooks/useBackendSettings.ts` is the pattern the other two backend hooks follow: plain `useState`, no initial values (`settings` is `null` until the first response), a mount-time `settings:get` fetch, and a `data:changed` subscription (domain `settings`, through `utils/eventsChannel.ts`'s `subscribeDataChanged`) that re-fetches. Mutations are plain awaited `settings:update`/`settings:reset` invokes that patch nothing locally — the broadcast is what re-reads the views, and a failed re-fetch keeps the previous value rather than blanking it. Each response is a `SettingsSnapshot`: the settings plus `localEmbeddingsModelReady`, derived in main from the on-disk model check, so the model id and its readiness always arrive together. Non-React code uses `fetchSettings()` / `updateBackendSettings()` — plain IPC, no state. `useSettings()` is a facade over `useBackendSettings` + `connectionStore`.
+Pattern: `create<State>()` with selectors for granular re-renders — for GUI-owned state. Backend-owned data is **not** a store: settings, MCP, categories and the connection state are plain hooks holding per-component state — fetch on mount, re-fetch on the main process's `data:changed` broadcast, nothing optimistic — and the session list is a TanStack Query (see below).
+Settings are owned by the main process (`packages/electron/src/settings/` — everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage) and are **not** held in zustand. `hooks/useBackendSettings.ts` is the pattern the other two backend hooks follow: plain `useState`, no initial values (`settings` is `null` until the first response), a mount-time `settings:get` fetch, and a `data:changed` subscription (domain `settings`, through `utils/eventsChannel.ts`'s `subscribeDataChanged`) that re-fetches. Mutations are plain awaited `settings:update`/`settings:reset` invokes that patch nothing locally — the broadcast is what re-reads the views, and a failed re-fetch keeps the previous value rather than blanking it. Each response is a `SettingsSnapshot`: the settings plus `localEmbeddingsModelReady`, derived in main from the on-disk model check, so the model id and its readiness always arrive together. Non-React code uses `fetchSettings()` / `updateBackendSettings()` — plain IPC, no state. `useSettings()` is a facade over `useBackendSettings`.
 `hooks/useMcp.ts` holds the MCP server list + live statuses as per-component state over `mcp:list` + `mcp:status` — not persisted, the settings store (main process) is the source of truth. Mutations are plain awaited `mcp:*` invokes; the `data:changed` broadcast (domain `mcp`) re-fetches. The broadcast fires on every persisted write AND on every manager status transition, which replaces the old bounded `refreshUntilSettled` poll: a stuck `connecting` dot resolves when the manager's connect settles. `addServer`/`updateServer` **resolve to whether the write succeeded** (failures raise a toast) — the edit dialog uses that to decide whether to close.
-`hooks/useCategories.ts` holds the session category list (create, rename, delete both modes, reorder) — not persisted, SQLite (the `categories` table) is the source of truth; mutations are plain `categor:*` invokes, the `data:changed` broadcast (domain `categories`) re-fetches. `deleteCategory(id, mode)` snapshots the category's session ids, aborts in-flight generations (`'with-sessions'` only), then purges or nulls them through `sessionStore` — `purgeSessionsFromState(ids)` for `'with-sessions'` (a no-op when the category was empty), `categoryId: null` mapping for `'only'` (store hygiene; the FK already did it in the DB). Cross-store reads via `getState()` — no import cycle.
+`hooks/useCategories.ts` holds the session category list (create, rename, delete both modes, reorder) — not persisted, SQLite (the `categories` table) is the source of truth; mutations are plain `categor:*` invokes, the `data:changed` broadcast (domain `categories`) re-fetches. `deleteCategory(id, mode)` snapshots the category's session ids, aborts in-flight generations (`'with-sessions'` only), then calls `categor:delete`. It reads the session ids fresh over IPC (`session:getAll`); for `'with-sessions'` it runs `purgeNavigation(ids)` (from `useSessions`) to clear active/pending/pendingResponses. The session list itself re-reads on the `sessions` broadcast main emits alongside `categories` (FK `SET NULL` / deleted rows).
 
-#### sessionStore — pending session + recovery
+#### Sessions — backend list + navigation cursor
 
-The full `SessionState` interface is in `packages/gui/src/stores/sessionStore.ts`. The parts that are not obvious from reading it:
+The session LIST is backend-owned. `hooks/useSessions.ts` reads it with TanStack Query (`['sessions']` → `session:getAll`, `staleTime: Infinity`, no refetch on focus — freshness is announced, never inferred). `main.tsx` mounts one `QueryClientProvider` and one root bridge, `useDataChangedInvalidation`, which turns every `data:changed { domain, sessionId? }` broadcast into `queryClient.invalidateQueries({ queryKey: [domain, sessionId?] })`. A query is chosen over a plain hook here because the list is read by several components (Sidebar, App) and a remount/switch must not flash an empty list — the cached value shows while the refetch runs. Settings/MCP/categories/connection stay on plain hooks.
 
-- **`pendingSessionId`** holds a session created by the first message but not yet promoted — `createSession()` deliberately does **not** set `activeSessionId`, it only returns the session. `promotePendingToActive()` runs after the response and title generation.
-- **`loadSessions()`** auto-detects orphan never-renamed "New Chat" / "New Chat #N" sessions (`isNewChatName`, id ≠ `activeSessionId`) and marks them pending, so a reload or SPA navigation recovers rather than stranding them. `useSessions` filters pending sessions out of the sidebar.
-- **`deleteSession()`** filters the session out with a synchronous `set()` and does **not** refresh from the DB afterwards — a refresh resurrects ghost rows. It calls `abortSession(id)` **before** `eventsChannel().deleteSession(id)`, so the post-abort persist path finds the session already gone.
-- **`recoverInterruptedGenerations()`** persists `⏹ Generation stopped` markers for orphaned sessions on startup, coalescing concurrent calls through a module-level `recoveryInFlight` promise (React StrictMode double-mounts it) and try/catching per session.
+- `useSessionList()` is the data-only subscription (App uses it, so App does not re-render on every stream event); `useSessions()` adds the navigation cursor, per-session generation state and the actions. Actions are plain awaited IPC with **no optimistic patch** — ordering, `sort_order` and FK rules live only in main. `forkToNewChat` is a plain helper (reads the list fresh over IPC) so the memoized `MessageBubble` needs no query subscription.
+- Non-React code (`chatStore.sendMessage`, `finalizeTurn`, `useCategories`) reads the backend directly — `getAllSessions()` / `getSession(id)` — never a cache.
+- `sessionStore` keeps only the per-window cursor. **`pendingSessionId`** holds a session created by the first message but not yet promoted; `promotePendingToActive()` runs after the response and title generation. `App.tsx` re-derives an orphan never-renamed "New Chat" / "New Chat #N" (`isNewChatName`, id ≠ `activeSessionId`) as pending once the list loads, and clears `activeSessionId` when the active session is gone (confirmed by a fresh `session:get`, because a just-created session may not be in the list yet).
+- **Main emits `sessions`** after create / fork / delete / rename / reorder / setCategory, after an auto-classification commit (together with `categories`), and with category deletion. Emit happens AFTER the write commits, synchronously (`ipc/ipc.notify.ts`).
+- **Startup recovery lives in main** (`messages/messages.recovery.ts`, called from `main.ts` before the first window is created): every session whose LAST message is a `user` row gets a `⏹ Generation stopped` system marker. Idempotent by construction (the next run's last row is `system`), per-session try/catch.
 
 See [Pending Session Lifecycle](#pending-session-lifecycle) for the full flow.
 
@@ -157,14 +157,14 @@ One table, applied by `finalizeTurn` for every outcome:
 | `error`, some text | partial | `⚠ Generation failed` | yes |
 | `error`, no text | — (the bubble just disappears) | `⚠ Generation failed` | yes |
 
-The short marker on the failure rows is deliberate: the actionable message with its error code goes to the toast, history keeps a one-line trace, and the user is never told the same thing twice. It cannot be dropped entirely — `recoverInterruptedGenerations` treats a session whose last row is a `user` message as an interrupted generation and would append a misleading "stopped" marker on the next launch. System rows render as centred muted captions rather than bubbles.
+The short marker on the failure rows is deliberate: the actionable message with its error code goes to the toast, history keeps a one-line trace, and the user is never told the same thing twice. It cannot be dropped entirely — startup recovery (`messages.recovery.ts`) treats a session whose last row is a `user` message as an interrupted generation and would append a misleading "stopped" marker on the next launch. System rows render as centred muted captions rather than bubbles.
 
 ### Session Categories
 
 Sessions can be grouped under named, persisted categories. A session belongs to exactly one category (`Session.categoryId: string | null`; `null` = top level / "No category"); category names need not be unique — entities are keyed by id.
 
 - **Grouping is a pure util, not a store.** `buildSessionGroups()` (`utils/sessionGroups.ts`) — called by `Sidebar` via `useMemo` on its search-filtered list — renders the top-level (no-category) block first in input order, then one block per category in array order; inside a category, sessions render in input order too (user-defined by drag). A session whose `categoryId` matches no loaded category falls back to top level; empty categories still render a header, and a **collapsed** category (`Category.collapsed`) renders its header with no sessions at all. There is no `useSessionGroups` hook — search filtering is `Sidebar`-local.
-- **State lives in the `useCategories` hook** (`hooks/useCategories.ts` — the hook and its mutation helpers live in that one file; there is no categories store), DB is the source of truth (not persisted). `deleteCategory(id, mode)` aborts in-flight generations (`'with-sessions'` only), then purges or nulls the affected sessions through `sessionStore` — `purgeSessionsFromState(ids)` for `'with-sessions'`, `categoryId: null` mapping for `'only'` (store hygiene; the FK already did it in the DB). `setCategoryCollapsed(id, collapsed)` persists the fold state through `categor:setCollapsed` — the `data:changed` broadcast re-reads the copy (success or failure → toast via `uiStore.showToast`).
+- **State lives in the `useCategories` hook** (`hooks/useCategories.ts` — the hook and its mutation helpers live in that one file; there is no categories store), DB is the source of truth (not persisted). `deleteCategory(id, mode)` aborts in-flight generations (`'with-sessions'` only), then calls `categor:delete`; the `sessions` broadcast refreshes the list and `purgeNavigation(ids)` clears navigation state for `'with-sessions'`. `setCategoryCollapsed(id, collapsed)` persists the fold state through `categor:setCollapsed` — the `data:changed` broadcast re-reads the copy (success or failure → toast via `uiStore.showToast`).
 - **Assignment is menu + DnD.** The `SessionRow` "Move to category" submenu ("No category" first) and dragging a row into a category block / onto its header both ride `session:setCategory` (session domain, in `sessions/sessions.ts`); it does not bump `updated_at`. A cross-category drag re-appends the session at the **end** of the destination block (DB + store), so the list matches the drop point; same-block drags and top-level drags are pure `session:reorder` rewrites.
 - **Multi-select DnD.** The drag view state carries **all** dragged ids (`sourceIds: string[]`), not one: dragging a row in **select** mode moves every selected id, ordered by **display** position (top block first, then each category — the order the user sees), while an unselected row moves alone. A session dropped on a category header lands at that category's **end** (no edge); a session dropped on another session's row inserts at the top/bottom edge. Both ride one shared `applySessionMove` helper (sequential `setSessionCategory` for each changed id, then one `session:reorder` that renumbers the flat list 0..n-1). Toasts: `Chat moved to category` / `Chat moved to top level` (single), `${N} chats moved` (multi); errors `Failed to move chats` / `Failed to reorder chats`. After a multi-move the moved ids leave the selection and an empty selection exits select mode. Drag is gated only by an active search query (`dragEnabled = !trimmedQuery`) — select mode no longer disables it.
 - **Delete modes** ride one channel, `categor:delete(id, mode)`: `'only'` is a single un-transactioned DELETE relying on the FK (`ON DELETE SET NULL`), `'with-sessions'` wraps the FTS shadow + sessions + category in one `BEGIN/COMMIT`.
@@ -183,7 +183,7 @@ Sessions can be grouped under named, persisted categories. A session belongs to 
   - **Active-classify cap**: `MAX_ACTIVE_CLASSIFY_CATEGORIES` (`packages/shared/src/constants.ts`, 100) bounds how many categories may have `autoClassifyActive: true` at once, since each classification compares against one cached vector per active category. Enforced in `db.setCategoryContent` (throws) and mirrored in `CategoryDialog` (the switch disables once the cap is reached, computed client-side from the loaded category list).
   - **`CategoryDialog`'s Auto-classify control is HIDDEN, not shown disabled, when no embeddings backend is usable** (`isEmbeddingsReady()` in `hooks/useSettings.ts` — Local: `localEmbeddingsModelReady`; API: `apiType === 'openai' && embeddingsModel` non-empty) — a short text hint replaces it instead. A brand-new category defaults the switch to ON whenever embeddings are ready and the active-classify cap isn't already reached; editing an existing category always keeps its saved value. `SettingsPanel`'s "switching to Anthropic disables auto-classify" warning toast only fires when `embeddingsProvider === 'api'` (Local mode is unaffected by the chat connection's provider).
   - **"Autoclassify"** (`categor:classifyAll`, `getUnassignedSessionsForClassification` + `commitAutoClassifications`) is one global sidebar-header action (visible once some category has auto-classify active), not a per-category menu item. It classifies every currently-unassigned session against **all** active categories at once and assigns each to its own single best match — there's no "does it clear this one category's bar" restriction, since one run already covers every category. `limit` selects the N least-recently-active unassigned sessions per batch, one embed call per batch, returns `{ checked, assigned }`; sessions assigned in the same run are grouped by winning category and folded in one batched update per category (`foldSessionsIntoCategoryCentroid`), not one per session.
-  - **GUI sync**: `categor:classifySession`'s result carries `outcome`/`categoryId`/`score`/`runnerUp`; `finalizeTurn.ts` forwards a `'classified'` outcome to `sessionStore.applyAutoAssignedCategory(sessionId, categoryId)` (local-only patch — the DB write already happened inside the IPC call). The bulk-classify store action, by contrast, calls `sessionStore.loadSessions()` on success — a full refresh is the right tradeoff there since many rows can change at once.
+  - **GUI sync**: `categor:classifySession`'s result carries `outcome`/`categoryId`/`score`/`runnerUp`; main broadcasts `sessions` + `categories` once the assignment commits (single and bulk alike), so the sidebar regroups with no renderer patch or manual reload; `finalizeTurn.ts` only expands the target category if it was collapsed.
   - **Placement within the destination**: `db.setSessionCategory` takes a `position: 'start' | 'end'` (default `'end'`). The manual/menu "Move to category" path keeps `'end'` (unchanged, long-standing behavior); the auto-classify and bulk-classify paths use `'start'` — a newly-matched session should surface first, not get buried under existing category members — mirroring the same `MIN(sort_order) - 1` convention `createSession` already uses for a brand-new session.
 
 ### AI Streaming Protocol
@@ -209,12 +209,13 @@ interface StreamEnvelope { sessionId: string; turnId: string; round: number; eve
 |------|-------------|
 | `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration** |
 | `useStreamEvents` | The app's single `onStreamEvent` subscription, mounted once in `App.tsx`; forwards every envelope to `chatStore.applyStreamEvent` |
-| `useSessions` | Selectors from sessionStore + loadSessions, createSession, **filtered displayedSessions**, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (all derived from `chatStore.turns` and `pendingResponses`) |
-| `useSettings` | `useBackendSettings` — the raw `settings` snapshot (`null` until the first response; consumers that seed `useState` from it must gate on `settingsLoaded`) plus the spread fields (incl. `apiKey`, `localEmbeddingsModelReady`) + `connectionStore.connectionStatus` + updateSetting, resetSettings, switchModel, testConnection, resetForEndpointSwitch, **checkBackendConnection** |
+| `useSessions` | TanStack Query over `session:getAll` (`useSessionList` = data-only) + navigation cursor from `sessionStore`, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (from `chatStore.turns` / `pendingResponses`), and plain-IPC actions (create, fork, delete(s), rename, reorder, setSessionCategory) |
+| `useDataChangedInvalidation` | Root bridge (mounted once in `main.tsx`): `data:changed` → `queryClient.invalidateQueries` |
+| `useSettings` | `useBackendSettings` — the raw `settings` snapshot (`null` until the first response; consumers that seed `useState` from it must gate on `settingsLoaded`) plus the spread fields (incl. `apiKey`, `localEmbeddingsModelReady`) + updateSetting, resetSettings |
 | `useAutoResolveIndicators` | Interval-based cleanup (30s) for `pendingResponses` entries older than 5 minutes (TTL backstop — the normal path is viewing the session, see above); returns cleanup function for unmount |
 | `useCategories` | The `useCategories` hook itself (state + actions, one surface) + `expandCategoryIfCollapsed` (called from `chatStore`'s finalizeTurn when a turn auto-assigns a session); the Sidebar pairs it with a local `useMemo` over `buildSessionGroups` |
 
-The `useSessions` hook returns **`displayedSessions`** (a filtered list) instead of raw `sessions`. Pending "New Chat" sessions are hidden from the sidebar automatically. It also exposes `hasPendingResponse()` (checks `pendingResponses.has(sessionId)`) and `isSessionGenerating()` / `isBackgroundGenerating()` (check `turns.has(sessionId)`), all memoized.
+`useSessions` returns the raw backend list; the pending-session mechanics above are navigation state, not a list filter.
 
 ### StreamingIndicator States
 
@@ -276,6 +277,8 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `ai:stream-event` | main→renderer | send | **The only** streaming channel — a `StreamEnvelope` carrying one `StreamEvent` (`thinking-start` / `thinking-end` / `text-delta` / `tool-call` / `tool-result` / `artifact` / `done` / `error`). See [AI Streaming Protocol](#ai-streaming-protocol) |
 | `data:changed` | main→renderer | send | Backend-invalidation broadcast — a `DataChangedPayload` (`{ domain, sessionId? }`, `domain` ∈ `sessions` / `categories` / `mcp` / `settings` / `models` / `messages`) sent to EVERY window after a main-owned write commits (emitted by `ipc/ipc.notify.ts`'s `notifyChanged`, always AFTER the synchronous write). The backend-data hooks (`useBackendSettings` / `useMcp` / `useCategories`) subscribe on mount (through `subscribeDataChanged`), filter on their domain, and re-fetch — adding a domain never adds a channel (same rule as `ai:stream-event`). Main process is the single source of truth; the write's own invoke response is not the cache source |
 | `ai:getModels` | renderer→main | handle | Fetch models (type-aware auth: `x-api-key` for Anthropic, `Bearer` for OpenAI) — zero-arg; reads its own endpoint/key/apiType from the settings module |
+| `ai:connectionState` | renderer→main | handle | Zero-arg cheap read of the main-owned connection state `{ status, models }` (cached in `ai/ai.connection.ts`) — no probe |
+| `ai:checkConnection` | renderer→main | handle | Triggers a fresh `refreshConnectionState()` and resolves with the settled state (latest-issued check wins); broadcasts `models` as it transitions |
 | `ai:testConnection` | renderer→main | handle | Reachability probe (`GET {base}/models`) → `{ ok, compatible, models }` |
 | `ai:generateTitle` | renderer→main | handle | Generate session title via LLM |
 | `ai:abortStream` | renderer→main | on | Abort in-flight stream |
@@ -315,7 +318,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `session:setCategory` | renderer→main | handle | Assign/unassign a session to a category (`sessionId: string, categoryId: string \| null`) — session domain. The move is synchronous; a fire-and-forget fold/unfold of the source/destination categories' centroids follows when an embeddings backend is usable (config read from settings) |
 
 
-> **Do not add a channel for the connection gate** — it reuses the existing `ai:getModels` handler as a side-effect-free `GET {endpoint}/models` probe. The heavier `ai:testConnection` probe is deliberately not used for the gate.
+> The connection gate is main-owned state (`ai:connectionState` read, `ai:checkConnection` re-check, `models` broadcast). It probes with the side-effect-free `GET {endpoint}/models` (`getModels`), not the heavier `ai:testConnection`, which is deliberately not used for the gate.
 
 ### Renderer-Ready Bridge
 
@@ -505,11 +508,11 @@ This feature enables **lazy session creation** for messages: when no session exi
 
 2. User sends first message (no existing session)
    → chatStore.sendMessage(content)
-   → activeSessionId is null → creates pending session via
-     sessionStore.createSession("New Chat", ..., nextNewChatNumber(sessions))
+   → activeSessionId is null → reads the list over IPC and creates the pending session via
+     session:create("New Chat #N", ...) with N = nextNewChatNumber(list)
      — same numbering as the "+" button, so the name is "New Chat #N" either way
    → setPendingSessionId(session.id) — activeSessionId stays null
-   → Session in DB + sessionStore.sessions — HIDDEN from sidebar (useSessions filter)
+   → Session in DB (main broadcasts `sessions`), marked pending in sessionStore
    → AI response streams
    → Response complete → promotePendingToActive() IF the user is still on this
      session (activeSessionId === session.id) — otherwise only
@@ -517,7 +520,7 @@ This feature enables **lazy session creation** for messages: when no session exi
      wherever the user navigated to meanwhile (see Turn model above)
      → activeSessionId = session.id, pendingSessionId = null
    → generateSessionTitle(userMsg, aiResponse) — heuristic fast path + AI response enrichment
-   → renameSession(id, title) → loadSessions() → sidebar updates
+   → session:rename(id, title) → main broadcasts `sessions` → list refetches → sidebar updates
    → Session visible in sidebar with generated title
 ```
 
@@ -525,12 +528,10 @@ This feature enables **lazy session creation** for messages: when no session exi
 
 ```
 App reload / SPA navigation
-  → loadSessions() runs on mount
-  → Detects an orphan never-renamed "New Chat" / "New Chat #N" session:
+  → the sessions query loads on mount
+  → App detects an orphan never-renamed "New Chat" / "New Chat #N" session:
     → sessions.find(s => isNewChatName(s.name) && s.id !== activeSessionId)
   → Sets pendingSessionId = orphan.id
-  → useSessions hook filters it out (displayedSessions)
-  → Sidebar correctly hides orphan
   → If user sends message: reuses pending session
 ```
 
@@ -633,7 +634,7 @@ eventsChannel().getMessages(sessionId) [DB = source of truth; current user turn 
   → electron.streamMessage(sessionId, turnId, window, ...)   [ai:stream payload `messages: ChatMessage[]`]
 ```
 
-**Token budget source:** `maxContextTokens` comes from the endpoint's `/v1/models` (`max_context_tokens`), cached in `connectionStore.models` (populated by the `App.tsx` connection effect and the Settings panel fetch — no extra IPC round-trip). Endpoints not reporting it fall back to `DEFAULT_CONTEXT_TOKENS = 8192`.
+**Token budget source:** `maxContextTokens` comes from the endpoint's `/v1/models` (`max_context_tokens`), read from the main process's **cached** connection state (`ai:connectionState` — a cheap read, never a fresh probe: a send must not pay the `/models` round trip). Endpoints not reporting it fall back to `DEFAULT_CONTEXT_TOKENS = 8192`.
 
 **Guards:** an empty `messages` array is rejected in main with an `error` event (`kind: 'empty-messages'`) before any fetch. The heuristic can under-estimate tokens for CJK/code-heavy text; such requests surface through the same `error` path (a toast plus a `⚠ Generation failed` marker — see [Turn settlement policy](#turn-settlement-policy)).
 
@@ -672,29 +673,32 @@ Since `AbortController` signals cannot cross IPC boundaries, a dedicated event i
 
 ### Backend connectivity gate
 
-`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no mount-time fetch** — everything but an `isSwitching` flag is read from `useBackendSettings` (`selectedModel`) and `connectionStore` (`models`, `connectionStatus`, `switchModel`, `checkBackendConnection`) and `uiStore` (`openSettings`). It takes no props: a failed switch goes to `uiStore.showToast`, the app's one notification surface.
+`organisms/AppBarModelSelector.tsx` lets the user switch models from the main screen, but only while the backend is reachable. It holds **no local model list and does no probing** — everything but an `isSwitching` flag comes from `useConnection` (`status`, `models`), `useBackendSettings` (`selectedModel`) and `uiStore` (`openSettings`, `showToast`). It takes no props: a failed switch goes to `uiStore.showToast`, the app's one notification surface.
 
 `isDisabled = connectionStatus !== 'connected' || isSwitching || models.length === 0`, so a connected backend reporting zero models still disables the selector. The three rendered states are described in [USER-GUIDE.md](USER-GUIDE.md#model-selection).
 
-**`connectionStore.checkBackendConnection()`:**
+**The connection state is owned by the main process** (`packages/electron/src/ai/ai.connection.ts`): `{ status: 'disconnected' | 'connecting' | 'connected', models }`, cached in a module variable so every window reads the same value. `hooks/useConnection.ts` is a plain hook like `useMcp`: read `ai:connectionState` on mount, re-read on the `data:changed` broadcast (domain `models`), keep the previous value when a read fails.
+
+**`refreshConnectionState()`** (main, never throws):
 
 ```
-→ no window.electron / invalid URL format → 'disconnected' (no IPC call at all)
-→ 'connecting'
-→ window.electron.getAvailableModels(apiEndpoint, apiKey, apiType)     [ai:getModels]
-    → success, and endpoint/apiKey/apiType unchanged since the call → 'connected' + models
-    → failure, or a stale response (settings changed mid-flight)      → 'disconnected' / discard
+→ claim a sequence number BEFORE any await (call order == issue order)
+→ invalid URL format → 'disconnected' (the probe is never issued)
+→ 'connecting' (previous models stay visible), broadcast `models`
+→ getModels()                                    [GET /models via ai.probes.ts]
+    → success, and still the latest-issued check → persist selectedModel = models[0]
+      when none is selected (+ broadcast `settings`), 'connected' + models, broadcast `models`
+    → failure                                    → 'disconnected', models [], broadcast `models`
+    → superseded by a later check                → discarded (latest issued wins)
 ```
 
-The stale-response guard re-compares endpoint/apiKey/apiType after the `await`; `resetForEndpointSwitch()` also drops `connectionStatus` back to `'disconnected'`, because reachability is unknown until the next check.
+It runs from: app startup (`main.ts`), a settings write that changes `apiEndpoint` / `apiKey` / `apiType` (`settings:update` / `settings:reset` — blur-autosave means there is no Save button to hook), a stream error in `ai:stream` (so a backend that dies mid-session flips the selector back), and the explicit `ai:checkConnection` channel (`checkConnection()` in `useConnection.ts`), which the selector's refresh button, the hint's **Retry** and `SettingsPanel`'s endpoint-switch path call and which resolves with the settled state.
 
-It is triggered from: `App.tsx`'s `useEffect` on `[apiEndpoint, apiKey, apiType]` (startup plus every saved change — blur-autosave means there is no Save button to hook), the **Retry** button in the selector's hint, and `chatStore.handleStreamError` fire-and-forget (so a backend that dies mid-session flips the selector back).
-
-Switching a model calls `connectionStore.switchModel(id)` — an IPC round-trip (`settings:update`), never a local-only write. There is no backend load/unload call.
+Switching a model is `updateBackendSettings({ selectedModel })` (`settings:update`) — an IPC round-trip, never a local-only write. There is no backend load/unload call. The endpoint-switch clean reset lives in `SettingsPanel` (`resetForEndpointSwitch`): abort the active session's generation, then write `selectedModel: ''`; the settings write itself triggers the re-check.
 
 **Constraints:**
-- The gate reuses `ai:getModels` as a side-effect-free probe — **do not add a channel for it**, and do not switch it to the heavier `ai:testConnection`.
-- `connectionStatus` lives in `connectionStore` as the single source of truth for the selector, the hint, the startup attempt and the mid-session drop. It is transient mirror state — never sent back down to the main process.
+- The gate probes with the plain-HTTP `getModels` (`ai:getModels` is still exposed), not the heavier `ai:testConnection`, which stays the explicit-parameter probe for the Settings panel's **unsaved** draft values.
+- The connection state is main-owned derived state: the renderer never writes it, it only reads it (and asks for a re-check).
 - The `ModelSelector` **inside** `SettingsPanel` is intentionally **not** gated: it is the surface where the user fixes a broken backend.
 
 ## MCP Subsystem
@@ -716,6 +720,10 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/ipc/ipc.registry.ts` | `registerAllHandlers()` — the one call `main.ts` makes to register every IPC channel, including `mcp/mcp.ts`'s `MCP_EVENTS`. |
 | `packages/electron/src/ai/ai.ts` | The agentic tool-calling loop (`runStreamTurn`, see below and `ai/AGENTS.md`). |
 | `packages/electron/src/mcp/mcp.data.ts` | MCP server CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) — persistence for the settings store's `mcpServers` field, composed on `settings.data.ts`'s `readStoredMcpServers`/`writeStoredMcpServers` (the module never sees the raw store).
+| `packages/electron/src/ai/ai.connection.ts` | Main-owned connection state (`refreshConnectionState`, `getConnectionState`, `checkConnection`); sequence-token guard; broadcasts `models`. |
+| `packages/electron/src/messages/messages.recovery.ts` | Startup recovery: `⏹ Generation stopped` marker for sessions whose last message is a `user` row. |
+| `packages/gui/src/hooks/useSessions.ts` | Session list as a TanStack Query + navigation cursor + plain-IPC actions; `useSessionList` is the data-only subscription. |
+| `packages/gui/src/hooks/useConnection.ts` | Connection state as a plain hook (`ai:connectionState` + `models` broadcast) and the `checkConnection()` trigger. |
 | `packages/gui/src/hooks/useMcp.ts` | MCP server list + live statuses as a plain hook (not persisted — the settings store is the source of truth); mutations are plain `mcp:*` invokes, the `data:changed` broadcast re-fetches. |
 | `packages/gui/src/hooks/useCategories.ts` | Session categories: the `useCategories` hook + mutation helpers in ONE file (not persisted — SQLite is the source of truth); `deleteCategory` coordinates the session purge/nulling through `sessionStore`, `expandCategoryIfCollapsed` is called from `chatStore`'s finalizeTurn. |
 | `packages/gui/src/components/organisms/McpServersSection.tsx` / `organisms/AddMcpDialog.tsx` (form body `organisms/McpServerForm.tsx`) / `molecules/ToolCallList.tsx` | Settings UI (list, add/edit dialog, enable/disable/delete, export/import as JSON — import opens via `files:openTextFile`, imports via `mcp:import`) + inline tool-usage chips. Per-row: Edit icon (opens the prefilled edit dialog), Retry icon (shown only on `error` status), inline error caption, and a status dot (`data-testid`/`data-status`). `AddMcpDialog` handles both add and edit modes.

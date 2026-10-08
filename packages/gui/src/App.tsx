@@ -11,6 +11,9 @@ import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
+import { useSessionList } from './hooks/useSessions';
+import { isNewChatName } from './utils/naming';
+import { eventsChannel } from './utils/eventsChannel';
 
 const COLLAPSED_DRAWER_WIDTH = 48;
 const SETTINGS_WIDTH = 336;
@@ -21,7 +24,10 @@ const App: React.FC = () => {
   const setSidebarWidth = useUiStore((s) => s.setSidebarWidth);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
-  const loadSessions = useSessionStore((s) => s.loadSessions);
+  // Data-only list (no chatStore generation subscription — App must not
+  // re-render on every stream event). Drives the two reconciliation effects
+  // below; Sidebar owns the full interactive `useSessions()`.
+  const { sessions, isLoading } = useSessionList();
   const loadMessages = useChatStore((s) => s.loadMessages);
   const muiTheme = useTheme();
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
@@ -30,15 +36,35 @@ const App: React.FC = () => {
   // The app's single AI-stream subscription — mounted once, for every session.
   useStreamEvents();
 
+  // Recovery of a never-renamed "New Chat" lost across navigation/reload:
+  // `pendingSessionId` is transient GUI state (not persisted), so once the
+  // backend list is present, re-derive it if it's missing. Guarded so it only
+  // fills a null pending and only picks a session that isn't already active
+  // (a promoted/renamed session is no longer an unnamed "New Chat").
   useEffect(() => {
-    // Chain startup recovery onto the load — sessions must be present before
-    // recoverInterruptedGenerations() inspects their last messages (D-7).
-    loadSessions().then(() => useSessionStore.getState().recoverInterruptedGenerations());
-  }, [loadSessions]);
-  // Categories load themselves: the `categoriesResource` read-cache kicks
-  // its initial read when the Sidebar's `useCategories()` first subscribes
-  // (independent of session recovery — a category load failure must not
-  // delay it).
+    if (isLoading) return;
+    const ss = useSessionStore.getState();
+    if (ss.pendingSessionId) return;
+    const orphan = sessions.find((s) => isNewChatName(s.name) && s.id !== ss.activeSessionId);
+    if (orphan) ss.setPendingSessionId(orphan.id);
+  }, [sessions, isLoading]);
+
+  // If the active session isn't in the backend list, it was deleted (possibly
+  // in another window) — confirm via a fresh read before clearing, because a
+  // just-created (deferred first-message) session may not be in the (stale)
+  // list yet and must NOT be dropped.
+  useEffect(() => {
+    if (!activeSessionId) return;
+    if (sessions.some((s) => s.id === activeSessionId)) return;
+    let cancelled = false;
+    void eventsChannel().getSession(activeSessionId).then((s) => {
+      if (!cancelled && !s) useSessionStore.getState().switchSession(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId, sessions]);
+
   useEffect(() => {
     // Per-session turns live in `chatStore.turns`, so switching sessions no
     // longer needs a transient-state reset here — the new session simply has

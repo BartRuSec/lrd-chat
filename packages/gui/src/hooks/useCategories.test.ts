@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import type { Category } from '../types';
+import type { Category, Session } from '../types';
 import { useCategories, expandCategoryIfCollapsed } from './useCategories';
 import { setEventsChannel, emitDataChanged } from '../test/eventsChannel';
 
@@ -25,37 +25,35 @@ const mocks = vi.hoisted(() => ({
   setCategoryCollapsed: vi.fn(),
   setCategoryContent: vi.fn(),
   classifyAll: vi.fn(),
+  getAllSessions: vi.fn(),
   abortSession: vi.fn(),
-  loadSessions: vi.fn(),
+  pendingResponses: new Map<string, unknown>(),
   sessionState: {
-    sessions: [] as Array<{ id: string; categoryId: string | null }>,
-    purgeCalls: [] as string[][],
+    activeSessionId: null as string | null,
+    pendingSessionId: null as string | null,
   },
 }));
 
 vi.mock('../stores/sessionStore', () => ({
   useSessionStore: {
+    // Navigation-only store (Phase 4): purgeNavigation reads the cursor and
+    // writes back through switchSession/setPendingSessionId.
     getState: () => ({
-      sessions: mocks.sessionState.sessions,
-      purgeSessionsFromState: (ids: string[]) => {
-        mocks.sessionState.purgeCalls.push(ids);
-        mocks.sessionState.sessions = mocks.sessionState.sessions.filter((s) => !ids.includes(s.id));
-      },
-      loadSessions: mocks.loadSessions,
+      activeSessionId: mocks.sessionState.activeSessionId,
+      pendingSessionId: mocks.sessionState.pendingSessionId,
+      switchSession: (id: string | null) => { mocks.sessionState.activeSessionId = id; },
+      setPendingSessionId: (id: string | null) => { mocks.sessionState.pendingSessionId = id; },
+      promotePendingToActive: () => {},
     }),
-    // The 'only'-mode branch writes through setState — the
-    // stale-closure rule (never mutate the captured `state` parameter).
-    setState: (updater: (s: unknown) => Record<string, unknown>) => {
-      const partial = updater(mocks.sessionState);
-      Object.assign(mocks.sessionState, partial);
-    },
   },
 }));
 
 vi.mock('../stores/chatStore', () => ({
   useChatStore: {
-    getState: () => ({ abortSession: mocks.abortSession }),
-    setState: vi.fn(),
+    getState: () => ({ abortSession: mocks.abortSession, pendingResponses: mocks.pendingResponses }),
+    setState: (partial: { pendingResponses?: Map<string, unknown> }) => {
+      if (partial.pendingResponses) mocks.pendingResponses = partial.pendingResponses;
+    },
   },
 }));
 
@@ -72,6 +70,7 @@ const installChannel = (): void => {
     setCategoryCollapsed: mocks.setCategoryCollapsed,
     setCategoryContent: mocks.setCategoryContent,
     classifyAll: mocks.classifyAll,
+    getAllSessions: mocks.getAllSessions,
   });
 };
 
@@ -99,6 +98,10 @@ describe('useCategories (categories fetch hook)', () => {
     updatedAt: 1,
   });
 
+  const makeSession = (id: string, categoryId: string | null): Session => ({
+    id, name: id, model: '', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1,
+  });
+
   /** Renders the hook with a seeded list and waits for the mount fetch to land. */
   const renderCategories = async (seed: Category[]) => {
     mocks.getCategories.mockResolvedValue(seed);
@@ -111,8 +114,9 @@ describe('useCategories (categories fetch hook)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.sessionState.sessions = [];
-    mocks.sessionState.purgeCalls = [];
+    mocks.sessionState.activeSessionId = null;
+    mocks.sessionState.pendingSessionId = null;
+    mocks.pendingResponses = new Map();
     installChannel();
   });
 
@@ -231,15 +235,15 @@ describe('useCategories (categories fetch hook)', () => {
     ).rejects.toThrow('db down');
   });
 
-  it("deleteCategory('only') removes the category AND maps matching sessions to categoryId: null (no purge)", async () => {
+  it("deleteCategory('only') removes the category; sessions survive unassigned (DB FK) — no abort, no purge", async () => {
     const c1 = makeCategory('c1', 'Work');
     const c2 = makeCategory('c2', 'Home');
     const { result } = await renderCategories([c1, c2]);
-    mocks.sessionState.sessions = [
-      { id: 's1', categoryId: 'c1' },
-      { id: 's2', categoryId: 'c1' },
-      { id: 's3', categoryId: null },
-    ];
+    mocks.getAllSessions.mockResolvedValue([
+      makeSession('s1', 'c1'),
+      makeSession('s2', 'c1'),
+      makeSession('s3', null),
+    ]);
     mocks.deleteCategory.mockResolvedValueOnce(undefined);
 
     await act(async () => {
@@ -247,17 +251,13 @@ describe('useCategories (categories fetch hook)', () => {
     });
 
     expect(mocks.deleteCategory).toHaveBeenCalledWith('c1', 'only');
-    // No local patch — the row leaves the state only when the broadcast re-read lands.
+    // No local patch — the row leaves the view only when the broadcast re-read lands.
     expect(result.current.categories.map((c) => c.id)).toEqual(['c1', 'c2']);
-    // the category's sessions survive, unassigned (the DB did this via FK —
-    // the action mirrors it through setState with a NEW array)
-    expect(mocks.sessionState.sessions.map((s) => [s.id, s.categoryId])).toEqual([
-      ['s1', null],
-      ['s2', null],
-      ['s3', null],
-    ]);
-    expect(mocks.sessionState.purgeCalls).toEqual([]);
+    // 'only' mode: the sessions survive (the DB unassigns them via FK) — nothing
+    // is aborted and the navigation cursor is untouched.
     expect(mocks.abortSession).not.toHaveBeenCalled();
+    expect(mocks.sessionState.activeSessionId).toBeNull();
+    expect(mocks.sessionState.pendingSessionId).toBeNull();
 
     await emitCategories([c2]);
     expect(result.current.categories.map((c) => c.id)).toEqual(['c2']);
@@ -267,10 +267,33 @@ describe('useCategories (categories fetch hook)', () => {
     const c1 = makeCategory('c1', 'Work');
     const c2 = makeCategory('c2', 'Home');
     const { result } = await renderCategories([c1, c2]);
-    mocks.sessionState.sessions = [
-      { id: 's1', categoryId: 'c1' },
-      { id: 's2', categoryId: 'c2' },
-    ];
+    mocks.getAllSessions.mockResolvedValue([
+      makeSession('s1', 'c1'),
+      makeSession('s2', 'c2'),
+    ]);
+    mocks.deleteCategory.mockResolvedValueOnce(undefined);
+    mocks.sessionState.activeSessionId = 's1'; // the active session is deleted → purge clears the cursor
+
+    await act(async () => {
+      await result.current.deleteCategory('c1', 'with-sessions');
+    });
+
+    expect(mocks.deleteCategory).toHaveBeenCalledWith('c1', 'with-sessions');
+    // only the category's session is aborted — the other category's survives
+    expect(mocks.abortSession).toHaveBeenCalledWith('s1');
+    expect(mocks.abortSession).not.toHaveBeenCalledWith('s2');
+    // abort-before-DB-delete contract (same as useSessions.deleteSession)
+    expect(mocks.abortSession.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.deleteCategory.mock.invocationCallOrder[0],
+    );
+    // purgeNavigation cleared the active cursor (s1 was active); list removal
+    // rides the broadcast, not a local patch.
+    expect(mocks.sessionState.activeSessionId).toBeNull();
+  });
+
+  it("deleteCategory('with-sessions') on an empty category no-ops the purge and still deletes", async () => {
+    const { result } = await renderCategories([makeCategory('c1', 'Work')]);
+    mocks.getAllSessions.mockResolvedValue([]);
     mocks.deleteCategory.mockResolvedValueOnce(undefined);
 
     await act(async () => {
@@ -278,26 +301,7 @@ describe('useCategories (categories fetch hook)', () => {
     });
 
     expect(mocks.deleteCategory).toHaveBeenCalledWith('c1', 'with-sessions');
-    // only the category's session is purged — the other category's survives
-    expect(mocks.sessionState.purgeCalls).toEqual([['s1']]);
-    expect(mocks.sessionState.sessions.map((s) => s.id)).toEqual(['s2']);
-    // abort-before-DB-delete contract (same as sessionStore.deleteSession)
-    expect(mocks.abortSession).toHaveBeenCalledWith('s1');
-    expect(mocks.abortSession.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.deleteCategory.mock.invocationCallOrder[0]
-    );
-  });
-
-  it("deleteCategory('with-sessions') on an empty category no-ops the purge ([]) and still deletes", async () => {
-    const { result } = await renderCategories([makeCategory('c1', 'Work')]);
-    mocks.sessionState.sessions = [];
-    mocks.deleteCategory.mockResolvedValueOnce(undefined);
-
-    await act(async () => {
-      await result.current.deleteCategory('c1', 'with-sessions');
-    });
-
-    expect(mocks.sessionState.purgeCalls).toEqual([[]]);
+    expect(mocks.abortSession).not.toHaveBeenCalled();
     await emitCategories([]);
     expect(result.current.categories).toEqual([]);
   });
@@ -370,7 +374,7 @@ describe('useCategories (categories fetch hook)', () => {
     ).rejects.toThrow('cap reached');
   });
 
-  it('classifyAll returns the summary and refreshes sessions only when something was assigned', async () => {
+  it('classifyAll returns the summary and propagates rejection (the session list refetches via the main broadcast)', async () => {
     const { result } = await renderCategories([]);
     mocks.classifyAll.mockResolvedValueOnce({ checked: 5, assigned: 2 });
 
@@ -381,14 +385,6 @@ describe('useCategories (categories fetch hook)', () => {
 
     expect(mocks.classifyAll).toHaveBeenCalledWith(5);
     expect(outcome).toEqual({ checked: 5, assigned: 2 });
-    expect(mocks.loadSessions).toHaveBeenCalledTimes(1);
-
-    mocks.loadSessions.mockClear();
-    mocks.classifyAll.mockResolvedValueOnce({ checked: 3, assigned: 0 });
-    await act(async () => {
-      await result.current.classifyAll(undefined);
-    });
-    expect(mocks.loadSessions).not.toHaveBeenCalled(); // nothing changed — no refresh needed
 
     mocks.classifyAll.mockRejectedValueOnce(new Error('db down'));
     await expect(
@@ -396,20 +392,6 @@ describe('useCategories (categories fetch hook)', () => {
         await result.current.classifyAll(undefined);
       })
     ).rejects.toThrow('db down');
-  });
-
-  it('classifyAll(reload: false) skips the session refresh even when something was assigned', async () => {
-    const { result } = await renderCategories([]);
-    mocks.classifyAll.mockResolvedValueOnce({ checked: 5, assigned: 2 });
-
-    let outcome: { checked: number; assigned: number } | undefined;
-    await act(async () => {
-      outcome = await result.current.classifyAll(25, false);
-    });
-
-    expect(mocks.classifyAll).toHaveBeenCalledWith(25);
-    expect(outcome).toEqual({ checked: 5, assigned: 2 });
-    expect(mocks.loadSessions).not.toHaveBeenCalled();
   });
 
   describe('expandCategoryIfCollapsed (non-React, on-demand read)', () => {
