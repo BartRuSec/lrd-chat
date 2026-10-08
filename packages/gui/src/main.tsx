@@ -12,26 +12,9 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { createAppTheme } from './theme';
 import ErrorBoundary from './components/layouts/ErrorBoundary';
-import { useSessionStore } from './stores/sessionStore';
-import { useChatStore } from './stores/chatStore';
 import { useUiStore } from './stores/uiStore';
 import { useDataChangedInvalidation } from './hooks/useDataChangedInvalidation';
 import { queryClient } from './utils/queryClient';
-
-// Expose stores on window for E2E test mocks to update Zustand state directly.
-// The mock backend calls these store methods so that sidebar and
-// chat window re-render when sessions are created or messages are streamed.
-if (typeof window !== 'undefined') {
-  const w = window as unknown as {
-    _lrdChatSessionStore?: typeof useSessionStore;
-    _lrdChatStore?: typeof useChatStore;
-    _lrdChatUiStore?: typeof useUiStore;
-  };
-  w._lrdChatSessionStore = useSessionStore;
-  w._lrdChatStore = useChatStore;
-  // Notifications now live in uiStore, so specs drive them from here.
-  w._lrdChatUiStore = useUiStore;
-}
 
 // Without this, dropping a file anywhere the app doesn't handle it itself
 // makes Chromium navigate the whole window to the file:// URL.

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './helpers/test';
 import path from 'path';
 import { DEFAULT_ENDPOINT, MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
 

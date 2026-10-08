@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './helpers/test';
 import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

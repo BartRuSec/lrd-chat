@@ -99,6 +99,10 @@ expect(CANNED_RESPONSE.startsWith(partial)).toBe(true); // aborted mid-stream
 
 Do not add `electron-playwright-helpers` or a CDP-based profile back — the suite is deliberately Electron-free, which is what keeps it non-flaky and ~2 minutes long.
 
+### Driving the app through its stores
+
+Specs import `test`/`expect` from `./helpers/test` (not `@playwright/test`). That `test` installs `window._lrdChatSessionStore`, `_lrdChatStore` and `_lrdChatUiStore` after every `goto`/`reload`, so a spec can switch a session, send a message or raise a toast without the UI. The app itself exposes nothing for this: E2E always runs on the Vite dev server, which serves every module at `/src/...`, and the helper imports those same module instances into the page. Keep it that way — test plumbing does not belong in `main.tsx`.
+
 ### Known skip
 
 `model-selector.spec.ts` — "model selector disabled when LM Studio is unreachable" is statically skipped: Playwright init-script ordering makes the assertion unreliable. It is the only skip in the suite.
