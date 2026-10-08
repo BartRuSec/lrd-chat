@@ -8,7 +8,7 @@ const dataChangedListeners = new Set<(payload: DataChangedPayload) => void>();
 
 export const setEventsChannel = (api: object): void => {
   // Every re-install starts with a clean push registry — the previous
-  // install's subscriptions (including a resource's `data:changed` one) are
+  // install's subscriptions (hooks' `data:changed` listeners included) are
   // dead once the main process they talked to no longer exists.
   dataChangedListeners.clear();
   const { onDataChanged, ...rest } = api as { onDataChanged?: (cb: (payload: DataChangedPayload) => void) => () => void };

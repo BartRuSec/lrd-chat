@@ -123,6 +123,7 @@ const ChatWindow: React.FC = () => {
 - **Selectors from stores** wrapped in hooks
 - **Each hook** returns structured object with state + actions
 - **No custom hooks** for simple state (use useState directly)
+- **Backend-owned data is a hook, never a store**: read it with a hook that fetches on mount and refetches on the main process's `data:changed` broadcast (plain `useState` for single-consumer data — `useSettings`, `useMcp`, `useCategories`, `useConnection`; a TanStack Query where several components share it or a switch must not flash empty — `useSessions`, `useMessages`). Mutations are awaited IPC calls that patch nothing locally; zustand holds GUI-owned state only.
 
 ```typescript
 // ✅ Good

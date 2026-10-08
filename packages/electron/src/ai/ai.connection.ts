@@ -6,11 +6,10 @@ import { notifyChanged } from '../ipc/ipc.notify.js';
 
 /**
  * The main process's OWNED connection state — whether the configured backend
- * is reachable and which models it reported. Moved here from the renderer's
- * `connectionStore` (derived state lives in main): every window reads the
- * same cached state, and the sequence token below — which discards a response
- * to a check that is no longer the most recently issued one — lives next to
- * the state it protects, where a per-component hook could not see it.
+ * is reachable and which models it reported. Derived state lives in main:
+ * every window reads the same cached state (`ai:connectionState`), and the
+ * sequence token below — which discards a response to a check that is no
+ * longer the most recently issued one — sits next to the state it protects.
  */
 let connectionState: ConnectionState = { status: 'disconnected', models: [] };
 
@@ -26,8 +25,7 @@ const publishConnectionState = (): void => {
 };
 
 /**
- * The connection check — the renderer's old `checkBackendConnection` moved
- * verbatim: validate the URL (an invalid endpoint never reaches fetch), probe
+ * The connection check: validate the URL (an invalid endpoint never reaches fetch), probe
  * `GET /models` via the plain-HTTP `getModels` probe, and persist
  * `selectedModel = models[0]` when none is selected — the selector's
  * display fallback must be persisted too, or the main process keeps '' and
@@ -45,7 +43,7 @@ export const refreshConnectionState = async (): Promise<void> => {
     return;
   }
   // The models stay visible during the probe — the UI shows a spinner over
-  // the previous list, exactly like the old renderer-side check.
+  // the previous list.
   connectionState = { status: 'connecting', models: connectionState.models };
   publishConnectionState();
   try {

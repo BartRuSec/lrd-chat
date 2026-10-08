@@ -22,8 +22,7 @@ persistence).
   the partial to `AppSettings` keys (junk-key guard), routes `apiKey` to
   `saveApiKey()` (may throw when encryption is unavailable), merges the rest
   over the current state and writes. Returns the fresh full settings.
-- `resetSettings(): AppSettings` — `DEFAULT_SETTINGS` + cleared API key
-  (mirrors the old GUI reset).
+- `resetSettings(): AppSettings` — `DEFAULT_SETTINGS` + cleared API key.
 - `getEmbeddingsConfig(): EmbeddingsConfig` — maps `AppSettings` onto the
   existing `EmbeddingsConfig` (`embeddingsMatchThreshold` → `matchThreshold`,
   `embeddingsMatchMargin` → `matchMargin`) so `embeddings/` needs no change.

@@ -83,7 +83,7 @@ const SettingsPanelBody: React.FC<{
   const themeSkin = useUiStore((s) => s.theme.skin);
   const setThemeSkin = useUiStore((s) => s.setThemeSkin);
 
-  // Endpoint-scoped clean reset (the old connectionStore.resetForEndpointSwitch):
+  // Endpoint-scoped clean reset on an endpoint/API-type switch:
   // abort the active session's in-flight generation and clear the selected
   // model — a persisted setting, so it goes through the settings write.
   const resetForEndpointSwitch = async (): Promise<void> => {

@@ -129,7 +129,7 @@ const lrdChatApi = {
     }
   },
   // App settings — the main process is the single owner; the renderer reads
-  // them through `useBackendSettings` (every write round-trips through
+  // them through `useSettings` (every write round-trips through
   // settings:update).
   getSettings: (): Promise<SettingsSnapshot> =>
     ipcRenderer.invoke('settings:get'),

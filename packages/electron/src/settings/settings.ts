@@ -116,7 +116,7 @@ export const updateSettings = (partial: Partial<AppSettings>): AppSettings => {
   return getSettings();
 };
 
-/** Restores every setting to `DEFAULT_SETTINGS` and clears the stored API key (mirrors the old GUI `resetSettings()`). */
+/** Restores every setting to `DEFAULT_SETTINGS` and clears the stored API key. */
 export const resetSettings = (): AppSettings => {
   writeSettings(DEFAULT_SETTINGS);
   saveApiKey(undefined);
