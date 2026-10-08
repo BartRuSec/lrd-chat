@@ -14,7 +14,7 @@ a classification call should use, and owns both backend implementations. Table-l
 - `listLocalEmbeddingModels()` — the `embed:listModels` orchestration (moved here from `ipc/`):
   every known local model, annotated with its real on-disk download state.
 - `EMBEDDINGS_EVENTS` — this module's own IPC channel/handler pairs (`embed:listModels`,
-  `embed:isModelReady`, `embed:deleteModel`), registered by `ipc/ipc.registry.ts` (see "IPC
+  `embed:deleteModel`), registered by `ipc/ipc.registry.ts` (see "IPC
   surface" below).
 
 `embeddings.ts` itself directly implements `resolveEmbeddings` (this module's primary job) and
@@ -29,7 +29,7 @@ None — table-less module.
 ## IPC surface
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring, all from one place:
 `ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's own `EMBEDDINGS_EVENTS`
-(`embed:listModels`/`embed:isModelReady`/`embed:deleteModel`); `embed:downloadModel` is the one
+(`embed:listModels`/`embed:deleteModel`); `embed:downloadModel` is the one
 exception, staying hand-written there since it needs `event.sender` for progress push.
 `resolveEmbeddings` itself is called from `ipc/ipc.registry.ts` too, but indirectly — via
 `classification/classification.ts`'s `categor:classifySession`/`classifyAll`/`refreshCentroids`/

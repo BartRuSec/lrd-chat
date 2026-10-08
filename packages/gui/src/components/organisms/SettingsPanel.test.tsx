@@ -75,7 +75,6 @@ setEventsChannel({
   mcpList: vi.fn().mockResolvedValue([]),
   mcpStatus: vi.fn().mockResolvedValue([]),
   listLocalEmbeddingModels: vi.fn().mockResolvedValue([]),
-  isLocalEmbeddingModelReady: vi.fn().mockResolvedValue(false),
   downloadLocalEmbeddingModel: vi.fn().mockResolvedValue(undefined),
   onEmbedDownloadProgress: vi.fn(() => () => {}),
   checkCalibrationEligibility: vi.fn().mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] }),

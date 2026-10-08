@@ -57,8 +57,6 @@ const lrdChatApi = {
     ipcRenderer.invoke('categor:refreshCentroids'),
   listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
     ipcRenderer.invoke('embed:listModels'),
-  isLocalEmbeddingModelReady: (modelId: string): Promise<boolean> =>
-    ipcRenderer.invoke('embed:isModelReady', modelId),
   downloadLocalEmbeddingModel: (modelId: string): Promise<void> =>
     ipcRenderer.invoke('embed:downloadModel', modelId),
   deleteLocalEmbeddingModel: (modelId: string): Promise<void> =>

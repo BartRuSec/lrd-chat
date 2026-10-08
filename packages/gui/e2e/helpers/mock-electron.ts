@@ -382,10 +382,6 @@ window.electron = {
   listLocalEmbeddingModels() {
     return Promise.resolve(this.__embedModels.map((m) => ({ ...m })));
   },
-  isLocalEmbeddingModelReady(modelId) {
-    const m = this.__embedModels.find((x) => x.id === modelId);
-    return Promise.resolve(!!(m && m.downloaded));
-  },
   downloadLocalEmbeddingModel(modelId) {
     const m = this.__embedModels.find((x) => x.id === modelId);
     return new Promise((resolve) => {

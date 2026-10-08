@@ -37,7 +37,6 @@ beforeEach(() => {
     mcpList: vi.fn().mockResolvedValue([]),
     mcpStatus: vi.fn().mockResolvedValue([]),
     listLocalEmbeddingModels: vi.fn().mockResolvedValue([]),
-    isLocalEmbeddingModelReady: vi.fn().mockResolvedValue(false),
     checkCalibrationEligibility: vi.fn().mockResolvedValue({ eligible: false, qualifyingCategoryCount: 0, totalLabeledSessions: 0, perCategory: [] }),
     onCentroidRebuildStatus: vi.fn(() => () => {}),
     onEmbedDownloadProgress: vi.fn(() => () => {}),

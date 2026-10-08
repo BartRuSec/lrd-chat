@@ -1067,14 +1067,6 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
     expect(result.some((m) => m.id !== MODEL_ID && m.downloaded === false)).toBe(true);
   });
 
-  it('embed:isModelReady reflects on-disk state for one model id', () => {
-    const handler = getHandler('embed:isModelReady');
-    expect(handler({}, MODEL_ID)).toBe(false);
-
-    seedDownloaded(MODEL_ID);
-    expect(handler({}, MODEL_ID)).toBe(true);
-  });
-
   it('embed:deleteModel removes the model from disk', () => {
     seedDownloaded(MODEL_ID);
     const handler = getHandler('embed:deleteModel');

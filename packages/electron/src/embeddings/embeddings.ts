@@ -50,6 +50,5 @@ export const listLocalEmbeddingModels = (): LocalEmbeddingModelStatus[] =>
 
 export const EMBEDDINGS_EVENTS = [
   { channel: 'embed:listModels', handler: listLocalEmbeddingModels },
-  { channel: 'embed:isModelReady', handler: isModelDownloaded },
   { channel: 'embed:deleteModel', handler: deleteModel },
 ] as const;
