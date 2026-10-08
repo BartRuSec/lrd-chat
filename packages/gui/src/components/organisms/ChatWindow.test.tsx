@@ -50,6 +50,7 @@ const activeTurn = (over: Partial<TurnState> = {}): TurnState => ({
 
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockUseChatState,
+  useActiveTurn: () => mockUseChatState.turn,
 }));
 
 vi.mock('../../hooks/useMessages', () => ({

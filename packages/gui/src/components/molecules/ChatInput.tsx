@@ -28,12 +28,10 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const [isSending, setIsSending] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragCounter = useRef(0);
-  const { sendMessage, turn } = useChat();
+  const { sendMessage, isPreparing } = useChat();
   const { settings, update: updateSetting } = useSettings();
   const reasoningControlEnabled = settings?.reasoningControlEnabled;
   const reasoningEnabled = settings?.reasoningEnabled;
-  // MCP attachment extraction can take seconds before the stream opens.
-  const isPreparing = turn?.status === 'preparing';
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);
   const removePendingFile = useChatStore((s) => s.removePendingFile);
   const clearPendingFiles = useChatStore((s) => s.clearPendingFiles);
@@ -330,4 +328,8 @@ const ChatInput: React.FC<ChatInputProps> = ({
   );
 };
 
-export default ChatInput;
+// Memoized so the parent (ChatWindow) re-rendering on every streamed token —
+// which it must, to paint the in-flight answer — does not cascade into a
+// composer re-render. Its props are all stable across a token: `activeSessionId`
+// (a string), `isStreaming` (a boolean) and `onStop` (the stable action ref).
+export default React.memo(ChatInput);

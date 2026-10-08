@@ -3,6 +3,7 @@ import { render, screen, fireEvent, createEvent, waitFor, act } from '@testing-l
 import ChatInput from './ChatInput';
 import { useChatStore } from '../../stores/chatStore';
 import { setEventsChannel } from '../../test/eventsChannel';
+import { create } from 'zustand';
 
 const mockSendMessage = vi.fn(() => Promise.resolve());
 const mockStopGeneration = vi.fn();
@@ -16,13 +17,21 @@ const mockSessionStore = {
   activeSessionId: 's1',
 };
 
-const mockSettings: { reasoningControlEnabled: boolean; reasoningEnabled: boolean; updateSetting: (key: string, value: unknown) => void } = {
+// A real (tiny) zustand store so `update` notifies subscribers and the
+// component re-renders on a settings change — mirroring the real settings
+// store. A plain mutated object would not notify, which only worked while
+// ChatInput was un-memoized and tests relied on `rerender` to flush.
+interface MockSettingsState {
+  reasoningControlEnabled: boolean;
+  reasoningEnabled: boolean;
+  updateSetting: (key: string, value: unknown) => void;
+}
+
+const useMockSettings = create<MockSettingsState>((set) => ({
   reasoningControlEnabled: false,
   reasoningEnabled: true,
-  updateSetting: (key, value) => {
-    (mockSettings as Record<string, unknown>)[key] = value;
-  },
-};
+  updateSetting: (key, value) => set({ [key]: value } as Partial<MockSettingsState>),
+}));
 
 setEventsChannel({ getPathForFile: () => '' });
 
@@ -31,7 +40,10 @@ vi.mock('../../hooks/useChat', () => ({
 }));
 
 vi.mock('../../hooks/useSettings', () => ({
-  useSettings: () => ({ settings: mockSettings, update: mockSettings.updateSetting }),
+  useSettings: () => {
+    const s = useMockSettings();
+    return { settings: s, update: s.updateSetting };
+  },
 }));
 
 vi.mock('../../stores/sessionStore', () => ({
@@ -44,8 +56,7 @@ vi.mock('../../stores/sessionStore', () => ({
 describe('ChatInput', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSettings.reasoningControlEnabled = false;
-    mockSettings.reasoningEnabled = true;
+    useMockSettings.setState({ reasoningControlEnabled: false, reasoningEnabled: true });
     // Real chatStore — a prior test's unsent pending files (the chip-removal
     // tests never click Send, so `clearPendingFiles` never fires) must not
     // leak into a later test's send assertion.
@@ -288,7 +299,7 @@ describe('ChatInput', () => {
   });
 
   it('hides the reasoning toggle when reasoningControlEnabled is false', () => {
-    mockSettings.reasoningControlEnabled = false;
+    useMockSettings.setState({ reasoningControlEnabled: false });
     const { container } = render(<ChatInput />);
 
     expect(container.querySelector('[data-testid="LightbulbIcon"]')).not.toBeInTheDocument();
@@ -296,7 +307,7 @@ describe('ChatInput', () => {
   });
 
   it('shows the reasoning toggle, defaulting to on, when reasoningControlEnabled is true', async () => {
-    mockSettings.reasoningControlEnabled = true;
+    useMockSettings.setState({ reasoningControlEnabled: true });
     const { container } = render(<ChatInput />);
 
     expect(screen.getByLabelText('Reasoning on (click to turn off)')).toBeInTheDocument();
@@ -451,7 +462,7 @@ describe('ChatInput', () => {
   });
 
   it('clicking the reasoning toggle turns it off for the next send', async () => {
-    mockSettings.reasoningControlEnabled = true;
+    useMockSettings.setState({ reasoningControlEnabled: true });
     const { container, rerender } = render(<ChatInput />);
 
     fireEvent.click(screen.getByLabelText('Reasoning on (click to turn off)'));

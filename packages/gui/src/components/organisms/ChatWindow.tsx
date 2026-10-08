@@ -3,12 +3,13 @@ import { Box } from '@mui/material';
 import MessageList from './MessageList';
 import StreamingIndicator from '../atoms/StreamingIndicator';
 import ChatInput from '../molecules/ChatInput';
-import { useChat } from '../../hooks/useChat';
+import { useActiveTurn, useChat } from '../../hooks/useChat';
 import { useMessages } from '../../hooks/useMessages';
 import { useSessionStore } from '../../stores/sessionStore';
 
 const ChatWindow: React.FC = () => {
-  const { turn, isStreaming, isThinking, hasBackgroundGenerating, stopGeneration } = useChat();
+  const turn = useActiveTurn();
+  const { isStreaming, isThinking, hasBackgroundGenerating, stopGeneration } = useChat();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   // The persisted rows of the active session — the TanStack Query cache,
   // refreshed by the main process's `data:changed` broadcast.
