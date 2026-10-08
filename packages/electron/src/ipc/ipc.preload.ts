@@ -7,6 +7,11 @@ import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
 import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrdchat/constants';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
 
+const dataChangedCallbacks = new Set<(payload: DataChangedPayload) => void>();
+const dataChangedHandler = (_event: Electron.IpcRendererEvent, payload: DataChangedPayload): void => {
+  dataChangedCallbacks.forEach((cb) => cb(payload));
+};
+
 const lrdChatApi = {
   createSession: (name: string, model: string, systemPrompt?: string): Promise<Session> =>
     ipcRenderer.invoke('session:create', name, model, systemPrompt),
@@ -75,9 +80,14 @@ const lrdChatApi = {
    * truth — no polling, no drift between windows.
    */
   onDataChanged: (cb: (payload: DataChangedPayload) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, payload: DataChangedPayload) => cb(payload);
-    ipcRenderer.on(DATA_CHANGED_CHANNEL, handler);
-    return () => ipcRenderer.removeListener(DATA_CHANGED_CHANNEL, handler);
+    dataChangedCallbacks.add(cb);
+    // One ipcRenderer listener fans out to every subscriber — a listener per
+    // hook instance trips Node's MaxListeners (10) warning.
+    if (dataChangedCallbacks.size === 1) ipcRenderer.on(DATA_CHANGED_CHANNEL, dataChangedHandler);
+    return () => {
+      dataChangedCallbacks.delete(cb);
+      if (dataChangedCallbacks.size === 0) ipcRenderer.removeListener(DATA_CHANGED_CHANNEL, dataChangedHandler);
+    };
   },
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
