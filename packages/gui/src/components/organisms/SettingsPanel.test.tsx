@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import SettingsPanel from './SettingsPanel';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useUiStore } from '../../stores/uiStore';
@@ -94,15 +95,15 @@ describe('SettingsPanel', () => {
     categoryList.length = 0;
   });
 
-  it('renders settings form', () => {
-    render(<SettingsPanel />);
+  it('renders settings form', async () => {
+    await renderSettled(<SettingsPanel />);
 
     expect(screen.getByText('Settings')).toBeInTheDocument();
     expect(screen.getByText('Temperature: 0.7')).toBeInTheDocument();
   });
 
-  it('changes the selected color skin', () => {
-    render(<SettingsPanel />);
+  it('changes the selected color skin', async () => {
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /Color skin/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Ocean' }));
@@ -110,8 +111,8 @@ describe('SettingsPanel', () => {
     expect(useUiStore.getState().theme.skin).toBe('ocean');
   });
 
-  it('renders the API type Select with OpenAI/Anthropic options', () => {
-    render(<SettingsPanel />);
+  it('renders the API type Select with OpenAI/Anthropic options', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const select = screen.getByRole('combobox', { name: /API type/ });
     expect(select).toBeInTheDocument();
@@ -123,7 +124,7 @@ describe('SettingsPanel', () => {
   });
 
   it('selecting Anthropic persists apiType, resets, then reloads the model list', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
@@ -136,8 +137,8 @@ describe('SettingsPanel', () => {
     });
   });
 
-  it('selecting the current apiType is a no-op', () => {
-    render(<SettingsPanel />);
+  it('selecting the current apiType is a no-op', async () => {
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
     fireEvent.click(screen.getByRole('option', { name: 'OpenAI' }));
@@ -150,7 +151,7 @@ describe('SettingsPanel', () => {
     mockSettings.settings.embeddingsProvider = 'api';
     categoryList.push({ id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 });
     try {
-      render(<SettingsPanel />);
+      await renderSettled(<SettingsPanel />);
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -167,8 +168,8 @@ describe('SettingsPanel', () => {
     }
   });
 
-  it('switching to Anthropic with no auto-classify categories active shows no warning', () => {
-    render(<SettingsPanel />);
+  it('switching to Anthropic with no auto-classify categories active shows no warning', async () => {
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.mouseDown(screen.getByRole('combobox', { name: /API type/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Anthropic' }));
@@ -178,7 +179,7 @@ describe('SettingsPanel', () => {
 
   it('switching to Anthropic while on LOCAL embeddings mode shows no warning, even with a category active', async () => {
     categoryList.push({ id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 });
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
@@ -189,15 +190,15 @@ describe('SettingsPanel', () => {
     expect(useUiStore.getState().toasts).toHaveLength(0);
   });
 
-  it('Save button removed; Reset button remains', () => {
-    render(<SettingsPanel />);
+  it('Save button removed; Reset button remains', async () => {
+    await renderSettled(<SettingsPanel />);
 
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
   });
 
-  it('blur valid endpoint saves immediately (no aria-invalid)', () => {
-    render(<SettingsPanel />);
+  it('blur valid endpoint saves immediately (no aria-invalid)', async () => {
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.blur(getEndpointInput());
 
@@ -205,8 +206,8 @@ describe('SettingsPanel', () => {
     expect(getEndpointInput()).not.toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('blur invalid endpoint blocks save + red border', () => {
-    render(<SettingsPanel />);
+  it('blur invalid endpoint blocks save + red border', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const endpointInput = getEndpointInput();
     fireEvent.change(endpointInput, { target: { value: 'not-a-valid-url' } });
@@ -216,8 +217,8 @@ describe('SettingsPanel', () => {
     expect(endpointInput).toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('blur invalid maxTokens blocks save + red border', () => {
-    render(<SettingsPanel />);
+  it('blur invalid maxTokens blocks save + red border', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const maxTokensInput = getMaxTokensInput();
     fireEvent.change(maxTokensInput, { target: { value: '0' } });
@@ -227,8 +228,8 @@ describe('SettingsPanel', () => {
     expect(maxTokensInput).toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('lets maxTokens be cleared instead of snapping back to 0', () => {
-    render(<SettingsPanel />);
+  it('lets maxTokens be cleared instead of snapping back to 0', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const maxTokensInput = getMaxTokensInput();
     fireEvent.change(maxTokensInput, { target: { value: '' } });
@@ -236,8 +237,8 @@ describe('SettingsPanel', () => {
     expect(maxTokensInput).toHaveValue('');
   });
 
-  it('strips non-digits and leading zeros as maxTokens is typed', () => {
-    render(<SettingsPanel />);
+  it('strips non-digits and leading zeros as maxTokens is typed', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const maxTokensInput = getMaxTokensInput();
     fireEvent.change(maxTokensInput, { target: { value: '0abc32638' } });
@@ -246,7 +247,7 @@ describe('SettingsPanel', () => {
   });
 
   it('saves a maxTokens above the old 8192 cap', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     const maxTokensInput = getMaxTokensInput();
     fireEvent.change(maxTokensInput, { target: { value: '131072' } });
@@ -258,7 +259,7 @@ describe('SettingsPanel', () => {
   });
 
   it('skips an emptied contextTokens instead of persisting 0', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     const contextInput = document.getElementById('context-tokens') as HTMLInputElement;
     fireEvent.change(contextInput, { target: { value: '' } });
@@ -271,15 +272,15 @@ describe('SettingsPanel', () => {
     expect(contextInput).toHaveValue(String(mockSettings.settings.contextTokens));
   });
 
-  it('renders both token fields as plain inputs (no number spinner)', () => {
-    render(<SettingsPanel />);
+  it('renders both token fields as plain inputs (no number spinner)', async () => {
+    await renderSettled(<SettingsPanel />);
 
     expect(getMaxTokensInput()).not.toHaveAttribute('type', 'number');
     expect(document.getElementById('context-tokens')).not.toHaveAttribute('type', 'number');
   });
 
   it('both-valid blur saves all guarded fields', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.blur(getEndpointInput());
 
@@ -294,7 +295,7 @@ describe('SettingsPanel', () => {
     // The most common real path: the user pastes a key and tabs/clicks away
     // from that field specifically — they never touch the endpoint or token
     // fields. The API Key TextField must carry its own onBlur.
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
     const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
     fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
     fireEvent.blur(apiKeyInput);
@@ -309,7 +310,7 @@ describe('SettingsPanel', () => {
     mockSettings.settings.apiKey = 'sk-existing';
     mockSettings.settingsLoaded = true;
     try {
-      render(<SettingsPanel />);
+      await renderSettled(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
       fireEvent.change(apiKeyInput, { target: { value: '' } });
       fireEvent.blur(apiKeyInput);
@@ -328,7 +329,7 @@ describe('SettingsPanel', () => {
     mockSettings.settings.apiKey = '';
     mockSettings.settingsLoaded = true;
     try {
-      render(<SettingsPanel />);
+      await renderSettled(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
       fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
       fireEvent.blur(apiKeyInput);
@@ -340,21 +341,23 @@ describe('SettingsPanel', () => {
     }
   });
 
-  it('reset clears error flags', () => {
-    render(<SettingsPanel />);
+  it('reset clears error flags', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const endpointInput = getEndpointInput();
     fireEvent.change(endpointInput, { target: { value: 'not-a-valid-url' } });
     fireEvent.blur(endpointInput);
     expect(endpointInput).toHaveAttribute('aria-invalid', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    });
 
     expect(document.getElementById('api-endpoint')).not.toHaveAttribute('aria-invalid', 'true');
   });
 
   it('blur with a changed endpoint reloads the model list only after the reset', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     let resolveReset!: () => void;
     // The reset's awaited step is the selectedModel write — hold ONLY that
@@ -383,7 +386,7 @@ describe('SettingsPanel', () => {
   });
 
   it('blur without a changed endpoint does not reload the model list', async () => {
-    render(<SettingsPanel />);
+    await renderSettled(<SettingsPanel />);
 
     fireEvent.blur(getEndpointInput());   // endpoint equals the persisted one
 
@@ -394,8 +397,8 @@ describe('SettingsPanel', () => {
     expect(mockCheckConnection).not.toHaveBeenCalled();
   });
 
-  it('invalid endpoint does not trigger endpoint-switch reset', () => {
-    render(<SettingsPanel />);
+  it('invalid endpoint does not trigger endpoint-switch reset', async () => {
+    await renderSettled(<SettingsPanel />);
 
     const endpointInput = getEndpointInput();
     // Differs from the persisted (default) endpoint, but is invalid.
@@ -405,8 +408,8 @@ describe('SettingsPanel', () => {
     expect(mockUpdateSetting).not.toHaveBeenCalledWith('selectedModel', '');
   });
 
-  it('renders API key field', () => {
-    render(<SettingsPanel />);
+  it('renders API key field', async () => {
+    await renderSettled(<SettingsPanel />);
 
     // The keychain field's MUI label reads "API Key" — label-text matching in
     // @testing-library/dom@10 is exact (case-sensitive), so the query uses
@@ -414,20 +417,20 @@ describe('SettingsPanel', () => {
     expect(screen.getByLabelText('API Key')).toBeInTheDocument();
   });
 
-  it('renders Test connection button', () => {
-    render(<SettingsPanel />);
+  it('renders Test connection button', async () => {
+    await renderSettled(<SettingsPanel />);
 
     expect(screen.getByRole('button', { name: 'Test connection' })).toBeInTheDocument();
   });
 
-  it('renders Reset button', () => {
-    render(<SettingsPanel />);
+  it('renders Reset button', async () => {
+    await renderSettled(<SettingsPanel />);
 
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
   });
   describe('section cards + label associations', () => {
-    it('renders the four bordered section cards in order', () => {
-      render(<SettingsPanel />);
+    it('renders the four bordered section cards in order', async () => {
+      await renderSettled(<SettingsPanel />);
       const ids = [
         'settings-section-mcp-servers',
         'settings-section-connection',
@@ -440,35 +443,35 @@ describe('SettingsPanel', () => {
       }
     });
 
-    it('renders the MCP Servers section inside the panel with the Add Server action', () => {
-      render(<SettingsPanel />);
+    it('renders the MCP Servers section inside the panel with the Add Server action', async () => {
+      await renderSettled(<SettingsPanel />);
       const section = screen.getByTestId('settings-section-mcp-servers');
       expect(within(section).getByRole('button', { name: 'Add Server' })).toBeInTheDocument();
     });
 
-    it('associates the MUI "API Endpoint" label with the endpoint input', () => {
-      render(<SettingsPanel />);
+    it('associates the MUI "API Endpoint" label with the endpoint input', async () => {
+      await renderSettled(<SettingsPanel />);
       const field = screen.getByLabelText('API Endpoint');
       expect(field).toHaveAttribute('id', 'api-endpoint');
       expect(field).toBe(getEndpointInput());
     });
 
-    it('associates the MUI "API Key" label with the keychain input (id "api-key")', () => {
-      render(<SettingsPanel />);
+    it('associates the MUI "API Key" label with the keychain input (id "api-key")', async () => {
+      await renderSettled(<SettingsPanel />);
       const field = screen.getByLabelText('API Key');
       expect(field).toHaveAttribute('id', 'api-key');
       expect(field).toHaveAttribute('type', 'password');
     });
 
-    it('associates the MUI "Max Tokens" label with the max-tokens input', () => {
-      render(<SettingsPanel />);
+    it('associates the MUI "Max Tokens" label with the max-tokens input', async () => {
+      await renderSettled(<SettingsPanel />);
       const field = screen.getByLabelText('Max Tokens');
       expect(field).toHaveAttribute('id', 'max-tokens');
       expect(field).toBe(getMaxTokensInput());
     });
 
-    it('renders the Edit System Prompt button inside the Generation section', () => {
-      render(<SettingsPanel />);
+    it('renders the Edit System Prompt button inside the Generation section', async () => {
+      await renderSettled(<SettingsPanel />);
       const section = screen.getByTestId('settings-section-generation');
       expect(within(section).getByRole('button', { name: 'Edit System Prompt' })).toBeInTheDocument();
       expect(within(section).getByLabelText('Max Tokens')).toBeInTheDocument();

@@ -29,11 +29,13 @@ afterEach(() => {
 });
 
 describe('ShikiCodeBlock', () => {
-  it('shows the raw code before the highlighter resolves', () => {
+  it('shows the raw code before the highlighter resolves', async () => {
     const { container } = render(<ShikiCodeBlock code={'const x = 42;'} lang="js" />);
     // Before the promise resolves, a plain pre is shown.
     expect(container.querySelector('pre code')).toHaveTextContent('const x = 42;');
     expect(container.querySelector('.shiki-hl')).not.toBeInTheDocument();
+    // Let the highlighter resolve inside act so the late state update doesn't warn.
+    await act(async () => {});
   });
 
   it('renders shiki highlighted output once ready', async () => {
@@ -75,7 +77,12 @@ describe('ShikiCodeBlock', () => {
 
   it('keeps the raw code if the highlighter fails to initialize', async () => {
     mocks.createHighlighter.mockRejectedValue(new Error('wasm init failed'));
-    const { container } = render(<ShikiCodeBlock code={'const y = 1;'} lang="js" />);
+    // The highlighter promise is cached per module — load a fresh copy so the
+    // earlier tests' successful init isn't reused.
+    vi.resetModules();
+    const { default: FreshShikiCodeBlock } = await import('./ShikiCodeBlock');
+    const { container } = render(<FreshShikiCodeBlock code={'const y = 1;'} lang="js" />);
+    await act(async () => {});
     // No shiki output ever appears; the raw fallback remains.
     expect(container.querySelector('pre code')).toHaveTextContent('const y = 1;');
     expect(container.querySelector('.shiki-hl')).not.toBeInTheDocument();

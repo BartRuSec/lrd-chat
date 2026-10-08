@@ -747,6 +747,7 @@ describe('Chat Store — attachments to the model', () => {
 
   it('still sends when preparation fails outright', async () => {
     const h = createStreamMock();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     h.channel.prepareAttachments.mockRejectedValueOnce(new Error('main process gone'));
     const pdf: FileData = { name: 'doc.pdf', mimeType: 'application/pdf', data: new TextEncoder().encode('%PDF') };
 
@@ -756,6 +757,8 @@ describe('Chat Store — attachments to the model', () => {
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // Degraded to the plain placeholder — never a dropped attachment.
     expect(parts[1].text).toContain('doc.pdf');
+    expect(consoleError).toHaveBeenCalledWith('Attachment preparation failed:', expect.any(Error));
+    consoleError.mockRestore();
 
     h.fireDone('test-session', 'ok');
     await flush();
@@ -764,6 +767,7 @@ describe('Chat Store — attachments to the model', () => {
   it('still represents a file whose DB row failed to persist', async () => {
     const h = createStreamMock();
     const txt: FileData = { name: 'notes.txt', mimeType: 'text/plain', data: new TextEncoder().encode('body') };
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(mockDb.addAttachment).mockRejectedValueOnce(new Error('disk full'));
 
     await useChatStore.getState().sendMessage('read this', [txt]);
@@ -772,6 +776,8 @@ describe('Chat Store — attachments to the model', () => {
     const parts = messages[1].content as Array<{ type: string; text: string }>;
     // A swallowed persist error must not turn into a dropped attachment.
     expect(parts[1].text).toContain('notes.txt');
+    expect(consoleError).toHaveBeenCalledWith('Failed to persist attachment:', expect.any(Error));
+    consoleError.mockRestore();
 
     h.fireDone('test-session', 'ok');
     await flush();
@@ -1135,12 +1141,15 @@ describe('Chat Store — revertToMessage', () => {
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
     ]);
     await useChatStore.getState().loadMessages('test-session');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(mockDb.deleteMessagesFrom).mockRejectedValueOnce(new Error('boom'));
 
     await useChatStore.getState().revertToMessage({
       id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
     });
 
+    expect(consoleError).toHaveBeenCalledWith('Failed to revert:', expect.any(Error));
+    consoleError.mockRestore();
     expect(useChatStore.getState().messages).toHaveLength(1);
     const toast = useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1];
     expect(toast).toMatchObject({ severity: 'error', message: 'Failed to revert' });

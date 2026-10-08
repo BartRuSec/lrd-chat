@@ -283,14 +283,16 @@ describe('useMcp (mcp fetch hook)', () => {
   it('importServers passes the JSON contents through to mcpImport and propagates rejections', async () => {
     const { result } = await renderMcp([], []);
     mockMcpImport.mockResolvedValue(undefined);
-    await expect(act(async () => result.current.importServers('{"mcpServers":{}}'))).resolves.toBeUndefined();
+    await act(async () => {
+      await result.current.importServers('{"mcpServers":{}}');
+    });
     expect(mockMcpImport).toHaveBeenCalledWith('{"mcpServers":{}}');
 
     mockMcpImport.mockRejectedValue(new Error('bad json'));
-    await expect(
-      act(async () => {
-        await result.current.importServers('nope');
-      })
-    ).rejects.toThrow('bad json');
+    let thrown: unknown;
+    await act(async () => {
+      await result.current.importServers('nope').catch((e: unknown) => { thrown = e; });
+    });
+    expect(thrown).toEqual(new Error('bad json'));
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import ChatWindow from './ChatWindow';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import { useChatStore } from '../../stores/chatStore';
@@ -127,23 +128,23 @@ describe('ChatWindow', () => {
     mockUseChatState.hasBackgroundGenerating = false;
   });
 
-  it('renders messages', () => {
-    render(<ChatWindow />);
+  it('renders messages', async () => {
+    await renderSettled(<ChatWindow />);
 
     expect(screen.getByText('Hello')).toBeInTheDocument();
     expect(screen.getByText('Hi there!')).toBeInTheDocument();
   });
 
-  it('auto-scrolls to bottom (smooth) when messages arrive', () => {
-    render(<ChatWindow />);
+  it('auto-scrolls to bottom (smooth) when messages arrive', async () => {
+    await renderSettled(<ChatWindow />);
 
     expect(scrollToSpy).toHaveBeenCalledWith(
       expect.objectContaining({ top: expect.any(Number), behavior: 'smooth' }),
     );
   });
 
-  it('does not re-scroll when the user scrolls up to read history', () => {
-    const { container } = render(<ChatWindow />);
+  it('does not re-scroll when the user scrolls up to read history', async () => {
+    const { container } = await renderSettled(<ChatWindow />);
     // The mount-time structural scroll happened exactly once.
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
 
@@ -160,8 +161,8 @@ describe('ChatWindow', () => {
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('scrolls to the bottom when a new user message arrives while reading history', () => {
-    const { container, rerender } = render(<ChatWindow />);
+  it('scrolls to the bottom when a new user message arrives while reading history', async () => {
+    const { container, rerender } = await renderSettled(<ChatWindow />);
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
     scrollToSpy.mockClear();
 
@@ -180,15 +181,17 @@ describe('ChatWindow', () => {
       ...mockMessages,
       { id: 'm3', sessionId: 's1', role: 'user' as const, content: 'Follow up', createdAt: Date.now() },
     ];
-    rerender(<ChatWindow />);
+    await act(async () => {
+      rerender(<ChatWindow />);
+    });
 
     // A sent message must always be shown.
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('streams with instant bottom-follow (no repeated smooth scrolls)', () => {
+  it('streams with instant bottom-follow (no repeated smooth scrolls)', async () => {
     mockUseChatState.turn = activeTurn({ blocks: [{ kind: 'text', round: 0, text: 'streaming…' }] });
-    render(<ChatWindow />);
+    await renderSettled(<ChatWindow />);
 
     // Exactly one smooth scroll (the mount-time structural one). Per-chunk
     // following is an instant scrollTop write, never another smooth scroll.
@@ -196,7 +199,7 @@ describe('ChatWindow', () => {
   });
 
   it('shows streaming indicator', async () => {
-    const { container } = render(<ChatWindow />);
+    const { container } = await renderSettled(<ChatWindow />);
 
     await waitFor(() => {
       const paperElements = container.querySelectorAll('[class*="Paper"]');
@@ -204,38 +207,38 @@ describe('ChatWindow', () => {
     });
   });
 
-  it('shows thinking state while the turn is in its reasoning phase', () => {
+  it('shows thinking state while the turn is in its reasoning phase', async () => {
     mockUseChatState.isThinking = true;
     mockUseChatState.isStreaming = true;
     mockUseChatState.turn = activeTurn({ status: 'thinking' });
 
-    render(<ChatWindow />);
+    await renderSettled(<ChatWindow />);
 
     // Thinking indicator should be visible
     expect(screen.getByText('Thinking...')).toBeInTheDocument();
   });
 
-  it('shows streaming text when not thinking', () => {
+  it('shows streaming text when not thinking', async () => {
     mockUseChatState.isThinking = false;
     mockUseChatState.isStreaming = true;
     mockUseChatState.turn = activeTurn({ blocks: [{ kind: 'text', round: 0, text: 'Hello world' }] });
 
-    render(<ChatWindow />);
+    await renderSettled(<ChatWindow />);
 
     // Text includes streaming cursor character
     expect(screen.getByText((content) => content.startsWith('Hello world'))).toBeInTheDocument();
   });
 
-  it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', () => {
+  it('shows "Generating in background..." when another session has a turn open and the active one does not (F-12)', async () => {
     // Active session (s1) is idle — the useChat mock reports isStreaming: false —
     // but s2 still has a turn open, so the indicator must derive
     // backgroundGenerating from the per-session turn map, not a stale boolean.
     mockUseChatState.hasBackgroundGenerating = true;
-    act(() => {
+    await act(async () => {
       useChatStore.setState({ turns: new Map([['s2', createTurn('s2', 't2', 'streaming', Date.now())]]) });
     });
 
-    render(<ChatWindow />);
+    await renderSettled(<ChatWindow />);
 
     expect(screen.getByText('Generating in background...')).toBeInTheDocument();
   });

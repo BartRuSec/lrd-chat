@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import Sidebar from './Sidebar';
 import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import type { SettingsSnapshot } from '../../types';
@@ -168,8 +169,8 @@ describe('Sidebar', () => {
     });
   });
 
-  it('renders session list with the header action row (select / collapse)', () => {
-    render(<Sidebar />);
+  it('renders session list with the header action row (select / collapse)', async () => {
+    await renderSettled(<Sidebar />);
 
     expect(screen.getByText('Chat One')).toBeInTheDocument();
     expect(screen.getByText('Chat Two')).toBeInTheDocument();
@@ -182,8 +183,8 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
   });
 
-  it('filters sessions by name', () => {
-    render(<Sidebar />);
+  it('filters sessions by name', async () => {
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'two' } });
 
@@ -192,7 +193,7 @@ describe('Sidebar', () => {
   });
 
   it('create session button works', async () => {
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const addIcon = container.querySelector('[data-testid="AddIcon"]');
     const addButton = addIcon?.closest('button');
@@ -207,7 +208,7 @@ describe('Sidebar', () => {
   });
 
   it('single delete is direct — no confirmation dialog', async () => {
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
     const menuButton = menuIcons[0]?.closest('button');
@@ -226,7 +227,7 @@ describe('Sidebar', () => {
   });
 
   it('opens the session menu with Rename and Delete, and rename opens the dialog', async () => {
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
     const menuButton = menuIcons[0]?.closest('button');
@@ -241,8 +242,8 @@ describe('Sidebar', () => {
     expect(screen.getByText('Rename Chat')).toBeInTheDocument();
   });
 
-  it('clicking a session row selects it', () => {
-    const { container } = render(<Sidebar />);
+  it('clicking a session row selects it', async () => {
+    const { container } = await renderSettled(<Sidebar />);
 
     const rows = container.querySelectorAll('.MuiListItemButton-root');
     expect(rows.length).toBeGreaterThan(1);
@@ -310,7 +311,7 @@ describe('Sidebar', () => {
 
     const { default: SidebarModule } = await import('./Sidebar');
 
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     const addIcon = document.querySelector('[data-testid="AddIcon"]');
     const addButton = addIcon?.closest('button');
@@ -327,7 +328,7 @@ describe('Sidebar', () => {
   });
 
   it('single delete calls deleteSession before clearChat for active session', async () => {
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
     const menuButton = menuIcons[0]?.closest('button');
@@ -350,7 +351,7 @@ describe('Sidebar', () => {
   });
 
   it('single delete of the active session clears chat and toasts success', async () => {
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
     const menuButton = menuIcons[0]?.closest('button');
@@ -365,8 +366,8 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('the Collapse chats button calls the uiStore toggleSidebar', () => {
-    render(<Sidebar />);
+  it('the Collapse chats button calls the uiStore toggleSidebar', async () => {
+    await renderSettled(<Sidebar />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse chats' }));
 
@@ -389,8 +390,8 @@ describe('Sidebar — Multi-select', () => {
     });
   });
 
-  it('entering select mode renders one checkbox per session and hides the row menus', () => {
-    const { container } = render(<Sidebar />);
+  it('entering select mode renders one checkbox per session and hides the row menus', async () => {
+    const { container } = await renderSettled(<Sidebar />);
     expect(container.querySelectorAll('input[data-testid^="session-checkbox"]')).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
@@ -399,8 +400,8 @@ describe('Sidebar — Multi-select', () => {
     expect(container.querySelectorAll('[data-testid="SessionMenuIcon"]')).toHaveLength(0);
   });
 
-  it('row click in select mode toggles selection and does not call switchSession', () => {
-    const { container } = render(<Sidebar />);
+  it('row click in select mode toggles selection and does not call switchSession', async () => {
+    const { container } = await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
 
     const rows = container.querySelectorAll('.session-row');
@@ -415,8 +416,8 @@ describe('Sidebar — Multi-select', () => {
     expect(container.querySelector('input[data-testid="session-checkbox-s1"]')).not.toBeChecked();
   });
 
-  it('the Delete selected chats icon is disabled at 0 selected and enabled after checking a row', () => {
-    render(<Sidebar />);
+  it('the Delete selected chats icon is disabled at 0 selected and enabled after checking a row', async () => {
+    await renderSettled(<Sidebar />);
     // Outside select mode the icon is not rendered at all.
     expect(screen.queryByRole('button', { name: 'Delete selected chats' })).not.toBeInTheDocument();
 
@@ -428,7 +429,7 @@ describe('Sidebar — Multi-select', () => {
   });
 
   it('confirming the batch delete calls deleteSessions with the selected ids, toasts the count and exits select mode', async () => {
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
     fireEvent.click(screen.getByTestId('session-checkbox-s1'));
     fireEvent.click(screen.getByTestId('session-checkbox-s2'));
@@ -448,8 +449,8 @@ describe('Sidebar — Multi-select', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
-  it('cancelling the batch delete does not delete, keeps the sessions and exits select mode', () => {
-    render(<Sidebar />);
+  it('cancelling the batch delete does not delete, keeps the sessions and exits select mode', async () => {
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
     fireEvent.click(screen.getByTestId('session-checkbox-s1'));
     fireEvent.click(screen.getByTestId('session-checkbox-s2'));
@@ -463,8 +464,8 @@ describe('Sidebar — Multi-select', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
-  it('the batch dialog shows the singular count for exactly one selected session', () => {
-    render(<Sidebar />);
+  it('the batch dialog shows the singular count for exactly one selected session', async () => {
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
     fireEvent.click(screen.getByTestId('session-checkbox-s1'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected chats' }));
@@ -534,7 +535,7 @@ describe('Sidebar — Collapsed strip', () => {
 
   it('collapsed render shows the Expand + New chat icon buttons and no Chats label or search', async () => {
     const SidebarModule = await importCollapsedSidebar();
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     expect(screen.getByRole('button', { name: 'Expand chats' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
@@ -544,7 +545,7 @@ describe('Sidebar — Collapsed strip', () => {
 
   it('collapsed render shows one icon button per session with the name in the tooltip', async () => {
     const SidebarModule = await importCollapsedSidebar();
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     const one = screen.getByRole('button', { name: 'Chat One' });
     expect(screen.getByRole('button', { name: 'Chat Two' })).toBeInTheDocument();
@@ -557,7 +558,7 @@ describe('Sidebar — Collapsed strip', () => {
 
   it('clicking a collapsed icon switches to that session', async () => {
     const SidebarModule = await importCollapsedSidebar();
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat Two' }));
     expect(mockStore.switchSession).toHaveBeenCalledWith('s2');
@@ -612,7 +613,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     }));
 
     const { default: SidebarModule } = await import('./Sidebar');
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     // Nothing is generating in this mock, so no session-generating-spinner badges render.
     const textContent = screen.getByText('Chat One').closest('li')?.textContent;
@@ -667,7 +668,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     }));
 
     const { default: SidebarModule } = await import('./Sidebar');
-    render(<SidebarModule />);
+    await renderSettled(<SidebarModule />);
 
     // The session should show "Chat One" with the green dot indicator
     expect(screen.getByText('Chat One')).toBeInTheDocument();
@@ -720,7 +721,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     }));
 
     const { default: SidebarModule } = await import('./Sidebar');
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     // Exactly one badge, attached to the ACTIVE session (s1 = "Chat One").
     // Since isBackgroundGenerating is false, this badge can only be the gray
@@ -782,7 +783,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     }));
 
     const { default: SidebarModule } = await import('./Sidebar');
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     // Exactly one badge, attached to the NON-ACTIVE session (s2 = "Chat Two").
     // Since the gray badge requires session.id === activeSessionId, a badge on
@@ -842,7 +843,7 @@ describe('Sidebar — Background Streaming Badges', () => {
     }));
 
     const { default: SidebarModule } = await import('./Sidebar');
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     // Only the blue (background) badge renders for s2 — no duplicate gray badge
     const icons = container.querySelectorAll('[data-testid="session-generating-spinner"]');
@@ -878,7 +879,7 @@ describe('Sidebar — Content search', () => {
   });
 
   it('debounces the query and calls searchSessions once with the trimmed query', async () => {
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: '  quantum  ' } });
 
@@ -895,7 +896,7 @@ describe('Sidebar — Content search', () => {
     mockSearchSessions.mockImplementation(() =>
       Promise.resolve([{ sessionId: 's2', matchCount: 1, snippet: null }]),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
 
@@ -910,7 +911,7 @@ describe('Sidebar — Content search', () => {
     mockSearchSessions.mockImplementation(
       () => new Promise((resolve) => { resolveSearch = resolve; }),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
 
@@ -938,7 +939,7 @@ describe('Sidebar — Content search', () => {
     mockSearchSessions.mockImplementation(() =>
       Promise.resolve([{ sessionId: 's1', matchCount: 1, snippet: null }]),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     // 'chat' matches BOTH names; s1 is a content hit on top.
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'chat' } });
@@ -951,7 +952,7 @@ describe('Sidebar — Content search', () => {
   });
 
   it('an empty or whitespace-only query never calls searchSessions and shows the full list', async () => {
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: '   ' } });
 
@@ -973,7 +974,7 @@ describe('Sidebar — Content search', () => {
           else resolveNew = resolve;
         }),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'stalequery' } });
     await waitFor(() => { expect(resolveStale).not.toBeNull(); });
@@ -1006,7 +1007,7 @@ describe('Sidebar — Content search', () => {
 
   it('a rejected content search shows the error toast and falls back to the name filter', async () => {
     mockSearchSessions.mockImplementation(() => Promise.reject(new Error('ipc down')));
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
 
@@ -1022,7 +1023,7 @@ describe('Sidebar — Content search', () => {
     mockSearchSessions.mockImplementation(() =>
       Promise.resolve([{ sessionId: 's2', matchCount: 2, snippet: '…the quantum caption…' }]),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
 
@@ -1193,7 +1194,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('rows are draggable when no search and no select mode', async () => {
     const { SidebarModule } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
     expect(rowIds(container)).toEqual(['s1', 's2', 's3']);
     for (const id of ['s1', 's2', 's3']) {
       expect(rowEl(container, id)).toHaveAttribute('draggable', 'true');
@@ -1202,7 +1203,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('bottom-edge drag reorders the list and calls the store with the new id order', async () => {
     const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     const source = rowEl(container, 's1');
     const target = rowEl(container, 's3');
@@ -1222,7 +1223,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('top-edge drag inserts before the target', async () => {
     const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     const source = rowEl(container, 's3');
     const target = rowEl(container, 's1');
@@ -1242,7 +1243,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('a self-drop does not call the store', async () => {
     const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     const row = rowEl(container, 's2');
     pinRect(row);
@@ -1258,7 +1259,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('an adjacent no-op drop (source directly above target, edge top) does not call the store', async () => {
     const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     const source = rowEl(container, 's2');
     const target = rowEl(container, 's3');
@@ -1276,7 +1277,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('rows stay draggable while a search query is active (only the non-matching rows are hidden)', async () => {
     const { SidebarModule } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'one' } });
 
@@ -1286,7 +1287,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('a drag reorders correctly while searching — same math as with no search', async () => {
     const { SidebarModule, mockReorder } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     // "chat" matches all three seeded rows, so the reorder targets stay visible.
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'chat' } });
@@ -1306,7 +1307,7 @@ describe('Sidebar — drag & drop reorder', () => {
 
   it('rows stay draggable in select mode (multi-select DnD)', async () => {
     const { SidebarModule } = await importReorderSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
 
@@ -1318,7 +1319,7 @@ describe('Sidebar — drag & drop reorder', () => {
   it('a rejected reorder toasts the error and leaves the order unchanged', async () => {
     const failingReorder = vi.fn(() => Promise.reject(new Error('boom')));
     const { SidebarModule } = await importReorderSidebar(seed(), failingReorder);
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
 
     const source = rowEl(container, 's1');
     const target = rowEl(container, 's3');
@@ -1384,7 +1385,7 @@ describe('Sidebar — categories', () => {
   });
 
   it('"Add category" opens the New Category dialog; submit creates the category, toasts, and renders the header', async () => {
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
     expect(screen.getByText('New Category')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
@@ -1399,7 +1400,7 @@ describe('Sidebar — categories', () => {
 
   it('a failed create toasts the error and keeps the dialog open', async () => {
     mockCategoryActions.createCategory.mockImplementationOnce(() => Promise.reject(new Error('boom')));
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1413,7 +1414,7 @@ describe('Sidebar — categories', () => {
     mockCategoryActions.setCategoryContent.mockImplementationOnce(() =>
       Promise.reject(new Error('Failed to update category: maximum of 100 auto-classify categories already reached')),
     );
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Work' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1427,14 +1428,14 @@ describe('Sidebar — categories', () => {
     expect(screen.getByText('New Category')).toBeInTheDocument();
   });
 
-  it('renders categories in order with their sessions indented; null-category sessions stay top-level', () => {
+  it('renders categories in order with their sessions indented; null-category sessions stay top-level', async () => {
     mockCategories.list = [makeCategory('c1', 'Work'), makeCategory('c2', 'Home')];
     mockStore.sessions = [
       makeCatSession('s1', 'Top chat', null),
       makeCatSession('s2', 'Work chat', 'c1'),
       makeCatSession('s3', 'Home chat', 'c2'),
     ];
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
     const list = container.querySelector('.MuiList-root') as HTMLElement;
     const text = list.textContent ?? '';
     expect(text.indexOf('Top chat')).toBeLessThan(text.indexOf('Work'));
@@ -1448,34 +1449,34 @@ describe('Sidebar — categories', () => {
     expect(window.getComputedStyle(topRow).paddingLeft).not.toBe('64px');
   });
 
-  it('an empty category renders its header only and suppresses "No chats yet"', () => {
+  it('an empty category renders its header only and suppresses "No chats yet"', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     expect(screen.getByText('Work')).toBeInTheDocument();
     expect(screen.queryByText('No chats yet')).not.toBeInTheDocument();
   });
 
-  it('"No chats yet" renders when there are no sessions and no categories', () => {
+  it('"No chats yet" renders when there are no sessions and no categories', async () => {
     mockStore.sessions = [];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     expect(screen.getByText('No chats yet')).toBeInTheDocument();
   });
 
-  it('a zero-match search with categories keeps headers visible and suppresses "No chats found"', () => {
+  it('a zero-match search with categories keeps headers visible and suppresses "No chats found"', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Top chat', null)];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'zzz-no-match' } });
     expect(screen.getByText('Work')).toBeInTheDocument();
     expect(screen.queryByText('Top chat')).not.toBeInTheDocument();
     expect(screen.queryByText('No chats found')).not.toBeInTheDocument();
   });
 
-  it('a collapsed category auto-expands (visually) while search matches a session inside it, and reverts once the query clears', () => {
+  it('a collapsed category auto-expands (visually) while search matches a session inside it, and reverts once the query clears', async () => {
     mockCategories.list = [makeCategory('c1', 'Work', true)];
     mockStore.sessions = [makeCatSession('s1', 'Quantum chat', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
     expect(screen.queryByText('Quantum chat')).not.toBeInTheDocument();
 
@@ -1488,10 +1489,10 @@ describe('Sidebar — categories', () => {
     expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
   });
 
-  it('a collapsed category with no search match inside it stays collapsed', () => {
+  it('a collapsed category with no search match inside it stays collapsed', async () => {
     mockCategories.list = [makeCategory('c1', 'Work', true)];
     mockStore.sessions = [makeCatSession('s1', 'Random chat', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'zzz-no-match' } });
     expect(screen.getByRole('button', { name: 'Expand category Work' })).toBeInTheDocument();
   });
@@ -1499,7 +1500,7 @@ describe('Sidebar — categories', () => {
   it('clicking an auto-expanded (search-matched, persisted-collapsed) header writes back the SAME persisted value — it never silently un-collapses the category', async () => {
     mockCategories.list = [makeCategory('c1', 'Work', true)];
     mockStore.sessions = [makeCatSession('s1', 'Quantum chat', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
     // The header now reads "Collapse" (it's visually expanded) even though
     // the persisted flag is still `true` — clicking it must not invert that.
@@ -1509,13 +1510,13 @@ describe('Sidebar — categories', () => {
     });
   });
 
-  it('select-all excludes sessions hidden inside a still-collapsed (non-matching) category', () => {
+  it('select-all excludes sessions hidden inside a still-collapsed (non-matching) category', async () => {
     mockCategories.list = [makeCategory('c1', 'Work', true)];
     mockStore.sessions = [
       makeCatSession('s1', 'Top chat', null),
       makeCatSession('s2', 'Hidden in Work', 'c1'),
     ];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
     // s2 has no rendered checkbox — its category is collapsed and there's no search.
     expect(screen.queryByTestId('session-checkbox-s2')).not.toBeInTheDocument();
@@ -1528,14 +1529,14 @@ describe('Sidebar — categories', () => {
     expect(screen.getByText(/1 chat/)).toBeInTheDocument();
   });
 
-  it('the select-all checkbox in select mode selects only the currently search-matching sessions, and toggles them off', () => {
+  it('the select-all checkbox in select mode selects only the currently search-matching sessions, and toggles them off', async () => {
     mockCategories.list = [];
     mockStore.sessions = [
       makeCatSession('s1', 'Quantum One', null),
       makeCatSession('s2', 'Other chat', null),
       makeCatSession('s3', 'Quantum Two', null),
     ];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
 
@@ -1562,7 +1563,7 @@ describe('Sidebar — categories', () => {
       makeCatSession('s3', 'Quantum Two', null),
       makeCatSession('s4', 'Home chat', 'c2'),
     ];
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     fireEvent.change(screen.getByLabelText('Search chats'), { target: { value: 'quantum' } });
     fireEvent.click(screen.getByRole('button', { name: 'Select chats' }));
@@ -1591,7 +1592,7 @@ describe('Sidebar — categories', () => {
   it('the top-level drop zone only renders when there is no top-level chat', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', 'c1')];
-    const { container, rerender } = render(<Sidebar />);
+    const { container, rerender } = await renderSettled(<Sidebar />);
     expect(container.querySelector('[data-testid="top-level-drop-zone"]')).not.toBeInTheDocument();
 
     mockStore.sessions = [makeCatSession('s2', 'Chat Two', 'c1')];
@@ -1602,7 +1603,7 @@ describe('Sidebar — categories', () => {
   it('dropping a session from a category onto the empty top-level drop zone moves it out (no top-level row to drop onto otherwise)', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1'), makeCatSession('s2', 'Chat Two', 'c1')];
-    const { container } = render(<Sidebar />);
+    const { container } = await renderSettled(<Sidebar />);
 
     const source = container.querySelector('[data-testid="session-row-s1"]') as HTMLElement;
     const dropZone = container.querySelector('[data-testid="top-level-drop-zone"]') as HTMLElement;
@@ -1621,7 +1622,7 @@ describe('Sidebar — categories', () => {
 
   it('moving a chat to a category toasts success; "No category" uses the top-level message', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('Work'));
@@ -1639,7 +1640,7 @@ describe('Sidebar — categories', () => {
   it('a failed move toasts "Failed to move chat"', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockSetSessionCategory.mockImplementationOnce(() => Promise.reject(new Error('boom')));
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for Chat One'));
     fireEvent.click(screen.getByText('Move to category'));
     fireEvent.click(lastMenu().getByText('Work'));
@@ -1651,7 +1652,7 @@ describe('Sidebar — categories', () => {
   it('deleting an empty category confirms with the single "only" button', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Delete'));
     expect(screen.getByText('Are you sure you want to delete category "Work"?')).toBeInTheDocument();
@@ -1664,7 +1665,7 @@ describe('Sidebar — categories', () => {
   it('deleting a category with sessions offers both modes; "only" keeps the chats', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1'), makeCatSession('s2', 'Chat Two', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Delete'));
     expect(screen.getByText('Category "Work" has 2 chats.')).toBeInTheDocument();
@@ -1676,7 +1677,7 @@ describe('Sidebar — categories', () => {
   it('"Delete category and chats" confirms the with-sessions mode', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByLabelText('Menu for category Work'));
     fireEvent.click(screen.getByText('Delete'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete category and chats' }));
@@ -1687,10 +1688,10 @@ describe('Sidebar — categories', () => {
     });
   });
 
-  it('a collapsed category renders its header but NOT its sessions', () => {
+  it('a collapsed category renders its header but NOT its sessions', async () => {
     mockCategories.list = [makeCategory('c1', 'Work', true)];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     expect(screen.getByText('Work')).toBeInTheDocument();
     expect(screen.queryByText('Chat One')).not.toBeInTheDocument();
   });
@@ -1698,7 +1699,7 @@ describe('Sidebar — categories', () => {
   it('clicking an expanded header calls setCategoryCollapsed(id, true); collapsed → (id, false)', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', 'c1')];
-    const first = render(<Sidebar />);
+    const first = await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse category Work' }));
     await waitFor(() =>
       expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', true),
@@ -1707,7 +1708,7 @@ describe('Sidebar — categories', () => {
 
     // The hook mock reads the list at render time — swap + re-render.
     mockCategories.list = [makeCategory('c1', 'Work', true)];
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand category Work' }));
     await waitFor(() =>
       expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', false),
@@ -1717,7 +1718,7 @@ describe('Sidebar — categories', () => {
   it('a rejected collapse toggle toasts "Failed to update category"', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockCategoryActions.setCategoryCollapsed.mockRejectedValueOnce(new Error('boom'));
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse category Work' }));
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to update category' }),
@@ -1730,7 +1731,7 @@ describe('Sidebar — categories', () => {
     ];
     mockStore.sessions = [makeCatSession('s1', 'Chat One', null), makeCatSession('s2', 'Chat Two', null)];
     mockCategoryActions.classifyAll.mockResolvedValueOnce({ checked: 2, assigned: 1 });
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
@@ -1740,9 +1741,9 @@ describe('Sidebar — categories', () => {
     expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: '1 of 2 chats classified' });
   });
 
-  it('no category with auto-classify active — no "Autoclassify" button', () => {
+  it('no category with auto-classify active — no "Autoclassify" button', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')]; // default is auto-classify off
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });
 
@@ -1752,7 +1753,7 @@ describe('Sidebar — categories', () => {
     ];
     const mockGet = vi.fn().mockResolvedValue(settingsSnapshot({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, autoClassifyEnabled: false }));
     setEventsChannel({ getSettings: mockGet });
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: 'Autoclassify' })).not.toBeInTheDocument();
   });
@@ -1762,7 +1763,7 @@ describe('Sidebar — categories', () => {
       { id: 'c1', name: 'Work', description: '', collapsed: false, autoClassifyActive: true, createdAt: 1, updatedAt: 1 },
     ];
     mockCategoryActions.classifyAll.mockRejectedValueOnce(new Error('boom'));
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     await waitFor(() => {
@@ -1783,7 +1784,7 @@ describe('Sidebar — categories', () => {
       .mockResolvedValueOnce({ checked: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: CATEGORY_CLASSIFY_APPLY_BATCH_SIZE })
       .mockResolvedValueOnce({ checked: total - 2 * CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, assigned: 0 });
 
-    render(<Sidebar />);
+    await renderSettled(<Sidebar />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Autoclassify' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Autoclassify' }));
     expect(screen.getByText('Autoclassify')).toBeInTheDocument(); // dialog title
@@ -1952,7 +1953,7 @@ describe('Sidebar — category drag & drop', () => {
 
   it('category headers are draggable when no search and no select mode', async () => {
     const { SidebarModule } = await importCategoryDndSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
     const rows = catRows(container);
     expect(rows).toHaveLength(3);
     for (const row of rows) {
@@ -1962,7 +1963,7 @@ describe('Sidebar — category drag & drop', () => {
 
   it('top-edge category drag reorders via reorderCategories and re-renders the headers', async () => {
     const { SidebarModule, mockReorderCategories } = await importCategoryDndSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
     const rows = catRows(container);
     const source = rows[0]; // Work
     const target = rows[2]; // Gym — top edge inserts before it
@@ -1980,7 +1981,7 @@ describe('Sidebar — category drag & drop', () => {
 
   it('a no-op category drop (bottom edge of the header directly above) makes no IPC call', async () => {
     const { SidebarModule, mockReorderCategories } = await importCategoryDndSidebar(seed());
-    const { container } = render(<SidebarModule />);
+    const { container } = await renderSettled(<SidebarModule />);
     const rows = catRows(container);
     const source = rows[1]; // Home
     const target = rows[0]; // Work — bottom edge lands at the same index

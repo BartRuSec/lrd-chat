@@ -59,3 +59,21 @@ if (!Range.prototype.getClientRects) {
 if (!Range.prototype.getBoundingClientRect) {
   Range.prototype.getBoundingClientRect = () => new DOMRect();
 }
+
+// Known third-party noise, dropped by exact message so everything else still
+// surfaces:
+//  - Emotion: `:first-child` is "unsafe when doing server-side rendering". This
+//    app never SSRs (Electron renderer), and `:first-of-type` would change the
+//    heading margin semantics.
+//  - MUI 6.5 Autocomplete spreads a `key` prop into its option JSX (upstream).
+const IGNORED_CONSOLE_ERRORS = [
+  'The pseudo class ":first-child" is potentially unsafe',
+  'A props object containing a "key" prop is being spread into JSX',
+];
+const consoleError = console.error;
+console.error = (...args: unknown[]) => {
+  // React formats its warnings as a "%s ..." template whose first arg is the format string.
+  const text = args.filter((a): a is string => typeof a === 'string').join(' ');
+  if (IGNORED_CONSOLE_ERRORS.some((m) => text.includes(m))) return;
+  consoleError(...args);
+};

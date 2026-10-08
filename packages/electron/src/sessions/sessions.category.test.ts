@@ -176,9 +176,12 @@ describe('moveSessionToCategory', () => {
     seedSession(null);
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockRejectedValue(new Error('boom')) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     expect(() => moveSessionToCategory('s1', 'cat-1')).not.toThrow();
     await flush();
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith('Failed to update category centroids after move:', expect.any(Error));
+    consoleError.mockRestore();
   });
 });

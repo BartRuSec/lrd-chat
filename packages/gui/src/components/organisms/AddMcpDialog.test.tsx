@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import AddMcpDialog from './AddMcpDialog';
 import type { McpServer } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
@@ -40,19 +40,23 @@ describe('AddMcpDialog', () => {
     expect(screen.queryByText('Add MCP Server')).not.toBeInTheDocument();
   });
 
-  it('closing edit mode (Cancel) and reopening resets to the server values (not empty)', () => {
+  it('closing edit mode (Cancel) and reopening resets to the server values (not empty)', async () => {
     const { rerender } = render(
       <AddMcpDialog open onClose={() => mockOnClose()} server={editServer} />,
     );
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
     expect(mockOnClose).toHaveBeenCalled();
 
     // The parent closes the dialog and reopens it — a fresh mount prefills
     // from the server record (not the empty add-mode defaults).
     rerender(<AddMcpDialog open={false} onClose={() => mockOnClose()} server={editServer} />);
     expect(screen.queryByText('Edit MCP Server')).not.toBeInTheDocument();
-    rerender(<AddMcpDialog open onClose={() => mockOnClose()} server={editServer} />);
+    await act(async () => {
+      rerender(<AddMcpDialog open onClose={() => mockOnClose()} server={editServer} />);
+    });
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Seeded');
   });
 });

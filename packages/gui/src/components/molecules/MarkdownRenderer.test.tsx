@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import MarkdownRenderer from './MarkdownRenderer';
 
 const mocks = vi.hoisted(() => ({
@@ -70,9 +70,11 @@ describe('MarkdownRenderer', () => {
     expect(screen.getByRole('button', { name: 'Copy code to clipboard' })).toBeInTheDocument();
   });
 
-  it('shows a copy button on text fences when not streaming', () => {
+  it('shows a copy button on text fences when not streaming', async () => {
     render(<MarkdownRenderer content={'```text\nplain stuff\n```'} />);
     expect(screen.getByRole('button', { name: 'Copy code to clipboard' })).toBeInTheDocument();
+    // Let the code block's highlighter resolve inside act.
+    await act(async () => {});
   });
 
   it('renders GFM tables', () => {

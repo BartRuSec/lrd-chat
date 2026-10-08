@@ -265,8 +265,11 @@ describe('classification', () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockEmbedTextsApi.mockRejectedValueOnce(new Error('network down'));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await expect(classification.classifySession(baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
+      expect(consoleError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
+      consoleError.mockRestore();
     });
   });
 
@@ -360,7 +363,10 @@ describe('classification', () => {
       mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
 
       mockSettings.embeddingsProvider = 'local';
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       await expect(classification.refreshCentroids()).resolves.toBeUndefined();
+      expect(consoleError).toHaveBeenCalledWith('categor:refreshCentroids failed:', expect.any(Error));
+      consoleError.mockRestore();
     });
   });
 

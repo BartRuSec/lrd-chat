@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import MessageBubble from './MessageBubble';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
 import type { SettingsSnapshot } from '../../types';
@@ -47,9 +48,9 @@ describe('MessageBubble', () => {
     });
   });
 
-  it('user messages have correct styling (blue background)', () => {
+  it('user messages have correct styling (blue background)', async () => {
     const message = createMessage({ role: 'user', content: 'User message' });
-    const { container } = render(<MessageBubble message={message} />);
+    const { container } = await renderSettled(<MessageBubble message={message} />);
 
     const paper = container.querySelector('.MuiPaper-root');
     expect(paper).toHaveStyle({ backgroundColor: 'primary.main' });
@@ -59,9 +60,9 @@ describe('MessageBubble', () => {
     expect(screen.getByText('User message')).toBeInTheDocument();
   });
 
-  it('assistant messages use the active theme surface and text colors', () => {
+  it('assistant messages use the active theme surface and text colors', async () => {
     const message = createMessage({ role: 'assistant', content: 'Assistant reply' });
-    const { container } = render(<MessageBubble message={message} />);
+    const { container } = await renderSettled(<MessageBubble message={message} />);
 
     const paper = container.querySelector('.MuiPaper-root');
     expect(paper).toHaveStyle({ backgroundColor: 'background.default' });
@@ -71,9 +72,9 @@ describe('MessageBubble', () => {
     expect(screen.getByText('Assistant reply')).toBeInTheDocument();
   });
 
-  it('assistant messages fill the available width', () => {
+  it('assistant messages fill the available width', async () => {
     const message = createMessage({ role: 'assistant', content: 'Full width reply' });
-    const { container } = render(<MessageBubble message={message} />);
+    const { container } = await renderSettled(<MessageBubble message={message} />);
 
     expect(container.querySelector('.MuiPaper-root')).toHaveStyle({
       display: 'block',
@@ -82,9 +83,9 @@ describe('MessageBubble', () => {
     });
   });
 
-  it('content renders correctly', () => {
+  it('content renders correctly', async () => {
     const message = createMessage({ content: 'Some message content' });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     expect(screen.getByText('Some message content')).toBeInTheDocument();
   });
@@ -92,26 +93,26 @@ describe('MessageBubble', () => {
   // The streaming cursor moved to `AssistantTurn` — MessageBubble only ever
   // renders persisted history now, which is never mid-stream.
 
-  it('handles null createdAt without showing Invalid Date', () => {
+  it('handles null createdAt without showing Invalid Date', async () => {
     const message = createMessage({ createdAt: undefined });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     expect(screen.getByText('Hello world')).toBeInTheDocument();
     // Should not contain "Invalid Date"
     expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
   });
 
-  it('handles 0 createdAt without showing Invalid Date', () => {
+  it('handles 0 createdAt without showing Invalid Date', async () => {
     const message = createMessage({ createdAt: 0 });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     expect(screen.getByText('Hello world')).toBeInTheDocument();
     expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
   });
 
-  it('system messages render as a centered caption without a bubble or role chip', () => {
+  it('system messages render as a centered caption without a bubble or role chip', async () => {
     const message = createMessage({ role: 'system', content: '⏹ Generation stopped' });
-    const { container } = render(<MessageBubble message={message} />);
+    const { container } = await renderSettled(<MessageBubble message={message} />);
 
     // No Paper (bubble) for system messages
     expect(container.querySelector('.MuiPaper-root')).not.toBeInTheDocument();
@@ -124,9 +125,9 @@ describe('MessageBubble', () => {
     expect(caption).toHaveClass('MuiTypography-caption');
   });
 
-  it('assistant messages show the per-request model in the header', () => {
+  it('assistant messages show the per-request model in the header', async () => {
     const message = createMessage({ role: 'assistant', content: 'Reply', model: 'served-model' });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     expect(screen.getByText('served-model')).toBeInTheDocument();
     expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
@@ -135,7 +136,7 @@ describe('MessageBubble', () => {
   it('assistant messages without a model fall back to the configured model', async () => {
     setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: 'configured-model' })) });
     const message = createMessage({ role: 'assistant', content: 'Reply' });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     await waitFor(() => expect(screen.getByText('configured-model')).toBeInTheDocument());
     expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
@@ -144,7 +145,7 @@ describe('MessageBubble', () => {
   it('assistant messages without a model or configured model fall back to Assistant', async () => {
     setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: '' })) });
     const message = createMessage({ role: 'assistant', content: 'Reply' });
-    render(<MessageBubble message={message} />);
+    await renderSettled(<MessageBubble message={message} />);
 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -153,9 +154,9 @@ describe('MessageBubble', () => {
   });
 
   describe('Revert confirmation', () => {
-    it('clicking the Revert icon opens a confirmation dialog without touching the message yet', () => {
+    it('clicking the Revert icon opens a confirmation dialog without touching the message yet', async () => {
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
-      render(<MessageBubble message={message} />);
+      await renderSettled(<MessageBubble message={message} />);
 
       fireEvent.click(screen.getByLabelText('Revert to here'));
 
@@ -172,7 +173,7 @@ describe('MessageBubble', () => {
       const revert = vi.fn();
       useChatStore.setState({ revertToMessage: revert });
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
-      render(<MessageBubble message={message} />);
+      await renderSettled(<MessageBubble message={message} />);
 
       fireEvent.click(screen.getByLabelText('Revert to here'));
       fireEvent.click(screen.getByText('Cancel'));
@@ -187,7 +188,7 @@ describe('MessageBubble', () => {
       const revert = vi.fn();
       useChatStore.setState({ revertToMessage: revert });
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
-      render(<MessageBubble message={message} />);
+      await renderSettled(<MessageBubble message={message} />);
 
       fireEvent.click(screen.getByLabelText('Revert to here'));
       fireEvent.click(screen.getByTestId('confirm-revert'));
@@ -197,8 +198,9 @@ describe('MessageBubble', () => {
     });
 
     it('confirming against the REAL action fails (the channel rejects), proving the wiring (not the spy) actually runs', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const message = createMessage({ role: 'user', content: 'Delete me onward' });
-      render(<MessageBubble message={message} />);
+      await renderSettled(<MessageBubble message={message} />);
 
       fireEvent.click(screen.getByLabelText('Revert to here'));
       fireEvent.click(screen.getByTestId('confirm-revert'));
@@ -207,12 +209,14 @@ describe('MessageBubble', () => {
         expect(useUiStore.getState().toasts).toHaveLength(1);
       });
       expect(useUiStore.getState().toasts[0]).toMatchObject({ severity: 'error', message: 'Failed to revert' });
+      expect(consoleError).toHaveBeenCalledWith('Failed to revert:', expect.any(Error));
+      consoleError.mockRestore();
     });
 
-    it('the Revert icon is disabled (and opens no dialog) while the session has an active turn', () => {
+    it('the Revert icon is disabled (and opens no dialog) while the session has an active turn', async () => {
       const message = createMessage({ role: 'user', sessionId: 's-streaming', content: 'x' });
       useChatStore.setState({ turns: new Map([['s-streaming', createTurn('s-streaming', 't1', 'streaming', Date.now())]]) });
-      render(<MessageBubble message={message} />);
+      await renderSettled(<MessageBubble message={message} />);
 
       const button = screen.getByLabelText('Revert to here');
       expect(button).toBeDisabled();

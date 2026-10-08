@@ -137,7 +137,9 @@ describe('McpServersSection', () => {
   it('opens the add dialog from the Add Server button', async () => {
     seed();
     await renderSection();;
-    fireEvent.click(screen.getByRole('button', { name: 'Add Server' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add Server' }));
+    });
     expect(screen.getByText('Add MCP Server')).toBeInTheDocument();
   });
 
@@ -253,7 +255,9 @@ describe('McpServersSection', () => {
     it('clicking the edit icon opens the dialog in edit mode (prefilled title)', async () => {
       seed({ servers: [serverA] });
       await renderSection();;
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Alpha' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Edit Alpha' }));
+      });
       expect(screen.getByText('Edit MCP Server')).toBeInTheDocument();
       // The prefilled Name field carries the server's value (dialog remounts
       // with state initialized from the server prop).

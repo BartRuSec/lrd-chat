@@ -119,8 +119,12 @@ describe('generateSessionTitle', () => {
       },
     });
 
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
     await expect(
       generateSessionTitle({ userMessage: 'hi', aiResponse: '' }),
     ).rejects.toThrow('backend exploded');
+    expect(consoleError).toHaveBeenCalledWith('Title generation failed:', expect.any(Error));
+    consoleError.mockRestore();
   });
 });

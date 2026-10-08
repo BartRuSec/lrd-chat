@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
 import type { LocalEmbeddingModelStatus } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
@@ -77,7 +78,7 @@ describe('EmbeddingsSettingsSection', () => {
   });
 
   it('renders the Local/API toggle defaulting to Local, with the model Select and a Download button', async () => {
-    render(<EmbeddingsSettingsSection {...makeProps()} />);
+    await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
     expect(screen.getByRole('button', { name: 'Local' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'API' })).toBeInTheDocument();
     await waitFor(() => expect(mockListModels).toHaveBeenCalled());
@@ -86,14 +87,14 @@ describe('EmbeddingsSettingsSection', () => {
   });
 
   it('shows a single "Downloaded" indicator (the button itself, recolored) for an already-downloaded model', async () => {
-    render(<EmbeddingsSettingsSection {...makeProps()} localEmbeddingsModelId="Xenova/all-MiniLM-L6-v2" />);
+    await renderSettled(<EmbeddingsSettingsSection {...makeProps()} localEmbeddingsModelId="Xenova/all-MiniLM-L6-v2" />);
     await waitFor(() => expect(mockListModels).toHaveBeenCalled());
     expect(screen.getAllByText('Downloaded')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Downloaded' })).not.toBeDisabled();
   });
 
   it('clicking Download calls downloadLocalEmbeddingModel and refreshes readiness on completion', async () => {
-    render(<EmbeddingsSettingsSection {...makeProps()} />);
+    await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
     await waitFor(() => expect(mockListModels).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
@@ -102,20 +103,20 @@ describe('EmbeddingsSettingsSection', () => {
     await waitFor(() => expect(mockGetSettings).toHaveBeenCalledTimes(2)); // mount read + post-download refresh
   });
 
-  it('switching to API mode shows the manual model-id text field instead of the picker', () => {
-    render(<EmbeddingsSettingsSection {...makeProps()} embeddingsProvider="api" />);
+  it('switching to API mode shows the manual model-id text field instead of the picker', async () => {
+    await renderSettled(<EmbeddingsSettingsSection {...makeProps()} embeddingsProvider="api" />);
     expect(screen.getByLabelText('Embeddings model')).toBeInTheDocument();
     expect(screen.queryByLabelText('Local model')).not.toBeInTheDocument();
   });
 
-  it('the API toggle option is disabled on an Anthropic connection', () => {
-    render(<EmbeddingsSettingsSection {...makeProps()} apiType="anthropic" />);
+  it('the API toggle option is disabled on an Anthropic connection', async () => {
+    await renderSettled(<EmbeddingsSettingsSection {...makeProps()} apiType="anthropic" />);
     expect(screen.getByRole('button', { name: 'API' })).toBeDisabled();
   });
 
-  it('the API text field forwards change/blur to the parent-owned local state', () => {
+  it('the API text field forwards change/blur to the parent-owned local state', async () => {
     const props = makeProps();
-    render(<EmbeddingsSettingsSection {...props} embeddingsProvider="api" />);
+    await renderSettled(<EmbeddingsSettingsSection {...props} embeddingsProvider="api" />);
     const field = screen.getByLabelText('Embeddings model');
     fireEvent.change(field, { target: { value: 'text-embedding-3-small' } });
     expect(props.onApiEmbeddingsModelChange).toHaveBeenCalledWith('text-embedding-3-small');
@@ -125,7 +126,7 @@ describe('EmbeddingsSettingsSection', () => {
 
   it('clicking the Local/API toggle calls onEmbeddingsProviderChange directly when few sessions are categorized, and eagerly refreshes centroids', async () => {
     const props = makeProps();
-    render(<EmbeddingsSettingsSection {...props} />);
+    await renderSettled(<EmbeddingsSettingsSection {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'API' }));
     expect(props.onEmbeddingsProviderChange).toHaveBeenCalledWith('api');
     // commitSwitch awaits the settings write (IPC) before re-embedding.
@@ -138,7 +139,7 @@ describe('EmbeddingsSettingsSection', () => {
     it('switching the local model id opens a confirm dialog instead of applying immediately', async () => {
       mockCheckEligibility.mockResolvedValue(manySessions);
       const props = makeProps();
-      render(<EmbeddingsSettingsSection {...props} />);
+      await renderSettled(<EmbeddingsSettingsSection {...props} />);
       await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
 
       fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Local model' }));
@@ -151,7 +152,7 @@ describe('EmbeddingsSettingsSection', () => {
     it('"Switch anyway" applies the pending change and closes the dialog', async () => {
       mockCheckEligibility.mockResolvedValue(manySessions);
       const props = makeProps();
-      render(<EmbeddingsSettingsSection {...props} />);
+      await renderSettled(<EmbeddingsSettingsSection {...props} />);
       await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
 
       fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Local model' }));
@@ -165,7 +166,7 @@ describe('EmbeddingsSettingsSection', () => {
     it('Cancel leaves the setting untouched', async () => {
       mockCheckEligibility.mockResolvedValue(manySessions);
       const props = makeProps();
-      render(<EmbeddingsSettingsSection {...props} />);
+      await renderSettled(<EmbeddingsSettingsSection {...props} />);
       await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
 
       fireEvent.click(screen.getByRole('button', { name: 'API' }));
@@ -178,9 +179,9 @@ describe('EmbeddingsSettingsSection', () => {
     });
   });
 
-  it('is a plain decimal text field (no native number-spinner), forwarding a clamped value to the parent', () => {
+  it('is a plain decimal text field (no native number-spinner), forwarding a clamped value to the parent', async () => {
     const props = makeProps();
-    render(<EmbeddingsSettingsSection {...props} />);
+    await renderSettled(<EmbeddingsSettingsSection {...props} />);
     const field = screen.getByLabelText('Match confidence threshold');
     expect(field).not.toHaveAttribute('type', 'number');
     fireEvent.change(field, { target: { value: '0.6' } });
@@ -189,9 +190,9 @@ describe('EmbeddingsSettingsSection', () => {
     expect(props.onMatchThresholdChange).toHaveBeenCalledWith(1);
   });
 
-  it('strips non-numeric characters as they are typed, so a trailing decimal point is preserved mid-edit', () => {
+  it('strips non-numeric characters as they are typed, so a trailing decimal point is preserved mid-edit', async () => {
     const props = makeProps();
-    render(<EmbeddingsSettingsSection {...props} matchThreshold={0.4} />);
+    await renderSettled(<EmbeddingsSettingsSection {...props} matchThreshold={0.4} />);
     const field = screen.getByLabelText('Match confidence threshold');
     fireEvent.change(field, { target: { value: 'abc0.8xyz' } });
     expect(field).toHaveValue('0.8');
@@ -202,9 +203,9 @@ describe('EmbeddingsSettingsSection', () => {
     expect(props.onMatchThresholdChange).not.toHaveBeenCalledWith(NaN);
   });
 
-  it('editing the match margin field forwards a clamped value to the parent; a minus sign cannot be typed at all (margin is never negative)', () => {
+  it('editing the match margin field forwards a clamped value to the parent; a minus sign cannot be typed at all (margin is never negative)', async () => {
     const props = makeProps();
-    render(<EmbeddingsSettingsSection {...props} />);
+    await renderSettled(<EmbeddingsSettingsSection {...props} />);
     const field = screen.getByLabelText('Auto-classify match margin');
     expect(field).not.toHaveAttribute('type', 'number');
     fireEvent.change(field, { target: { value: '0.02' } });
@@ -217,7 +218,7 @@ describe('EmbeddingsSettingsSection', () => {
   describe('master auto-classify switch', () => {
     it('is disabled and unchecked when no embeddings backend is ready, even if the setting is on', async () => {
       // beforeEach already defaults settings:get to localEmbeddingsModelReady: false.
-      render(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
@@ -228,7 +229,7 @@ describe('EmbeddingsSettingsSection', () => {
 
     it('is enabled and reflects the setting once an embeddings backend is ready', async () => {
       mockGetSettings.mockResolvedValue(settingsSnapshot(true));
-      render(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
       const toggle = screen.getByLabelText('Enable auto-classification');
       await waitFor(() => expect(toggle).not.toBeDisabled());
       expect(toggle).toBeChecked();
@@ -237,7 +238,7 @@ describe('EmbeddingsSettingsSection', () => {
     it('clicking it forwards the new value to the parent', async () => {
       mockGetSettings.mockResolvedValue(settingsSnapshot(true));
       const props = makeProps();
-      render(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
+      await renderSettled(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
       const toggle = screen.getByLabelText('Enable auto-classification');
       await waitFor(() => expect(toggle).not.toBeDisabled());
       fireEvent.click(toggle);
@@ -246,8 +247,8 @@ describe('EmbeddingsSettingsSection', () => {
   });
 
   describe('background centroid rebuild indicator', () => {
-    it('is hidden while nothing is pending, appears once a rebuild is reported, and disappears once it clears', () => {
-      render(<EmbeddingsSettingsSection {...makeProps()} />);
+    it('is hidden while nothing is pending, appears once a rebuild is reported, and disappears once it clears', async () => {
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
       expect(screen.queryByTestId('centroid-rebuild-indicator')).not.toBeInTheDocument();
 
       act(() => rebuildStatusListener?.({ pendingCount: 2 }));
@@ -258,8 +259,8 @@ describe('EmbeddingsSettingsSection', () => {
       expect(screen.queryByTestId('centroid-rebuild-indicator')).not.toBeInTheDocument();
     });
 
-    it('uses the singular "category" for a count of one', () => {
-      render(<EmbeddingsSettingsSection {...makeProps()} />);
+    it('uses the singular "category" for a count of one', async () => {
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
       act(() => rebuildStatusListener?.({ pendingCount: 1 }));
       expect(screen.getByText('Re-indexing 1 category…')).toBeInTheDocument();
     });
@@ -267,14 +268,14 @@ describe('EmbeddingsSettingsSection', () => {
 
   describe('Calibration', () => {
     it('is disabled when there is not enough categorized data yet', async () => {
-      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
       await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
       expect(screen.getByTestId('calibrate-match-button')).toBeDisabled();
     });
 
     it('stays disabled with its own reason when data is sufficient but no embeddings backend is ready', async () => {
       mockCheckEligibility.mockResolvedValue({ eligible: true, qualifyingCategoryCount: 2, totalLabeledSessions: 20, perCategory: [] });
-      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
       await waitFor(() => expect(mockCheckEligibility).toHaveBeenCalled());
       expect(screen.getByTestId('calibrate-match-button')).toBeDisabled();
     });
@@ -286,7 +287,7 @@ describe('EmbeddingsSettingsSection', () => {
         eligible: true,
         result: { proposedThreshold: 0.83, proposedMargin: 0.01, sampleSize: 20, current: { correct: 15, wrong: 2, skipped: 3 }, proposed: { correct: 18, wrong: 0, skipped: 2 } },
       });
-      render(<EmbeddingsSettingsSection {...makeProps()} />);
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} />);
       await waitFor(() => expect(screen.getByTestId('calibrate-match-button')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('calibrate-match-button'));
@@ -303,7 +304,7 @@ describe('EmbeddingsSettingsSection', () => {
         result: { proposedThreshold: 0.83, proposedMargin: 0.01, sampleSize: 20, current: { correct: 15, wrong: 2, skipped: 3 }, proposed: { correct: 18, wrong: 0, skipped: 2 } },
       });
       const props = makeProps();
-      render(<EmbeddingsSettingsSection {...props} />);
+      await renderSettled(<EmbeddingsSettingsSection {...props} />);
       await waitFor(() => expect(screen.getByTestId('calibrate-match-button')).not.toBeDisabled());
       fireEvent.click(screen.getByTestId('calibrate-match-button'));
       await waitFor(() => expect(screen.getByTestId('calibrate-dialog-apply')).toBeInTheDocument());

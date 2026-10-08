@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import AssistantTurn from './AssistantTurn';
 import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
 import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
@@ -27,24 +28,24 @@ describe('AssistantTurn', () => {
     setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: 'local-model' })) });
   });
 
-  it('streams the answer text with a cursor while the turn is open', () => {
-    render(<AssistantTurn turn={turnWith({ blocks: [{ kind: 'text', round: 0, text: 'Hello' }] })} />);
+  it('streams the answer text with a cursor while the turn is open', async () => {
+    await renderSettled(<AssistantTurn turn={turnWith({ blocks: [{ kind: 'text', round: 0, text: 'Hello' }] })} />);
     expect(screen.getByText(/Hello/)).toBeInTheDocument();
     expect(screen.getByText(/▊/)).toBeInTheDocument();
   });
 
-  it('drops the cursor once the turn has settled', () => {
-    render(
+  it('drops the cursor once the turn has settled', async () => {
+    await renderSettled(
       <AssistantTurn turn={turnWith({ status: 'done', blocks: [{ kind: 'text', round: 0, text: 'Hello' }] })} />,
     );
     expect(screen.queryByText(/▊/)).not.toBeInTheDocument();
   });
 
-  it('shows the MCP tool chips inside the same bubble as the answer', () => {
+  it('shows the MCP tool chips inside the same bubble as the answer', async () => {
     const turn = withPreparedTools(turnWith({ blocks: [{ kind: 'text', round: 1, text: 'The answer.' }] }), [
       { callId: 'c1', toolName: 'tika__extract', serverName: 'Tika', status: 'done', result: 'text' },
     ]);
-    render(<AssistantTurn turn={turn} />);
+    await renderSettled(<AssistantTurn turn={turn} />);
     // The server chip renders first; its call only shows once clicked.
     const serverChip = screen.getByTestId('server-tool-chip-Tika');
     expect(serverChip).toHaveTextContent('Tika · 1');
@@ -53,8 +54,8 @@ describe('AssistantTurn', () => {
     expect(screen.getByText(/The answer\./)).toBeInTheDocument();
   });
 
-  it('lists files the tools produced', () => {
-    render(
+  it('lists files the tools produced', async () => {
+    await renderSettled(
       <AssistantTurn
         turn={turnWith({
           artifacts: [{ sessionId: 's1', filename: 'out.pdf', mimeType: 'application/pdf', size: 2048, path: '/tmp/out.pdf' }],
@@ -64,8 +65,8 @@ describe('AssistantTurn', () => {
     expect(screen.getByText('out.pdf')).toBeInTheDocument();
   });
 
-  it('labels the bubble with the model the backend served', () => {
-    render(<AssistantTurn turn={turnWith({ model: 'served-model' })} />);
+  it('labels the bubble with the model the backend served', async () => {
+    await renderSettled(<AssistantTurn turn={turnWith({ model: 'served-model' })} />);
     expect(screen.getByText('served-model')).toBeInTheDocument();
   });
 });

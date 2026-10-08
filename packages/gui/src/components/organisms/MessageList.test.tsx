@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, act } from '@testing-library/react';
+import { renderSettled } from '../../test/renderSettled';
 import MessageList from './MessageList';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
 import type { Message, SettingsSnapshot } from '../../types';
@@ -40,7 +41,7 @@ vi.mock('../../stores/chatStore', () => ({
 let scrollTopValue = 0;
 let scrollHeightValue = 1000;
 let clientHeightValue = 500;
-beforeEach(() => {
+beforeEach(async () => {
   setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot()) });
   scrollTopValue = 0;
   scrollHeightValue = 1000;
@@ -83,63 +84,63 @@ const turnWith = (overrides: Partial<TurnState> = {}): TurnState => ({
 });
 
 const renderList = (props: Partial<React.ComponentProps<typeof MessageList>> = {}) =>
-  render(<MessageList messages={mockMessages} activeSessionId="s1" {...props} />);
+  renderSettled(<MessageList messages={mockMessages} activeSessionId="s1" {...props} />);
 
 describe('MessageList', () => {
-  it('renders the scroll container with the messages-container testid and all bubbles', () => {
-    renderList();
+  it('renders the scroll container with the messages-container testid and all bubbles', async () => {
+    await renderList();
     expect(screen.getByTestId('messages-container')).toBeInTheDocument();
     expect(screen.getByText('Hello')).toBeInTheDocument();
     expect(screen.getByText('Hi there!')).toBeInTheDocument();
   });
 
-  it('shows the empty state when there are no messages and no turn is running', () => {
-    renderList({ messages: [] });
+  it('shows the empty state when there are no messages and no turn is running', async () => {
+    await renderList({ messages: [] });
     expect(screen.getByText('Start a conversation')).toBeInTheDocument();
     expect(screen.getByText('Send a message to begin')).toBeInTheDocument();
   });
 
-  it('hides the empty state as soon as a turn opens', () => {
-    renderList({ messages: [], turn: turnWith({ status: 'pending' }) });
+  it('hides the empty state as soon as a turn opens', async () => {
+    await renderList({ messages: [], turn: turnWith({ status: 'pending' }) });
     expect(screen.queryByText('Start a conversation')).not.toBeInTheDocument();
   });
 
-  it('opens the answer bubble while the model is still thinking', () => {
-    renderList({ messages: [], turn: turnWith({ status: 'thinking' }) });
+  it('opens the answer bubble while the model is still thinking', async () => {
+    await renderList({ messages: [], turn: turnWith({ status: 'thinking' }) });
     expect(screen.getByText('Assistant')).toBeInTheDocument();
   });
 
-  it('renders the streaming text in that same bubble', () => {
-    renderList({ messages: [], turn: turnWith({ blocks: [{ kind: 'text', round: 0, text: 'partial answer' }] }) });
+  it('renders the streaming text in that same bubble', async () => {
+    await renderList({ messages: [], turn: turnWith({ blocks: [{ kind: 'text', round: 0, text: 'partial answer' }] }) });
     expect(screen.getByText(/partial answer/)).toBeInTheDocument();
   });
 
-  it('renders no answer bubble and no artifact list when nothing is in flight', () => {
-    renderList();
+  it('renders no answer bubble and no artifact list when nothing is in flight', async () => {
+    await renderList();
     expect(screen.queryByTestId('artifact-list')).not.toBeInTheDocument();
     // The streaming cursor only exists inside the live turn bubble.
     expect(screen.queryByText(/▊/)).not.toBeInTheDocument();
   });
 
-  it('does not show the jump-to-bottom button while stuck to the bottom', () => {
-    renderList();
+  it('does not show the jump-to-bottom button while stuck to the bottom', async () => {
+    await renderList();
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('unsticks and shows the jump-to-bottom button on an upward wheel scroll', () => {
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('unsticks and shows the jump-to-bottom button on an upward wheel scroll', async () => {
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
     expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
   });
 
-  it('does not unstick on a downward wheel scroll', () => {
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('does not unstick on a downward wheel scroll', async () => {
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: 50 });
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('clicking the jump-to-bottom button scrolls to bottom and hides itself', () => {
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('clicking the jump-to-bottom button scrolls to bottom and hides itself', async () => {
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
     const button = screen.getByLabelText('Jump to latest message');
     fireEvent.click(button);
@@ -147,8 +148,8 @@ describe('MessageList', () => {
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('still auto-scrolls for a new outgoing user message even after scrolling up', () => {
-    const { rerender } = renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('still auto-scrolls for a new outgoing user message even after scrolling up', async () => {
+    const { rerender } = await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
     expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
 
@@ -156,13 +157,15 @@ describe('MessageList', () => {
       ...mockMessages,
       { id: 'm3', sessionId: 's1', role: 'user', content: 'Follow-up', createdAt: 3 },
     ];
-    rerender(<MessageList messages={withNewUserMessage} activeSessionId="s1" turn={turnWith({ status: 'streaming' })} />);
+    await act(async () => {
+      rerender(<MessageList messages={withNewUserMessage} activeSessionId="s1" turn={turnWith({ status: 'streaming' })} />);
+    });
 
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('re-stays stuck to the bottom when a new session opens after scrolling up', () => {
-    const { rerender } = renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('re-stays stuck to the bottom when a new session opens after scrolling up', async () => {
+    const { rerender } = await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
     expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
 
@@ -171,17 +174,17 @@ describe('MessageList', () => {
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('never shows the jump-to-bottom button when the content does not overflow', () => {
+  it('never shows the jump-to-bottom button when the content does not overflow', async () => {
     // Content fits within the viewport — nothing to scroll to.
     scrollHeightValue = 500;
     clientHeightValue = 500;
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     fireEvent.wheel(screen.getByTestId('messages-container'), { deltaY: -50 });
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('stays stuck to the bottom when content grows past the last auto-scroll before the scroll event lands', () => {
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('stays stuck to the bottom when content grows past the last auto-scroll before the scroll event lands', async () => {
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     const container = screen.getByTestId('messages-container');
     // The streaming effect just auto-scrolled to the current bottom (1000/500 → scrollTop 500).
     // Simulate another chunk growing the content BEFORE that scroll event is processed.
@@ -190,8 +193,8 @@ describe('MessageList', () => {
     expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
   });
 
-  it('still detects a genuine scrollbar-drag-away during active streaming', () => {
-    renderList({ turn: turnWith({ status: 'streaming' }) });
+  it('still detects a genuine scrollbar-drag-away during active streaming', async () => {
+    await renderList({ turn: turnWith({ status: 'streaming' }) });
     const container = screen.getByTestId('messages-container');
     // Let the mount's own programmatic scroll(s) resolve naturally first.
     fireEvent.scroll(container);

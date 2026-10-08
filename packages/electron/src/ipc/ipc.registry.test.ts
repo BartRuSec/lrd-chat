@@ -440,6 +440,7 @@ describe('AI IPC Handlers', () => {
     const handler = getStreamHandler();
     const event = fakeEvent();
     mockSettings.selectedModel = 'requested-model';
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await handler(event, {
       sessionId: 's-model-req',
@@ -453,6 +454,8 @@ describe('AI IPC Handlers', () => {
     await handler(event2, { sessionId: 's-model-none', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }] });
     expect(eventsOfType(event2.sender.send, 'done')).toHaveLength(0);
     expect(eventsOfType(event2.sender.send, 'error')[0].kind).toBe('no-model');
+    expect(consoleError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
+    consoleError.mockRestore();
   });
 
   it('ai:stream tolerates a destroyed sender (closed window mid-stream)', async () => {
@@ -484,6 +487,7 @@ describe('AI IPC Handlers', () => {
 
     const handler = getStreamHandler();
     const event = fakeEvent();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await handler(event, {
       sessionId: 's-recheck',
@@ -493,6 +497,8 @@ describe('AI IPC Handlers', () => {
 
     expect(eventsOfType(event.sender.send, 'error')).toHaveLength(1);
     expect(mockRefreshConnectionState).toHaveBeenCalledTimes(1);
+    expect(consoleError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
+    consoleError.mockRestore();
   });
 
   it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {

@@ -299,7 +299,7 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
             <Select
               labelId="local-embeddings-model-label"
               label="Local model"
-              value={localEmbeddingsModelId}
+              value={selected ? localEmbeddingsModelId : ''}
               onChange={(e) => guardedSwitch({ kind: 'local-model', value: e.target.value })}
               inputProps={{ 'aria-label': 'Local model' }}
             >
