@@ -29,7 +29,9 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragCounter = useRef(0);
   const { sendMessage, turn } = useChat();
-  const { reasoningControlEnabled, reasoningEnabled, updateSetting } = useSettings();
+  const { settings, update: updateSetting } = useSettings();
+  const reasoningControlEnabled = settings?.reasoningControlEnabled;
+  const reasoningEnabled = settings?.reasoningEnabled;
   // MCP attachment extraction can take seconds before the stream opens.
   const isPreparing = turn?.status === 'preparing';
   const addPendingFiles = useChatStore((s) => s.addPendingFiles);

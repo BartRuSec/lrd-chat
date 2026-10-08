@@ -10,7 +10,7 @@ import { queryClient } from '../utils/queryClient';
 import { messagesQueryKey } from '../hooks/useMessages';
 import { useSessionStore } from './sessionStore';
 import { expandCategoryIfCollapsed } from '../hooks/useCategories';
-import { fetchSettings } from '../hooks/useBackendSettings';
+import { fetchSettings } from '../hooks/useSettings';
 import { buildContextWindow } from '../utils/messageWindow';
 import {
   applyStreamEvent as reduceTurn,

@@ -3,7 +3,7 @@ import ChatBubble from '../atoms/ChatBubble';
 import MarkdownRenderer from './MarkdownRenderer';
 import ToolCallList from './ToolCallList';
 import ArtifactList from './ArtifactList';
-import { useBackendSettings } from '../../hooks/useBackendSettings';
+import { useSettings } from '../../hooks/useSettings';
 import { answerText, toolBlocks, type TurnState } from '../../utils/turnReducer';
 
 interface AssistantTurnProps {
@@ -25,7 +25,7 @@ interface AssistantTurnProps {
  * here is the answer itself.
  */
 const AssistantTurn: React.FC<AssistantTurnProps> = ({ turn }) => {
-  const selectedModel = useBackendSettings().settings?.selectedModel ?? '';
+  const selectedModel = useSettings().settings?.selectedModel ?? '';
   const tools = toolBlocks(turn);
   const text = answerText(turn);
   const isStreaming = turn.status === 'streaming' || turn.status === 'thinking' || turn.status === 'preparing';

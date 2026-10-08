@@ -14,7 +14,7 @@ import {
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 import type { Category, CategoryContentInput } from '../../types';
 import { useCategories } from '../../hooks/useCategories';
-import { useSettings, isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
+import { useSettings } from '../../hooks/useSettings';
 
 export interface CategoryDialogProps {
   open: boolean;
@@ -46,7 +46,7 @@ interface CategoryDialogFormProps {
 
 const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, category, onSubmit }) => {
   const { categories } = useCategories();
-  const settings = useSettings();
+  const { settings } = useSettings();
   const [name, setName] = useState(category?.name ?? '');
   const [description, setDescription] = useState(category?.description ?? '');
 
@@ -59,8 +59,9 @@ const CategoryDialogForm: React.FC<CategoryDialogFormProps> = ({ onClose, catego
   // is off — the switch is HIDDEN outright rather than shown disabled-with-tooltip, since
   // the user categorically cannot use it right now (this was an explicit correction: a
   // disabled control the user can never enable belongs off the screen, not greyed out on it).
-  const embeddingsReady = isEmbeddingsReady(settings);
-  const autoClassifyReady = isAutoClassifyEnabled(settings);
+  // Both derived in the main process (`SettingsSnapshot`) — unloaded reads as not ready.
+  const embeddingsReady = settings?.embeddingsReady ?? false;
+  const autoClassifyReady = settings?.autoClassifyActive ?? false;
   // A brand-new category defaults to Auto-classify ON whenever it's actually usable — an
   // existing category always keeps its saved value. Never defaults ON past the cap, since
   // that would propose a state the save is guaranteed to reject. `null` = the switch is

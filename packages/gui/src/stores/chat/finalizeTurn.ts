@@ -1,6 +1,6 @@
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useSessionStore } from '../sessionStore';
-import { fetchSettings } from '../../hooks/useBackendSettings';
+import { fetchSettings } from '../../hooks/useSettings';
 import { useUiStore } from '../uiStore';
 import { isNewChatName } from '../../utils/naming';
 import { formatGenerationError } from '../../utils/generationErrors';

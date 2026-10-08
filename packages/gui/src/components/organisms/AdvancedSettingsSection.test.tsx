@@ -3,9 +3,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import AdvancedSettingsSection from './AdvancedSettingsSection';
 
 const updateSetting = vi.fn();
-const settings = { exposeAttachmentPaths: true, reasoningControlEnabled: false, updateSetting };
+const settings = { exposeAttachmentPaths: true, reasoningControlEnabled: false };
 
-vi.mock('../../hooks/useSettings', () => ({ useSettings: () => settings }));
+vi.mock('../../hooks/useSettings', () => ({ useSettings: () => ({ settings, update: updateSetting }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();

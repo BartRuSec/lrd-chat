@@ -14,7 +14,9 @@ import InfoTooltip from '../atoms/InfoTooltip';
  * per-server opt-out lives with the server, in the MCP Servers section.
  */
 const AdvancedSettingsSection: React.FC = () => {
-  const { exposeAttachmentPaths, reasoningControlEnabled, updateSetting } = useSettings();
+  const { settings, update: updateSetting } = useSettings();
+  const exposeAttachmentPaths = settings?.exposeAttachmentPaths;
+  const reasoningControlEnabled = settings?.reasoningControlEnabled;
 
   return (
     <SettingsSection title="Advanced">

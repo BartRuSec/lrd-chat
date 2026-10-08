@@ -26,7 +26,7 @@ import CategoryIcon from '@mui/icons-material/Category';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
-import { useSettings, isAutoClassifyEnabled } from '../../hooks/useSettings';
+import { useSettings } from '../../hooks/useSettings';
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
@@ -126,8 +126,9 @@ const Sidebar: React.FC = () => {
     setCategoryContent,
     classifyAll,
   } = useCategories();
-  const settings = useSettings();
-  const autoClassifyReady = isAutoClassifyEnabled(settings);
+  const { settings } = useSettings();
+  // Derived in the main process (`SettingsSnapshot`) — unloaded reads as off.
+  const autoClassifyReady = settings?.autoClassifyActive ?? false;
   const showToast = useUiStore((s) => s.showToast);
   const sidebarOpen = useUiStore((s) => s.sidebarOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);

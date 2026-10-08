@@ -42,8 +42,8 @@ vi.mock('../../hooks/useConnection', () => ({
   checkConnection: (...args: unknown[]) => mockCheckConnection(...args),
 }));
 
-vi.mock('../../hooks/useBackendSettings', () => ({
-  useBackendSettings: () => ({ settings: { selectedModel: mockStoreState.selectedModel } }),
+vi.mock('../../hooks/useSettings', () => ({
+  useSettings: () => ({ settings: { selectedModel: mockStoreState.selectedModel } }),
   updateBackendSettings: (...args: unknown[]) => mockUpdateBackendSettings(...args),
 }));
 

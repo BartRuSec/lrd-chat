@@ -146,16 +146,25 @@ export const getEmbeddingsConfig = (): EmbeddingsConfig => {
 };
 
 /**
- * What the renderer receives: the settings plus live device state derived
- * here, so the renderer never has to correlate two async reads (the model id
- * and whether that model is on disk arrive together).
+ * What the renderer receives: the settings plus live state derived here, so
+ * the renderer never has to correlate async reads (the model id and whether
+ * that model is on disk arrive together) or re-implement readiness rules.
  */
-export const toSnapshot = (settings: AppSettings): SettingsSnapshot => ({
-  ...settings,
-  localEmbeddingsModelReady: Boolean(
+export const toSnapshot = (settings: AppSettings): SettingsSnapshot => {
+  const localEmbeddingsModelReady = Boolean(
     settings.localEmbeddingsModelId && isModelDownloaded(settings.localEmbeddingsModelId),
-  ),
-});
+  );
+  const embeddingsReady =
+    settings.embeddingsProvider === 'api'
+      ? settings.apiType === 'openai' && Boolean(settings.embeddingsModel?.trim())
+      : localEmbeddingsModelReady;
+  return {
+    ...settings,
+    localEmbeddingsModelReady,
+    embeddingsReady,
+    autoClassifyActive: settings.autoClassifyEnabled !== false && embeddingsReady,
+  };
+};
 
 // The three settings that change WHICH backend the app talks to — a write
 // to any of them invalidates the main process's cached connection state, so

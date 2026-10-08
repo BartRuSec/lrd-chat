@@ -1,69 +1,78 @@
-import { useBackendSettings } from './useBackendSettings';
-import type { SettingsSnapshot } from '../types';
+import { useCallback, useEffect, useState } from 'react';
+import type { Settings, SettingsSnapshot } from '../types';
+import { eventsChannel, subscribeDataChanged } from '../utils/eventsChannel';
 
 /**
- * Placeholder shown by consumers BEFORE the main process has answered (gate
- * on `settingsLoaded`). Empty values, not defaults — the defaults live in the
- * main process (`DEFAULT_SETTINGS`).
+ * Read/write access to the settings the main process owns — NOT a zustand
+ * store and NOT a shared cache: the main process is the single source of
+ * truth, and each mounted `useSettings` keeps plain component state —
+ * fetch `settings:get` on mount, re-fetch on the main process's
+ * `data:changed` broadcast (domain `settings`). Every write round-trips
+ * through `settings:update` / `settings:reset` and patches nothing locally;
+ * the broadcast is what re-reads the views. Nothing is optimistic.
+ *
+ * The response is a `SettingsSnapshot`: the settings plus
+ * `localEmbeddingsModelReady`, derived by the main process, so the model id
+ * and whether that model is on disk always arrive together.
+ *
+ * Non-React callers (stores) use `fetchSettings` / `updateBackendSettings` —
+ * plain IPC, no state.
  */
-const UNLOADED: SettingsSnapshot = {
-  apiEndpoint: '',
-  systemPrompt: '',
-  temperature: 0,
-  maxTokens: 0,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelReady: false,
+
+/**
+ * Reads the current settings from the main process. Non-throwing for the
+ * non-React read path: a failed read resolves `null` (and logs) — the caller
+ * degrades (no endpoint, no apiType) instead of rejecting.
+ */
+export const fetchSettings = async (): Promise<SettingsSnapshot | null> => {
+  try {
+    return await eventsChannel().getSettings();
+  } catch (e) {
+    console.error('Failed to load settings from main process:', e);
+    return null;
+  }
 };
 
 /**
- * Facade over the backend-owned settings (`useBackendSettings`) — spreads the
- * snapshot (or the UNLOADED placeholders) so consumers can destructure fields
- * directly. Connection state is NOT part of this: it is a main-process-owned
- * domain now, read through `useConnection` (`hooks/useConnection.ts`).
+ * Writes a partial through the main process. The main process's
+ * `data:changed` broadcast re-reads the mounted views; resolves with the
+ * write's own response (always fresh — the main process computes it after
+ * the commit).
  */
+export const updateBackendSettings = async (partial: Partial<Settings>): Promise<SettingsSnapshot> =>
+  eventsChannel().updateSettings(partial);
+
+/** Restores the defaults through the main process; see `updateBackendSettings` for the refresh path. */
+const resetBackendSettings = async (): Promise<SettingsSnapshot> => eventsChannel().resetSettings();
+
 export const useSettings = () => {
-  const { settings, loaded, update, reset, refresh } = useBackendSettings();
+  const [settings, setSettings] = useState<SettingsSnapshot | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const refresh = useCallback((): Promise<void> =>
+    fetchSettings().then((next) => {
+      if (next) setSettings(next); // a failed read keeps the previous value — it must never blank a populated view
+      setLoaded(true);
+    }), []);
+
+  useEffect(() => {
+    void refresh();
+    return subscribeDataChanged((payload) => {
+      if (payload.domain === 'settings') void refresh();
+    });
+  }, [refresh]);
 
   return {
-    /** The raw snapshot — `null` until the first response lands; consumers that seed `useState` from it must gate on `settingsLoaded` first. */
+    /** `null` until the first response from the main process lands. */
     settings,
-    ...(settings ?? UNLOADED),
-    settingsLoaded: loaded,
-    updateSetting: update,
-    resetSettings: reset,
-    refreshSettings: refresh,
+    loaded,
+    update: async <K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> => {
+      await updateBackendSettings({ [key]: value } as Partial<Settings>);
+    },
+    reset: async (): Promise<void> => {
+      await resetBackendSettings();
+    },
+    /** Re-reads from the main process — call after something outside `settings:*` changed derived state (model downloaded/deleted). */
+    refresh,
   };
 };
-
-/**
- * Whether SOME embeddings backend is currently usable — drives whether
- * `CategoryDialog`'s Auto-classify switch is shown at all (hidden, not
- * disabled, when this is false; the user's explicit correction over a
- * disabled-with-tooltip control).
- */
-export const isEmbeddingsReady = (settings: {
-  embeddingsProvider?: 'local' | 'api';
-  localEmbeddingsModelReady: boolean;
-  apiType: 'openai' | 'anthropic';
-  embeddingsModel?: string;
-}): boolean =>
-  settings.embeddingsProvider === 'api'
-    ? settings.apiType === 'openai' && Boolean(settings.embeddingsModel?.trim())
-    : settings.localEmbeddingsModelReady;
-
-/**
- * Whether auto-classification is actually usable RIGHT NOW — the master switch is on (or
- * unset, default-on) AND some embeddings backend is ready. Drives whether the Sidebar's
- * "Autoclassify" button and `CategoryDialog`'s per-category switch show at all. A stored
- * `autoClassifyEnabled: true` with no embeddings configured still reads as off here — the
- * master switch itself is shown disabled (not hidden) in that case, since it lives inside
- * the embeddings settings section where the fix is right there.
- */
-export const isAutoClassifyEnabled = (settings: {
-  autoClassifyEnabled?: boolean;
-  embeddingsProvider?: 'local' | 'api';
-  localEmbeddingsModelReady: boolean;
-  apiType: 'openai' | 'anthropic';
-  embeddingsModel?: string;
-}): boolean => settings.autoClassifyEnabled !== false && isEmbeddingsReady(settings);

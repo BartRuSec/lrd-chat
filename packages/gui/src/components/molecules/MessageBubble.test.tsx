@@ -2,20 +2,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import MessageBubble from './MessageBubble';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import type { SettingsSnapshot } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
+import { settingsSnapshot } from '../../test/settingsSnapshot';
 
-const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: '',
-  temperature: 0.7,
-  maxTokens: 4096,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelReady: false,
-  ...overrides,
-});
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { createTurn } from '../../utils/turnReducer';

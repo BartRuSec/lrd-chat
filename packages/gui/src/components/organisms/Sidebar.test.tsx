@@ -2,20 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import Sidebar from './Sidebar';
-import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE, DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import type { SettingsSnapshot } from '../../types';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
 import { setEventsChannel } from '../../test/eventsChannel';
-
-const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: '',
-  temperature: 0.7,
-  maxTokens: 4096,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelReady: false,
-  ...overrides,
-});
+import { settingsSnapshot } from '../../test/settingsSnapshot';
 
 /** Session → category assignment (the Sidebar reads it from useSessions now). */
 const mockSetSessionCategory = vi.fn(() => Promise.resolve());

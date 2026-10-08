@@ -225,6 +225,40 @@ describe('settings (main-process owner)', () => {
       expect(channel('settings:update')({ temperature: 0.1 }).localEmbeddingsModelReady).toBe(true);
       expect(channel('settings:reset')()).toHaveProperty('localEmbeddingsModelReady');
       expect(state.settings).not.toHaveProperty('localEmbeddingsModelReady');
+      expect(state.settings).not.toHaveProperty('embeddingsReady');
+      expect(state.settings).not.toHaveProperty('autoClassifyActive');
+    });
+
+    describe('embeddingsReady / autoClassifyActive', () => {
+      const snap = (partial: Record<string, unknown>, modelDownloaded = false) => {
+        mockIsModelDownloaded.mockReturnValue(modelDownloaded);
+        state.settings = { localEmbeddingsModelId: 'm', ...partial };
+        return toSnapshot(getSettings());
+      };
+
+      it('local provider is ready exactly when its model is on disk', () => {
+        expect(snap({ embeddingsProvider: 'local' }, true).embeddingsReady).toBe(true);
+        expect(snap({ embeddingsProvider: 'local' }, false).embeddingsReady).toBe(false);
+      });
+
+      it('api provider needs an OpenAI-type endpoint and a non-blank model name', () => {
+        expect(snap({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: 'text-embedding-3-small' }).embeddingsReady).toBe(true);
+        expect(snap({ embeddingsProvider: 'api', apiType: 'anthropic', embeddingsModel: 'x' }).embeddingsReady).toBe(false);
+        expect(snap({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: '   ' }).embeddingsReady).toBe(false);
+        expect(snap({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: undefined }).embeddingsReady).toBe(false);
+      });
+
+      it('an api provider is ready regardless of whether the local model is on disk', () => {
+        expect(snap({ embeddingsProvider: 'api', apiType: 'openai', embeddingsModel: 'm' }, false).embeddingsReady).toBe(true);
+      });
+
+      it('autoClassifyActive is the master switch (unset = on) AND embeddingsReady', () => {
+        expect(snap({ embeddingsProvider: 'local', autoClassifyEnabled: undefined }, true).autoClassifyActive).toBe(true);
+        expect(snap({ embeddingsProvider: 'local', autoClassifyEnabled: true }, true).autoClassifyActive).toBe(true);
+        expect(snap({ embeddingsProvider: 'local', autoClassifyEnabled: false }, true).autoClassifyActive).toBe(false);
+        // switch on, but nothing usable: still off
+        expect(snap({ embeddingsProvider: 'local', autoClassifyEnabled: true }, false).autoClassifyActive).toBe(false);
+      });
     });
   });
 });

@@ -32,10 +32,10 @@ const mockSettings = {
     embeddingsModel: '',
   },
   // loadSettings() has "resolved" — required so the panel renders at all
-  // (the shell early-returns a spinner until settingsLoaded).
-  settingsLoaded: true,
-  updateSetting: mockUpdateSetting,
-  resetSettings: mockResetSettings,
+  // (the shell early-returns a spinner until loaded).
+  loaded: true,
+  update: mockUpdateSetting,
+  reset: mockResetSettings,
 };
 
 vi.mock('../../hooks/useSettings', async (importOriginal) => ({
@@ -308,7 +308,7 @@ describe('SettingsPanel', () => {
     // and blurring must still push '' through, so the keychain file is
     // actually removed rather than silently keeping the stale key.
     mockSettings.settings.apiKey = 'sk-existing';
-    mockSettings.settingsLoaded = true;
+    mockSettings.loaded = true;
     try {
       await renderSettled(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
@@ -318,7 +318,7 @@ describe('SettingsPanel', () => {
       await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', ''));
     } finally {
       mockSettings.settings.apiKey = DEFAULT_API_ENDPOINT;
-      mockSettings.settingsLoaded = true;
+      mockSettings.loaded = true;
     }
   });
 
@@ -327,7 +327,7 @@ describe('SettingsPanel', () => {
     // only renders once settingsLoaded, so the key field always starts from
     // the restored (possibly empty) value; no separate "loaded" guard.
     mockSettings.settings.apiKey = '';
-    mockSettings.settingsLoaded = true;
+    mockSettings.loaded = true;
     try {
       await renderSettled(<SettingsPanel />);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
@@ -337,7 +337,7 @@ describe('SettingsPanel', () => {
       await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', 'sk-new'));
     } finally {
       mockSettings.settings.apiKey = DEFAULT_API_ENDPOINT;
-      mockSettings.settingsLoaded = true;
+      mockSettings.loaded = true;
     }
   });
 

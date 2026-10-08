@@ -207,7 +207,7 @@ export type ApiType = 'openai' | 'anthropic';
  * through the `@lrdchat-electron/*` alias, the same way `LRDChatAPI` below
  * comes from `@lrdchat-electron/preload`); this re-export keeps every
  * existing `import type { Settings } from '../types'` working. The renderer
- * reads them through `useBackendSettings` — it keeps no copy of the fields in
+ * reads them through `useSettings` — it keeps no copy of the fields in
  * a store and no `localStorage`-persisted default.
  */
 export type { AppSettings as Settings, SettingsSnapshot } from '@lrdchat-electron/settings/settings.types';

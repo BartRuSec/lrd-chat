@@ -4,22 +4,21 @@ import { renderSettled } from '../../test/renderSettled';
 import EmbeddingsSettingsSection from './EmbeddingsSettingsSection';
 import type { LocalEmbeddingModelStatus } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
+import { settingsSnapshot as buildSnapshot } from '../../test/settingsSnapshot';
 
 const MODELS: LocalEmbeddingModelStatus[] = [
   { id: 'Xenova/multilingual-e5-small', label: 'Multilingual (recommended)', approxSizeMb: 118, languageNote: '~100 languages', downloaded: false },
   { id: 'Xenova/all-MiniLM-L6-v2', label: 'English (smallest)', approxSizeMb: 23, languageNote: 'English', downloaded: true },
 ];
 
-const settingsSnapshot = (ready: boolean) => ({
-  apiEndpoint: '',
-  systemPrompt: '',
-  temperature: 0,
-  maxTokens: 0,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
-  localEmbeddingsModelReady: ready,
-});
+const settingsSnapshot = (ready: boolean) =>
+  buildSnapshot({
+    temperature: 0,
+    maxTokens: 0,
+    embeddingsProvider: 'local',
+    localEmbeddingsModelId: 'Xenova/multilingual-e5-small',
+    localEmbeddingsModelReady: ready,
+  });
 
 const mockListModels = vi.fn().mockResolvedValue(MODELS);
 const mockGetSettings = vi.fn();

@@ -66,8 +66,8 @@ export interface AppSettings {
   /**
    * Master on/off for embedding-based auto-classification — both the automatic per-turn
    * classify and the "Autoclassify" button. Default `true`. Independent of, and layered on
-   * top of, `isEmbeddingsReady()` — see `isAutoClassifyEnabled()` in the GUI's
-   * `hooks/useSettings.ts`.
+   * top of, embeddings readiness — the combination the renderer reads is
+   * `SettingsSnapshot.autoClassifyActive`.
    */
   autoClassifyEnabled?: boolean;
 }
@@ -85,6 +85,19 @@ export interface AppSettings {
 export interface SettingsSnapshot extends AppSettings {
   /** Whether `localEmbeddingsModelId` is downloaded on disk. */
   localEmbeddingsModelReady: boolean;
+  /**
+   * Whether SOME embeddings backend is usable right now: the API provider
+   * needs an OpenAI-type endpoint and a model name, the local provider needs
+   * its model on disk. Drives whether `CategoryDialog`'s Auto-classify switch
+   * is shown at all.
+   */
+  embeddingsReady: boolean;
+  /**
+   * Whether auto-classification is actually usable right now: the master
+   * switch is on (or unset — default-on) AND `embeddingsReady`. Drives the
+   * Sidebar's "Autoclassify" button and the per-category switch.
+   */
+  autoClassifyActive: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

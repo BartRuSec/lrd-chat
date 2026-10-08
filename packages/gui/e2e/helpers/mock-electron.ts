@@ -98,7 +98,7 @@ function __normalizeMaxToolCalls(v) {
 }
 
 // The mock's on-disk settings (mirrors the main-process DEFAULT_SETTINGS —
-// the renderer reads them via getSettings() through useBackendSettings).
+// the renderer reads them via getSettings() through useSettings).
 const __DEFAULT_SETTINGS = {
   apiEndpoint: 'http://localhost:8000/v1',
   systemPrompt: '',
@@ -454,12 +454,25 @@ window.electron = {
     return Promise.resolve({ ...session });
   },
 
-  // ── settings (main-process owner; the renderer reads them via useBackendSettings) ──
+  // ── settings (main-process owner; the renderer reads them via useSettings) ──
   // Like the real settings:* channels, every response carries the derived
-  // localEmbeddingsModelReady (is the selected local model downloaded).
+  // fields: localEmbeddingsModelReady (is the selected local model downloaded),
+  // embeddingsReady (some embeddings backend is usable) and autoClassifyActive
+  // (the master switch is on AND embeddings are ready) — same rules as main's
+  // toSnapshot.
   __settingsSnapshot() {
-    const m = this.__embedModels.find((x) => x.id === this._settings.localEmbeddingsModelId);
-    return { ...this._settings, localEmbeddingsModelReady: !!(m && m.downloaded) };
+    const st = this._settings;
+    const m = this.__embedModels.find((x) => x.id === st.localEmbeddingsModelId);
+    const localEmbeddingsModelReady = !!(m && m.downloaded);
+    const embeddingsReady = st.embeddingsProvider === 'api'
+      ? st.apiType === 'openai' && !!(st.embeddingsModel && st.embeddingsModel.trim())
+      : localEmbeddingsModelReady;
+    return {
+      ...st,
+      localEmbeddingsModelReady,
+      embeddingsReady,
+      autoClassifyActive: st.autoClassifyEnabled !== false && embeddingsReady,
+    };
   },
   getSettings() {
     return Promise.resolve(this.__settingsSnapshot());

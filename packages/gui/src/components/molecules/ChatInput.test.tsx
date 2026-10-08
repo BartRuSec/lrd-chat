@@ -31,7 +31,7 @@ vi.mock('../../hooks/useChat', () => ({
 }));
 
 vi.mock('../../hooks/useSettings', () => ({
-  useSettings: () => mockSettings,
+  useSettings: () => ({ settings: mockSettings, update: mockSettings.updateSetting }),
 }));
 
 vi.mock('../../stores/sessionStore', () => ({

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import CategoryDialog from './CategoryDialog';
-import type { Category } from '../../types';
+import type { Category, SettingsSnapshot } from '../../types';
 import { setEventsChannel, emitDataChanged } from '../../test/eventsChannel';
+import { settingsSnapshot as buildSnapshot } from '../../test/settingsSnapshot';
 import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
 
 const makeCategory = (over: Partial<Category> = {}): Category => ({
@@ -16,20 +17,20 @@ const makeCategory = (over: Partial<Category> = {}): Category => ({
   ...over,
 });
 
-const settingsSnapshot = (over: Record<string, unknown> = {}) => ({
-  apiEndpoint: '',
-  systemPrompt: '',
-  temperature: 0,
-  maxTokens: 0,
-  selectedModel: '',
-  apiType: 'openai',
-  embeddingsProvider: 'local',
-  localEmbeddingsModelId: '',
-  embeddingsModel: '',
-  localEmbeddingsModelReady: true,
-  autoClassifyEnabled: true,
-  ...over,
-});
+// This dialog's defaults: local provider, model on disk, auto-classify on — so by default
+// embeddings are ready and the switch shows (derived fields come from the shared builder).
+const settingsSnapshot = (over: Partial<SettingsSnapshot> = {}) =>
+  buildSnapshot({
+    apiEndpoint: '',
+    temperature: 0,
+    maxTokens: 0,
+    embeddingsProvider: 'local',
+    localEmbeddingsModelId: '',
+    embeddingsModel: '',
+    localEmbeddingsModelReady: true,
+    autoClassifyEnabled: true,
+    ...over,
+  });
 
 // The dialog's mount-time reads: `settings:get` (embeddings readiness, global
 // auto-classify switch) and `categories:get` (the active-classify cap). Tests

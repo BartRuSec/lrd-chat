@@ -58,12 +58,12 @@ hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring.
 `ipc/ipc.registry.ts`'s `registerAllHandlers` registers this module's
 `SETTINGS_EVENTS` alongside every other channel that needs nothing beyond the
-generic loop. The renderer reads this through `useBackendSettings` (plain
+generic loop. The renderer reads this through `useSettings` (plain
 per-component state — no zustand copy, no local patching; the
 `data:changed` broadcast below is what re-fetches it). The three `settings:*`
 channels return a `SettingsSnapshot` (`AppSettings` + derived
-`localEmbeddingsModelReady`, computed via `embeddings/`'s `isModelDownloaded`
-in `toSnapshot`) — never persisted, not in `SETTING_KEYS`.
+`localEmbeddingsModelReady` (via `embeddings/`'s `isModelDownloaded`),
+`embeddingsReady` and `autoClassifyActive`, all computed in `toSnapshot`) — never persisted, not in `SETTING_KEYS`.
 
 `settings:update` and `settings:reset` call `ipc/ipc.notify.ts`'s
 `notifyChanged('settings')` to every open window — ALWAYS after the

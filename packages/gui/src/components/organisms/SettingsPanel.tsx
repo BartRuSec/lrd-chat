@@ -35,13 +35,13 @@ const DEFAULT_SYSTEM_PROMPT = `You are a helpful assistant. **Follow these rules
  * `AdvancedSettingsSection` organisms.
  */
 const SettingsPanel: React.FC = () => {
-  const { settings, settingsLoaded, updateSetting, resetSettings } = useSettings();
+  const { settings, loaded, update: updateSetting, reset: resetSettings } = useSettings();
 
   // Settings mirror the main process — nothing meaningful renders until the
   // first response lands. The body — which owns every blur-autosave
   // `useState` field — mounts only AFTER load, so the field initializers run
-  // against the real values, never the UNLOADED placeholders.
-  if (!settingsLoaded || !settings) {
+  // against the real values, never empty placeholders.
+  if (!loaded || !settings) {
     return (
       <Box sx={{ p: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
         <CircularProgress size={20} />
@@ -61,10 +61,9 @@ const SettingsPanel: React.FC = () => {
 
 const SettingsPanelBody: React.FC<{
   settings: SettingsSnapshot;
-} & Pick<
-  ReturnType<typeof useSettings>,
-  'updateSetting' | 'resetSettings'
->> = ({ settings, updateSetting, resetSettings }) => {
+  updateSetting: ReturnType<typeof useSettings>['update'];
+  resetSettings: ReturnType<typeof useSettings>['reset'];
+}> = ({ settings, updateSetting, resetSettings }) => {
   const {
     apiEndpoint,
     apiKey,

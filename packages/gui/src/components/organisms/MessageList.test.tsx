@@ -3,20 +3,9 @@ import { screen, fireEvent, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import MessageList from './MessageList';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
-import type { Message, SettingsSnapshot } from '../../types';
+import type { Message } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-
-const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: '',
-  temperature: 0.7,
-  maxTokens: 4096,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelReady: false,
-  ...overrides,
-});
+import { settingsSnapshot } from '../../test/settingsSnapshot';
 
 const mockMessages: Message[] = [
   { id: 'm1', sessionId: 's1', role: 'user', content: 'Hello', createdAt: 1 },

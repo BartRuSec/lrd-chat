@@ -1,107 +1,180 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook } from '@testing-library/react';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import { useSettings, isEmbeddingsReady, isAutoClassifyEnabled } from './useSettings';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { useSettings, fetchSettings } from './useSettings';
+import type { SettingsSnapshot } from '../types';
+import { setEventsChannel, emitDataChanged } from '../test/eventsChannel';
+import { settingsSnapshot } from '../test/settingsSnapshot';
 
-const mockBackendSettings: { current: Record<string, unknown> | null } = {
-  current: {
-    apiEndpoint: DEFAULT_API_ENDPOINT,
-    apiKey: '',
-    systemPrompt: 'You are a helpful assistant.',
-    temperature: 0.7,
-    maxTokens: 4096,
-    selectedModel: '',
-    apiType: 'openai',
-    localEmbeddingsModelReady: true,
-  },
-};
-
-const mockUpdate = vi.fn();
-const mockReset = vi.fn();
-const mockRefresh = vi.fn();
-
-vi.mock('./useBackendSettings', () => ({
-  useBackendSettings: () => ({
-    settings: mockBackendSettings.current,
-    loaded: mockBackendSettings.current !== null,
-    update: mockUpdate,
-    reset: mockReset,
-    refresh: mockRefresh,
-  }),
-}));
-
-describe('useSettings hook (thin facade over useBackendSettings)', () => {
+describe('useSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockBackendSettings.current = {
-      apiEndpoint: DEFAULT_API_ENDPOINT,
-      apiKey: '',
-      systemPrompt: 'You are a helpful assistant.',
-      temperature: 0.7,
-      maxTokens: 4096,
-      selectedModel: '',
-      apiType: 'openai',
-      localEmbeddingsModelReady: true,
-    };
   });
 
-  it('spreads the snapshot fields (apiEndpoint, apiKey, …)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is unloaded (no fabricated defaults) until the main process answers, then loads on mount', async () => {
+    const mockGet = vi.fn().mockResolvedValue(settingsSnapshot({ temperature: 0.9 }));
+    setEventsChannel({ getSettings: mockGet });
+
     const { result } = renderHook(() => useSettings());
-    expect(result.current.apiEndpoint).toBe(DEFAULT_API_ENDPOINT);
-    expect(result.current.apiKey).toBe('');
-    expect(result.current.systemPrompt).toBe('You are a helpful assistant.');
-    expect(result.current.temperature).toBe(0.7);
-    expect(result.current.maxTokens).toBe(4096);
-    expect(result.current.selectedModel).toBe('');
-    expect(result.current.apiType).toBe('openai');
+    expect(result.current.settings).toBeNull();
+    expect(result.current.loaded).toBe(false);
+
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.settings?.temperature).toBe(0.9);
+    expect(mockGet).toHaveBeenCalledTimes(1);
   });
 
-  it('exposes the main-process embeddings readiness and loaded state', () => {
+  it('REGRESSION: the model id and its on-disk readiness arrive together, so a downloaded model is active right after load', async () => {
+    setEventsChannel({
+      getSettings: vi.fn().mockResolvedValue(
+        settingsSnapshot({ localEmbeddingsModelId: 'Xenova/multilingual-e5-small', localEmbeddingsModelReady: true }),
+      ),
+    });
+
     const { result } = renderHook(() => useSettings());
-    expect(result.current.localEmbeddingsModelReady).toBe(true);
-    expect(result.current.settingsLoaded).toBe(true);
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+
+    expect(result.current.settings?.localEmbeddingsModelId).toBe('Xenova/multilingual-e5-small');
+    expect(result.current.settings?.localEmbeddingsModelReady).toBe(true);
   });
 
-  it('maps update/reset/refresh to the backend-settings round trip', () => {
+  it('marks loaded even when getSettings rejects, leaving settings null', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    setEventsChannel({ getSettings: vi.fn().mockRejectedValue(new Error('ipc down')) });
+
     const { result } = renderHook(() => useSettings());
-    expect(result.current.updateSetting).toBe(mockUpdate);
-    expect(result.current.resetSettings).toBe(mockReset);
-    expect(result.current.refreshSettings).toBe(mockRefresh);
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.settings).toBeNull();
   });
 
-  it('no longer exposes connection state (main-process domain now)', () => {
+  it('update round-trips through IPC and the data:changed broadcast re-reads the view (not optimistic)', async () => {
+    // Mirrors the main process: the write lands on the "disk" copy first,
+    // then the post-write `data:changed` broadcast is what makes the view
+    // re-read (the write's own response is not the view's source).
+    let onDisk = settingsSnapshot();
+    const mockGet = vi.fn(async () => onDisk);
+    const mockUpdate = vi.fn(async (partial: Partial<SettingsSnapshot>) => {
+      onDisk = { ...onDisk, ...partial };
+      emitDataChanged({ domain: 'settings' });
+      return onDisk;
+    });
+    setEventsChannel({ getSettings: mockGet, updateSettings: mockUpdate });
+
     const { result } = renderHook(() => useSettings());
-    expect(result.current).not.toHaveProperty('connectionStatus');
-    expect(result.current).not.toHaveProperty('checkBackendConnection');
-    expect(result.current).not.toHaveProperty('switchModel');
-    expect(result.current).not.toHaveProperty('testConnection');
-    expect(result.current).not.toHaveProperty('resetForEndpointSwitch');
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.settings?.temperature).toBe(0.7);
+
+    await act(async () => {
+      await result.current.update('temperature', 1.2);
+    });
+
+    expect(mockUpdate).toHaveBeenCalledWith({ temperature: 1.2 });
+    await waitFor(() => expect(result.current.settings?.temperature).toBe(1.2));
   });
 
-  it('falls back to empty placeholders (not defaults) before the main process answers', () => {
-    mockBackendSettings.current = null;
+  it('update("apiKey") round-trips the key through IPC and surfaces the decrypted key', async () => {
+    let onDisk = settingsSnapshot();
+    const mockGet = vi.fn(async () => onDisk);
+    const mockUpdate = vi.fn(async (partial: Partial<SettingsSnapshot>) => {
+      onDisk = { ...onDisk, ...partial };
+      emitDataChanged({ domain: 'settings' });
+      return onDisk;
+    });
+    setEventsChannel({ getSettings: mockGet, updateSettings: mockUpdate });
+
     const { result } = renderHook(() => useSettings());
-    expect(result.current.settingsLoaded).toBe(false);
-    expect(result.current.apiEndpoint).toBe('');
-    expect(result.current.localEmbeddingsModelReady).toBe(false);
-  });
-});
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.update('apiKey', 'sk-secret');
+    });
 
-describe('isEmbeddingsReady / isAutoClassifyEnabled', () => {
-  it('local provider is ready when the model is downloaded', () => {
-    expect(isEmbeddingsReady({ embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(true);
-    expect(isEmbeddingsReady({ embeddingsProvider: 'local', localEmbeddingsModelReady: false, apiType: 'openai' })).toBe(false);
+    expect(mockUpdate).toHaveBeenCalledWith({ apiKey: 'sk-secret' });
+    await waitFor(() => expect(result.current.settings?.apiKey).toBe('sk-secret'));
   });
 
-  it('api provider needs an OpenAI-type backend and a configured model', () => {
-    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'openai', embeddingsModel: 'text-embedding-3-small' })).toBe(true);
-    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'anthropic', embeddingsModel: 'text-embedding-3-small' })).toBe(false);
-    expect(isEmbeddingsReady({ embeddingsProvider: 'api', localEmbeddingsModelReady: false, apiType: 'openai', embeddingsModel: '  ' })).toBe(false);
+  it('reset round-trips and takes the readiness the main process reports', async () => {
+    let onDisk = settingsSnapshot();
+    const mockGet = vi.fn(async () => onDisk);
+    const mockReset = vi.fn(async () => {
+      onDisk = settingsSnapshot({ localEmbeddingsModelReady: true });
+      emitDataChanged({ domain: 'settings' });
+      return onDisk;
+    });
+    setEventsChannel({ getSettings: mockGet, resetSettings: mockReset });
+
+    const { result } = renderHook(() => useSettings());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(async () => {
+      await result.current.reset();
+    });
+
+    expect(mockReset).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.settings?.localEmbeddingsModelReady).toBe(true));
   });
 
-  it('auto-classify is on by default and needs embeddings readiness', () => {
-    expect(isAutoClassifyEnabled({ autoClassifyEnabled: undefined, embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(true);
-    expect(isAutoClassifyEnabled({ autoClassifyEnabled: true, embeddingsProvider: 'local', localEmbeddingsModelReady: false, apiType: 'openai' })).toBe(false);
-    expect(isAutoClassifyEnabled({ autoClassifyEnabled: false, embeddingsProvider: 'local', localEmbeddingsModelReady: true, apiType: 'openai' })).toBe(false);
+  it('a data:changed broadcast from main makes the view re-read', async () => {
+    const mockGet = vi
+      .fn()
+      .mockResolvedValueOnce(settingsSnapshot({ selectedModel: 'm1' }))
+      .mockResolvedValueOnce(settingsSnapshot({ selectedModel: 'm2' }));
+    setEventsChannel({ getSettings: mockGet });
+
+    const { result } = renderHook(() => useSettings());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.settings?.selectedModel).toBe('m1');
+
+    act(() => {
+      emitDataChanged({ domain: 'settings' });
+    });
+    await waitFor(() => expect(result.current.settings?.selectedModel).toBe('m2'));
+  });
+
+  it('ignores data:changed for other domains', async () => {
+    const mockGet = vi.fn().mockResolvedValue(settingsSnapshot());
+    setEventsChannel({ getSettings: mockGet });
+
+    renderHook(() => useSettings());
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      emitDataChanged({ domain: 'sessions' });
+      emitDataChanged({ domain: 'mcp', sessionId: 'sess-1' });
+    });
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+  });
+
+  it('refresh re-reads from the main process (e.g. after a model download)', async () => {
+    const mockGet = vi
+      .fn()
+      .mockResolvedValueOnce(settingsSnapshot({ localEmbeddingsModelReady: false }))
+      .mockResolvedValueOnce(settingsSnapshot({ localEmbeddingsModelReady: true }));
+    setEventsChannel({ getSettings: mockGet });
+
+    const { result } = renderHook(() => useSettings());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.settings?.localEmbeddingsModelReady).toBe(false);
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(result.current.settings?.localEmbeddingsModelReady).toBe(true);
+  });
+
+  it('each consumer fetches independently; the imperative helper is plain IPC', async () => {
+    const mockGet = vi.fn().mockResolvedValue(settingsSnapshot({ selectedModel: 'm1' }));
+    setEventsChannel({ getSettings: mockGet });
+
+    const a = renderHook(() => useSettings());
+    const b = renderHook(() => useSettings());
+    await waitFor(() => expect(a.result.current.loaded).toBe(true));
+    await waitFor(() => expect(b.result.current.loaded).toBe(true));
+
+    expect(a.result.current.settings?.selectedModel).toBe('m1');
+    expect(b.result.current.settings?.selectedModel).toBe('m1');
+    expect((await fetchSettings())?.selectedModel).toBe('m1');
+    expect(mockGet).toHaveBeenCalledTimes(3); // one read per consumer + one per the helper
   });
 });

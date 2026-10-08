@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { act, render, type RenderOptions, type RenderResult } from '@testing-library/react';
 
 /**
- * `render` that also lets the mount-time backend fetches (`useBackendSettings`,
+ * `render` that also lets the mount-time backend fetches (`useSettings`,
  * `useSessions`, …) resolve inside `act`, so their state updates don't trip
  * React's "not wrapped in act(...)" warning. Await it.
  */

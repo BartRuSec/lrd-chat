@@ -3,20 +3,8 @@ import { screen, fireEvent } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import AssistantTurn from './AssistantTurn';
 import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
-import type { SettingsSnapshot } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
-
-const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({
-  apiEndpoint: DEFAULT_API_ENDPOINT,
-  systemPrompt: '',
-  temperature: 0.7,
-  maxTokens: 4096,
-  selectedModel: '',
-  apiType: 'openai',
-  localEmbeddingsModelReady: false,
-  ...overrides,
-});
+import { settingsSnapshot } from '../../test/settingsSnapshot';
 
 const turnWith = (overrides: Partial<TurnState>): TurnState => ({
   ...createTurn('s1', 't1', 'streaming', 0),

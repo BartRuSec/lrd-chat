@@ -26,8 +26,7 @@ import {
 } from '@lrdchat/constants';
 import type { ApiType, CalibrationEligibility, CalibrationOutcome, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
 import { eventsChannel } from '../../utils/eventsChannel';
-import { useBackendSettings } from '../../hooks/useBackendSettings';
-import { isEmbeddingsReady, isAutoClassifyEnabled } from '../../hooks/useSettings';
+import { useSettings } from '../../hooks/useSettings';
 import SettingsSection from '../atoms/SettingsSection';
 import InfoTooltip from '../atoms/InfoTooltip';
 import CalibrateMatchDialog from './CalibrateMatchDialog';
@@ -94,11 +93,12 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const [thresholdInput, setThresholdInput] = useState(String(matchThreshold));
   const [marginInput, setMarginInput] = useState(String(matchMargin));
 
-  const { settings: backendSettings, refresh: refreshSettings } = useBackendSettings();
-  const localEmbeddingsModelReady = backendSettings?.localEmbeddingsModelReady ?? false;
-  const storedEmbeddingsModel = backendSettings?.embeddingsModel;
-  const embeddingsReady = isEmbeddingsReady({ embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
-  const autoClassifyChecked = isAutoClassifyEnabled({ autoClassifyEnabled, embeddingsProvider, localEmbeddingsModelReady, apiType, embeddingsModel: storedEmbeddingsModel });
+  const { settings: backendSettings, refresh: refreshSettings } = useSettings();
+  // Readiness is derived in the main process (`SettingsSnapshot`), not re-implemented here.
+  const embeddingsReady = backendSettings?.embeddingsReady ?? false;
+  // The switch shows the master setting (the prop reflects a just-toggled value at once) but never
+  // reads "on" while no embeddings backend is usable.
+  const autoClassifyChecked = autoClassifyEnabled && embeddingsReady;
 
   const refreshModels = () => {
     eventsChannel().listLocalEmbeddingModels()

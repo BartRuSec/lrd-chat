@@ -148,7 +148,7 @@ const settingsState = vi.hoisted(() => ({
   apiType: 'openai',
 }));
 
-vi.mock('../hooks/useBackendSettings', () => ({
+vi.mock('../hooks/useSettings', () => ({
   fetchSettings: vi.fn(async () => settingsState),
 }));
 
