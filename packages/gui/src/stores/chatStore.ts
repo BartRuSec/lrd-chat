@@ -25,8 +25,6 @@ import { buildTurnContext, persistAttachments } from './chat/turnContext';
 import { nextNewChatNumber } from '../utils/naming';
 import { useUiStore } from './uiStore';
 
-export { generateSessionTitle, generateTitleWithAI, isTooShortOrGeneric } from './chat/title';
-
 /** Pending-response and toast entries auto-resolve after this TTL. */
 const INDICATOR_TTL_MS = 5 * 60 * 1000;
 
@@ -137,10 +135,10 @@ export const useChatStore = create<ChatState>((set, get) => {
   /** Everything `finalizeTurn` is allowed to touch in this store. */
   const finalizeContext = {
     clearTurn: (sessionId: string) => putTurn(sessionId, null),
-    // Refreshes the session's `messages` query cache BEFORE the settled turn
+    // Primes the session's `messages` query cache BEFORE the settled turn
     // is dropped — so the persisted assistant row is what the list renders
     // the moment the live bubble is removed (no empty flash).
-    loadMessages: async (sessionId: string) => {
+    primeMessages: async (sessionId: string) => {
       try {
         // staleTime: 0 overrides the app's Infinity default: this read must
         // ALWAYS hit the backend — it exists to put the row(s) just written

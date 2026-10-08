@@ -21,7 +21,8 @@ export const FAILED_MARKER = '⚠ Generation failed';
 export interface TurnFinalizeContext {
   /** Drop the settled turn from the per-session map. */
   clearTurn: (sessionId: string) => void;
-  loadMessages: (sessionId: string) => Promise<void>;
+  /** Primes the session's `messages` query cache with the rows just written. */
+  primeMessages: (sessionId: string) => Promise<void>;
   setPendingResponse: (sessionId: string, entry: PendingResponseEntry) => void;
   /** Expands the category if auto-assign moved the session into a collapsed one. */
   expandCategoryIfCollapsed: (categoryId: string) => void;
@@ -117,13 +118,13 @@ export const finalizeTurn = async (turn: TurnState, ctx: TurnFinalizeContext): P
   }
 
   if (isActive) {
-    // Load the persisted messages BEFORE dropping the live turn, so the
+    // Prime the persisted messages BEFORE dropping the live turn, so the
     // in-flight `AssistantTurn` bubble is never removed from the DOM before
     // its persisted replacement is in `messages` to take its place — doing
     // it the other way around shrinks the scrollable content for one render,
     // which can make the browser clamp a scrolled-up viewport back toward
     // the bottom and get misread as the user re-latching to it.
-    await ctx.loadMessages(sessionId);
+    await ctx.primeMessages(sessionId);
     ctx.clearTurn(sessionId);
   } else {
     ctx.clearTurn(sessionId);

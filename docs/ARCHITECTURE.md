@@ -38,7 +38,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 
 ### Window Lifecycle and Title
 
-There is **no system tray** — LRD Chat is a normal desktop app, not a launcher. `ipc/ipc.app.ts` holds only `mainWindowRef` + `setMainWindow`.
+There is **no system tray** — LRD Chat is a normal desktop app, not a launcher.
 
 **Close behavior follows default Electron/OS convention**: there is no custom `win.on('close')` handler, so closing the window hides it on macOS (Dock icon stays, app keeps running) and actually closes it elsewhere. `window-all-closed` only calls `app.quit()` when `process.platform !== 'darwin'` — on macOS the app stays alive with no windows until the user quits via Cmd+Q / the app menu. `app.on('activate')` recreates the window when none exist (e.g. clicking the Dock icon). `before-quit` runs cleanup (disconnects MCP servers, sweeps the workspace, closes the DB) once, whichever path triggered the quit.
 

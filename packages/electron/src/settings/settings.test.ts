@@ -200,7 +200,11 @@ describe('settings (main-process owner)', () => {
   });
 
   describe('settings snapshot (derived device state)', () => {
-    const channel = (name: string) => SETTINGS_EVENTS.find((e) => e.channel === name)!.handler as (...a: unknown[]) => { localEmbeddingsModelReady: boolean };
+    const channel = (name: string) => {
+      const event = SETTINGS_EVENTS.find((e) => e.channel === name);
+      if (!event) throw new Error(`no settings channel '${name}'`);
+      return event.handler as (...a: unknown[]) => { localEmbeddingsModelReady: boolean };
+    };
 
     it('reports localEmbeddingsModelReady from the on-disk check for the stored model id', () => {
       state.settings = { localEmbeddingsModelId: 'Xenova/multilingual-e5-small' };

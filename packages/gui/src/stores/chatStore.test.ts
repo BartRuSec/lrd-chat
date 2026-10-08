@@ -1,11 +1,6 @@
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
-import {
-  useChatStore,
-  generateTitleWithAI,
-  generateSessionTitle,
-  isTooShortOrGeneric,
-  autoResolveIndicators,
-} from './chatStore';
+import { useChatStore, autoResolveIndicators } from './chatStore';
+import { generateTitleWithAI, generateSessionTitle, isTooShortOrGeneric } from './chat/title';
 import { useSessionStore } from './sessionStore';
 import { useUiStore } from './uiStore';
 import type { Session, Message, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';

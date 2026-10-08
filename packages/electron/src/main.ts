@@ -7,7 +7,6 @@ const __dirname = path.dirname(__filename);
 
 import { registerAllHandlers } from './ipc/ipc.registry.js';
 import { refreshConnectionState } from './ai/ai.js';
-import { setMainWindow } from './ipc/ipc.app.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
@@ -50,8 +49,6 @@ function createWindow(): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
-
-  setMainWindow(win);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (EXTERNAL_URL.test(url)) {

@@ -34,6 +34,17 @@ export const createCategory = (name: string): Category => {
 };
 
 /**
+ * The refreshed row after a write. The id was just confirmed to exist and the
+ * calling function is synchronous, so a miss means the write itself lost the
+ * row — surfaced as the same "unknown category id" error its siblings throw.
+ */
+const readBack = (caller: string, id: string): Category => {
+  const row = getCategory(id);
+  if (!row) throw new Error(`${caller}: unknown category id '${id}'`);
+  return row;
+};
+
+/**
  * Renames a category and returns the refreshed row, throwing for unknown
  * ids (same convention every sibling function here already uses). Sessions
  * are untouched — the FK references the id, not the name. Preserves the
@@ -52,9 +63,7 @@ export const renameCategory = (id: string, name: string): Category => {
     active: existing.autoClassifyActive,
     invalidateEmbedding: RENAME_ALWAYS_INVALIDATES,
   });
-  // Non-null: the id was just confirmed to exist above, and nothing else
-  // can have deleted it in between (synchronous, same call).
-  return getCategory(id)!;
+  return readBack('renameCategory', id);
 };
 
 /**
@@ -82,9 +91,7 @@ export const setCategoryContent = (id: string, content: CategoryContentInput): C
     active: content.active,
     invalidateEmbedding: contentChanged(existing, name, description),
   });
-  // Non-null: the id was just confirmed to exist above, and nothing else
-  // can have deleted it in between (synchronous, same call).
-  return getCategory(id)!;
+  return readBack('setCategoryContent', id);
 };
 
 /**
