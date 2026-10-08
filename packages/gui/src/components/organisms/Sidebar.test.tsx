@@ -17,23 +17,6 @@ const settingsSnapshot = (overrides: Partial<SettingsSnapshot> = {}): SettingsSn
   ...overrides,
 });
 
-const mockChatStoreClearChat = vi.fn();
-
-vi.mock('../../stores/chatStore', () => ({
-  useChatStore: {
-    getState: () => ({
-      clearChat: mockChatStoreClearChat,
-    }),
-  },
-}));
-
-const mockChatStore = {
-  getState: () => ({
-    clearChat: mockChatStoreClearChat,
-  }),
-};
-
-
 /** Session → category assignment (the Sidebar reads it from useSessions now). */
 const mockSetSessionCategory = vi.fn(() => Promise.resolve());
 
@@ -301,13 +284,6 @@ describe('Sidebar', () => {
         }),
       },
     }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: vi.fn(),
-        }),
-      },
-    }));
 
     const { default: SidebarModule } = await import('./Sidebar');
 
@@ -327,30 +303,7 @@ describe('Sidebar', () => {
     expect(screen.queryByText('Send a message to create your first chat.')).not.toBeInTheDocument();
   });
 
-  it('single delete calls deleteSession before clearChat for active session', async () => {
-    const { container } = await renderSettled(<Sidebar />);
-
-    const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
-    const menuButton = menuIcons[0]?.closest('button');
-    expect(menuButton).toBeInTheDocument();
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    fireEvent.click(menuButton!);
-
-    fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }));
-
-    await waitFor(() => {
-      // deleteSession is called first, then clearChat for the active session —
-      // no dialog step in between anymore.
-      expect(mockStore.deleteSession).toHaveBeenCalledWith('s1');
-      expect(mockChatStore.getState().clearChat).toHaveBeenCalled();
-      // Verify order: deleteSession must be called before clearChat
-      const deleteCallOrder = mockStore.deleteSession.mock.invocationCallOrder[0];
-      const clearCallOrder = mockChatStoreClearChat.mock.invocationCallOrder[0];
-      expect(deleteCallOrder).toBeLessThan(clearCallOrder);
-    });
-  });
-
-  it('single delete of the active session clears chat and toasts success', async () => {
+  it('single delete of the active session toasts success', async () => {
     const { container } = await renderSettled(<Sidebar />);
 
     const menuIcons = container.querySelectorAll('[data-testid="SessionMenuIcon"]');
@@ -362,7 +315,6 @@ describe('Sidebar', () => {
     await waitFor(() => {
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'success', message: 'Chat deleted' });
     });
-    expect(mockChatStoreClearChat).toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -508,13 +460,6 @@ describe('Sidebar — Collapsed strip', () => {
         }),
       },
     }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
-        }),
-      },
-    }));
     const { default: SidebarModule } = await import('./Sidebar');
     return SidebarModule;
   };
@@ -604,13 +549,6 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
-        }),
-      },
-    }));
 
     const { default: SidebarModule } = await import('./Sidebar');
     await renderSettled(<SidebarModule />);
@@ -659,13 +597,6 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
-        }),
-      },
-    }));
 
     const { default: SidebarModule } = await import('./Sidebar');
     await renderSettled(<SidebarModule />);
@@ -709,13 +640,6 @@ describe('Sidebar — Background Streaming Badges', () => {
           switchSession: vi.fn(),
           setPendingSessionId: vi.fn(),
           promotePendingToActive: vi.fn(),
-        }),
-      },
-    }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
         }),
       },
     }));
@@ -774,13 +698,6 @@ describe('Sidebar — Background Streaming Badges', () => {
         }),
       },
     }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
-        }),
-      },
-    }));
 
     const { default: SidebarModule } = await import('./Sidebar');
     const { container } = await renderSettled(<SidebarModule />);
@@ -831,13 +748,6 @@ describe('Sidebar — Background Streaming Badges', () => {
           switchSession: vi.fn(),
           setPendingSessionId: vi.fn(),
           promotePendingToActive: vi.fn(),
-        }),
-      },
-    }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: mockChatStoreClearChat,
         }),
       },
     }));
@@ -1119,13 +1029,6 @@ describe('Sidebar — drag & drop reorder', () => {
           switchSession: vi.fn(),
           setPendingSessionId: vi.fn(),
           promotePendingToActive: vi.fn(),
-        }),
-      },
-    }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: vi.fn(),
         }),
       },
     }));
@@ -1894,13 +1797,6 @@ describe('Sidebar — category drag & drop', () => {
           setPendingSessionId: vi.fn(),
           promotePendingToActive: vi.fn(),
           setSessionCategory: vi.fn(() => Promise.resolve()),
-        }),
-      },
-    }));
-    vi.doMock('../../stores/chatStore', () => ({
-      useChatStore: {
-        getState: () => ({
-          clearChat: vi.fn(),
         }),
       },
     }));

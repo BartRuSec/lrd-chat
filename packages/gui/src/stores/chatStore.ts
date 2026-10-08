@@ -3,10 +3,11 @@ import type {
   Message,
   PendingResponseEntry,
   FileData,
-  AttachmentMeta,
   StreamEnvelope,
 } from '../types';
 import { eventsChannel } from '../utils/eventsChannel';
+import { queryClient } from '../utils/queryClient';
+import { messagesQueryKey } from '../hooks/useMessages';
 import { useSessionStore } from './sessionStore';
 import { expandCategoryIfCollapsed } from '../hooks/useCategories';
 import { fetchSettings } from '../hooks/useBackendSettings';
@@ -62,9 +63,6 @@ export const autoResolveIndicators = (
 };
 
 interface ChatState {
-  // ── Display state (active session only) ──
-  messages: Message[];
-
   /**
    * In-flight and just-settled generations, one per session — the single
    * source of truth for everything a turn shows: thinking, streaming text,
@@ -72,6 +70,10 @@ interface ChatState {
    * `streamingText` / `isThinking` / `isLoading` / `toolCalls` / `artifacts` /
    * `streamError` / `generatingSessions` fields that had to be kept in sync
    * by hand at every call site.
+   *
+   * The persisted message LIST is not here: it is a TanStack Query cache
+   * (`useMessages`, key `['messages', sessionId]`) refreshed by the main
+   * process's `data:changed` broadcast — no renderer-side mirror.
    */
   turns: Map<string, TurnState>;
 
@@ -105,53 +107,23 @@ interface ChatState {
   composerDraft: { text: string; id: number } | null;
 
   // ── Actions ──
-  loadMessages: (sessionId: string) => Promise<void>;
-  addMessage: (message: Omit<Message, 'createdAt'>) => Promise<Message>;
   sendMessage: (content: string, attachments?: FileData[], reasoningEnabled?: boolean) => Promise<void>;
   /** Applies one main-process stream event. The ONLY stream entry point. */
   applyStreamEvent: (envelope: StreamEnvelope) => void;
-  /** `sessionId`, when known, invalidates any in-flight `loadMessages` for it. */
-  clearChat: (sessionId?: string) => void;
   stopGeneration: (sessionId?: string) => void;
   abortSession: (sessionId: string) => void;
   /**
    * Deletes `message` and everything after it in its session (in place —
    * unlike `forkSession`'s non-destructive copy), and hands its text back to
-   * the composer via `composerDraft`. No-op while that session has an
-   * active turn (the caller also disables the triggering button).
+   * the composer via `composerDraft`. The displayed list shrinks via the
+   * main process's `messages` broadcast, not a local slice. No-op while that
+   * session has an active turn (the caller also disables the triggering
+   * button).
    */
   revertToMessage: (message: Message) => Promise<void>;
 }
 
 export const useChatStore = create<ChatState>((set, get) => {
-  /**
-   * Per-session request sequence, guarding `messages` against out-of-order
-   * async writes. Two independent call sites can issue a `loadMessages` for
-   * the same session (App.tsx on session switch, `finalizeTurn` on settle) —
-   * without this, the IPC round-trip that resolves LAST wins even when it was
-   * issued first, clobbering a fresher `messages` snapshot with a stale one.
-   * Keyed per session (not global) since background sessions keep issuing
-   * loads too.
-   */
-  const messagesSeq = new Map<string, number>();
-  const bumpSeq = (sessionId: string): number => {
-    const seq = (messagesSeq.get(sessionId) ?? 0) + 1;
-    messagesSeq.set(sessionId, seq);
-    return seq;
-  };
-
-  /**
-   * Which session's rows `messages` currently holds — set only once a
-   * `loadMessages` actually applies. `App.tsx` switches `activeSessionId`
-   * and kicks off `loadMessages` for the new session WITHOUT first clearing
-   * `messages`, so there's a window where `activeSessionId` already points
-   * at the new session while `messages` still shows the previous one's rows.
-   * `addMessage`'s optimistic append must not land in that stale array (it
-   * would silently create a hybrid of two sessions' rows) — this is what it
-   * checks before appending.
-   */
-  let messagesSessionId: string | null = null;
-
   /** Replaces one session's turn; `null` removes it. */
   const putTurn = (sessionId: string, turn: TurnState | null): void => {
     set((state) => {
@@ -165,7 +137,24 @@ export const useChatStore = create<ChatState>((set, get) => {
   /** Everything `finalizeTurn` is allowed to touch in this store. */
   const finalizeContext = {
     clearTurn: (sessionId: string) => putTurn(sessionId, null),
-    loadMessages: (sessionId: string) => get().loadMessages(sessionId),
+    // Refreshes the session's `messages` query cache BEFORE the settled turn
+    // is dropped — so the persisted assistant row is what the list renders
+    // the moment the live bubble is removed (no empty flash).
+    loadMessages: async (sessionId: string) => {
+      try {
+        // staleTime: 0 overrides the app's Infinity default: this read must
+        // ALWAYS hit the backend — it exists to put the row(s) just written
+        // into the cache before the live bubble is removed, and a fresh (but
+        // stale-by-then) cache entry would defeat that.
+        await queryClient.fetchQuery({
+          queryKey: messagesQueryKey(sessionId),
+          queryFn: () => eventsChannel().getMessages(sessionId),
+          staleTime: 0,
+        });
+      } catch (e) {
+        console.error('Failed to load messages:', e);
+      }
+    },
     setPendingResponse: (sessionId: string, entry: PendingResponseEntry) =>
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
     expandCategoryIfCollapsed: (categoryId: string) =>
@@ -173,52 +162,10 @@ export const useChatStore = create<ChatState>((set, get) => {
   };
 
   return {
-    messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
     pendingFiles: [],
     composerDraft: null,
-
-    loadMessages: async (sessionId: string) => {
-      const seq = bumpSeq(sessionId);
-      try {
-        const messages = await eventsChannel().getMessages(sessionId);
-        // Discard if a newer operation for this session (another load, or an
-        // optimistic `addMessage`) has already landed — this resolved late.
-        if (messagesSeq.get(sessionId) !== seq) return;
-        // Guard: discard the result if the user switched sessions while this
-        // IPC call was in flight — a stale load would overwrite the newly
-        // switched session's messages.
-        if (useSessionStore.getState().activeSessionId !== sessionId) return;
-        messagesSessionId = sessionId;
-        set({ messages });
-      } catch (e) {
-        console.error('Failed to load messages:', e);
-      }
-    },
-
-    // User messages only — assistant/system messages are persisted by the
-    // generation lifecycle (see the policy table in finalizeTurn).
-    addMessage: async (message) => {
-      const msg = await eventsChannel().addMessage(message);
-      // Append when `messages` already holds THIS session's rows, OR when it
-      // is currently empty — an empty array belongs to no session, so there
-      // is nothing to corrupt (this is what keeps a brand-new chat's first
-      // message echoing immediately: right after the deferred-session-create
-      // path in `sendMessage`, `messagesSessionId` has not caught up yet, but
-      // `messages` is `[]`). Anywhere in between — `messages` non-empty AND
-      // for a different session — appending would land on the still-displayed
-      // previous session's array, so it is skipped: the in-flight
-      // `loadMessages` for the new session will bring `msg` in once it lands.
-      if (messagesSessionId === message.sessionId || get().messages.length === 0) {
-        set((state) => ({ messages: [...state.messages, msg] }));
-        // Invalidate any `loadMessages` still in flight for this session that
-        // was issued BEFORE this optimistic append — it would otherwise
-        // resolve afterwards with a snapshot missing `msg` and clobber it.
-        bumpSeq(message.sessionId);
-      }
-      return msg;
-    },
 
     /**
      * Starts a turn and returns. Fire-and-forget by design: the turn settles
@@ -263,18 +210,16 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       // (2) Persist the user message BEFORE streaming — the session must never
       // end with a bare user question even if the process dies mid-generation.
+      // The row appears in the list when the main process's `messages`
+      // broadcast (sent right after this write commits) refetches it — there
+      // is no optimistic local append.
       const userId = crypto.randomUUID();
-      await get().addMessage({ id: userId, sessionId: activeSessionId, role: 'user', content: trimmed });
+      await eventsChannel().addMessage({ id: userId, sessionId: activeSessionId, role: 'user', content: trimmed });
 
-      // (2b) Persist attachments on the user message; keep the metadata on the
-      // in-memory message so the bubble can render chips immediately.
+      // (2b) Persist attachments on the user message; their chips appear on
+      // the same broadcast-driven refetch (getMessages re-reads the
+      // attachment metadata with the message rows).
       const paired = await persistAttachments(userId, attachments);
-      const attached = paired.map((p) => p.meta).filter((m): m is AttachmentMeta => m !== null);
-      if (attached.length > 0) {
-        set((state) => ({
-          messages: state.messages.map((m) => (m.id === userId ? { ...m, attachments: attached } : m)),
-        }));
-      }
 
       // (3) The session may have been deleted while persisting — bail. A
       // fresh read (not the (possibly stale) list cache): the session list is
@@ -289,6 +234,8 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       // (5) Build the context window from DB history. Prior turns' attachments
       // are resent as multimodal content parts (the model is stateless).
+      // The fallback for a failed DB read is the last successful read — the
+      // query cache IS the renderer's copy of the list now.
       const { history, preparedTools } = await buildTurnContext({
         sessionId,
         userId,
@@ -296,7 +243,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         attachments,
         paired,
         exposeLocalPaths: settings?.exposeAttachmentPaths ?? true,
-        fallbackMessages: get().messages,
+        fallbackMessages: queryClient.getQueryData<Message[]>(messagesQueryKey(sessionId)) ?? [],
         onPreparingChange: (preparing) => {
           const turn = get().turns.get(sessionId);
           if (turn?.turnId === turnId) putTurn(sessionId, { ...turn, status: preparing ? 'preparing' : 'pending' });
@@ -371,15 +318,6 @@ export const useChatStore = create<ChatState>((set, get) => {
       get().abortSession(targetId);
     },
 
-    // Display state ONLY — never generation state. Sole call site: the Sidebar
-    // delete flow when the deleted session was active. Other sessions'
-    // in-flight generations are untouched by construction.
-    clearChat: (sessionId?: string) => {
-      if (sessionId) bumpSeq(sessionId);
-      messagesSessionId = null;
-      set({ messages: [] });
-    },
-
     addPendingFiles: (files: File[]) => set((state) => ({ pendingFiles: [...state.pendingFiles, ...files] })),
 
     removePendingFile: (index: number) =>
@@ -391,15 +329,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (isTurnActive(get().turns.get(message.sessionId))) return;
       try {
         await eventsChannel().deleteMessagesFrom(message.sessionId, message.id);
-        if (messagesSessionId === message.sessionId) {
-          set((state) => {
-            const index = state.messages.findIndex((m) => m.id === message.id);
-            return index === -1 ? {} : { messages: state.messages.slice(0, index) };
-          });
-        }
-        // Invalidate any `loadMessages` still in flight for this session,
-        // same reasoning as `addMessage`'s optimistic-append guard.
-        bumpSeq(message.sessionId);
+        // The deleted rows leave the displayed list via the main process's
+        // `messages` broadcast (the root bridge refetches) — no local slice.
         set((state) => ({
           composerDraft: { text: message.content, id: (state.composerDraft?.id ?? 0) + 1 },
         }));

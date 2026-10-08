@@ -501,7 +501,16 @@ window.electron = {
   },
 
   getMessages(sessionId) {
-    return Promise.resolve(this._messages[sessionId] || []);
+    // Fresh copies on every call: the TanStack refetch after a data:changed
+    // broadcast compares the result against the cached array, and returning
+    // the live (mutated) array would short-circuit that comparison and leave
+    // the list stale.
+    return Promise.resolve(
+      (this._messages[sessionId] || []).map((m) => ({
+        ...m,
+        attachments: m.attachments ? m.attachments.map((a) => ({ ...a })) : m.attachments,
+      })),
+    );
   },
 
   addMessage(message) {
@@ -509,7 +518,20 @@ window.electron = {
     const msg = { ...message, createdAt: Date.now() };
     this._messages[message.sessionId].push(msg);
     __saveMockState();
+    this.__emitDataChanged({ domain: 'messages', sessionId: message.sessionId });
     return Promise.resolve(msg);
+  },
+
+  deleteMessagesFrom(sessionId, anchorMessageId) {
+    const msgs = this._messages[sessionId] || [];
+    const idx = msgs.findIndex((m) => m.id === anchorMessageId);
+    if (idx === -1) {
+      return Promise.reject(new Error('deleteMessagesFrom: anchor message ' + anchorMessageId + ' not in session ' + sessionId));
+    }
+    this._messages[sessionId] = msgs.slice(0, idx);
+    __saveMockState();
+    this.__emitDataChanged({ domain: 'messages', sessionId });
+    return Promise.resolve();
   },
 
   // ── streaming (deterministic canned response) ──
@@ -828,13 +850,26 @@ window.electron = {
   addAttachment(messageId, file) {
     const id = 'att-' + (this.__attachmentCalls.length + 1);
     this.__attachmentCalls.push({ id, messageId, name: file.name, mimeType: file.mimeType });
-    return Promise.resolve({
+    const meta = {
       id,
       messageId,
       filename: file.name,
       mimeType: file.mimeType,
       size: file.data.byteLength,
-    });
+    };
+    // Persist the metadata on the message row (getMessages re-reads it) and
+    // broadcast: the chips render from the refetched row, not from this
+    // return value.
+    for (const sessionId of Object.keys(this._messages)) {
+      const msg = (this._messages[sessionId] || []).find((m) => m.id === messageId);
+      if (msg) {
+        msg.attachments = [...(msg.attachments || []), { ...meta }];
+        __saveMockState();
+        this.__emitDataChanged({ domain: 'messages', sessionId });
+        break;
+      }
+    }
+    return Promise.resolve(meta);
   },
   getFile() { return Promise.resolve({ data: new Uint8Array(), mime: '' }); },
   prepareAttachments(req) {

@@ -109,11 +109,11 @@ Architectural wiring only:
 
 | Store | Responsibility | Invariants worth knowing |
 |---|---|---|
-| `chatStore` | Messages, `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Background sessions are written **straight to the DB** via `eventsChannel().addMessage()` — routing them through `get().addMessage()` pollutes the active session's array. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
+| `chatStore` | `turns`, `sendMessage` (deferred session creation + the token-windowed context via `buildContextWindow`), abort, background generation | `turns: Map<sessionId, TurnState>` is the single source of truth for in-flight generations — there is no parallel `streamingText`/`isThinking`/`isLoading`/`toolCalls`/`artifacts` state to keep in sync. The persisted message **list is not a store** — it is a per-session TanStack Query cache (`useMessages`, key `['messages', sessionId]`, see [Messages](#messages--per-session-list)), refreshed by the main process's `messages` broadcast. `sendMessage` is fire-and-forget; turns settle through `applyStreamEvent` → `finalizeTurn`. Every message write (user and assistant, any session) goes **straight to the DB** via `eventsChannel()` — the displayed list refreshes through the broadcast; there is no renderer-side mirror to pollute. Every Map/Set mutation creates a new instance, or zustand will not re-render. |
 | `sessionStore` | **Navigation only**: `activeSessionId`, `pendingSessionId`, `switchSession`, `setPendingSessionId`, `promotePendingToActive` | The session LIST is backend-owned and is **not** here — it is read through the `useSessions` TanStack Query hook (see below). `switchSession(id)` also clears that session's `pendingResponses` entry (the green dot's one pre-TTL dismissal). Delete flows live in `useSessions` (`deleteSession` calls `abortSession(id)` **before** `eventsChannel().deleteSession(id)` so the post-abort persist path finds the session already gone; `purgeNavigation(ids)` then clears active/pending/pendingResponses). |
 | `uiStore` | `sidebarOpen`, `sidebarWidth`, `theme`, `settingsOpen` + `openSettings()` / `closeSettings()` / `setSidebarWidth()`, and the app's ONE notification slot (`toasts`, `showToast()`, `dismissToast()`) | `partialize` persists `theme`, `sidebarOpen` and `sidebarWidth` — toasts are transient and must stay out. `toasts` holds **at most one** entry: `showToast` replaces what is on screen rather than queueing behind it, so a stale success never sits in front of a fresh failure — and dismissing that failure cannot bring the stale one back. |
 
-Pattern: `create<State>()` with selectors for granular re-renders — for GUI-owned state. Backend-owned data is **not** a store: settings, MCP, categories and the connection state are plain hooks holding per-component state — fetch on mount, re-fetch on the main process's `data:changed` broadcast, nothing optimistic — and the session list is a TanStack Query (see below).
+Pattern: `create<State>()` with selectors for granular re-renders — for GUI-owned state. Backend-owned data is **not** a store: settings, MCP, categories and the connection state are plain hooks holding per-component state — fetch on mount, re-fetch on the main process's `data:changed` broadcast, nothing optimistic — and the session list and the per-session message list are TanStack Queries (see below).
 Settings are owned by the main process (`packages/electron/src/settings/` — everything except the API key lives in `<userData>/settings.json` via electron-store, the key alone in `apikey.enc` via safeStorage) and are **not** held in zustand. `hooks/useBackendSettings.ts` is the pattern the other two backend hooks follow: plain `useState`, no initial values (`settings` is `null` until the first response), a mount-time `settings:get` fetch, and a `data:changed` subscription (domain `settings`, through `utils/eventsChannel.ts`'s `subscribeDataChanged`) that re-fetches. Mutations are plain awaited `settings:update`/`settings:reset` invokes that patch nothing locally — the broadcast is what re-reads the views, and a failed re-fetch keeps the previous value rather than blanking it. Each response is a `SettingsSnapshot`: the settings plus `localEmbeddingsModelReady`, derived in main from the on-disk model check, so the model id and its readiness always arrive together. Non-React code uses `fetchSettings()` / `updateBackendSettings()` — plain IPC, no state. `useSettings()` is a facade over `useBackendSettings`.
 `hooks/useMcp.ts` holds the MCP server list + live statuses as per-component state over `mcp:list` + `mcp:status` — not persisted, the settings store (main process) is the source of truth. Mutations are plain awaited `mcp:*` invokes; the `data:changed` broadcast (domain `mcp`) re-fetches. The broadcast fires on every persisted write AND on every manager status transition, which replaces the old bounded `refreshUntilSettled` poll: a stuck `connecting` dot resolves when the manager's connect settles. `addServer`/`updateServer` **resolve to whether the write succeeded** (failures raise a toast) — the edit dialog uses that to decide whether to close.
 `hooks/useCategories.ts` holds the session category list (create, rename, delete both modes, reorder) — not persisted, SQLite (the `categories` table) is the source of truth; mutations are plain `categor:*` invokes, the `data:changed` broadcast (domain `categories`) re-fetches. `deleteCategory(id, mode)` snapshots the category's session ids, aborts in-flight generations (`'with-sessions'` only), then calls `categor:delete`. It reads the session ids fresh over IPC (`session:getAll`); for `'with-sessions'` it runs `purgeNavigation(ids)` (from `useSessions`) to clear active/pending/pendingResponses. The session list itself re-reads on the `sessions` broadcast main emits alongside `categories` (FK `SET NULL` / deleted rows).
@@ -130,6 +130,14 @@ The session LIST is backend-owned. `hooks/useSessions.ts` reads it with TanStack
 
 See [Pending Session Lifecycle](#pending-session-lifecycle) for the full flow.
 
+#### Messages — per-session list
+
+The message list is backend-owned, one TanStack Query per session. `hooks/useMessages.ts` reads `messages:get` under `['messages', sessionId]` — the exact key shape the root `data:changed` bridge invalidates — with `staleTime: Infinity` and no refetch on window focus: freshness is announced by the main process's `messages` broadcast, never inferred. `ChatWindow` passes the active session id; the query is `enabled` only for a non-null id, and a switch to an uncached session resolves **empty** while loading — never the previous session's stale rows (no placeholder / `keepPreviousData`).
+
+The shared `queryClient` lives in `utils/queryClient.ts` (one `QueryClientProvider` mounted in `main.tsx`) so non-React code can reach it: `chatStore.sendMessage` hands `queryClient.getQueryData(messagesQueryKey(sessionId))` to `buildTurnContext` as the context-window fallback (the last successful read, used only if the fresh DB read throws), and the finalize path's `loadMessages` runs `queryClient.fetchQuery` with a per-call `staleTime: 0` — a read that always hits the backend — **before** the settled turn is dropped, so the just-persisted row is in the cache the moment the live bubble is removed (no empty flash).
+
+**Main emits `messages`** after `messages:add`, `messages:deleteFrom` and `files:addAttachment` (attachment metadata is joined on the read, so a chip can appear on a refetch without a new message row). Emit happens AFTER the write commits, synchronously (`ipc/ipc.notify.ts`) — the same pattern as `sessions` above.
+
 #### chatStore — the turn model
 
 State fields are in `packages/gui/src/stores/chatStore.ts`. The design constraints behind them:
@@ -139,11 +147,10 @@ State fields are in `packages/gui/src/stores/chatStore.ts`. The design constrain
 - **A turn is an ordered list of blocks** (`text` | `tool`), not a string plus a detached chip array. That is why `AssistantTurn` can render tool chips inside the answer bubble.
 - **One subscription, mounted once.** `hooks/useStreamEvents.ts` forwards every envelope to `applyStreamEvent`; the store drops events whose `sessionId` has no open turn or whose `turnId` is stale. Eight per-send listeners with duplicated session filtering are gone.
 - **`sendMessage` is fire-and-forget.** It persists the user message, builds the context window, opens the turn and returns. The terminal event (`done` / `error` / `aborted`) runs `stores/chat/finalizeTurn.ts`, which owns persistence, the failure toast, pending-session promotion and title generation. There is no `Promise.race`, and no polling loop — do not add one.
-- **Background sessions are written straight to the DB.** `finalizeTurn` calls `eventsChannel().addMessage()` directly rather than `get().addMessage()`, which would push another session's reply into the active session's `messages` array. User messages still go through `store.addMessage`.
+- **Every message write goes straight to the DB.** The user message (`sendMessage`) and the assistant/system rows (`finalizeTurn`) are both persisted via `eventsChannel()` — no renderer-side list append or removal, in any session. The displayed list refreshes through the main process's `messages` broadcast (see [Messages](#messages--per-session-list)); a write for a background session lands in exactly one place — its own session's query cache, invalidated by sessionId.
 - **Map mutations must create new instances** or zustand will not re-render.
 - **Pending-session promotion never steals focus.** `promoteAndTitle` (`finalizeTurn.ts`) only calls `sessionStore.promotePendingToActive()` — which also sets `activeSessionId` — when the finishing session is *still* the active one. If the user has since switched to another session (`pendingSessionId` preserved by `switchSession`, see below), the pending session is instead unhidden via `setPendingSessionId(null)` alone, with no navigation change. Conflating the two (unconditionally promoting) used to yank the user's view back to a background session the instant its first response landed — indistinguishable, from the user's seat, from that OTHER session's generation being interrupted.
 - **`pendingResponses` entries survive until the session is viewed or the TTL expires** — the green sidebar dot reads `hasPendingResponse()` off that Map. There is no separate toast: `sessionStore.switchSession()` clears the target session's entry as its one pre-TTL dismissal path; `autoResolveIndicators` (a pure function, 5-minute TTL) is the backstop for a session never revisited.
-- **`clearChat()` clears display state only** (`messages`). Generation state lives per session in `turns`, so another session's in-flight turn is untouched by construction.
 
 ##### Turn settlement policy
 
@@ -207,7 +214,8 @@ interface StreamEnvelope { sessionId: string; turnId: string; round: number; eve
 
 | Hook | Description |
 |------|-------------|
-| `useChat` | Selectors over the active session's `turn` + sendMessage, loadMessages, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration** |
+| `useChat` | Selectors over the active session's `turn` + sendMessage, **isStreaming**, **isThinking**, **hasBackgroundGenerating**, **stopGeneration** |
+| `useMessages` | The per-session message list — TanStack Query over `messages:get` (`['messages', sessionId]`, `staleTime: Infinity`, no focus refetch — freshness rides the main process's `messages` broadcast); `enabled` only while a session is active; empty (never stale rows) while an uncached session loads |
 | `useStreamEvents` | The app's single `onStreamEvent` subscription, mounted once in `App.tsx`; forwards every envelope to `chatStore.applyStreamEvent` |
 | `useSessions` | TanStack Query over `session:getAll` (`useSessionList` = data-only) + navigation cursor from `sessionStore`, **isSessionGenerating()** / **isBackgroundGenerating()** / **hasPendingResponse()** memoized helpers (from `chatStore.turns` / `pendingResponses`), and plain-IPC actions (create, fork, delete(s), rename, reorder, setSessionCategory) |
 | `useDataChangedInvalidation` | Root bridge (mounted once in `main.tsx`): `data:changed` → `queryClient.invalidateQueries` |
@@ -413,10 +421,10 @@ authority for what gets stored.
 
 ### Pre-processing (`files:prepare`)
 
-Called once per send from `chatStore.sendMessage`, after `db.getMessages` and
-before composition — the only point where both paths converge, so one
-round-trip serves the new turn and the rebuilt history alike. Per attachment,
-never throwing:
+Called once per send from `buildTurnContext` (called by `chatStore.sendMessage`),
+after the session's messages are re-read and before composition — the only
+point where both paths converge, so one round-trip serves the new turn and the
+rebuilt history alike. Per attachment, never throwing:
 
 1. cached `extracted_text` → returned, no tool call;
 2. text-like MIME → left alone (the bytes already are the text), but still
@@ -624,12 +632,12 @@ Chat requests carry the **full conversation history**, windowed to the model's c
 | `buildContextWindow(systemPrompt, history, maxContextTokens, maxOutputTokens)` | Returns `{ window, totalTokens, trimmedCount }` — system message pinned at index 0 (omitted when empty/whitespace), trimming message-granular from the oldest, newest-first assembly |
 | `DEFAULT_CONTEXT_TOKENS` / `MIN_INPUT_BUDGET` | Fallback context `8192` / budget floor `1024` |
 
-**Assembly flow** (`chatStore.sendMessage`, step 8):
+**Assembly flow** (`chatStore.sendMessage`, step 5 → `buildTurnContext`):
 
 ```
-eventsChannel().getMessages(sessionId) [DB = source of truth; current user turn already persisted in step 2]
+eventsChannel().getMessages(sessionId) [fresh DB read = source of truth; current user turn already persisted in step 2]
   → filter to user/assistant       [DB system markers (e.g. `⏹ Generation stopped`) excluded]
-  → fallback chain: DB error → store messages → single current user message
+  → fallback chain: DB read throws → cached list (queryClient's `['messages', sessionId]` — the last successful read) → single current user message
   → buildContextWindow(systemPrompt, history, maxContextTokens, maxTokens)
   → electron.streamMessage(sessionId, turnId, window, ...)   [ai:stream payload `messages: ChatMessage[]`]
 ```

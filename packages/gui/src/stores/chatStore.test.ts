@@ -13,6 +13,8 @@ import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/
 import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
 import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
 import { setEventsChannel } from '../test/eventsChannel';
+import { queryClient } from '../utils/queryClient';
+import { messagesQueryKey } from '../hooks/useMessages';
 
 // In-memory message store backing the backend db fns — mirrors the
 // real backend's per-session message semantics (append, truncate-from).
@@ -266,11 +268,15 @@ beforeEach(() => {
   mockDb.connectionState.status = 'connected';
   mockDb.connectionState.models = [];
   useChatStore.setState({
-    messages: [],
     turns: new Map(),
     pendingResponses: new Map(),
     composerDraft: null,
   });
+  // The query cache is a module singleton (shared with the app, not per-test)
+  // — a settled turn's finalize read (staleTime 0 fetchQuery) leaves rows
+  // behind, and stale rows would leak into later tests' fallback-message
+  // reads.
+  queryClient.clear();
   useUiStore.setState({ toasts: [] });
 });
 
@@ -1033,86 +1039,40 @@ describe('Chat Store — abort', () => {
   });
 });
 
-describe('Chat Store — clearChat (F-04: display state only)', () => {
-  it('clears display state — generation state is untouched', () => {
-    const pending = new Map<string, PendingResponseEntry>([
-      ['other', { messageId: 'm1', createdAt: Date.now() }],
-    ]);
-    const otherTurn = createTurn('other', 'turn-other', 'streaming', 1);
-    useChatStore.setState({
-      messages: [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'x', createdAt: 1 }],
-      turns: new Map([['other', otherTurn]]),
-      pendingResponses: pending,
-    });
-
-    useChatStore.getState().clearChat();
-
-    expect(useChatStore.getState().messages).toEqual([]);
-    // Generation state untouched — another session is still generating.
-    expect(useChatStore.getState().turns.get('other')).toBe(otherTurn);
-    expect(useChatStore.getState().pendingResponses).toBe(pending);
-  });
-});
-
-describe('Chat Store — messages', () => {
-  it('loadMessages sets messages from the DB', async () => {
-    const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce(msgs);
-    await useChatStore.getState().loadMessages('test-session');
-    expect(useChatStore.getState().messages).toEqual(msgs);
-  });
-
-  it('loadMessages discards a stale result when the active session changed in flight', async () => {
-    const msgs: Message[] = [{ id: 'm1', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce(msgs);
-    mockedSessionState().activeSessionId = 'other-session';
-    await useChatStore.getState().loadMessages('test-session');
-    expect(useChatStore.getState().messages).toEqual([]);
-  });
-
-  it('addMessage persists and appends to the active session array', async () => {
-    const msg = await useChatStore.getState().addMessage({
-      id: 'm1',
-      sessionId: 'test-session',
-      role: 'user',
-      content: 'Hello',
-    });
-    expect(vi.mocked(mockDb.addMessage)).toHaveBeenCalledTimes(1);
-    expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().messages[0].content).toBe('Hello');
-    expect(msg.content).toBe('Hello');
-  });
-
-});
-
 describe('Chat Store — revertToMessage', () => {
-  it('deletes the message and everything after it from the DB and from displayed messages, then stages the text for the composer', async () => {
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
+  /** The renderer's cached list — what the displayed rows come from. */
+  const seedCache = (msgs: Message[]): void => {
+    queryClient.setQueryData(messagesQueryKey('test-session'), msgs);
+  };
+
+  it('deletes the message and everything after it from the DB, then stages the text for the composer', async () => {
+    seedCache([
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
       { id: 'm2', sessionId: 'test-session', role: 'assistant', content: 'reply', createdAt: 2 },
       { id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3 },
     ]);
-    await useChatStore.getState().loadMessages('test-session');
 
     await useChatStore.getState().revertToMessage({
       id: 'm3', sessionId: 'test-session', role: 'user', content: 'second', createdAt: 3,
     });
 
     expect(vi.mocked(mockDb.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'm3');
-    expect(useChatStore.getState().messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(useChatStore.getState().composerDraft?.text).toBe('second');
+    // The displayed list shrinks via the main process's `messages` broadcast
+    // (the root bridge refetches) — the store never slices the cache itself.
+    expect(queryClient.getQueryData<Message[]>(messagesQueryKey('test-session'))).toHaveLength(3);
   });
 
   it('a second revert with the SAME message text still produces a fresh draft (distinct id)', async () => {
     const msg = { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'repeat', createdAt: 1 };
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([msg]);
-    await useChatStore.getState().loadMessages('test-session');
+    seedCache([msg]);
 
     await useChatStore.getState().revertToMessage(msg);
     const firstId = useChatStore.getState().composerDraft?.id;
 
-    // Resend unchanged, then revert the same message again.
-    await useChatStore.getState().addMessage(msg);
+    // Resend unchanged (via the backend, as `sendMessage` does), then revert
+    // the same message again.
+    await mockDb.addMessage(msg);
     await useChatStore.getState().revertToMessage(msg);
     const secondId = useChatStore.getState().composerDraft?.id;
 
@@ -1122,25 +1082,19 @@ describe('Chat Store — revertToMessage', () => {
 
   it('is a no-op while the session has an active turn', async () => {
     useChatStore.setState({ turns: new Map([['test-session', createTurn('test-session', 't1', 'streaming', Date.now())]]) });
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
-      { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
-    ]);
-    await useChatStore.getState().loadMessages('test-session');
 
     await useChatStore.getState().revertToMessage({
       id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1,
     });
 
     expect(vi.mocked(mockDb.deleteMessagesFrom)).not.toHaveBeenCalled();
-    expect(useChatStore.getState().messages).toHaveLength(1);
     expect(useChatStore.getState().composerDraft).toBeNull();
   });
 
-  it('on a DB failure, shows an error toast and leaves displayed messages untouched', async () => {
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
+  it('on a DB failure, shows an error toast and leaves the cached list untouched', async () => {
+    seedCache([
       { id: 'm1', sessionId: 'test-session', role: 'user', content: 'first', createdAt: 1 },
     ]);
-    await useChatStore.getState().loadMessages('test-session');
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(mockDb.deleteMessagesFrom).mockRejectedValueOnce(new Error('boom'));
 
@@ -1150,112 +1104,9 @@ describe('Chat Store — revertToMessage', () => {
 
     expect(consoleError).toHaveBeenCalledWith('Failed to revert:', expect.any(Error));
     consoleError.mockRestore();
-    expect(useChatStore.getState().messages).toHaveLength(1);
+    expect(queryClient.getQueryData<Message[]>(messagesQueryKey('test-session'))).toHaveLength(1);
     const toast = useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1];
     expect(toast).toMatchObject({ severity: 'error', message: 'Failed to revert' });
-  });
-});
-
-describe('Chat Store — messages (sequence guard against loadMessages races)', () => {
-  it('two overlapping loadMessages resolved out of order: the later-issued one wins', async () => {
-    const older: Message[] = [{ id: 'm-old', sessionId: 'test-session', role: 'user', content: 'old', createdAt: 1 }];
-    const newer: Message[] = [{ id: 'm-new', sessionId: 'test-session', role: 'user', content: 'new', createdAt: 2 }];
-
-    let resolveFirst: (v: Message[]) => void = () => {};
-    const firstPromise = new Promise<Message[]>((resolve) => {
-      resolveFirst = resolve;
-    });
-    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => firstPromise).mockImplementationOnce(() => Promise.resolve(newer));
-
-    // Issued first, but its IPC round-trip resolves LAST.
-    const p1 = useChatStore.getState().loadMessages('test-session');
-    // Issued second, resolves first.
-    const p2 = useChatStore.getState().loadMessages('test-session');
-    await p2;
-    expect(useChatStore.getState().messages).toEqual(newer);
-
-    resolveFirst(older);
-    await p1;
-    // The stale, later-resolving load must not clobber the newer result.
-    expect(useChatStore.getState().messages).toEqual(newer);
-  });
-
-  it('addMessage during an in-flight loadMessages for the same session survives the load resolving', async () => {
-    // Establish that `messages` already belongs to 'test-session' — the
-    // realistic precondition (the user is already looking at this session)
-    // before the race below begins.
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([]);
-    await useChatStore.getState().loadMessages('test-session');
-
-    let resolveLoad: (v: Message[]) => void = () => {};
-    const loadPromise = new Promise<Message[]>((resolve) => {
-      resolveLoad = resolve;
-    });
-    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => loadPromise);
-
-    // Issued BEFORE the optimistic append below.
-    const loadDone = useChatStore.getState().loadMessages('test-session');
-    await useChatStore.getState().addMessage({ id: 'm-user', sessionId: 'test-session', role: 'user', content: 'hi' });
-    expect(useChatStore.getState().messages).toHaveLength(1);
-
-    // The stale load resolves afterwards, with a snapshot that predates the send.
-    resolveLoad([]);
-    await loadDone;
-    expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().messages[0].id).toBe('m-user');
-  });
-
-  it('addMessage for a just-switched-to session does NOT append onto the still-displayed previous session — and the incoming load is not blocked', async () => {
-    // The user is on session B; `messages` holds B's rows.
-    mockedSessionState().activeSessionId = 'session-b';
-    vi.mocked(mockDb.getMessages).mockResolvedValueOnce([
-      { id: 'm-b', sessionId: 'session-b', role: 'user', content: 'from B', createdAt: 1 },
-    ]);
-    await useChatStore.getState().loadMessages('session-b');
-    expect(useChatStore.getState().messages).toHaveLength(1);
-
-    // The user switches to session A — activeSessionId flips immediately,
-    // but `messages` is not cleared first (App.tsx's real behavior) and the
-    // load for A has not resolved yet.
-    mockedSessionState().activeSessionId = 'session-a';
-    let resolveLoadA: (v: Message[]) => void = () => {};
-    const loadAPromise = new Promise<Message[]>((resolve) => {
-      resolveLoadA = resolve;
-    });
-    vi.mocked(mockDb.getMessages).mockImplementationOnce(() => loadAPromise);
-    const loadADone = useChatStore.getState().loadMessages('session-a');
-
-    // The user sends in A before that load resolves.
-    await useChatStore.getState().addMessage({ id: 'm-a', sessionId: 'session-a', role: 'user', content: 'from A' });
-    // Must NOT have landed on B's still-displayed array.
-    expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().messages[0].id).toBe('m-b');
-
-    // The in-flight load for A must not have been invalidated by the send —
-    // it lands with A's real row (persisted by `addMessage`'s db write) once
-    // `mockDb.getMessages` would actually return it; here the resolved value
-    // simulates that.
-    resolveLoadA([{ id: 'm-a', sessionId: 'session-a', role: 'user', content: 'from A', createdAt: 2 }]);
-    await loadADone;
-    expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().messages[0].id).toBe('m-a');
-  });
-
-  it('addMessage for a brand-new chat appends immediately even before its loadMessages resolves (messages is currently empty)', async () => {
-    // `messages` is empty and `messagesSessionId` (if set at all) is stale —
-    // this is the deferred-session-create path in `sendMessage`: switchSession
-    // has already flipped to the new session, but its `loadMessages` has not
-    // resolved yet. An empty array belongs to no session, so there is nothing
-    // to corrupt — the send must still echo immediately.
-    expect(useChatStore.getState().messages).toHaveLength(0);
-
-    const msg = await useChatStore
-      .getState()
-      .addMessage({ id: 'm-first', sessionId: 'brand-new-session', role: 'user', content: 'hello' });
-
-    expect(msg.id).toBe('m-first');
-    expect(useChatStore.getState().messages).toHaveLength(1);
-    expect(useChatStore.getState().messages[0].id).toBe('m-first');
   });
 });
 

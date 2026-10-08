@@ -66,7 +66,7 @@ export const buildTurnContext = async ({
   attachments: FileData[] | undefined;
   paired: PairedAttachment[];
   exposeLocalPaths: boolean;
-  /** Used only if the DB read fails — the in-memory list. */
+  /** Used only if the DB read fails — the last cached read of the list. */
   fallbackMessages: Message[];
   onPreparingChange: (preparing: boolean) => void;
 }): Promise<TurnContext> => {

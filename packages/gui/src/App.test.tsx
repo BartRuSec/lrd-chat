@@ -5,8 +5,6 @@ import type { ComponentType } from 'react';
 import { setEventsChannel } from './test/eventsChannel';
 
 // ── Mock stores ─────────────────────────────────────────────────────────────
-const mockLoadMessages = vi.fn().mockResolvedValue(undefined);
-
 const mockUiState = {
   sidebarOpen: true,
   sidebarWidth: 248,
@@ -33,9 +31,7 @@ const mockSessionState = {
 };
 
 const mockChatState = {
-  loadMessages: mockLoadMessages,
   turns: new Map(),
-  messages: [],
   applyStreamEvent: vi.fn(),
 };
 

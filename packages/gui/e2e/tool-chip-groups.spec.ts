@@ -8,9 +8,10 @@ import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
  * (never re-grouped/reordered by tool name). The answer text always starts
  * its own line below the chip area.
  *
- * Seeds a persisted assistant message with toolCalls directly via the chat
- * store (`_lrdChatStore.setState`) rather than driving a live MCP server —
- * this is a rendering test, not a protocol test.
+ * Seeds a persisted assistant message with toolCalls through the mock
+ * backend (`window.electron.addMessage`) rather than driving a live MCP
+ * server — this is a rendering test, not a protocol test. The broadcast the
+ * mock emits after the write is what makes the (query-cached) list refetch.
  */
 test.describe('Tool-call chip grouping (mock profile)', () => {
   test.beforeEach(async ({ page }) => {
@@ -25,28 +26,13 @@ test.describe('Tool-call chip grouping (mock profile)', () => {
   async function seedAssistantMessage(page: import('@playwright/test').Page, toolCalls: Array<Record<string, unknown>>, content: string, id: string) {
     await page.evaluate(
       ({ toolCalls, content, id }) => {
-        const store = (
-          window as unknown as {
-            _lrdChatStore: {
-              getState: () => { messages: Array<Record<string, unknown>> };
-              setState: (s: Record<string, unknown>) => void;
-            };
-          }
-        )._lrdChatStore;
-        const existing = store.getState().messages;
-        store.setState({
-          messages: [
-            ...existing,
-            {
-              id,
-              sessionId: existing[0]?.sessionId ?? 'unknown',
-              role: 'assistant',
-              content,
-              createdAt: Date.now(),
-              toolCalls,
-            },
-          ],
-        });
+        const w = window as unknown as {
+          _lrdChatSessionStore: { getState: () => { activeSessionId: string | null } };
+          electron: { addMessage: (m: Record<string, unknown>) => Promise<unknown> };
+        };
+        const sessionId = w._lrdChatSessionStore.getState().activeSessionId;
+        if (!sessionId) throw new Error('no active session to seed');
+        return w.electron.addMessage({ id, sessionId, role: 'assistant', content, toolCalls });
       },
       { toolCalls, content, id },
     );

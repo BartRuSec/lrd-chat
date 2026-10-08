@@ -8,7 +8,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { createAppTheme } from './theme';
 import ErrorBoundary from './components/layouts/ErrorBoundary';
@@ -16,6 +16,7 @@ import { useSessionStore } from './stores/sessionStore';
 import { useChatStore } from './stores/chatStore';
 import { useUiStore } from './stores/uiStore';
 import { useDataChangedInvalidation } from './hooks/useDataChangedInvalidation';
+import { queryClient } from './utils/queryClient';
 
 // Expose stores on window for E2E test mocks to update Zustand state directly.
 // The mock backend calls these store methods so that sidebar and
@@ -42,25 +43,13 @@ window.addEventListener('drop', (e) => e.preventDefault());
  * broadcasts `data:changed { domain, sessionId? }` after every write, and
  * this single root bridge (`useDataChangedInvalidation`) invalidates the
  * matching TanStack query so every window refetches from the one source of
- * truth. (Only the TanStack-backed domains — `sessions` now, `messages` in a
- * later phase — have a matching query; invalidating the plain-hook domains
- * is a harmless no-op.)
+ * truth. (The TanStack-backed domains — `sessions` and `messages` — have a
+ * matching query; invalidating the plain-hook domains is a harmless no-op.)
  */
 const DataChangedBridge: React.FC = () => {
   useDataChangedInvalidation();
   return null;
 };
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      // Freshness is announced by the push broadcast, never by staleness.
-      staleTime: Infinity,
-      refetchOnWindowFocus: false,
-      gcTime: 5 * 60 * 1000,
-    },
-  },
-});
 
 const Root: React.FC = () => {
   const theme = useUiStore((state) => state.theme);

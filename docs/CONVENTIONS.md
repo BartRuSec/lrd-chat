@@ -28,16 +28,14 @@ const addMessage = function(message) { ... }
 ```typescript
 // ✅ Good
 interface ChatState {
-  messages: Message[];
-  isLoading: boolean;
-  sendMessage: (content: string) => Promise<Message>;
+  turns: Map<string, TurnState>;
+  sendMessage: (content: string, attachments?: FileData[]) => Promise<void>;
 }
 
 // ❌ Avoid
 type ChatState = {
-  messages: Message[];
-  isLoading: boolean;
-  sendMessage: (content: string) => Promise<Message>;
+  turns: Map<string, TurnState>;
+  sendMessage: (content: string, attachments?: FileData[]) => Promise<void>;
 }
 ```
 
@@ -129,9 +127,9 @@ const ChatWindow: React.FC = () => {
 ```typescript
 // ✅ Good
 export const useChat = () => {
-  const messages = useChatStore(s => s.messages);
+  const turns = useChatStore(s => s.turns);
   const sendMessage = useChatStore(s => s.sendMessage);
-  return { messages, sendMessage };
+  return { turns, sendMessage };
 }
 ```
 
@@ -210,28 +208,33 @@ const handleSaveOnBlur = () => {
 
 - **create<State>()** pattern with typed interfaces
 - **Selectors** for granular re-renders
-- **main-owned settings are NOT in zustand** — they are read through `useBackendSettings` (per-component state: fetch `settings:get` on mount, re-fetch on the main process's `data:changed` broadcast, no initial values, no optimistic patching, every write round-trips); the connection state is the `useConnection` hook. Other main-owned data (MCP, categories) is **not** a store either — plain hooks (`useMcp` / `useCategories`) the main process's `data:changed` broadcast re-fetches; the session list is a TanStack Query (`useSessions`) invalidated by the same broadcast (see `docs/ARCHITECTURE.md` → Zustand Stores). `sessionStore` holds only navigation (`activeSessionId`, `pendingSessionId`)
+- **main-owned settings are NOT in zustand** — they are read through `useBackendSettings` (per-component state: fetch `settings:get` on mount, re-fetch on the main process's `data:changed` broadcast, no initial values, no optimistic patching, every write round-trips); the connection state is the `useConnection` hook. Other main-owned data (MCP, categories) is **not** a store either — plain hooks (`useMcp` / `useCategories`) the main process's `data:changed` broadcast re-fetches; the session list and the per-session message list are TanStack Queries (`useSessions` / `useMessages`) invalidated by the same broadcast (see `docs/ARCHITECTURE.md` → Zustand Stores). `sessionStore` holds only navigation (`activeSessionId`, `pendingSessionId`)
 - **getState() calls** for cross-store reads
 
 ```typescript
 // ✅ Good
 export const useChatStore = create<ChatState>((set, get) => ({
-  messages: [],
-  isLoading: false,
+  turns: new Map(),
+  
+  putTurn: (sessionId: string, turn: TurnState | null) => {
+    set((state) => {
+      const turns = new Map(state.turns);
+      if (turn) turns.set(sessionId, turn);
+      else turns.delete(sessionId);
+      return { turns };
+    });
+  },
   
   sendMessage: async (content) => {
     const activeSessionId = useSessionStore.getState().activeSessionId;
     if (!activeSessionId) return;
-    
-    set({ isLoading: true });
     // ... logic
-    set({ isLoading: false });
   },
 }));
 
 // ✅ Good selector usage
-const messages = useChatStore(s => s.messages);
-const isLoading = useChatStore(s => s.isLoading);
+const turns = useChatStore(s => s.turns);
+const sendMessage = useChatStore(s => s.sendMessage);
 ```
 
 ### Store Naming

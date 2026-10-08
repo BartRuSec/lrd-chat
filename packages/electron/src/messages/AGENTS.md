@@ -19,7 +19,11 @@ Purpose: owns chat messages and their attachments — persistence, full-text sea
   (see "IPC surface" below). Each entry points at a private
   `<fn>Channel` wrapper (e.g. `getMessagesChannel`), not the real function directly — the wrapper
   restores the exact `Failed to X: ${error}` user-facing context the old `ipc/*.ts` handlers added
-  in a try/catch, kept separate so a direct/internal caller still sees the plain error.
+  in a try/catch, kept separate so a direct/internal caller still sees the plain error. The
+  WRITE-channel wrappers (`addMessageChannel`, `deleteMessagesFromChannel`,
+  `addAttachmentFromFileChannel`) additionally emit the session-scoped
+  `notifyChanged('messages', sessionId)` broadcast AFTER the write commits (see
+  "Invariants / business rules" → broadcast).
 - `searchSessionsByContent(rawQuery)` — full-text search across all sessions, backing `session:search`.
 - `getFirstExchangeText(sessionId)` / `getFirstExchangeTextBatch(sessionIds)` — a session's first
   user message + first assistant reply. Used by `sessions/sessions.category.ts`'s
@@ -53,6 +57,14 @@ they need message/attachment persistence, not the MCP-aware prepare pipeline), a
 doesn't own the prefix for).
 
 ## Invariants / business rules
+- **Write channels broadcast after commit.** `messages:add`, `messages:deleteFrom` and
+  `files:addAttachment` emit `notifyChanged('messages', sessionId)` (from `ipc/ipc.notify.ts`)
+  synchronously, after the write succeeds — the renderer's `useMessages` TanStack Query
+  (`['messages', sessionId]`) refreshes on that broadcast; there is no renderer-side list mirror
+  to patch. `files:addAttachment` must broadcast even though it writes an attachment row, not a
+  message row — the metadata is joined on the `getMessages` read, so the session's cached list is
+  stale without it (the sessionId is resolved via `getSessionIdForMessage`). Any new channel that
+  mutates `messages`/`attachments` rows needs the same post-commit broadcast.
 - `messages_fts` indexes only `user`/`assistant` rows — `system` markers (e.g. "⏹ Generation
   stopped") are never inserted into the shadow table.
 - `messages_fts` has no FK to `messages`, so `deleteMessagesFrom`/`deleteFtsForSession` delete the
@@ -75,7 +87,9 @@ doesn't own the prefix for).
   violation of the entry-point rule (test fixtures, not production code).
 
 ## Cross-module dependencies
-- Calls into: nothing outside `messages/`.
+- Calls into: `ipc/ipc.notify.ts`'s `notifyChanged` (glue, not a business module — the
+  `data:changed` broadcast after write commits; the same import every other business module has);
+  nothing else.
 - Called by: `ipc/ipc.registry.ts` (all three event arrays above, plus `searchSessionsByContent`),
   `sessions/sessions.ts` (`deleteFtsForSession`, `getMessageIdsFromAnchor`, `copyMessageWithFts`,
   `copyAttachmentsForMessage`), `sessions/sessions.category.ts` (`getFirstExchangeText`).

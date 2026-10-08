@@ -83,6 +83,18 @@ export const findInterruptedSessionIds = (): string[] => {
   return rows.map((r) => r.session_id);
 };
 
+/**
+ * The session that owns a message — null when the message is gone. Lets a
+ * message-anchored write (an attachment) broadcast its owning session's
+ * `data:changed` without the caller having to hold the session id.
+ */
+export const getSessionIdForMessage = (messageId: string): string | null => {
+  const row = getDb()
+    .prepare('SELECT session_id FROM messages WHERE id = ?')
+    .get(messageId) as { session_id: string } | undefined;
+  return row?.session_id ?? null;
+};
+
 export const getMessages = (sessionId: string): Message[] => {
   const db = getDb();
   // rowid is the stable insertion order — two rows sharing the same

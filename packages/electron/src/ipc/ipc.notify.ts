@@ -4,7 +4,8 @@ import { DATA_CHANGED_CHANNEL, type DataChangedDomain, type DataChangedPayload }
 /**
  * Broadcasts a `data:changed` event to EVERY open window after a write to a
  * backend-owned domain — the one push channel by which all renderer read
- * caches (`createBackendResource` singletons) learn their copy may be stale.
+ * caches (the TanStack Query caches — `useSessions`, `useMessages` — and the
+ * plain-hook caches) learn their copy may be stale.
  *
  * Called from the business modules' channel wrappers AFTER the write has
  * fully committed — synchronously, before the wrapper returns. Emitting

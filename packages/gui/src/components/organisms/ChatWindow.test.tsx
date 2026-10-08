@@ -14,11 +14,8 @@ const mockMessages = [
 ];
 
 const mockChatStore = {
-  messages: mockMessages,
   turns: new Map<string, TurnState>(),
   pendingResponses: new Map<string, PendingResponseEntry>(),
-  addMessage: vi.fn(),
-  loadMessages: vi.fn(),
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
   revertToMessage: vi.fn(),
@@ -31,16 +28,18 @@ const mockSessionStore = {
 };
 
 const mockUseChatState = {
-  messages: mockMessages,
   turn: undefined as TurnState | undefined,
   isStreaming: false,
   isThinking: false,
   hasBackgroundGenerating: false,
   stopGeneration: vi.fn(),
-  loadMessages: vi.fn(),
-  addMessage: vi.fn(),
   pendingFiles: [] as File[],
   addPendingFiles: vi.fn(),
+};
+
+const mockUseMessagesState = {
+  messages: mockMessages,
+  isLoading: false,
 };
 
 /** The active session's live turn, in whatever state a case needs. */
@@ -51,6 +50,10 @@ const activeTurn = (over: Partial<TurnState> = {}): TurnState => ({
 
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockUseChatState,
+}));
+
+vi.mock('../../hooks/useMessages', () => ({
+  useMessages: () => mockUseMessagesState,
 }));
 
 vi.mock('../../stores/chatStore', () => ({
@@ -121,7 +124,8 @@ describe('ChatWindow', () => {
     // Reset mock state
     mockChatStore.turns = new Map();
     mockChatStore.pendingResponses = new Map();
-    mockUseChatState.messages = mockMessages;
+    mockUseMessagesState.messages = mockMessages;
+    mockUseMessagesState.isLoading = false;
     mockUseChatState.turn = undefined;
     mockUseChatState.isStreaming = false;
     mockUseChatState.isThinking = false;
@@ -177,7 +181,7 @@ describe('ChatWindow', () => {
     expect(scrollToSpy).not.toHaveBeenCalled();
 
     // The user sends a new message while still scrolled up.
-    mockUseChatState.messages = [
+    mockUseMessagesState.messages = [
       ...mockMessages,
       { id: 'm3', sessionId: 's1', role: 'user' as const, content: 'Follow up', createdAt: Date.now() },
     ];

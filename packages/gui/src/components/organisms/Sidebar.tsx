@@ -28,7 +28,6 @@ import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
 import { useSettings, isAutoClassifyEnabled } from '../../hooks/useSettings';
 import { eventsChannel } from '../../utils/eventsChannel';
-import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
@@ -234,12 +233,11 @@ const Sidebar: React.FC = () => {
   const handleDelete = async (id: string) => {
     // Direct delete — the single-session confirm dialog was removed (friction).
     // Batch delete is the only remaining dialog.
-    const wasActive = activeSessionId === id;
     try {
       await deleteSession(id);
-      if (wasActive) {
-        useChatStore.getState().clearChat(id);
-      }
+      // No list reset: the message list is a per-session query keyed by id —
+      // a deleted session simply stops being queried (and its cache entry is
+      // garbage-collected).
       showToast({ severity: 'success', message: 'Chat deleted' });
     } catch {
       showToast({ severity: 'error', message: 'Failed to delete chat' });
@@ -275,12 +273,11 @@ const Sidebar: React.FC = () => {
       setDeleteDialogOpen(false);
       return;
     }
-    const wasActive = activeSessionId !== null && ids.includes(activeSessionId);
     try {
       await deleteSessions(ids);
-      if (wasActive && activeSessionId) {
-        useChatStore.getState().clearChat(activeSessionId);
-      }
+      // No list reset: the message list is a per-session query keyed by id —
+      // a deleted session simply stops being queried (and its cache entry is
+      // garbage-collected).
       showToast({ severity: 'success', message: `${ids.length} ${ids.length === 1 ? 'chat' : 'chats'} deleted` });
     } catch {
       showToast({ severity: 'error', message: 'Failed to delete chats' });
@@ -384,9 +381,9 @@ const Sidebar: React.FC = () => {
     try {
       await deleteCategory(target.category.id, mode);
       // When the deleted category held the active session, the navigation
-      // cleanup nulls activeSessionId and the App effect clears the chat
-      // window — no extra clearChat here. The list itself re-reads via the
-      // main's `sessions` broadcast.
+      // cleanup nulls activeSessionId — the message list (useMessages) is
+      // keyed off it, so the window goes empty by construction. The list
+      // itself re-reads via the main's `sessions` broadcast.
       showToast({
         severity: 'success',
         message: mode === 'with-sessions' ? 'Category and its chats deleted' : 'Category deleted',

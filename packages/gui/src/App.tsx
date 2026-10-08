@@ -8,7 +8,6 @@ import AppTopBar from './components/layouts/AppTopBar';
 import SidebarResizeHandle from './components/atoms/SidebarResizeHandle';
 import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
-import { useChatStore } from './stores/chatStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
 import { useSessionList } from './hooks/useSessions';
@@ -28,7 +27,6 @@ const App: React.FC = () => {
   // re-render on every stream event). Drives the two reconciliation effects
   // below; Sidebar owns the full interactive `useSessions()`.
   const { sessions, isLoading } = useSessionList();
-  const loadMessages = useChatStore((s) => s.loadMessages);
   const muiTheme = useTheme();
   const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
   // Global 5-min TTL backstop for pendingResponses + background toast (D-8).
@@ -64,17 +62,6 @@ const App: React.FC = () => {
       cancelled = true;
     };
   }, [activeSessionId, sessions]);
-
-  useEffect(() => {
-    // Per-session turns live in `chatStore.turns`, so switching sessions no
-    // longer needs a transient-state reset here — the new session simply has
-    // no turn, or has its own still running in the background.
-    if (activeSessionId) {
-      loadMessages(activeSessionId);
-    } else {
-      useChatStore.setState({ messages: [] });
-    }
-  }, [activeSessionId, loadMessages]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'row', height: '100vh', width: '100vw', overflow: 'hidden', position: 'relative' }}>

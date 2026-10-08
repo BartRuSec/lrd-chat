@@ -4,11 +4,15 @@ import MessageList from './MessageList';
 import StreamingIndicator from '../atoms/StreamingIndicator';
 import ChatInput from '../molecules/ChatInput';
 import { useChat } from '../../hooks/useChat';
+import { useMessages } from '../../hooks/useMessages';
 import { useSessionStore } from '../../stores/sessionStore';
 
 const ChatWindow: React.FC = () => {
-  const { messages, turn, isStreaming, isThinking, hasBackgroundGenerating, stopGeneration } = useChat();
+  const { turn, isStreaming, isThinking, hasBackgroundGenerating, stopGeneration } = useChat();
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  // The persisted rows of the active session — the TanStack Query cache,
+  // refreshed by the main process's `data:changed` broadcast.
+  const { messages } = useMessages(activeSessionId);
 
   // Stop the active session's generation — the store resolves the target.
   const handleStop = useCallback(() => {
