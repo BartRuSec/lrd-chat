@@ -18,7 +18,7 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   produced, from the arguments the model passed.
 - `listServers()`, `addServer(input)`, `importServers(contents)`, `updateServer(id, input)`,
   `deleteServer(id)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
-  `connectServer(id)`, `disconnectServer(id)` — the `mcp:*` IPC orchestration, moved here from
+  `connectServer(id)` — the `mcp:*` IPC orchestration, moved here from
   `ipc/`. Each combines
   `@lrdchat/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
   connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the

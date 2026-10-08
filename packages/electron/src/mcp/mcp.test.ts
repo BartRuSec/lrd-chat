@@ -227,16 +227,6 @@ describe('mcp orchestration', () => {
     });
   });
 
-  describe('disconnectServer', () => {
-    it('delegates to the manager', async () => {
-      mockMcpManager.disconnect.mockResolvedValue(undefined);
-
-      await expect(mcp.disconnectServer('srv-1')).resolves.toBeUndefined();
-
-      expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
-    });
-  });
-
   describe('importServers', () => {
     const exportedDoc = (): string =>
       JSON.stringify({

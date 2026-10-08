@@ -66,7 +66,7 @@ webPreferences: {
   - **files** — addAttachment, getFile (there is no file picker in the preload)
   - **settings** — getSettings, updateSettings, resetSettings (the main process is the single owner; the API key rides inside `updateSettings` and is encrypted at rest in `apikey.enc`)
   - **AI** — getAvailableModels, getConnectionState, checkConnection, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
-  - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect`, `mcpDisconnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
+  - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
 
 ## Renderer (GUI)
 
@@ -304,7 +304,6 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:setEnabled` | renderer→main | handle | Enable/disable — connects or disconnects the server |
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
-| `mcp:disconnect` | renderer→main | handle | Disconnect a single MCP server |
 | `mcp:update` | renderer→main | handle | Update an MCP server's persisted config (`mcp:update`); disconnects any live connection then reconnects if enabled, returning the updated record
 | `categor:list` | renderer→main | handle | All categories (`Category[]`) |
 | `categor:create` | renderer→main | handle | Create a category (appends at the end — `sort_order = MAX + 1`) |
@@ -724,7 +723,7 @@ Model Context Protocol (MCP) lets the app register external servers that expose 
 | `packages/electron/src/mcp/mcp.capabilities.ts` | Detects which of a connected server's tools take a file path (`security: 'filepath'` first, then name/type heuristics), mines format hints from tool descriptions, and picks the handler for a given file — preferring one that returns text over one that writes to a file. Servers with `allowAttachments === false` are excluded. |
 | `packages/electron/src/mcp/mcp.workspace.ts` | `resolveAttachmentPath()` — the user's real file path (via `webUtils.getPathForFile`, stat-checked), falling back to materializing the stored blob under `<temp>/lrd-chat/<run UUID>/in/`. `sweepWorkspace()` clears this run's tree; the startup sweep is age-gated so concurrent instances do not wipe each other. |
 | `packages/electron/src/mcp/mcp.artifacts.ts` | Notices files a tool produced from the output-ish path arguments the model passed, sampled before the call. No output directory is dictated. |
-| `packages/electron/src/mcp/mcp.ts` | Entry point — the `mcp:*` IPC orchestration (`addServer`/`importServers`/`updateServer`/`deleteServer`/`setServerEnabled`/`connectServer`/`disconnectServer`/`listServers`/`getServerStatuses`, moved here from `ipc/`) plus a re-export manifest over the files above (see `mcp/AGENTS.md`). `importServers` parses an exported JSON document (shared `parseAllServersJson` — also accepts `claude_desktop_config.json`), validates every entry, persists all-or-nothing ENABLED (name-collision suffixes), fire-and-forget connects. |
+| `packages/electron/src/mcp/mcp.ts` | Entry point — the `mcp:*` IPC orchestration (`addServer`/`importServers`/`updateServer`/`deleteServer`/`setServerEnabled`/`connectServer`/`listServers`/`getServerStatuses`, moved here from `ipc/`) plus a re-export manifest over the files above (see `mcp/AGENTS.md`). `importServers` parses an exported JSON document (shared `parseAllServersJson` — also accepts `claude_desktop_config.json`), validates every entry, persists all-or-nothing ENABLED (name-collision suffixes), fire-and-forget connects. |
 | `packages/electron/src/ipc/ipc.registry.ts` | `registerAllHandlers()` — the one call `main.ts` makes to register every IPC channel, including `mcp/mcp.ts`'s `MCP_EVENTS`. |
 | `packages/electron/src/ai/ai.ts` | The agentic tool-calling loop (`runStreamTurn`, see below and `ai/AGENTS.md`). |
 | `packages/electron/src/mcp/mcp.data.ts` | MCP server CRUD (`addMcpServer`/`getMcpServer`/`getAllMcpServers`/`setMcpServerEnabled`/`deleteMcpServer`/`updateMcpServer`) — persistence for the settings store's `mcpServers` field, composed on `settings.data.ts`'s `readStoredMcpServers`/`writeStoredMcpServers` (the module never sees the raw store).

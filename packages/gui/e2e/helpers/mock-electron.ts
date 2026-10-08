@@ -807,12 +807,6 @@ window.electron = {
     if (!s) return Promise.reject(new Error('MCP server not found: ' + id));
     return this.__mcpApplyConnect(s, 500);
   },
-  mcpDisconnect(id) {
-    const st = this.__mcpStatus.find((x) => x.serverId === id);
-    if (st) { st.status = 'disconnected'; delete st.error; delete st.tools; }
-    this.__emitDataChanged({ domain: 'mcp' });
-    return Promise.resolve();
-  },
 
   // ── model list / connection probe ──
   // Zero-arg — the main process reads its own apiEndpoint/apiKey/apiType.

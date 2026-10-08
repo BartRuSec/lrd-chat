@@ -19,7 +19,7 @@ import { notifyChanged } from '../ipc/ipc.notify.js';
  * primary operation with incidental helpers — see `mcp/AGENTS.md`. This
  * file's own content is the `mcp:*` IPC orchestration (`addServer`/
  * `updateServer`/`deleteServer`/`setServerEnabled`/`connectServer`/
- * `disconnectServer`/`listServers`/`getServerStatuses`), moved here from
+ * `listServers`/`getServerStatuses`), moved here from
  * `ipc/` — each combines `@lrdchat/mcpValidation`'s input validation,
  * `mcp.data.ts`'s persistence, and `mcpManager`'s connect/disconnect, and
  * each keeps the exact user-facing `Failed to X: ${error}` wrapping the IPC
@@ -138,14 +138,6 @@ export const connectServer = async (id: string): Promise<McpServerStatus> => {
   }
 };
 
-export const disconnectServer = async (id: string): Promise<void> => {
-  try {
-    await mcpManager.disconnect(id);
-  } catch (error) {
-    throw new Error(`Failed to disconnect MCP server: ${error}`);
-  }
-};
-
 /**
  * Resolves a name that already exists (in `taken`) to the next free
  * `"name"`, `"name (2)"`, `"name (3)"`, ... — the same deterministic suffix
@@ -225,7 +217,6 @@ export const MCP_EVENTS = [
   { channel: 'mcp:setEnabled', handler: setServerEnabled },
   { channel: 'mcp:status', handler: getServerStatuses },
   { channel: 'mcp:connect', handler: connectServer },
-  { channel: 'mcp:disconnect', handler: disconnectServer },
 ] as const;
 
 export { mcpManager } from './mcp.manager.js';
