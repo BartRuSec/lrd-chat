@@ -7,9 +7,9 @@ import { MOCK_ELECTRON_SCRIPT } from './helpers/mock-electron';
  * Verifies (via an injected window.electron mock):
  *  1. Reachability: gear icon → Dialog → SettingsPanel visible.
  *  2. Save + re-check: save valid endpoint → snackbar.
- *  3. Gating — not connected: getAvailableModels rejects → hint + buttons.
+ *  3. Gating — not connected: backend unreachable → hint + buttons.
  *  4. Gating — Open Settings shortcut: hint button opens Dialog.
- *  5. Gating — connected: getAvailableModels resolves → selector enabled.
+ *  5. Gating — connected: backend reachable → selector enabled.
  *  6. Gating — Retry: from not-connected, click Retry (mock resolves) → connected.
  *  7. Test connection (pre-save probe): failing mock → error; passing → success.
  */
@@ -99,7 +99,7 @@ test.describe('Settings visibility + model-selection gating', () => {
 
   // ── 3. Gating — not connected ─────────────────────────────────────────────
 
-  test('not connected: getAvailableModels rejects → hint + Open Settings + Retry visible, selector disabled', async ({ page }) => {
+  test('not connected: backend unreachable → hint + Open Settings + Retry visible, selector disabled', async ({ page }) => {
     // Mock rejects from the start → initial check on mount fails
     await setupPage(page, { modelsReject: true });
 
@@ -136,7 +136,7 @@ test.describe('Settings visibility + model-selection gating', () => {
 
   // ── 5. Gating — connected ─────────────────────────────────────────────────
 
-  test('connected: getAvailableModels resolves → selector enabled + populated', async ({ page }) => {
+  test('connected: backend reachable → selector enabled + populated', async ({ page }) => {
     // Default mock resolves — the initial check on mount should connect
     await setupPage(page);
 

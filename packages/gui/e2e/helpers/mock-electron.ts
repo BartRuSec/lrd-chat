@@ -151,12 +151,12 @@ window.electron = {
   __mockAiResponse: '',
   // Endpoints that fail like a dead backend (ECONNREFUSED stream error).
   __deadEndpoints: ['http://localhost:19999/v1'],
-  // Model list returned by getAvailableModels (override per spec).
+  // Model list served by the connection state / testConnection (override per spec).
   __models: [
     { id: 'model-1', name: 'Model 1', ownedBy: 'test' },
     { id: 'model-2', name: 'Model 2', ownedBy: 'test' },
   ],
-  // When true, getAvailableModels rejects (not-connected gating tests).
+  // When true, the backend reads as unreachable: disconnected, no models (not-connected gating tests).
   __modelsReject: false,
   // When false, testConnection resolves with a failure shape.
   __testConnectionOk: true,
@@ -805,11 +805,6 @@ window.electron = {
   },
 
   // ── model list / connection probe ──
-  // Zero-arg — the main process reads its own apiEndpoint/apiKey/apiType.
-  getAvailableModels() {
-    if (this.__modelsReject) return Promise.reject(new Error('Connection refused'));
-    return Promise.resolve(this.__models.map((m) => ({ ...m })));
-  },
   testConnection(apiEndpoint, apiKey, apiType) {
     if (this.__testConnectionOk) {
       return Promise.resolve({
@@ -826,9 +821,9 @@ window.electron = {
       message: 'Connection refused',
     });
   },
-  // The main process's OWNED connection state — served from the same
-  // __models/__modelsReject flags getAvailableModels uses (a rejecting
-  // backend reads as disconnected with no models).
+  // The main process's OWNED connection state — served from the
+  // __models/__modelsReject flags (a rejecting backend reads as
+  // disconnected with no models).
   getConnectionState() {
     const status = this.__modelsReject ? 'disconnected' : 'connected';
     return Promise.resolve({

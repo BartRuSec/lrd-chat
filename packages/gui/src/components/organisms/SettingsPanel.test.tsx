@@ -53,12 +53,8 @@ vi.mock('../../hooks/useConnection', () => ({
 // embeddings readiness (default not-ready, mirroring mockSettings).
 const categoryList: Category[] = [];
 
-// Mock the backend API for model fetching + the settings panel's direct
-// embed/calibration probes.
+// Mock the backend API for the settings panel's direct embed/calibration probes.
 setEventsChannel({
-  getAvailableModels: vi.fn().mockResolvedValue([
-    { id: 'm1', name: 'gpt-4', ownedBy: 'openai' },
-  ]),
   getSettings: vi.fn().mockResolvedValue({
     apiEndpoint: DEFAULT_API_ENDPOINT,
     systemPrompt: '',

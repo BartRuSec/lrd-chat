@@ -91,7 +91,6 @@ vi.mock('./components/organisms/AppBarModelSelector', () => ({
 }));
 
 setEventsChannel({
-  getAvailableModels: vi.fn().mockResolvedValue([]),
   onStreamEvent: vi.fn(() => () => {}),
   getAllSessions: vi.fn().mockResolvedValue([]),
   getSession: vi.fn().mockResolvedValue(null),

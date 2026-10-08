@@ -65,7 +65,7 @@ webPreferences: {
   - **AI streaming** — `onStreamEvent`: ONE subscription carrying every kind of progress report (see [AI Streaming Protocol](#ai-streaming-protocol))
   - **files** — addAttachment, getFile (there is no file picker in the preload)
   - **settings** — getSettings, updateSettings, resetSettings (the main process is the single owner; the API key rides inside `updateSettings` and is encrypted at rest in `apikey.enc`)
-  - **AI** — getAvailableModels, getConnectionState, checkConnection, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
+  - **AI** — getConnectionState, checkConnection, generateTitle, testConnection, abortStream. Only `testConnection` takes explicit endpoint/key/apiType (it probes the Settings panel's **unsaved** draft values); the rest read the main process's own settings
   - **MCP** — `mcpList`, `mcpAdd`, `mcpUpdate`, `mcpDelete`, `mcpSetEnabled`, `mcpStatus`, `mcpConnect` (invoke). Tool-call progress rides the same `onStreamEvent` channel as the answer text.
 
 ## Renderer (GUI)
@@ -284,7 +284,6 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `ai:stream` | renderer→main | on | Stream to AI endpoint — payload `{ sessionId, turnId, messages: ChatMessage[], reasoningEnabled? }` (GUI builds the windowed messages array and mints the turnId; endpoint/model/key are main-process settings, read internally) |
 | `ai:stream-event` | main→renderer | send | **The only** streaming channel — a `StreamEnvelope` carrying one `StreamEvent` (`thinking-start` / `thinking-end` / `text-delta` / `tool-call` / `tool-result` / `artifact` / `done` / `error`). See [AI Streaming Protocol](#ai-streaming-protocol) |
 | `data:changed` | main→renderer | send | Backend-invalidation broadcast — a `DataChangedPayload` (`{ domain, sessionId? }`, `domain` ∈ `sessions` / `categories` / `mcp` / `settings` / `models` / `messages`) sent to EVERY window after a main-owned write commits (emitted by `ipc/ipc.notify.ts`'s `notifyChanged`, always AFTER the synchronous write). The backend-data hooks (`useBackendSettings` / `useMcp` / `useCategories`) subscribe on mount (through `subscribeDataChanged`), filter on their domain, and re-fetch — adding a domain never adds a channel (same rule as `ai:stream-event`). Main process is the single source of truth; the write's own invoke response is not the cache source |
-| `ai:getModels` | renderer→main | handle | Fetch models (type-aware auth: `x-api-key` for Anthropic, `Bearer` for OpenAI) — zero-arg; reads its own endpoint/key/apiType from the settings module |
 | `ai:connectionState` | renderer→main | handle | Zero-arg cheap read of the main-owned connection state `{ status, models }` (cached in `ai/ai.connection.ts`) — no probe |
 | `ai:checkConnection` | renderer→main | handle | Triggers a fresh `refreshConnectionState()` and resolves with the settled state (latest-issued check wins); broadcasts `models` as it transitions |
 | `ai:testConnection` | renderer→main | handle | Reachability probe (`GET {base}/models`) → `{ ok, compatible, models }` |
@@ -703,7 +702,7 @@ It runs from: app startup (`main.ts`), a settings write that changes `apiEndpoin
 Switching a model is `updateBackendSettings({ selectedModel })` (`settings:update`) — an IPC round-trip, never a local-only write. There is no backend load/unload call. The endpoint-switch clean reset lives in `SettingsPanel` (`resetForEndpointSwitch`): abort the active session's generation, then write `selectedModel: ''`; the settings write itself triggers the re-check.
 
 **Constraints:**
-- The gate probes with the plain-HTTP `getModels` (`ai:getModels` is still exposed), not the heavier `ai:testConnection`, which stays the explicit-parameter probe for the Settings panel's **unsaved** draft values.
+- The gate probes with the plain-HTTP `getModels` (internal to main — no IPC channel of its own), not the heavier `ai:testConnection`, which stays the explicit-parameter probe for the Settings panel's **unsaved** draft values.
 - The connection state is main-owned derived state: the renderer never writes it, it only reads it (and asks for a re-check).
 - The `ModelSelector` **inside** `SettingsPanel` is intentionally **not** gated: it is the surface where the user fixes a broken backend.
 

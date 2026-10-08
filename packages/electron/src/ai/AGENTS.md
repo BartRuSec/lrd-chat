@@ -24,8 +24,8 @@ no `ai.data.ts`.
 - `toModelMessages`, `buildLanguageModel`, `buildReasoningProviderOptions` — re-exported from
   `ai.request.ts`. Request-building, shared by `runStreamTurn` and `generateCompletion`.
 - `getModels()`, `testConnection(params)` — re-exported from
-  `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent. `getModels` is zero-arg — the
-  main process reads its own apiEndpoint/apiKey/apiType from the settings module; `testConnection`
+  `ai.probes.ts`. Plain HTTP probes with no `ai` SDK equivalent. `getModels` is zero-arg and internal (it is no IPC channel — the renderer reads the
+  result through `ai:connectionState`) — it reads its own apiEndpoint/apiKey/apiType from the settings module; `testConnection`
   is the deliberate exception (explicit params — it probes the Settings panel's UNSAVED draft
   values, not the persisted ones).
 - `refreshConnectionState()` — runs the connection check (validate the endpoint URL, probe
@@ -39,8 +39,8 @@ no `ai.data.ts`.
 - `checkConnection()` — triggers a fresh check and resolves with the state once it settles — the
   explicit re-check behind `ai:checkConnection` (model-selector refresh, the not-connected hint's
   retry, the Settings panel's endpoint-reset path).
-- `AI_EVENTS` — this module's own `ai:*` IPC channel/handler pairs (`ai:getModels`,
-  `ai:testConnection`, `ai:connectionState`, `ai:checkConnection`), registered by
+- `AI_EVENTS` — this module's own `ai:*` IPC channel/handler pairs (`ai:testConnection`,
+  `ai:connectionState`, `ai:checkConnection`), registered by
   `ipc/ipc.registry.ts` (see "IPC surface" below).
 
 `ai.ts` directly implements `runStreamTurn`/`abortTurn`/`computeTurnRoundBudget` (this module's
@@ -53,7 +53,7 @@ None — table-less module.
 ## IPC surface
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring, registered from one
 place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's own `AI_EVENTS`
-(`ai:getModels`, `ai:testConnection`, `ai:connectionState`, `ai:checkConnection`) plus `sessions/sessions.ts`'s `SESSION_AI_EVENTS`
+(`ai:testConnection`, `ai:connectionState`, `ai:checkConnection`) plus `sessions/sessions.ts`'s `SESSION_AI_EVENTS`
 (`ai:generateTitle` — real implementer is `sessions/`, see "Invariants" below and
 `sessions/AGENTS.md`'s IPC surface note for the same exception from the other side).
 `ai:stream`/`ai:abortStream` are the two exceptions that stay hand-written inside

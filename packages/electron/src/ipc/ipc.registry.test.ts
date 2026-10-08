@@ -15,7 +15,7 @@ import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
  *   tests driving `streamText`'s actual multi-step tool loop).
  * - The categories centroid-rebuild-broadcast wiring.
  * - The embeddings `embed:downloadModel` worker-bridge wiring.
- * `ai:getModels`/`ai:testConnection` have no SDK equivalent and stay plain
+ * `ai:testConnection` (and the `getModels` probe behind `ai:connectionState`) have no SDK equivalent and stay plain
  * HTTP — their real behavior is covered in `ai/ai.probes.test.ts`, not here.
  */
 

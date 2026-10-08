@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, Model, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrdchat/stream';
@@ -137,11 +137,9 @@ const lrdChatApi = {
     ipcRenderer.invoke('settings:update', partial),
   resetSettings: (): Promise<SettingsSnapshot> =>
     ipcRenderer.invoke('settings:reset'),
-  // Zero-arg — the main process reads its OWN apiEndpoint/apiKey/apiType
-  // from the settings store (testConnection below stays explicit-param: it
+  // The main process reads its OWN apiEndpoint/apiKey/apiType from the
+  // settings store (testConnection below is the one explicit-param call: it
   // probes unsaved draft values from the Settings panel).
-  getAvailableModels: (): Promise<Model[]> =>
-    ipcRenderer.invoke('ai:getModels'),
   generateTitle: (params: {
     userMessage: string;
     aiResponse: string;

@@ -32,7 +32,6 @@ beforeEach(() => {
   categoryList.length = 0;
   setEventsChannel({
     getSettings: vi.fn().mockResolvedValue({ ...savedSettings }),
-    getAvailableModels: vi.fn().mockResolvedValue([]),
     getCategories: vi.fn(async () => [...categoryList]),
     mcpList: vi.fn().mockResolvedValue([]),
     mcpStatus: vi.fn().mockResolvedValue([]),

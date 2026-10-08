@@ -200,7 +200,7 @@ test.describe('Model Selector on AppBar', () => {
     await new Promise((r) => setTimeout(r, 1000));
 
     // After reload, the selected model should still be claude-3
-    // Note: The mock's getAvailableModels returns the same models,
+    // Note: The mock's connection state returns the same models,
     // so the component should find claude-3 and display it.
     inputValue = await combobox.inputValue();
     expect(inputValue).toBe('claude-3');
@@ -211,8 +211,8 @@ test.describe('Model Selector on AppBar', () => {
   // ---------------------------------------------------------------------------
 
   // Note: This test is skipped because Playwright's addInitScript ordering makes it
-  // unreliable to override window.electron.getAvailableModels in a way that the
-  // component's useEffect picks up. The component correctly handles unreachable LM Studio
+  // unreliable to override the mock's connection state in a way that the
+  // component's hook picks up. The component correctly handles unreachable LM Studio
   // (verified by unit tests). The disabled state is a defensive UI feature that is
   // tested in unit tests but difficult to trigger reliably in E2E due to init script
   // execution timing.
@@ -231,11 +231,10 @@ test.describe('Model Selector on AppBar', () => {
         });
       }
     });
-    // Patch getAvailableModels to reject — runs after default mock's addInitScript
+    // Make the mock backend unreachable — runs after default mock's addInitScript
     await page.addInitScript(() => {
-      if (window.electron && typeof window.electron.getAvailableModels === 'function') {
-        (window.electron as any).getAvailableModels = () => Promise.reject(new Error('ECONNREFUSED: Connection refused'));
-      }
+      const electron = (window as unknown as { electron?: { __modelsReject?: boolean } }).electron;
+      if (electron) electron.__modelsReject = true;
     });
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');

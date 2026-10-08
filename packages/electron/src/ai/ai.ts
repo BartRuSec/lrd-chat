@@ -228,7 +228,6 @@ export { getConnectionState, checkConnection, refreshConnectionState } from './a
 
 /** This module's own `ai:*` IPC channel/handler pairs — `ai:stream`/`ai:abortStream` stay hand-written in `ipc/ipc.registry.ts` (they need `event.sender`/`ipcMain.on`). */
 export const AI_EVENTS = [
-  { channel: 'ai:getModels', handler: getModels },
   { channel: 'ai:testConnection', handler: testConnection },
   { channel: 'ai:connectionState', handler: getConnectionState },
   { channel: 'ai:checkConnection', handler: checkConnection },
