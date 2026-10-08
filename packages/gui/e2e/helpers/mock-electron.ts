@@ -257,6 +257,27 @@ window.electron = {
     return Promise.resolve(this._sessions.map((s) => ({ ...s })));
   },
 
+  forkSession(sourceSessionId, _anchorMessageId, _mode, newName) {
+    // Minimal canned: creates the fork target session (message copying is not
+    // simulated). Mirrors the real return shape — a fresh Session.
+    const source = this._sessions.find((s) => s.id === sourceSessionId);
+    if (!source) return Promise.reject(new Error('Session not found: ' + sourceSessionId));
+    const session = {
+      id: 'sess-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      name: newName,
+      model: source.model,
+      systemPrompt: source.systemPrompt,
+      categoryId: source.categoryId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this._sessions.unshift(session);
+    this._messages[session.id] = [];
+    __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
+    return Promise.resolve(session);
+  },
+
   reorderSessions(orderedIds) {
     (this.__reorderCalls = this.__reorderCalls || []).push(orderedIds.slice());
     for (const id of orderedIds) {
@@ -763,6 +784,24 @@ window.electron = {
     this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve({ ...server });
   },
+  mcpImport(contents) {
+    // Minimal canned: parses an MCP JSON import ({ mcpServers: { name: cfg } })
+    // and creates one server per entry, mirroring mcpAdd.
+    let parsed;
+    try { parsed = JSON.parse(contents); } catch { return Promise.reject(new Error('mcpImport: invalid JSON')); }
+    const map = (parsed && typeof parsed.mcpServers === 'object' && parsed.mcpServers) ? parsed.mcpServers : {};
+    const created = [];
+    for (const [name, cfg] of Object.entries(map)) {
+      const input = { ...cfg, name };
+      const id = 'srv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      const server = { ...input, maxToolCalls: __normalizeMaxToolCalls(input.maxToolCalls), id, createdAt: Date.now(), updatedAt: Date.now() };
+      this.__mcpServers.push(server);
+      this.__mcpApplyConnect(server); // fire-and-forget (mirrors the main handler)
+      created.push({ ...server });
+    }
+    if (created.length) this.__emitDataChanged({ domain: 'mcp' });
+    return Promise.resolve(created);
+  },
   mcpUpdate(id, input) {
     if (this.__mcpUpdateError) return Promise.reject(new Error(this.__mcpUpdateError));
     const s = this.__mcpServers.find((x) => x.id === id);
@@ -878,6 +917,8 @@ window.electron = {
   },
   getPathForFile(file) { return '/fixtures/' + file.name; },
   saveArtifact() { return Promise.resolve(true); },
+  saveTextFile(_contents, _suggestedName) { return Promise.resolve(true); },
+  openTextFile() { return Promise.resolve(null); },
   readArtifact() { return Promise.resolve(null); },
 
   // ── legacy LM-Studio load/unload events (kept for model-selector helpers) ──
