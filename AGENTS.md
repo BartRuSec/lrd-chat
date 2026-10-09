@@ -8,8 +8,8 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- o
 
 | Path | Package | Purpose |
 |---|---|---|
-| `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
-| `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
+| `packages/electron/` | `@lrd-chat/electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
+| `packages/gui/` | `@lrd-chat/gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
 | `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrd-chat/shared` alias |
 
 Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better-sqlite3 (native module), TypeScript 5.6 (strict), Vitest 2, Playwright 1.61, ESLint 10 (flat config). Node 24 (`.mise.toml`), pnpm 10.

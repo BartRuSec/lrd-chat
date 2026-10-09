@@ -192,9 +192,6 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
-      '@lrd-chat/electron':
-        specifier: workspace:*
-        version: link:../electron
       '@playwright/test':
         specifier: ^1.64.0
         version: 1.64.0

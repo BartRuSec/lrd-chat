@@ -4,8 +4,8 @@
 
 LRD Chat is a desktop application built on Electron with a monorepo architecture (pnpm workspaces). The app consists of two main packages:
 
-- **lrd-chat-electron** — Electron main process (IPC handlers, database, preload)
-- **lrd-chat-gui** — Renderer process (React + MUI + Vite)
+- **@lrd-chat/electron** — Electron main process (IPC handlers, database, preload)
+- **@lrd-chat/gui** — Renderer process (React + MUI + Vite)
 
 ## Monorepo
 

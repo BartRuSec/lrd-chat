@@ -23,7 +23,7 @@ pnpm install
 | `pnpm test:electron` | Electron unit tests (Vitest) |
 | `pnpm e2e` | E2E tests (Playwright, single offline mock profile) |
 | `pnpm e2e:gui` | E2E GUI tests (alias) |
-| `pnpm --filter lrd-chat-gui e2e:ui` | Playwright UI mode |
+| `pnpm --filter @lrd-chat/gui e2e:ui` | Playwright UI mode |
 
 ## Code Quality
 
@@ -49,16 +49,16 @@ pnpm install
 
 ```bash
 # GUI
-pnpm --filter lrd-chat-gui test
-pnpm --filter lrd-chat-gui test:watch
-pnpm --filter lrd-chat-gui lint
-pnpm --filter lrd-chat-gui typecheck
-pnpm --filter lrd-chat-gui e2e
-pnpm --filter lrd-chat-gui e2e:ui
+pnpm --filter @lrd-chat/gui test
+pnpm --filter @lrd-chat/gui test:watch
+pnpm --filter @lrd-chat/gui lint
+pnpm --filter @lrd-chat/gui typecheck
+pnpm --filter @lrd-chat/gui e2e
+pnpm --filter @lrd-chat/gui e2e:ui
 
 # Electron
-pnpm --filter lrd-chat-electron test
-pnpm --filter lrd-chat-electron typecheck
+pnpm --filter @lrd-chat/electron test
+pnpm --filter @lrd-chat/electron typecheck
 ```
 
 ## Build Outputs
