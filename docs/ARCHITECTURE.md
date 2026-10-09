@@ -50,7 +50,7 @@ webPreferences: {
   preload: getPreloadPath(),
   contextIsolation: true,  // Default since Electron 12
   nodeIntegration: false,  // Security — renderer without Node
-  sandbox: false,          // Required for preload with require('electron')
+  sandbox: false,          // Preload is non-sandboxed: it imports webUtils (getPathForFile is non-sandboxed-only)
 }
 ```
 
@@ -341,7 +341,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 
 ### Schema & migrations
 
-The schema starts from a current base — `db/schema/baseSchema.ts` (always kept at the latest version) — which every fresh install runs once. Any future schema change is added as its own file under `db/migrations/` (a `{ version, description, up(db) }` object); a generic runner (`db/migrate.ts`) filters migrations newer than the database's current `user_version` and applies them in order, bumping the version after each. A fresh install and an upgrade share this exact same code path (base schema, then any pending migrations), so there is no separate "schema for new installs" to keep hand-in-sync with the migration chain. The product has no real installs yet, so there is no historical migration chain to preserve — earlier iterations of this schema were squashed directly into the base.
+The schema starts from a current base — `db/schema/baseSchema.ts` (always kept at the latest version; `BASE_VERSION = 7`) — which every fresh install runs once, setting `user_version = BASE_VERSION` and then applying any pending migrations. Every schema change is folded into the base schema **and** added as its own file under `db/migrations/` (a `{ version, description, up(db) }` object), registered in `db/migrations/index.ts`; a generic runner (`db/migrate.ts`) filters migrations newer than the database's current `user_version` and applies them in order, bumping the version after each. A fresh install lands straight at `BASE_VERSION` from the base schema and never runs the migration files; an existing install created before the migration system existed (or mid-chain) replays the registered migrations — `0002`–`0007` today — to catch up. Both paths share this exact same loop in `runMigrations`, so there is no separate "schema for new installs" to keep hand-in-sync with the migration chain.
 
 ```sql
 sessions (id, name, model, system_prompt, category_id → categories.id, sort_order, created_at, updated_at)
@@ -586,23 +586,21 @@ App reload / SPA navigation
 - **Endpoint**: `http://localhost:8000/v1` (OpenAI-compatible by default, currently MTPLX proxy) — defined in `DEFAULT_API_ENDPOINT` (`packages/shared/src/constants.ts`)
 - **API type**: user-selectable in Settings — `openai` (default, `POST /v1/chat/completions`) or `anthropic` (Standard Messages API, `POST /v1/messages`); stored in the main-process settings (`apiType`), defaults to `DEFAULT_API_TYPE` (`'openai'`). The app talks to one endpoint; `apiType` only switches the request/response format and auth scheme
 - **Auth**: OpenAI — `Authorization: Bearer <apiKey>`; Anthropic — `x-api-key: <apiKey>` + `anthropic-version: <ANTHROPIC_VERSION>`
-- **Anthropic pure module**: `packages/electron/src/ipc/anthropic.ts` (URL builder, auth headers, `buildAnthropicRequestBody` — hoists the system prompt to top-level `system`, requires `max_tokens`, normalizes content blocks — and SSE parsers `parseAnthropicSSEData`/`parseAnthropicTitleText`)
+- **Anthropic backend**: `@ai-sdk/anthropic` (`createAnthropic` in `ai/ai.request.ts`) owns the Messages-API request/response shape, SSE framing, and the streaming auth headers; `ai/ai.probes.ts` keeps a small hand-rolled `anthropicAuthHeaders` (`x-api-key` + `anthropic-version`) for the plain-HTTP connection probes, which have no `ai`-SDK equivalent
 - **Dynamic endpoint**: Users can configure a custom endpoint (and API key) via the Settings dialog (gear icon in the AppBar); the app re-checks connectivity whenever the saved endpoint/key/API type changes
 
 ### Streaming
 
-1. GUI calls `electron.streamMessage(sessionId, messages, apiEndpoint, temperature, maxTokens, model, apiKey, apiType)` where `messages: ChatMessage[]` is the token-windowed history (system prompt pinned at index 0, oldest trimmed first)
-2. Main branches on `apiType`:
-   - **OpenAI**: `POST /v1/chat/completions` with `stream: true` (request body unchanged)
-   - **Anthropic**: `POST /v1/messages` with `stream: true`, body built by `buildAnthropicRequestBody`, auth `x-api-key` + `anthropic-version`
-3. SSE parsing:
-   - **OpenAI**: `data: {...}` → `delta.content` or `delta.reasoning_content`
-   - **Anthropic**: `data: {...}` frames → `parseAnthropicSSEData` (`message_start`, `content_block_delta` with `text_delta`/`thinking_delta`, `message_stop`; other event types ignored)
-4. **Thinking phase**: OpenAI `delta.reasoning_content` / Anthropic `thinking_delta` emits `thinking-start` (first occurrence), then `thinking-end` when content deltas start
-5. **Content phase**: content deltas emit `text-delta` (each chunk), then `done` at the end, or `error`
+1. GUI calls `electron.streamMessage(sessionId, turnId, messages, reasoningEnabled?)` where `messages: ChatMessage[]` is the token-windowed history (system prompt pinned at index 0, oldest trimmed first). Connection/model settings (`apiEndpoint`, `apiType`, `model`, `apiKey`, `temperature`, `maxTokens`) are main-process-owned and read from the settings store inside `runStreamTurn` — they no longer cross IPC
+2. Main builds the `ai`-SDK language model from `apiType` (`ai/ai.request.ts`'s `buildLanguageModel`):
+   - **OpenAI**: `@ai-sdk/openai-compatible` → `POST /v1/chat/completions` (wrapped in `extractReasoningMiddleware` so inline `think` markup surfaces as reasoning)
+   - **Anthropic**: `@ai-sdk/anthropic` → `POST /v1/messages`, auth `x-api-key` + `anthropic-version` (a keyless local backend gets a placeholder key that `stripPlaceholderAuthHeader` removes before the request leaves the process)
+3. The provider SDK parses the wire protocol (OpenAI `delta.content`/`delta.reasoning_content`, Anthropic `content_block_delta` `text_delta`/`thinking_delta` frames); the app consumes the SDK's `fullStream` parts only
+4. **Thinking phase**: the first `reasoning-delta` part emits `thinking-start`, then `thinking-end` when content deltas start
+5. **Content phase**: `text-delta` parts emit `text-delta` (each chunk), then `done` at the end, or `error`
 6. Only content text is stored in the message (reasoning/thinking is excluded)
 
-The `ai:stream` and `ai:stream-event` channels are identical for both API types — the renderer is unaware of `apiType` except when passing it through.
+The `ai:stream` and `ai:stream-event` channels are identical for both API types — the renderer is unaware of `apiType` at all.
 
 ### Per-Request Model in the Header
 
@@ -646,25 +644,25 @@ eventsChannel().getMessages(sessionId) [fresh DB read = source of truth; current
 
 ### Title Generation
 
-`packages/gui/src/stores/chatStore.ts` exports two title generation functions:
+`packages/gui/src/stores/chat/title.ts` exports two title generation functions:
 
-**`generateTitleWithAI()`** — AI-powered title generation:
-1. Calls `window.electron.generateTitle({ userMessage, apiEndpoint, model, apiKey, apiType, ... })` (invoke)
-2. Main process: `ai:generateTitle` handler → OpenAI: `POST /v1/chat/completions` (`stream: false`, `temperature: 0.3`, `max_tokens: 30`); Anthropic: `POST /v1/messages` (non-streaming, title text extracted via `parseAnthropicTitleText`)
-3. Returns cleaned title (removes quotes, trailing punctuation)
-4. Called **fire-and-forget** (`.then()/.catch()`) after assistant message is stored — non-blocking
+**`generateTitleWithAI(userMessage, aiResponse)`** — AI-powered title generation:
+1. Calls `window.electron.generateTitle({ userMessage, aiResponse })` (invoke) — only the turn content crosses IPC; connection/model settings are main-process-owned
+2. Main process: `ai:generateTitle` handler → `sessions/sessions.titling.ts`'s `generateSessionTitle` → a non-streaming one-shot `generateCompletion` (temperature `0.3` when unset, reasoning explicitly disabled) — one provider path for both API types
+3. The raw completion is cleaned by `extractTitle` (first sentence, markdown/fences/bullets/quotes stripped, capped at 125 chars; `'New Chat'` if empty); the GUI treats titles under 2 chars as `null`
+4. Called during turn finalization when the turn settles `done`
 
-**`generateSessionTitle()`** — Heuristic fallback (used when AI generation fails):
-1. **Heuristic fast path**: extracts key terms from questions (first 5 words) or imperatives (first 6 words)
-2. **AI response word enrichment**: for short/generic titles, enriches with words from the AI response
-3. **Fallback**: returns "New Chat" if title is too short or generic
+**`generateSessionTitle(userMessage)`** — heuristic fallback (used when the AI title is empty or `'New Chat'`):
+1. **Heuristic fast path**: extracts key terms from questions (first 5 words) or imperatives (first 6 words); anything else takes the first phrase (up to 6 words)
+2. Caps at 45 chars (truncated with `...`)
+3. **Fallback**: returns "New Chat" if the title is too short, empty, or generic
 
-**Title generation flow** (after first response completes):
+**Title generation flow** (at turn finalization, when the backend session is still named "New Chat"-like — `isNewChatName`):
 ```
-sendMessage completes → session.name === 'New Chat' → generateTitleWithAI()
-  → .then(title => renameSession())
-  → .catch → generateSessionTitle() (heuristic fallback)
-  → .catch(() => {}) — silent failure, session keeps "New Chat" name
+turn settles done → backend session.name is 'New Chat'-like → generateTitleWithAI(userMsg, aiMsg)
+  → title (≥2 chars, not 'New Chat') → renameSession(title)
+  → else → generateSessionTitle(userMsg) heuristic → renameSession(fallback)
+  → any failure logged, session keeps its current name
 ```
 
 ### Aborting a Stream
@@ -850,13 +848,12 @@ Send message → chatStore.sendMessage(content, …)
 | `MCP_DEFAULT_TOOL_CALLS_PER_TURN` | `8` | default per-server tool-call limit per chat turn (`0` stored = unlimited) |
 | `mcpToolCallLimitMessage(name, limit)` | — | exact error text the agentic loop feeds back when a server's per-turn limit is reached |
 | `MCP_TOOL_RESULT_CAP` | `20000` chars | per-tool-result cap |
-| `MCP_SETTLE_POLL_INTERVAL_MS` | `1500` ms | interval between status polls while any server is `connecting` |
-| `MCP_SETTLE_POLL_CAP_MS` | `20000` ms | max total settle-poll duration (bounded) |
+
 
 ## Security
 
 - `contextIsolation: true` — renderer isolated from Node
 - `nodeIntegration: false` — renderer without `require()`
-- `sandbox: false` — required for preload with `require('electron')`
+- `sandbox: false` — the preload is non-sandboxed: it imports `webUtils` (`getPathForFile` is only available in non-sandboxed preloads)
 - `contextBridge` — only way to expose API to renderer
 - No `eval()` in renderer

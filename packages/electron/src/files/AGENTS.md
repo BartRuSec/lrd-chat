@@ -11,7 +11,7 @@ tool-produced artifacts (Save As, reading a produced file back).
   last resort. Never throws — a per-attachment failure becomes `error` on that one result
   (`Promise.allSettled`, so one hung/failing attachment can't block the others).
 - `isTextLikeMime(mimeType)` — whether a MIME type's bytes are already usable as text, without
-  needing MCP tool extraction. Moved from `mcp/mcp.mimeKind.ts` early in the backend reorg (it had
+  needing MCP tool extraction. Moved out of the `mcp/` module early in the backend reorg (it had
   nothing to do with MCP).
 - `saveArtifact(filePath, suggestedName)` — Save As dialog, then copies a tool-produced file to
   the chosen path; the original is left where the tool wrote it.

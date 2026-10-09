@@ -87,7 +87,7 @@ because it groups by feature area, not by owning module).
   own copy of the mapping.
 - **`*Channel` wrappers exist alongside the real functions, not folded into
   them.** `categor:*`'s `Failed to X: ${error}` user-facing context (what the
-  old `ipc/categories.ts` added in a try/catch around every handler) now
+  pre-module-split IPC layer added in a try/catch around every handler) now
   lives in `categories.ts` as a private `createCategoryChannel`/
   `renameCategoryChannel`/etc. per channel — `CATEGORY_EVENTS` points at
   these, never at `createCategory`/`renameCategory` directly. This is

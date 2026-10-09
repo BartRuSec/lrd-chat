@@ -8,11 +8,11 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- o
 
 | Path | Package | Purpose |
 |---|---|---|
-| `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection, migrations — no business queries), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
+| `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
 | `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
 | `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrdchat` alias |
 
-Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better-sqlite3 (native module), TypeScript 5.6 (strict), Vitest 2, Playwright 1.60, ESLint 10 (flat config). Node 24 (`.mise.toml`), pnpm 10.
+Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better-sqlite3 (native module), TypeScript 5.6 (strict), Vitest 2, Playwright 1.61, ESLint 10 (flat config). Node 24 (`.mise.toml`), pnpm 10.
 
 ## Commands
 
@@ -39,7 +39,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
   - `COMMANDS.md` — command reference, debugging, troubleshooting
   - `USER-GUIDE.md` — user-facing behaviour · `BUILD-AND-RELEASE.md` — packaging and release
 - `packages/gui/COMPONENTS.md` — GUI component catalog. **Consult it before adding or hunting for a component**; it exists so you can open one file instead of the whole `src/components/` tree.
-- `packages/electron/src/<module>/AGENTS.md` — Per-module spec for sessions/, categories/, messages/, mcp/, classification/, embeddings/, files/, ai/ — read before exploring that module's code; update in the same commit as any change to its public API/invariants.
+- `packages/electron/src/<module>/AGENTS.md` — Per-module spec for sessions/, categories/, messages/, mcp/, classification/, embeddings/, files/, ai/, settings/ — read before exploring that module's code; update in the same commit as any change to its public API/invariants.
 - `ctx/` — working orchestrator context for the **current** feature: read `ctx/plan.md` and `ctx/progress.md` before starting work. **Gitignored (local only).**
 - `ctx/arch/` — finished features, archived per-feature (history reference).
 - `.opencode/agents/` — agent definitions for the orchestrator workflow (planner → coder → critic → documentation); `small-feature` is the fast path for small changes (≤2 layers, no DB migration / new IPC) that skips `ctx/` entirely; the coder is the only agent that modifies source.
@@ -53,7 +53,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 - When a feature completes: update the affected `docs/` pages — only the sections that changed.
 - SQLite is the source of truth for session/message history; the GUI reads history from the DB at send time.
 - When starting work inside a business module under `packages/electron/src/` (sessions/, categories/,
-  messages/, mcp/, classification/, embeddings/, files/, ai/): read ONLY that module's `AGENTS.md`
+  messages/, mcp/, classification/, embeddings/, files/, ai/, settings/): read ONLY that module's `AGENTS.md`
   first — do not explore the rest of `packages/electron/src/` or re-read `docs/ARCHITECTURE.md`'s
   backend sections up front. Only read the `.types.ts`/`.data.ts`/`.ts` source for the specific
   function you're about to touch, and only look outside the module (a sibling AGENTS.md,

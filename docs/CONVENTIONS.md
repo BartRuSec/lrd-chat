@@ -185,8 +185,9 @@ const handleSaveOnBlur = () => {
 // ✅ Good
 <Box sx={{
   width: { xs: '100%', sm: 280 },
-  borderRight: '1px solid #333',
-  backgroundColor: '#181818',
+  borderRight: '1px solid',
+  borderColor: 'divider',
+  backgroundColor: 'background.default',
 }}>
 ```
 
@@ -264,8 +265,8 @@ ipcMain.handle('session:create', (_event, name, model) => {
 createSession: (name, model) =>
   ipcRenderer.invoke('session:create', name, model),
 
-// GUI
-const session = await window.electron.createSession('Chat', 'model');
+// GUI — through eventsChannel(), never window.electron directly
+const session = await eventsChannel().createSession('Chat', 'model');
 ```
 
 ### Preload

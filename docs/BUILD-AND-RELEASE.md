@@ -2,7 +2,7 @@
 
 ## Development
 
-Install Node 22 and pnpm, then run `pnpm install` and `pnpm dev`. `pnpm build` compiles the Electron main process, preload, and renderer without publishing anything.
+Install Node 24 and pnpm, then run `pnpm install` and `pnpm dev`. `pnpm build` compiles the Electron main process, preload, and renderer without publishing anything.
 
 ## Icons
 
