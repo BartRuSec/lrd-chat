@@ -1,0 +1,46 @@
+# Dependabot configuration for the LRD Chat pnpm monorepo.
+#
+# pnpm is handled through the "npm" package ecosystem: Dependabot detects the
+# root `pnpm-lock.yaml` and reads `pnpm-workspace.yaml`, so a single entry at
+# the repo root covers every workspace `package.json`
+# (root, packages/gui, packages/electron).
+version: 2
+
+updates:
+  - package-ecosystem: "npm"
+    # Monorepo root — scan all workspace manifests via the pnpm lockfile.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+    # Allow a comfortable number of open PRs for a multi-package monorepo
+    # (Dependabot's default is 5, which throttles a repo with this many deps).
+    open-pull-requests-limit: 25
+    groups:
+      # Keep every type-package bump (and the TypeScript ESLint toolchain) in
+      # one PR so @types/* and their linters stay in sync with each other.
+      # Listed first so a major bump of a type package still lands here rather
+      # than in `major-version-updates`.
+      types-and-linters:
+        patterns:
+          - "@types/*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+      # Batch all remaining major-version bumps into a single PR per cycle.
+      major-version-updates:
+        update-types:
+          - major
+    ignore:
+      # The AI backend integration stack is exact-pinned (no ^/~) in
+      # packages/electron for reproducibility against the local AI backend.
+      # Bumps are deliberately reviewed and landed by hand, so exclude them
+      # here to avoid churn.
+      - dependency-name: "ai"
+      - dependency-name: "@ai-sdk/anthropic"
+      - dependency-name: "@ai-sdk/openai-compatible"
+      - dependency-name: "@modelcontextprotocol/sdk"
+      # Exact-pinned (no ^/~) build/icon tooling at the repo root — likewise
+      # excluded so their versions are only ever changed on purpose.
+      - dependency-name: "sharp"
+      - dependency-name: "png-to-ico"
