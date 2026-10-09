@@ -18,7 +18,9 @@ const { mockInstances, mockState } = vi.hoisted(() => ({
   mockState: {
     connectImpl: undefined as undefined | (() => Promise<unknown>),
     listToolsImpl: undefined as undefined | (() => Promise<unknown>),
-    callToolImpl: undefined as undefined | ((params: unknown) => Promise<unknown>),
+    callToolImpl: undefined as
+      | undefined
+      | ((params: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>),
   },
 }));
 
@@ -34,10 +36,15 @@ vi.mock('@modelcontextprotocol/sdk/client', () => {
       if (mockState.listToolsImpl) return mockState.listToolsImpl();
       return { tools: [] };
     });
-    callTool = vi.fn(async (params: unknown): Promise<unknown> => {
-      if (mockState.callToolImpl) return mockState.callToolImpl(params);
-      return { content: [{ type: 'text', text: 'ok' }] };
-    });
+    // Takes the full SDK shape (params, resultSchema, options) and hands
+    // params + options to the fake impl, so an impl can see the request
+    // options — e.g. the abort `signal`.
+    callTool = vi.fn(
+      async (params: unknown, _resultSchema?: unknown, options?: { signal?: AbortSignal }): Promise<unknown> => {
+        if (mockState.callToolImpl) return mockState.callToolImpl(params, options);
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    );
     close = vi.fn(async () => undefined);
     constructor(_clientInfo: unknown) {
       mockInstances.push(this);
@@ -66,7 +73,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
 }));
 
-const { McpManager } = await import('./mcp.manager.js');
+const { McpManager, MCP_TOOL_CALL_ABORTED } = await import('./mcp.manager.js');
 const { getAugmentedPath } = await import('./mcp.shell.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
 const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -405,7 +412,8 @@ describe('McpManager', () => {
 
       const result = await manager.callTool('alpha__echo', { msg: 'hi' });
       expect(result).toBe('from-alpha');
-      expect(clientA.callTool).toHaveBeenCalledWith({ name: 'echo', arguments: { msg: 'hi' } });
+      // No signal passed → the SDK options are `undefined` (timeout-only).
+      expect(clientA.callTool).toHaveBeenCalledWith({ name: 'echo', arguments: { msg: 'hi' } }, undefined, undefined);
       expect(clientB.callTool).not.toHaveBeenCalled();
     });
 
@@ -431,6 +439,49 @@ describe('McpManager', () => {
       const assertion = expect(promise).rejects.toThrow('timed out after');
       await vi.advanceTimersByTimeAsync(MCP_TOOL_CALL_TIMEOUT);
       await assertion;
+    });
+
+    it('an abort cancels the SDK request via the signal and settles as the aborted marker (no throw)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      vi.useFakeTimers();
+      const controller = new AbortController();
+      // Fake the real SDK: the request stays pending until the signal
+      // aborts it, then rejects. The manager must settle on THAT — not on
+      // its own timeout timer (no timer is advanced in this test).
+      mockState.callToolImpl = (_params, options) =>
+        new Promise<unknown>((_resolve, reject) => {
+          const signal = options?.signal;
+          if (signal?.aborted) {
+            reject(new Error('aborted'));
+            return;
+          }
+          signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+
+      const promise = manager.callTool('my_server__echo', { a: 1 }, controller.signal);
+      const assertion = expect(promise).resolves.toBe(MCP_TOOL_CALL_ABORTED);
+
+      // The signal reached the SDK request options — the underlying request
+      // is what gets cancelled, not just a local timer racing it.
+      expect(lastClient().callTool).toHaveBeenCalledWith(
+        { name: 'echo', arguments: { a: 1 } },
+        undefined,
+        { signal: controller.signal },
+      );
+
+      controller.abort();
+      await assertion;
+    });
+
+    it('an already-aborted signal settles immediately as the aborted marker (no SDK round trip)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer());
+      const controller = new AbortController();
+      controller.abort();
+      const result = await manager.callTool('my_server__echo', { a: 1 }, controller.signal);
+      expect(result).toBe(MCP_TOOL_CALL_ABORTED);
+      expect(lastClient().callTool).not.toHaveBeenCalled();
     });
 
     it('prefixes error results with [Tool error]', async () => {

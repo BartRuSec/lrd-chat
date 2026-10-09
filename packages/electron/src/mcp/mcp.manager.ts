@@ -8,6 +8,15 @@ import { getAugmentedPath } from './mcp.shell.js';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
 
+/**
+ * The resolved value of a `callTool` that the caller's `signal` aborted — a
+ * recognisable marker so callers can tell an aborted call apart from a real
+ * (or error) tool result. `callTool` RESOLVES with it rather than throwing,
+ * so the agentic loop's Stop path can drop it quietly: an abort must never
+ * surface as an error toast.
+ */
+export const MCP_TOOL_CALL_ABORTED = '[Tool call aborted]';
+
 /** Routing info for a qualified tool name. */
 export interface ToolRoute {
   serverId: string;
@@ -264,43 +273,76 @@ export class McpManager {
    * Calls a tool by its qualified name. Throws for unknown tools or when
    * the owning server is no longer connected. Resolves with the formatted
    * (capped) result string.
+   *
+   * An optional caller `signal` (the agentic loop's turn-abort signal) is
+   * threaded into the SDK request options, so an abort cancels the
+   * underlying MCP request itself — the call then settles with the
+   * `MCP_TOOL_CALL_ABORTED` marker instead of throwing (the loop drops it
+   * quietly; an abort never surfaces as an error toast). The
+   * `MCP_TOOL_CALL_TIMEOUT` timer stays a second, independent abort source:
+   * signal-less calls still die on it, and the timer must not replace the
+   * signal.
    */
-  async callTool(qualifiedName: string, args: Record<string, unknown>): Promise<string> {
+  async callTool(
+    qualifiedName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<string> {
     const { toolToServer } = this.getLlmToolsBundle();
     const route = toolToServer.get(qualifiedName);
     if (!route) throw new Error(`Unknown MCP tool: ${qualifiedName}`);
     const client = this.servers.get(route.serverId)?.client ?? null;
     if (!client) throw new Error(`MCP server for tool "${qualifiedName}" is not connected`);
+    // Already aborted before the round trip — settle quietly, no SDK call.
+    if (signal?.aborted) return MCP_TOOL_CALL_ABORTED;
     // The SDK 1.30 `callTool` return is a union (standard `content` array vs
     // a legacy `toolResult` shape) with index signatures that defeat `in`
     // narrowing — normalize it to the fields we care about.
-    const result = (await withTimeout(
-      client.callTool({ name: route.originalName, arguments: args }),
-      MCP_TOOL_CALL_TIMEOUT,
-      `MCP tool call "${qualifiedName}"`,
-    )) as unknown as {
-      content?: Array<{ type: string; text?: string }>;
-      toolResult?: unknown;
-      isError?: boolean;
-    };
-    if (Array.isArray(result.content)) {
-      return formatToolResult({ content: result.content, isError: result.isError });
+    try {
+      const result = (await withTimeout(
+        // The signal goes into the SDK request options (third arg — the
+        // second is the optional result schema, left `undefined`), so the
+        // SDK cancels the underlying request on abort (sends a cancellation
+        // notification, rejects). The `withTimeout` timer below remains the
+        // second, independent abort source for signal-less calls.
+        client.callTool(
+          { name: route.originalName, arguments: args },
+          undefined,
+          signal ? { signal } : undefined,
+        ),
+        MCP_TOOL_CALL_TIMEOUT,
+        `MCP tool call "${qualifiedName}"`,
+      )) as unknown as {
+        content?: Array<{ type: string; text?: string }>;
+        toolResult?: unknown;
+        isError?: boolean;
+      };
+      // The result raced the abort — same quiet settlement as a rejection.
+      if (signal?.aborted) return MCP_TOOL_CALL_ABORTED;
+      if (Array.isArray(result.content)) {
+        return formatToolResult({ content: result.content, isError: result.isError });
+      }
+      // Legacy compatibility shape (SDK `CompatibilityCallToolResult`) — no
+      // `content` array; serialize the raw `toolResult` value instead.
+      const value = result.toolResult;
+      const text =
+        value === undefined
+          ? ''
+          : typeof value === 'string'
+            ? value
+            : typeof value === 'object'
+              ? JSON.stringify(value)
+              : String(value);
+      return formatToolResult({
+        content: text ? [{ type: 'text', text }] : [],
+        isError: result.isError,
+      });
+    } catch (error) {
+      // Aborted, not timed out or failed — settle as the recognisable
+      // marker instead of throwing.
+      if (signal?.aborted) return MCP_TOOL_CALL_ABORTED;
+      throw error;
     }
-    // Legacy compatibility shape (SDK `CompatibilityCallToolResult`) — no
-    // `content` array; serialize the raw `toolResult` value instead.
-    const value = result.toolResult;
-    const text =
-      value === undefined
-        ? ''
-        : typeof value === 'string'
-          ? value
-          : typeof value === 'object'
-            ? JSON.stringify(value)
-            : String(value);
-    return formatToolResult({
-      content: text ? [{ type: 'text', text }] : [],
-      isError: result.isError,
-    });
   }
 
   /** Statuses of every server known to the manager. */

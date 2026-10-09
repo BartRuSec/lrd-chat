@@ -729,7 +729,9 @@ describe('Agentic tool-calling loop (MCP)', () => {
     expect(callEvent).toEqual({ type: 'tool-call', callId: 'call_1', toolName: 'echo', serverName: 'Echo Server' });
     const resultEvent = eventsOfType(event.sender.send, 'tool-result')[0];
     expect(resultEvent).toEqual(expect.objectContaining({ callId: 'call_1', serverName: 'Echo Server', status: 'done', result: '42' }));
-    expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', { a: 1 });
+    // The turn's AbortSignal is threaded into the MCP call (F2.1) — the
+    // third arg is the stream's live abort signal.
+    expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', { a: 1 }, expect.any(AbortSignal));
     expect(eventsOfType(event.sender.send, 'done')[0]).toEqual(expect.objectContaining({ content: 'final' }));
   });
 

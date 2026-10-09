@@ -65,7 +65,9 @@ describe('buildAiSdkTools', () => {
     const result = await executeOf(toolSet, 'echo_server__echo')({ a: 1 }, { toolCallId: 'call_1' });
 
     expect(result).toBe('42');
-    expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', { a: 1 });
+    // No abortSignal in the execute options → `undefined` is threaded as the
+    // third arg (the manager treats that as "no abort source").
+    expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', { a: 1 }, undefined);
     expect(events).toEqual([
       { type: 'tool-call', callId: 'call_1', toolName: 'echo', serverName: 'Echo Server' },
       { type: 'tool-result', callId: 'call_1', toolName: 'echo', serverName: 'Echo Server', status: 'done', result: '42' },
@@ -216,6 +218,42 @@ describe('buildAiSdkTools', () => {
     await pending;
 
     // Only the initial tool-call (opened before the abort) was emitted.
+    expect(events).toEqual([{ type: 'tool-call', callId: 'call_1', toolName: 'echo', serverName: 'Echo Server' }]);
+  });
+
+  it('threads the turn abortSignal into mcpManager.callTool — a Stop cancels the MCP request and settles quietly', async () => {
+    // Mirrors `MCP_TOOL_CALL_ABORTED` from mcp/mcp.manager.ts (the real
+    // manager settles an aborted call with this marker — resolved, never
+    // thrown).
+    const ABORTED = '[Tool call aborted]';
+    mockMcpManager.getLlmToolsBundle.mockReturnValue({
+      tools: [{ type: 'function', function: { name: 'echo_server__echo', parameters: { type: 'object' } } }],
+      toolToServer: new Map([['echo_server__echo', route('srv-1', 'echo', 'Echo Server')]]),
+    });
+    mockMcpManager.callTool.mockImplementation(
+      (_name: string, _args: Record<string, unknown>, signal?: AbortSignal) =>
+        new Promise<string>((resolve) => {
+          if (signal?.aborted) {
+            resolve(ABORTED);
+            return;
+          }
+          signal?.addEventListener('abort', () => resolve(ABORTED), { once: true });
+        }),
+    );
+
+    const { tools: toolSet } = buildAiSdkTools(emit);
+    const controller = new AbortController();
+    const pending = executeOf(toolSet, 'echo_server__echo')({}, { toolCallId: 'call_1', abortSignal: controller.signal });
+    const assertion = expect(pending).resolves.toBe(ABORTED);
+
+    controller.abort();
+    await assertion;
+
+    // The turn's signal reached the MCP tool call — a Stop cancels the
+    // underlying request; it does not wait out MCP_TOOL_CALL_TIMEOUT.
+    expect(mockMcpManager.callTool).toHaveBeenCalledWith('echo_server__echo', {}, controller.signal);
+    // Settled quietly: only the initial tool-call — no tool-result, no
+    // artifact, no error toast.
     expect(events).toEqual([{ type: 'tool-call', callId: 'call_1', toolName: 'echo', serverName: 'Echo Server' }]);
   });
 

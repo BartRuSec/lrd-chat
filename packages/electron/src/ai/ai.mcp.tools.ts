@@ -87,7 +87,11 @@ export const buildAiSdkTools = (emit: StreamEmit): McpAiTools => {
           // noticed only where the model itself said it would write.
           const candidates = outputCandidates(toolArgs);
           const before = snapshotCandidates(candidates);
-          const result = await mcpManager.callTool(qualifiedName, toolArgs);
+          // The turn's abortSignal goes into `callTool` so a Stop cancels
+          // the underlying MCP request instead of letting it run out
+          // `MCP_TOOL_CALL_TIMEOUT`; an aborted call settles with the
+          // aborted marker (resolved, never thrown).
+          const result = await mcpManager.callTool(qualifiedName, toolArgs, abortSignal);
           // Stop pressed while the tool was running: the turn is over, so
           // neither the result nor any artifact is reported. Whatever we
           // return here is discarded — `streamText`'s own abort handling

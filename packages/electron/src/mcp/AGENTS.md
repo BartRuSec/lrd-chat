@@ -7,9 +7,12 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
 
 ## Public API (from `mcp.ts` — the single entry point; never import a
 ## `mcp.<subconcern>.ts` file directly, even though you can see them here)
-- `mcpManager` — the `McpManager` singleton: `connect`/`disconnect`/`disconnectAll`, `callTool`,
-  `getLlmToolsBundle` (tools for the agentic loop), `getToolCallLimits`, `getStatuses`,
-  `getServerSummaries`, `resolveQualifiedName`.
+- `mcpManager` — the `McpManager` singleton: `connect`/`disconnect`/`disconnectAll`,
+  `callTool(qualifiedName, args, signal?)` (the optional caller `AbortSignal` is threaded into
+  the SDK request options — see Invariants), `getLlmToolsBundle` (tools for the agentic loop),
+  `getToolCallLimits`, `getStatuses`, `getServerSummaries`, `resolveQualifiedName`.
+- `MCP_TOOL_CALL_ABORTED` — the recognisable marker string `callTool` RESOLVES with (never
+  throws) when the caller's signal aborts the in-flight request.
 - `detectTools`, `selectHandler` — given a connected server's tools, find the ones that take a
   file path and pick the best handler for a given file.
 - `resolveAttachmentPath` — the real on-disk path for an attachment (or a materialized fallback).
@@ -87,11 +90,18 @@ sub-file directly.
 - A qualified tool name (`sanitizedServerName__toolName`) is re-derived per call via
   `resolveQualifiedName`, never cached — the server's display name is mutable, so a stored
   qualified name would silently stop resolving after a rename.
+- `callTool` threads its optional caller `AbortSignal` into the SDK request options — it is the
+  SDK that cancels the underlying request on abort, not just a local timer. The
+  `MCP_TOOL_CALL_TIMEOUT` timer stays a second, independent abort source for signal-less calls
+  and must not replace the signal. An ABORTED call resolves with `MCP_TOOL_CALL_ABORTED`
+  (never throws) so the agentic loop's Stop path can drop it quietly — an abort must never
+  surface as an error toast; unknown-tool / not-connected / timeout failures still throw.
 
 ## Known gotchas
-- `mcp.manager.ts` is 340 lines — over the plan's ~300 budget by about 13%, judged not
-  *significant* enough to force a split; left as one file. An optional future split (connection
-  lifecycle vs. tool-routing vs. call-limit tracking) is available if it grows further.
+- `mcp.manager.ts` is ~390 lines — over the plan's ~300 budget by about 30% (the abort-
+  propagation feature in `callTool` grew it), judged not *significant* enough to force a
+  split; left as one file. An optional future split (connection lifecycle vs. tool-routing vs.
+  call-limit tracking) is available if it grows further.
 - `mcp.manager.internals.ts` bundles three small, conceptually unrelated helpers
   (`describeMcpConnectError`, `withTimeout`, `formatToolResult`) that exist only because
   `mcp.manager.ts` is already at budget — they share nothing except "small and used only by the
