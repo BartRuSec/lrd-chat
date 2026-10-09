@@ -1,7 +1,7 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { ProgressInfo } from '@huggingface/transformers';
 import type { ChatMessage } from '../types.js';
-import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
+import { STREAM_EVENT_CHANNEL, type StreamEnvelope } from '@lrd-chat/shared/stream';
 import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrd-chat/shared/constants';
 
 import { MESSAGE_EVENTS, MESSAGE_FILE_EVENTS, MESSAGE_SESSION_EVENTS } from '../messages/messages.js';
@@ -27,15 +27,69 @@ export interface IpcEvent {
 }
 
 /**
+ * Fail-closed sender-frame check: the event's `senderFrame` must be the
+ * `WebContents`' own `mainFrame`. A child frame (e.g. an `<iframe>` rendering
+ * model output with `dangerouslySetInnerHTML`) has a different `senderFrame`
+ * and is rejected. Missing frame info (which never happens in Electron 43
+ * production, but can in test harnesses) is also rejected.
+ */
+const isTrustedSenderFrame = (event: unknown): boolean => {
+  const e = event as { sender?: { mainFrame?: unknown }; senderFrame?: unknown } | null | undefined;
+  return Boolean(e?.sender && e?.senderFrame && e.senderFrame === e.sender.mainFrame);
+};
+
+/**
+ * Validates the `ai:stream` payload before handing it to `runStreamTurn`.
+ * Returns an error message if the shape is wrong, `null` if valid.
+ */
+const validateStreamParams = (params: unknown): string | null => {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return 'Stream params must be an object';
+  }
+  const p = params as Record<string, unknown>;
+  if (typeof p.sessionId !== 'string' || p.sessionId.length === 0) {
+    return 'sessionId must be a non-empty string';
+  }
+  if (typeof p.turnId !== 'string' || p.turnId.length === 0) {
+    return 'turnId must be a non-empty string';
+  }
+  if (!Array.isArray(p.messages)) {
+    return 'messages must be an array';
+  }
+  for (const msg of p.messages as unknown[]) {
+    if (typeof msg !== 'object' || msg === null) {
+      return 'each message must be an object';
+    }
+    const role = (msg as Record<string, unknown>).role;
+    if (role !== 'system' && role !== 'user' && role !== 'assistant') {
+      return "message role must be 'system', 'user', or 'assistant'";
+    }
+  }
+  if (p.reasoningEnabled !== undefined && typeof p.reasoningEnabled !== 'boolean') {
+    return 'reasoningEnabled must be a boolean';
+  }
+  return null;
+};
+
+/**
  * Wires every `{ channel, handler }` pair to `ipcMain.handle` — the one
  * mechanical loop every business module's `*_EVENTS` array goes through.
  * Error handling is NOT this loop's job: a thrown `Error`'s `.message`
  * already propagates to the renderer as a rejected promise, and each module
  * already throws a message appropriate to show the user.
+ *
+ * Every request is gated by a fail-closed sender-frame check
+ * (`isTrustedSenderFrame`): a child frame (e.g. an `<iframe>` rendering
+ * untrusted content) cannot invoke any channel registered through this loop.
  */
 export const registerEvents = (events: readonly IpcEvent[]): void => {
   for (const { channel, handler } of events) {
-    ipcMain.handle(channel, (_event, ...args) => handler(...args));
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedSenderFrame(event)) {
+        throw new Error(`IPC request from untrusted sender frame (channel: ${channel})`);
+      }
+      return handler(...args);
+    });
   }
 };
 
@@ -79,6 +133,9 @@ function registerEmbeddingsHandlers(): void {
    * rather than going through the generic registry loop.
    */
   ipcMain.handle('embed:downloadModel', async (event, modelId: string): Promise<void> => {
+    if (!isTrustedSenderFrame(event)) {
+      throw new Error('IPC request from untrusted sender frame (channel: embed:downloadModel)');
+    }
     const send = (payload: { status: string; file?: string; loaded?: number; total?: number }): void => {
       if (!event.sender.isDestroyed()) {
         event.sender.send(EMBED_DOWNLOAD_PROGRESS_CHANNEL, { modelId, ...payload });
@@ -109,6 +166,24 @@ function registerAIHandlers(): void {
     messages: ChatMessage[];
     reasoningEnabled?: boolean;
   }) => {
+    if (!isTrustedSenderFrame(event)) return;
+
+    const validationError = validateStreamParams(params);
+    if (validationError) {
+      const p = params as Record<string, unknown> | null | undefined;
+      const sessionId = typeof p?.sessionId === 'string' ? p.sessionId : '';
+      const turnId = typeof p?.turnId === 'string' ? p.turnId : '';
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(STREAM_EVENT_CHANNEL, {
+          sessionId,
+          turnId,
+          round: 0,
+          event: { type: 'error', kind: 'other', raw: validationError },
+        } satisfies StreamEnvelope);
+      }
+      return;
+    }
+
     await runStreamTurn(params, (envelope) => {
       // A closed/hidden window destroys the sender mid-stream. Rather than
       // keep generating into the void, abort the turn outright — the interim
@@ -123,7 +198,8 @@ function registerAIHandlers(): void {
   });
 
   // Abort stream event handler — GUI fires this when user clicks Stop.
-  ipcMain.on('ai:abortStream', (_event, { sessionId }: { sessionId: string }) => {
+  ipcMain.on('ai:abortStream', (event, { sessionId }: { sessionId: string }) => {
+    if (!isTrustedSenderFrame(event)) return;
     abortTurn(sessionId);
   });
 

@@ -62,7 +62,12 @@ place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's
 `sessions/AGENTS.md`'s IPC surface note for the same exception from the other side).
 `ai:stream`/`ai:abortStream` are the two exceptions that stay hand-written inside
 `registerAllHandlers` — they need `event.sender`/`ipcMain.on`, which the generic registry loop
-doesn't support.
+doesn't support. Both are gated by the same fail-closed sender-frame check the loop applies
+(`isTrustedSenderFrame` in `ipc.registry.ts`): a child-frame invocation is silently ignored
+(early return — `ipcMain.on` has no rejection mechanism). `ai:stream` additionally validates its
+payload shape (`validateStreamParams` in `ipc.registry.ts`) before handing it to `runStreamTurn`;
+a malformed payload emits a single `error` `StreamEvent` (`kind: 'other'`) on the sender's
+stream channel and returns without starting a turn.
 
 ## Invariants / business rules
 - **No domain knowledge lives in `ai/`.** Session-title generation used to be inline here; it moved

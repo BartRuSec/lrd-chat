@@ -19,7 +19,11 @@ persistence).
 - `getSettings(): AppSettings` — full settings with the decrypted API key
   merged in (in-memory plaintext; `null` key → `undefined`).
 - `updateSettings(partial: Partial<AppSettings>): AppSettings` — whitelists
-  the partial to `AppSettings` keys (junk-key guard), routes `apiKey` to
+  the partial to `AppSettings` keys (junk-key guard), validates type + range
+  of every whitelisted field (`validateSettingsWrite` — the defense-in-depth
+  layer below the whitelist; the GUI validates before sending, but a
+  compromised/stale renderer or a direct `ipcRenderer.invoke` from an iframe
+  could bypass it), routes `apiKey` to
   `saveApiKey()` (may throw when encryption is unavailable), merges the rest
   over the current state and writes. Returns the fresh full settings.
 - `resetSettings(): AppSettings` — `DEFAULT_SETTINGS` + cleared API key.
@@ -83,6 +87,13 @@ invalidates nothing).
   the value in memory).
 - `updateSettings` only persists keys from the `SETTING_KEYS` whitelist —
   unknown keys are dropped, never stored.
+- `updateSettings` validates type + range of every whitelisted field before
+  writing (F3.4): temperature ∈ [0,2], maxTokens integer ∈ [1,1 000 000],
+  apiEndpoint valid http(s) URL, contextTokens integer ≥ 1,
+  embeddingsMatchThreshold/Margin ∈ [0,1], apiType ∈ {openai,anthropic},
+  embeddingsProvider ∈ {local,api}, booleans are booleans, strings are
+  strings. A violation throws before any write (neither `settings.json` nor
+  `apikey.enc` is touched).
 - `saveApiKey(undefined)` and `saveApiKey('')` both delete the stored file —
   there is no "stored empty string" state.
 - The main process reads its OWN settings for every AI/classification/title

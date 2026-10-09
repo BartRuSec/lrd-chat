@@ -32,6 +32,16 @@ import { notifyChanged } from '../ipc/ipc.notify.js';
 const validationErrorMessage = (errors: Record<string, string | undefined>): string =>
   Object.values(errors).filter((v): v is string => Boolean(v)).join('; ');
 
+/**
+ * Top-level shape guard before the field-level `validateMcpServerInput` —
+ * a non-object (null, string, number, array) would otherwise reach the
+ * field validators as an unexpected shape. The IPC layer's sender-frame
+ * check (F3.4) already blocks child-frame invocations, but a main-frame
+ * renderer bug could still pass a malformed value.
+ */
+const isServerInputObject = (input: unknown): input is NewMcpServerInput =>
+  typeof input === 'object' && input !== null && !Array.isArray(input);
+
 export const listServers = (): McpServer[] => {
   try {
     return getAllMcpServers();
@@ -41,6 +51,9 @@ export const listServers = (): McpServer[] => {
 };
 
 export const addServer = (input: NewMcpServerInput): McpServer => {
+  if (!isServerInputObject(input)) {
+    throw new Error('Invalid MCP server config: input must be an object');
+  }
   const validation = validateMcpServerInput(input);
   if (!validation.valid) {
     throw new Error(`Invalid MCP server config: ${validationErrorMessage(validation.errors)}`);
@@ -62,6 +75,9 @@ export const addServer = (input: NewMcpServerInput): McpServer => {
 };
 
 export const updateServer = async (id: string, input: NewMcpServerInput): Promise<McpServer> => {
+  if (!isServerInputObject(input)) {
+    throw new Error('Invalid MCP server config: input must be an object');
+  }
   const validation = validateMcpServerInput(input);
   if (!validation.valid) {
     throw new Error(`Invalid MCP server config: ${validationErrorMessage(validation.errors)}`);

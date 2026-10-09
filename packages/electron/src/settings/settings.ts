@@ -96,6 +96,92 @@ const whitelist = (partial: Partial<AppSettings>): Partial<AppSettings> => {
   return out as Partial<AppSettings>;
 };
 
+/**
+ * Type + range validation for settings writes — the defense-in-depth layer
+ * below the whitelist (which drops unknown keys). The GUI validates before
+ * sending, but a compromised/stale renderer (or a direct `ipcRenderer.invoke`
+ * from an iframe) could bypass it; this is the main process's own check.
+ */
+const MAX_MAX_TOKENS = 1_000_000;
+
+const isValidHttpUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const validateSettingsWrite = (partial: Partial<AppSettings>): void => {
+  for (const [key, value] of Object.entries(partial)) {
+    if (value === undefined) continue;
+    switch (key) {
+      case 'temperature':
+        if (typeof value !== 'number' || value < 0 || value > 2) {
+          throw new Error('Invalid temperature: must be a number in [0, 2]');
+        }
+        break;
+      case 'maxTokens':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_MAX_TOKENS) {
+          throw new Error(`Invalid maxTokens: must be an integer in [1, ${MAX_MAX_TOKENS}]`);
+        }
+        break;
+      case 'apiEndpoint':
+        if (typeof value !== 'string' || !isValidHttpUrl(value)) {
+          throw new Error('Invalid apiEndpoint: must be a valid http(s) URL');
+        }
+        break;
+      case 'contextTokens':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+          throw new Error('Invalid contextTokens: must be an integer >= 1');
+        }
+        break;
+      case 'embeddingsMatchThreshold':
+        if (typeof value !== 'number' || value < 0 || value > 1) {
+          throw new Error('Invalid embeddingsMatchThreshold: must be a number in [0, 1]');
+        }
+        break;
+      case 'embeddingsMatchMargin':
+        if (typeof value !== 'number' || value < 0 || value > 1) {
+          throw new Error('Invalid embeddingsMatchMargin: must be a number in [0, 1]');
+        }
+        break;
+      case 'apiType':
+        if (value !== 'openai' && value !== 'anthropic') {
+          throw new Error('Invalid apiType: must be "openai" or "anthropic"');
+        }
+        break;
+      case 'embeddingsProvider':
+        if (value !== 'local' && value !== 'api') {
+          throw new Error('Invalid embeddingsProvider: must be "local" or "api"');
+        }
+        break;
+      case 'exposeAttachmentPaths':
+      case 'reasoningControlEnabled':
+      case 'reasoningEnabled':
+      case 'autoClassifyEnabled':
+        if (typeof value !== 'boolean') {
+          throw new Error(`Invalid ${key}: must be a boolean`);
+        }
+        break;
+      case 'systemPrompt':
+      case 'selectedModel':
+      case 'localEmbeddingsModelId':
+      case 'embeddingsModel':
+        if (typeof value !== 'string') {
+          throw new Error(`Invalid ${key}: must be a string`);
+        }
+        break;
+      case 'apiKey':
+        if (typeof value !== 'string') {
+          throw new Error('Invalid apiKey: must be a string');
+        }
+        break;
+    }
+  }
+};
+
 /** The full settings with the decrypted API key merged in (plaintext, in memory only — same guarantee as before: encrypted at rest, never in `settings.json`). */
 export const getSettings = (): AppSettings => ({
   ...readSettings(),
@@ -110,6 +196,7 @@ export const getSettings = (): AppSettings => ({
  */
 export const updateSettings = (partial: Partial<AppSettings>): AppSettings => {
   const known = whitelist(partial);
+  validateSettingsWrite(known);
   const { apiKey, ...rest } = known;
   if (apiKey !== undefined) saveApiKey(apiKey);
   if (Object.keys(rest).length > 0) writeSettings(rest);

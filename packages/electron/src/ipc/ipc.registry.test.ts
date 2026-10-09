@@ -26,6 +26,19 @@ const mockIpcMain = {
   handle: vi.fn(),
 };
 
+/**
+ * Stable sentinel object for the sender-frame check in `ipc.registry.ts`.
+ * A "trusted" test event has `senderFrame === sender.mainFrame` (both point
+ * to this same object), mirroring what Electron 43 provides in production.
+ */
+const TRUSTED_FRAME = {};
+
+/** Creates a trusted IPC event for test use (satisfies `isTrustedSenderFrame`). */
+const trustedEvent = () => ({
+  sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false },
+  senderFrame: TRUSTED_FRAME,
+});
+
 const mockMcpManager = {
   getLlmToolsBundle: vi.fn(),
   callTool: vi.fn(),
@@ -348,7 +361,7 @@ describe('AI IPC Handlers', () => {
       payload: unknown,
     ) => Promise<void>;
 
-  const fakeEvent = () => ({ sender: { send: vi.fn(), isDestroyed: () => false } });
+  const fakeEvent = () => ({ sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME });
 
   it('sendMessage handler streams a plain text response', async () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hello'), ...textDelta(' world'), finish()])]);
@@ -468,9 +481,11 @@ describe('AI IPC Handlers', () => {
     let sendCount = 0;
     const event = {
       sender: {
+        mainFrame: TRUSTED_FRAME,
         send: vi.fn(() => { sendCount += 1; }),
         isDestroyed: () => sendCount >= 1,
       },
+      senderFrame: TRUSTED_FRAME,
     };
 
     mockSettings.selectedModel = 'gpt-4';
@@ -502,7 +517,7 @@ describe('AI IPC Handlers', () => {
     });
 
     const handler = getStreamHandler();
-    const event1 = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event1 = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     const firstTurn = handler(event1, { sessionId: 's-same', turnId: 'turn-A', messages: [{ role: 'user', content: 'first' }] });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -514,7 +529,7 @@ describe('AI IPC Handlers', () => {
     // previous turn's controller explicitly (the 'one turn per session'
     // invariant) — not silently orphan it via a bare `activeTurns` overwrite.
     currentOpenAIModel = modelWithRounds([round([...textDelta('second'), finish()])]);
-    const event2 = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event2 = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event2, { sessionId: 's-same', turnId: 'turn-B', messages: [{ role: 'user', content: 'second' }] });
 
     // The previous turn's in-flight request was cancelled (abortable, not orphaned).
@@ -544,8 +559,8 @@ describe('AI IPC Handlers', () => {
     currentOpenAIModel = neverFinishes();
 
     const handler = getStreamHandler();
-    const eventA = { sender: { send: vi.fn(), isDestroyed: () => false } };
-    const eventB = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const eventA = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
+    const eventB = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     const turnA = handler(eventA, { sessionId: 's-a', turnId: 't-a', messages: [{ role: 'user', content: 'a' }] });
     const turnB = handler(eventB, { sessionId: 's-b', turnId: 't-b', messages: [{ role: 'user', content: 'b' }] });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -608,7 +623,7 @@ describe('AI IPC Handlers', () => {
     const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
     const params = { userMessage: 'hi', aiResponse: 'hello' };
 
-    const title = await handler(null, params);
+    const title = await handler(fakeEvent(), params);
 
     expect(mockGenerateSessionTitle).toHaveBeenCalledWith(params);
     expect(title).toBe('My Title');
@@ -637,7 +652,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     mockSettings.selectedModel = 'claude-3-5-sonnet';
     mockSettings.apiKey = 'sk-ant-key';
     mockSettings.apiType = 'anthropic';
@@ -660,7 +675,7 @@ describe('AI IPC Handlers — Anthropic apiType', () => {
   });
 
   describe('per-message reasoning toggle (Settings > Advanced, ChatInput)', () => {
-    const fakeEvent = () => ({ sender: { send: vi.fn(), isDestroyed: () => false } });
+    const fakeEvent = () => ({ sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME });
 
     it('reasoningEnabled omitted: no providerOptions at all (unchanged pre-toggle behavior)', async () => {
       currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
@@ -807,7 +822,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
   it('no tools → single round, no tool events', async () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('plain'), finish()])]);
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(0);
@@ -824,7 +839,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     const callEvent = eventsOfType(event.sender.send, 'tool-call')[0];
@@ -853,7 +868,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     const envelopes = emittedEnvelopes(event.sender.send);
@@ -874,7 +889,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(eventsOfType(event.sender.send, 'thinking-start')).toHaveLength(2);
@@ -892,7 +907,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     const resultEvent = eventsOfType(event.sender.send, 'tool-result')[0];
@@ -916,7 +931,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(2);
@@ -961,7 +976,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     currentOpenAIModel = modelWithRounds(rounds);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(8);
@@ -984,7 +999,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     currentOpenAIModel = modelWithRounds([...toolRounds, round([...textDelta('unlimited final'), finish()])]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(5);
@@ -1007,7 +1022,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     currentOpenAIModel = modelWithRounds(rounds);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(3);
@@ -1049,7 +1064,7 @@ describe('Agentic tool-calling loop (MCP)', () => {
     ]);
 
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     await handler(event, basePayload);
 
     expect(mockMcpManager.callTool).toHaveBeenCalledTimes(3); // A×2 + B×1
@@ -1073,14 +1088,14 @@ describe('Agentic tool-calling loop (MCP)', () => {
 
     const handler = getStreamHandler();
     const abortHandler = getAbortHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     const pending = handler(event, basePayload);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(eventsOfType(event.sender.send, 'tool-call')).toHaveLength(1);
     expect(eventsOfType(event.sender.send, 'tool-result')).toHaveLength(0);
 
-    abortHandler(null, { sessionId: 's1' });
+    abortHandler(trustedEvent(), { sessionId: 's1' });
     releaseTool('42');
     await pending;
 
@@ -1105,11 +1120,11 @@ describe('Agentic tool-calling loop (MCP)', () => {
 
     const handler = getStreamHandler();
     const abortHandler = getAbortHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const event = { sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME };
     const pending = handler(event, basePayload);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    abortHandler(null, { sessionId: 's1' });
+    abortHandler(trustedEvent(), { sessionId: 's1' });
     openController?.close();
     await pending;
 
@@ -1164,7 +1179,7 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
   it('embed:listModels annotates the curated list with real download state', () => {
     seedDownloaded(MODEL_ID);
     const handler = getHandler('embed:listModels');
-    const result = handler() as Array<{ id: string; downloaded: boolean }>;
+    const result = handler(trustedEvent()) as Array<{ id: string; downloaded: boolean }>;
 
     const entry = result.find((m) => m.id === MODEL_ID);
     expect(entry?.downloaded).toBe(true);
@@ -1175,7 +1190,7 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
     seedDownloaded(MODEL_ID);
     const handler = getHandler('embed:deleteModel');
 
-    handler({}, MODEL_ID);
+    handler(trustedEvent(), MODEL_ID);
 
     expect(isModelDownloaded(MODEL_ID)).toBe(false);
   });
@@ -1183,7 +1198,7 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
   it('embed:downloadModel forwards worker progress to the renderer channel and sends ready at the end', async () => {
     const handler = getHandler('embed:downloadModel');
     const sent: unknown[] = [];
-    const fakeEvent = { sender: { isDestroyed: () => false, send: (_channel: string, payload: unknown) => sent.push(payload) } };
+    const fakeEvent = { sender: { mainFrame: TRUSTED_FRAME, isDestroyed: () => false, send: (_channel: string, payload: unknown) => sent.push(payload) }, senderFrame: TRUSTED_FRAME };
 
     const handlerPromise = handler(fakeEvent, MODEL_ID);
     const w = fakeWorkers[0];
@@ -1197,5 +1212,98 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
       { modelId: MODEL_ID, status: 'progress', file: 'model.onnx', loaded: 10, total: 100 },
       { modelId: MODEL_ID, status: 'ready' },
     ]);
+  });
+});
+
+describe('IPC security (F3.4 sender check + stream arg validation)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetMcpMocks();
+    resetMockSettings();
+    currentOpenAIModel = new MockLanguageModelV4({});
+    currentAnthropicModel = new MockLanguageModelV4({});
+    registerAllHandlers();
+  });
+
+  /** An event whose senderFrame differs from sender.mainFrame — fails `isTrustedSenderFrame`. */
+  const untrustedEvent = () => ({
+    sender: { mainFrame: {}, send: vi.fn(), isDestroyed: () => false },
+    senderFrame: {},
+  });
+
+  it('loop channel (mcp:list) rejects an untrusted sender frame', () => {
+    const handler = mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === 'mcp:list')?.[1] as
+      | ((...args: unknown[]) => unknown)
+      | undefined;
+    if (!handler) throw new Error('mcp:list handler not registered');
+    expect(() => handler(untrustedEvent())).toThrow('untrusted sender frame');
+  });
+
+  it('ai:stream ignores an untrusted sender frame (early return, no events emitted)', async () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:stream')?.[1] as
+      (event: unknown, payload: unknown) => Promise<void>;
+    const event = untrustedEvent();
+    await handler(event, { sessionId: 's1', turnId: 't1', messages: [{ role: 'user', content: 'hi' }] });
+    expect(event.sender.send).not.toHaveBeenCalled();
+  });
+
+  it('ai:abortStream ignores an untrusted sender frame (early return, no abort)', () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:abortStream')?.[1] as
+      (event: unknown, payload: unknown) => void;
+    const event = untrustedEvent();
+    handler(event, { sessionId: 's1' });
+    expect(event.sender.send).not.toHaveBeenCalled();
+  });
+
+  it('embed:downloadModel rejects an untrusted sender frame', async () => {
+    const handler = mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === 'embed:downloadModel')?.[1] as
+      | ((...args: unknown[]) => Promise<void>)
+      | undefined;
+    if (!handler) throw new Error('embed:downloadModel handler not registered');
+    await expect(handler(untrustedEvent(), 'model-id')).rejects.toThrow('untrusted sender frame');
+  });
+
+  it('ai:stream emits an error event for malformed params (missing sessionId)', async () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:stream')?.[1] as
+      (event: unknown, payload: unknown) => Promise<void>;
+    const event = trustedEvent();
+    await handler(event, { turnId: 't1', messages: [{ role: 'user', content: 'hi' }] });
+    const errors = eventsOfType(event.sender.send, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe('other');
+    expect(errors[0].raw).toContain('sessionId');
+  });
+
+  it('ai:stream emits an error event for malformed params (bad message role)', async () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:stream')?.[1] as
+      (event: unknown, payload: unknown) => Promise<void>;
+    const event = trustedEvent();
+    await handler(event, { sessionId: 's1', turnId: 't1', messages: [{ role: 'invalid', content: 'hi' }] });
+    const errors = eventsOfType(event.sender.send, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe('other');
+    expect(errors[0].raw).toContain('role');
+  });
+
+  it('ai:stream emits an error event for malformed params (non-object payload)', async () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:stream')?.[1] as
+      (event: unknown, payload: unknown) => Promise<void>;
+    const event = trustedEvent();
+    await handler(event, 'not an object');
+    const errors = eventsOfType(event.sender.send, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe('other');
+    expect(errors[0].raw).toContain('object');
+  });
+
+  it('ai:stream emits an error event for malformed params (missing messages array)', async () => {
+    const handler = mockIpcMain.on.mock.calls.find((c: unknown[]) => c[0] === 'ai:stream')?.[1] as
+      (event: unknown, payload: unknown) => Promise<void>;
+    const event = trustedEvent();
+    await handler(event, { sessionId: 's1', turnId: 't1' });
+    const errors = eventsOfType(event.sender.send, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].kind).toBe('other');
+    expect(errors[0].raw).toContain('messages');
   });
 });

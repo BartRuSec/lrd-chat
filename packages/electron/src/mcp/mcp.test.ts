@@ -114,6 +114,13 @@ describe('mcp orchestration', () => {
       expect(() => mcp.addServer(stdioInput({ name: '' }))).toThrow('Invalid MCP server config');
       expect(mockDb.addMcpServer).not.toHaveBeenCalled();
     });
+
+    it('rejects non-object input (null, array, string) before field validation', () => {
+      expect(() => mcp.addServer(null as never)).toThrow('input must be an object');
+      expect(() => mcp.addServer([] as never)).toThrow('input must be an object');
+      expect(() => mcp.addServer('not an object' as never)).toThrow('input must be an object');
+      expect(mockDb.addMcpServer).not.toHaveBeenCalled();
+    });
   });
 
   describe('updateServer', () => {
@@ -160,6 +167,12 @@ describe('mcp orchestration', () => {
       await expect(mcp.updateServer('srv-1', stdioInput({ command: undefined }))).rejects.toThrow(
         'Invalid MCP server config',
       );
+      expect(mockDb.updateMcpServer).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-object input before field validation', async () => {
+      await expect(mcp.updateServer('srv-1', null as never)).rejects.toThrow('input must be an object');
+      await expect(mcp.updateServer('srv-1', [] as never)).rejects.toThrow('input must be an object');
       expect(mockDb.updateMcpServer).not.toHaveBeenCalled();
     });
   });

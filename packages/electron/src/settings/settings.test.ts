@@ -115,6 +115,70 @@ describe('settings (main-process owner)', () => {
       mockSafeStorage.isEncryptionAvailable.mockReturnValue(false);
       expect(() => updateSettings({ apiKey: 'secret' })).toThrow('System encryption is not available');
     });
+
+    it('rejects temperature out of [0, 2] range', () => {
+      expect(() => updateSettings({ temperature: -1 })).toThrow('Invalid temperature');
+      expect(() => updateSettings({ temperature: 3 })).toThrow('Invalid temperature');
+    });
+
+    it('accepts temperature at range boundaries', () => {
+      expect(updateSettings({ temperature: 0 }).temperature).toBe(0);
+      expect(updateSettings({ temperature: 2 }).temperature).toBe(2);
+    });
+
+    it('rejects maxTokens that is not a positive integer or exceeds the cap', () => {
+      expect(() => updateSettings({ maxTokens: 0 })).toThrow('Invalid maxTokens');
+      expect(() => updateSettings({ maxTokens: -5 })).toThrow('Invalid maxTokens');
+      expect(() => updateSettings({ maxTokens: 1.5 })).toThrow('Invalid maxTokens');
+      expect(() => updateSettings({ maxTokens: 1_000_001 })).toThrow('Invalid maxTokens');
+    });
+
+    it('accepts maxTokens at boundaries (1 and 1_000_000)', () => {
+      expect(updateSettings({ maxTokens: 1 }).maxTokens).toBe(1);
+      expect(updateSettings({ maxTokens: 1_000_000 }).maxTokens).toBe(1_000_000);
+    });
+
+    it('rejects apiEndpoint that is not a valid http(s) URL', () => {
+      expect(() => updateSettings({ apiEndpoint: 'not a url' })).toThrow('Invalid apiEndpoint');
+      expect(() => updateSettings({ apiEndpoint: 'ftp://example.com' })).toThrow('Invalid apiEndpoint');
+      expect(() => updateSettings({ apiEndpoint: '' })).toThrow('Invalid apiEndpoint');
+    });
+
+    it('accepts valid http and https endpoints', () => {
+      expect(updateSettings({ apiEndpoint: 'http://localhost:8000/v1' }).apiEndpoint).toBe('http://localhost:8000/v1');
+      expect(updateSettings({ apiEndpoint: 'https://api.openai.com/v1' }).apiEndpoint).toBe('https://api.openai.com/v1');
+    });
+
+    it('rejects embeddingsMatchThreshold / embeddingsMatchMargin outside [0, 1]', () => {
+      expect(() => updateSettings({ embeddingsMatchThreshold: -0.1 })).toThrow('Invalid embeddingsMatchThreshold');
+      expect(() => updateSettings({ embeddingsMatchThreshold: 1.5 })).toThrow('Invalid embeddingsMatchThreshold');
+      expect(() => updateSettings({ embeddingsMatchMargin: -0.1 })).toThrow('Invalid embeddingsMatchMargin');
+      expect(() => updateSettings({ embeddingsMatchMargin: 2 })).toThrow('Invalid embeddingsMatchMargin');
+    });
+
+    it('rejects non-boolean values for boolean settings', () => {
+      expect(() => updateSettings({ autoClassifyEnabled: 'yes' as never })).toThrow('Invalid autoClassifyEnabled');
+      expect(() => updateSettings({ reasoningEnabled: 1 as never })).toThrow('Invalid reasoningEnabled');
+    });
+
+    it('rejects non-string values for string settings', () => {
+      expect(() => updateSettings({ systemPrompt: 42 as never })).toThrow('Invalid systemPrompt');
+      expect(() => updateSettings({ selectedModel: true as never })).toThrow('Invalid selectedModel');
+    });
+
+    it('rejects invalid apiType', () => {
+      expect(() => updateSettings({ apiType: 'gemini' as never })).toThrow('Invalid apiType');
+    });
+
+    it('rejects invalid embeddingsProvider', () => {
+      expect(() => updateSettings({ embeddingsProvider: 'cloud' as never })).toThrow('Invalid embeddingsProvider');
+    });
+
+    it('rejects contextTokens that is not an integer >= 1', () => {
+      expect(() => updateSettings({ contextTokens: 0 })).toThrow('Invalid contextTokens');
+      expect(() => updateSettings({ contextTokens: -100 })).toThrow('Invalid contextTokens');
+      expect(() => updateSettings({ contextTokens: 1.5 })).toThrow('Invalid contextTokens');
+    });
   });
 
   describe('resetSettings', () => {

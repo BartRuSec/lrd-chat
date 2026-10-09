@@ -33,6 +33,8 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   next to the real one, since their real functions have other internal callers that must keep
   seeing the plain, unwrapped error — see e.g. `categories/AGENTS.md`. `mcp.ts`'s orchestration
   functions have no internal callers besides the IPC layer, so wrapping them directly is safe.)
+  `addServer`/`updateServer` additionally guard against a non-object top-level input
+  (`isServerInputObject` — F3.4) before the field-level `validateMcpServerInput` runs.
 - `MCP_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`.
 
 `mcp.ts` now holds this real orchestration content directly (it was a pure re-export manifest
