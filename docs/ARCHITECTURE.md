@@ -50,7 +50,7 @@ webPreferences: {
   preload: getPreloadPath(),
   contextIsolation: true,  // Default since Electron 12
   nodeIntegration: false,  // Security — renderer without Node
-  sandbox: false,          // Preload is non-sandboxed: it imports webUtils (getPathForFile is non-sandboxed-only)
+  sandbox: true,           // Sandboxed preload: uses only contextBridge/ipcRenderer/webUtils, all sandbox-safe
 }
 ```
 
@@ -854,6 +854,6 @@ Send message → chatStore.sendMessage(content, …)
 
 - `contextIsolation: true` — renderer isolated from Node
 - `nodeIntegration: false` — renderer without `require()`
-- `sandbox: false` — the preload is non-sandboxed: it imports `webUtils` (`getPathForFile` is only available in non-sandboxed preloads)
+- `sandbox: true` — the preload is sandboxed: it uses only `contextBridge`/`ipcRenderer`/`webUtils`, all of which are available in sandboxed preloads, so it needs no Node builtins
 - `contextBridge` — only way to expose API to renderer
 - No `eval()` in renderer

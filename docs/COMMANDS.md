@@ -122,7 +122,7 @@ pnpm dev
 ### Preload not working
 
 ```bash
-# Check sandbox: false in main.ts
+# Check webPreferences in main.ts (sandbox must be true)
 # Check if preload exists
 ls -la out/preload/preload.js
 ```

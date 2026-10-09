@@ -44,7 +44,7 @@ function createWindow(): BrowserWindow {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       // Packaged builds must not expose DevTools at all — this disables the
       // default menu item, its keyboard shortcut, and "Inspect Element".
       devTools: !app.isPackaged,
