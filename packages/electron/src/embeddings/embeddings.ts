@@ -1,6 +1,6 @@
 import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
-import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel } from './embeddings.local.js';
+import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel, shutdown } from './embeddings.local.js';
 import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/constants';
 
 /**
@@ -11,7 +11,8 @@ import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/
  * orchestration (moved here from `ipc/`); `EMBEDDINGS_EVENTS` is this
  * module's own IPC channel/handler list, registered by `ipc/ipc.registry.ts`
  * (`embed:downloadModel` is the one exception — it needs `event.sender` for
- * progress push, so it stays hand-written there).
+ * progress push, so it stays hand-written there). `shutdown` (the app-quit
+ * worker reap) is re-exported for `main.ts`'s `before-quit` cleanup.
  */
 
 export interface ResolvedEmbeddings {
@@ -42,7 +43,7 @@ export const resolveEmbeddings = (config: EmbeddingsConfig): ResolvedEmbeddings 
   return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
 };
 
-export { isModelDownloaded, requestDownload, deleteModel };
+export { isModelDownloaded, requestDownload, deleteModel, shutdown };
 
 /** The `embed:listModels` shape: every known local model, annotated with whether it's downloaded. */
 export const listLocalEmbeddingModels = (): LocalEmbeddingModelStatus[] =>

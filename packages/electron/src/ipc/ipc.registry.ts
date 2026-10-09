@@ -110,10 +110,15 @@ function registerAIHandlers(): void {
     reasoningEnabled?: boolean;
   }) => {
     await runStreamTurn(params, (envelope) => {
-      // A closed/hidden window destroys the sender mid-stream; guard every send.
-      if (!event.sender.isDestroyed()) {
-        event.sender.send(STREAM_EVENT_CHANNEL, envelope);
+      // A closed/hidden window destroys the sender mid-stream. Rather than
+      // keep generating into the void, abort the turn outright — the interim
+      // safe choice (the decision is coupled to the streaming-model work in
+      // 05; until then, abort) — and push no further events.
+      if (event.sender.isDestroyed()) {
+        abortTurn(envelope.sessionId);
+        return;
       }
+      event.sender.send(STREAM_EVENT_CHANNEL, envelope);
     });
   });
 

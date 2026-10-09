@@ -14,6 +14,7 @@ let tmpDir: string;
  */
 interface FakeWorker {
   postMessage: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof vi.fn>;
   on: (event: string, cb: (...args: unknown[]) => void) => void;
   emit: (event: string, ...args: unknown[]) => void;
 }
@@ -22,6 +23,7 @@ const createFakeWorker = (): FakeWorker => {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   return {
     postMessage: vi.fn(),
+    kill: vi.fn(),
     on(event, cb) {
       const list = listeners.get(event) ?? [];
       list.push(cb);
@@ -174,5 +176,33 @@ describe('embeddings worker bridge', () => {
     void bridge.embedTextsLocal(['z'], MODEL_ID);
     bridge.deleteModel(MODEL_ID);
     expect(fakeWorkers[0].postMessage).toHaveBeenCalledWith({ type: 'evict', modelId: MODEL_ID });
+  });
+
+  it('shutdown reaps the forked worker (hard kill) and rejects in-flight requests', async () => {
+    const p = bridge.embedTextsLocal(['x'], MODEL_ID);
+    const w = fakeWorkers[0];
+    expect(w.kill).not.toHaveBeenCalled();
+
+    bridge.shutdown();
+
+    expect(w.kill).toHaveBeenCalledTimes(1);
+    await expect(p).rejects.toThrow('Embeddings worker shut down');
+  });
+
+  it('shutdown is a no-op when the worker was never forked', () => {
+    expect(() => bridge.shutdown()).not.toThrow();
+    expect(mockFork).not.toHaveBeenCalled();
+  });
+
+  it('the next call lazily forks a fresh worker after shutdown', async () => {
+    // The in-flight request is rejected by shutdown — handled here so the
+    // test doesn't surface an unhandled rejection.
+    void bridge.embedTextsLocal(['x'], MODEL_ID).catch(() => {});
+    bridge.shutdown();
+
+    const p = bridge.embedTextsLocal(['y'], MODEL_ID);
+    expect(mockFork).toHaveBeenCalledTimes(2);
+    fakeWorkers[1].emit('message', { id: 2, type: 'result', vectors: [new Float32Array([1])] });
+    await expect(p).resolves.toEqual([new Float32Array([1])]);
   });
 });

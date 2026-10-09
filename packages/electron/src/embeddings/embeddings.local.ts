@@ -156,3 +156,22 @@ export const deleteModel = (modelId: string): void => {
   worker?.postMessage({ type: 'evict', modelId } satisfies WorkerRequest);
   fs.rmSync(path.join(getModelsCacheDir(), modelId), { recursive: true, force: true });
 };
+
+/**
+ * App-quit path: reaps the lazily-forked worker and rejects every in-flight
+ * request, so nothing stays pending on a worker that is about to die. The
+ * worker protocol has no graceful 'shutdown' message, so this is a hard
+ * `kill()` (the in-memory pipeline is discarded with the process). Safe to
+ * call when the worker was never forked (no-op). The killed worker's own
+ * `exit` event still fires `handleWorkerExit`, which no-ops — the `worker`
+ * ref was already cleared and `pending` is empty by then.
+ */
+export const shutdown = (): void => {
+  if (!worker) return;
+  const w = worker;
+  worker = null;
+  const error = new Error('Embeddings worker shut down');
+  for (const request of pending.values()) request.reject(error);
+  pending.clear();
+  w.kill();
+};

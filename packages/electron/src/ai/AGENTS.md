@@ -17,6 +17,10 @@ no `ai.data.ts`.
   closure that stamps it both live inside this one function — see "Known gotchas" for why that
   matters.
 - `abortTurn(sessionId)` — aborts the in-flight turn for a session, a no-op if none is active.
+- `abortAllTurns()` — aborts EVERY in-flight turn across all sessions and clears the registry —
+  the app-quit path's counterpart, called by `main.ts`'s `before-quit` cleanup before
+  `mcpManager.disconnectAll`, so no turn pushes IPC events or writes to the DB mid-teardown.
+  No-op if nothing is active.
 - `computeTurnRoundBudget(limits)` — the backstop round cap derived from per-server tool-call limits.
 - `generateCompletion(params)` — re-exported from `ai.completion.ts`. A generic one-shot "ask the
   model, get text back" call (`generateText`, not `streamText`) — no knowledge of what the text is
@@ -43,9 +47,9 @@ no `ai.data.ts`.
   `ai:connectionState`, `ai:checkConnection`), registered by
   `ipc/ipc.registry.ts` (see "IPC surface" below).
 
-`ai.ts` directly implements `runStreamTurn`/`abortTurn`/`computeTurnRoundBudget` (this module's
-primary job — executing and aborting a streaming turn); everything else is a genuinely separate
-concern, kept private and re-exported.
+`ai.ts` directly implements `runStreamTurn`/`abortTurn`/`abortAllTurns`/
+`computeTurnRoundBudget` (this module's primary job — executing and aborting a streaming turn);
+everything else is a genuinely separate concern, kept private and re-exported.
 
 ## Data & persistence
 None — table-less module.
@@ -90,6 +94,20 @@ doesn't support.
   `selectedModel = models[0].id` through the PLAIN `updateSettings` (which skips the channel
   wrapper's broadcast) and then emits `notifyChanged('settings')` itself — otherwise every window
   keeps the stale `''` and the selector's persisted fallback never lands.
+- **One turn per session, superseding the old one.** `runStreamTurn` keeps exactly one in-flight
+  turn per session — `activeTurns` is keyed by `sessionId`, never `turnId`. When a second
+  `ai:stream` arrives for a session that still has an active turn, `runStreamTurn` aborts the
+  previous turn's controller explicitly before registering the new one. A bare
+  `activeTurns.set` would overwrite the entry and orphan the old controller, leaving the older
+  turn unabortable (its `ai:abortStream` could never find it). The older turn's own cleanup (the
+  `turnId === turnId` guard in its `finally`) no-ops once the newer entry replaces it, so the new
+  turn's handle survives.
+- **A destroyed sender aborts its turn (interim).** The `ai:stream` handler
+  (`ipc/ipc.registry.ts`) checks `event.sender.isDestroyed()` on every emitted envelope: once the
+  sender is gone (a closed/hidden window mid-stream) it calls `abortTurn(envelope.sessionId)` and
+  pushes no further events — cancelling the in-flight request rather than generating into the
+  void. This is the interim safe choice; the plan couples the final behavior to the
+  streaming-model work (05), so until then the turn is aborted, not merely its pushes skipped.
 
 ## Known gotchas
 - **The round-stamping trap**: `round` (bumped on each `start-step`) and the `emit` closure that
@@ -117,8 +135,9 @@ doesn't support.
   actual tool bundle/calls); `settings/settings.js` (the connection state reads the settings
   store; `ai.connection.ts` also writes `selectedModel` on auto-select).
 - Called by: `ipc/ipc.registry.ts`, `sessions/sessions.titling.ts` (`generateCompletion`),
-  `main.ts` (the startup `void refreshConnectionState()`), `settings/settings.ts` (the
-  connection-relevant-write trigger).
+  `main.ts` (the startup `void refreshConnectionState()`, and the `before-quit` cleanup's
+  `abortAllTurns()` — turns are aborted FIRST, before MCP disconnect/DB close),
+  `settings/settings.ts` (the connection-relevant-write trigger).
 - **Known module cycle, deliberately safe**: `settings.ts` → `ai.ts` → `ai.connection.ts` →
   `settings.ts`. Every cross-reference is runtime-only (inside function bodies — the trigger
   reads `refreshConnectionState` when a channel write happens; `ai.connection` reads

@@ -14,6 +14,7 @@ vi.mock('./embeddings.local.js', () => ({
   isModelDownloaded: mockIsModelDownloaded,
   requestDownload: vi.fn(),
   deleteModel: vi.fn(),
+  shutdown: vi.fn(),
 }));
 
 const { resolveEmbeddings } = await import('./embeddings.js');

@@ -6,11 +6,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 import { registerAllHandlers } from './ipc/ipc.registry.js';
-import { refreshConnectionState } from './ai/ai.js';
+import { abortAllTurns, refreshConnectionState } from './ai/ai.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
+import { shutdown as shutdownEmbeddingsWorker } from './embeddings/embeddings.js';
 
 const iconPath = (name: string): string =>
   app.isPackaged
@@ -155,13 +156,72 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  // Best effort — kill stdio server child processes and close transports.
-  mcpManager.disconnectAll().catch((error: unknown) => {
-    console.error('Failed to disconnect MCP servers:', error);
+/**
+ * How long quit waits for `mcpManager.disconnectAll` before giving up and
+ * proceeding anyway — a wedged stdio child must not hold the app hostage
+ * (Electron reaps orphaned children when the process exits either way).
+ */
+export const MCP_DISCONNECT_TIMEOUT_MS = 5000;
+
+/**
+ * Awaits `disconnectAll` bounded by `MCP_DISCONNECT_TIMEOUT_MS` — resolves
+ * `true` if every server disconnected in time, `false` if the bound fired
+ * first. A rejection is logged, never propagated: a failing server must not
+ * block quit.
+ */
+const disconnectAllWithTimeout = async (): Promise<boolean> => {
+  let disconnected = false;
+  const finished = mcpManager
+    .disconnectAll()
+    .then(() => {
+      disconnected = true;
+    })
+    .catch((error: unknown) => {
+      console.error('Failed to disconnect MCP servers:', error);
+    });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, MCP_DISCONNECT_TIMEOUT_MS);
   });
-  sweepWorkspace();
-  closeDb();
+  await Promise.race([finished, bound]);
+  if (timer) clearTimeout(timer);
+  return disconnected;
+};
+
+let quitting = false;
+
+app.on('before-quit', (event) => {
+  // `preventDefault` fires ONCE: while cleanup is in flight, Electron
+  // re-fires `before-quit` on every further quit attempt (a second Cmd-Q, or
+  // the `app.quit()` below) — those must pass through, not re-run cleanup.
+  if (quitting) return;
+  event.preventDefault();
+  quitting = true;
+  void (async () => {
+    try {
+      // 1. Stop every in-flight generation — an aborted turn stops pushing
+      //    IPC events and writing to the DB while teardown runs.
+      abortAllTurns();
+      // 2. Kill stdio server child processes and close transports — bounded,
+      //    so a wedged child cannot hold quit hostage.
+      if (!(await disconnectAllWithTimeout())) {
+        console.error(`MCP disconnectAll did not finish within ${MCP_DISCONNECT_TIMEOUT_MS}ms — proceeding with quit`);
+      }
+      // 3. Reap the lazily-forked embeddings worker (hard kill — the worker
+      //    protocol has no graceful shutdown message).
+      shutdownEmbeddingsWorker();
+    } catch (error) {
+      // A cleanup failure is logged but must never block exit — the process
+      // teardown itself reaps whatever we could not.
+      console.error('Quit cleanup failed:', error);
+    } finally {
+      // 4. Final filesystem/DB cleanup, then let the quit actually proceed
+      //    (the re-fired `before-quit` sees `quitting` and passes through).
+      sweepWorkspace();
+      closeDb();
+      app.quit();
+    }
+  })();
 });
 
 function setupIPCBridge(): void {

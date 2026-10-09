@@ -11,6 +11,12 @@ a classification call should use, and owns both backend implementations. Table-l
   provider — switching either invalidates every cached centroid identically).
 - `isModelDownloaded(modelId)`, `requestDownload(modelId, onProgress)`, `deleteModel(modelId)` —
   local-model lifecycle, re-exported from `embeddings.local.ts` for `ipc/ipc.registry.ts`.
+- `shutdown()` — app-quit path (re-exported from `embeddings.local.ts` for `main.ts`'s
+  `before-quit` cleanup): reaps the lazily-forked worker and rejects every in-flight request. The
+  worker protocol has NO graceful 'shutdown' message, so this is a hard `utilityProcess.kill()`
+  (the in-memory pipeline dies with the process). No-op when the worker was never forked; the
+  killed worker's own `exit` event still reaches `handleWorkerExit`, which no-ops (the `worker`
+  ref and `pending` are already cleared).
 - `listLocalEmbeddingModels()` — the `embed:listModels` orchestration (moved here from `ipc/`):
   every known local model, annotated with its real on-disk download state.
 - `EMBEDDINGS_EVENTS` — this module's own IPC channel/handler pairs (`embed:listModels`,
@@ -19,7 +25,8 @@ a classification call should use, and owns both backend implementations. Table-l
 
 `embeddings.ts` itself directly implements `resolveEmbeddings` (this module's primary job) and
 `listLocalEmbeddingModels`, and only re-exports the handful of local-model-lifecycle functions
-`ipc/ipc.registry.ts` needs — `embedTexts`/`embedTextsLocal` themselves are never re-exported,
+`ipc/ipc.registry.ts` and `main.ts` (the quit-time `shutdown`) need — `embedTexts`/
+`embedTextsLocal` themselves are never re-exported,
 since nothing outside this module calls them directly anymore (they used to be imported straight
 into `ipc/` before `resolveEmbeddings` moved here too).
 
@@ -44,8 +51,10 @@ fold/unfold) — both cross-module calls, not channels this module owns.
   (`embeddings.worker.ts`), not in the main process — `onnxruntime-node`'s native code blocks the
   event loop almost completely during load and can native-crash; isolating it means only the
   worker dies, not the whole app. `embeddings.local.ts` is the bridge: it forks the worker lazily,
-  correlates requests by id (a download and a classify call can be in flight together), and
-  rejects in-flight requests with a readable error on a crash instead of hanging.
+  correlates requests by id (a download and a classify call can be in flight together), rejects
+  in-flight requests with a readable error on a crash instead of hanging, and reaps the worker on
+  quit (`shutdown` — a hard `kill()`, since the protocol has no graceful shutdown message; the
+  next call after a *crash* would lazily fork a fresh worker, which at quit time never comes).
 - `isModelDownloaded` checks specifically for the quantized (`dtype: q8`) `.onnx` file, not just
   any `.onnx` file — a stale full-precision-only cache must report "not downloaded."
 
@@ -66,7 +75,8 @@ fold/unfold) — both cross-module calls, not channels this module owns.
 
 ## Cross-module dependencies
 - Calls into: nothing outside `embeddings/`.
-- Called by: `ipc/ipc.registry.ts` (model lifecycle), `classification/classification.ts` and
-  `sessions/sessions.ts` (`resolveEmbeddings`, for classification and manual-move centroid
-  fold/unfold respectively) — all through `embeddings.ts`.
+- Called by: `ipc/ipc.registry.ts` (model lifecycle), `main.ts` (the `before-quit` worker
+  `shutdown`), `classification/classification.ts` and `sessions/sessions.ts` (`resolveEmbeddings`,
+  for classification and manual-move centroid fold/unfold respectively) — all through
+  `embeddings.ts`.
 - Exceptions to "logic-to-logic only": none in production code. Test-only exception noted above.

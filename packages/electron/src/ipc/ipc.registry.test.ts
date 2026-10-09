@@ -41,6 +41,7 @@ const mockGetAllWindows = vi.fn(() => [] as Array<{ webContents: { send: ReturnT
  *  registered handler. */
 interface FakeWorker {
   postMessage: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof vi.fn>;
   on: (event: string, cb: (...args: unknown[]) => void) => void;
   emit: (event: string, ...args: unknown[]) => void;
 }
@@ -49,6 +50,7 @@ const createFakeWorker = (): FakeWorker => {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   return {
     postMessage: vi.fn(),
+    kill: vi.fn(),
     on(event, cb) {
       const list = listeners.get(event) ?? [];
       list.push(cb);
@@ -174,7 +176,7 @@ const resetMockSettings = () => {
 vi.stubGlobal('fetch', vi.fn());
 
 const { registerAllHandlers } = await import('./ipc.registry.js');
-const { computeTurnRoundBudget, toModelMessages, buildLanguageModel } = await import('../ai/ai.js');
+const { computeTurnRoundBudget, toModelMessages, buildLanguageModel, abortAllTurns } = await import('../ai/ai.js');
 const { isModelDownloaded } = await import('../embeddings/embeddings.js');
 
 /**
@@ -458,15 +460,115 @@ describe('AI IPC Handlers', () => {
     consoleError.mockRestore();
   });
 
-  it('ai:stream tolerates a destroyed sender (closed window mid-stream)', async () => {
-    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+  it('ai:stream aborts the turn (in-flight request cancelled) when the sender is destroyed mid-stream', async () => {
+    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), ...textDelta(' world'), finish()])]);
     const handler = getStreamHandler();
-    const event = { sender: { send: vi.fn(), isDestroyed: () => true } };
+    // The sender goes away after the first event lands — a genuine mid-stream
+    // close, not a destroyed-from-the-start one.
+    let sendCount = 0;
+    const event = {
+      sender: {
+        send: vi.fn(() => { sendCount += 1; }),
+        isDestroyed: () => sendCount >= 1,
+      },
+    };
 
     mockSettings.selectedModel = 'gpt-4';
     await handler(event, { sessionId: 's-destroyed', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
 
-    expect(event.sender.send).not.toHaveBeenCalled();
+    // Exactly one event reached the sender before it was destroyed...
+    expect(event.sender.send).toHaveBeenCalledTimes(1);
+    expect(eventsOfType(event.sender.send, 'text-delta').map((e) => e.text)).toEqual(['Hi']);
+    // ...no `done` — the turn was aborted, not completed...
+    expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
+    // ...and the in-flight request was actually cancelled (the abort signal
+    // fired), not merely the pushes skipped — the interim safe choice until
+    // the streaming-model work (05) lands.
+    expect(streamTextSpy.mock.calls[0][0].abortSignal.aborted).toBe(true);
+  });
+
+  it('a second ai:stream for the same session aborts the previous turn (one turn per session)', async () => {
+    // First turn: a model that never finishes — its stream stays open, so the
+    // turn remains registered in `activeTurns` (genuinely in-flight).
+    currentOpenAIModel = new MockLanguageModelV4({
+      doStream: (() => Promise.resolve({
+        stream: new ReadableStream<V4Part>({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+          },
+        }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      })) as any,
+    });
+
+    const handler = getStreamHandler();
+    const event1 = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const firstTurn = handler(event1, { sessionId: 's-same', turnId: 'turn-A', messages: [{ role: 'user', content: 'first' }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // The first turn's live abort signal — the handle that must stay reachable.
+    const firstSignal = streamTextSpy.mock.calls[0][0].abortSignal;
+    expect(firstSignal.aborted).toBe(false);
+
+    // Start a second turn for the SAME session. Starting it must abort the
+    // previous turn's controller explicitly (the 'one turn per session'
+    // invariant) — not silently orphan it via a bare `activeTurns` overwrite.
+    currentOpenAIModel = modelWithRounds([round([...textDelta('second'), finish()])]);
+    const event2 = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    await handler(event2, { sessionId: 's-same', turnId: 'turn-B', messages: [{ role: 'user', content: 'second' }] });
+
+    // The previous turn's in-flight request was cancelled (abortable, not orphaned).
+    expect(firstSignal.aborted).toBe(true);
+    // The first turn never completed — it was superseded, so no `done` on its sender.
+    expect(eventsOfType(event1.sender.send, 'done')).toHaveLength(0);
+
+    // The SDK tears the first turn's model stream down when its signal aborts,
+    // so the (now-aborted) first turn settles on its own — no manual close needed.
+    await firstTurn;
+  });
+
+  it('abortAllTurns (the app-quit path) aborts every in-flight turn, in every session', async () => {
+    // Two sessions, each with a model whose stream never finishes — both
+    // turns remain genuinely in-flight in `activeTurns`.
+    const neverFinishes = (): MockLanguageModelV4 =>
+      new MockLanguageModelV4({
+        doStream: (() => Promise.resolve({
+          stream: new ReadableStream<V4Part>({
+            start(controller) {
+              controller.enqueue({ type: 'stream-start', warnings: [] });
+            },
+          }),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        })) as any,
+      });
+    currentOpenAIModel = neverFinishes();
+
+    const handler = getStreamHandler();
+    const eventA = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const eventB = { sender: { send: vi.fn(), isDestroyed: () => false } };
+    const turnA = handler(eventA, { sessionId: 's-a', turnId: 't-a', messages: [{ role: 'user', content: 'a' }] });
+    const turnB = handler(eventB, { sessionId: 's-b', turnId: 't-b', messages: [{ role: 'user', content: 'b' }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(streamTextSpy).toHaveBeenCalledTimes(2);
+    const signalA = streamTextSpy.mock.calls[0][0].abortSignal;
+    const signalB = streamTextSpy.mock.calls[1][0].abortSignal;
+    expect(signalA.aborted).toBe(false);
+    expect(signalB.aborted).toBe(false);
+
+    abortAllTurns();
+
+    // Every controller was aborted — not just one session's.
+    expect(signalA.aborted).toBe(true);
+    expect(signalB.aborted).toBe(true);
+
+    // The SDK tears each open model stream down when its signal aborts, so
+    // both in-flight turns settle on their own — as aborts (no `done`),
+    // which is all the GUI needs to know to stop generating.
+    await turnA;
+    await turnB;
+    expect(eventsOfType(eventA.sender.send, 'done')).toHaveLength(0);
+    expect(eventsOfType(eventB.sender.send, 'done')).toHaveLength(0);
   });
 
   it('a non-abort stream error triggers a connection re-check (fire-and-forget)', async () => {

@@ -13,8 +13,9 @@ import { getConnectionState, checkConnection, refreshConnectionState } from './a
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
- * logic. `runStreamTurn`/`abortTurn` (this module's primary job — executing
- * and aborting a streaming turn) are implemented directly here; request-
+ * logic. `runStreamTurn`/`abortTurn`/`abortAllTurns` (this module's primary
+ * job — executing and aborting a streaming turn, one session at a time or
+ * every session at once on quit) are implemented directly here; request-
  * building and the MCP tool-call bridge are genuinely separate concerns,
  * kept private and re-exported where another module needs them.
  * `AI_EVENTS` is this module's own `ai:*` IPC channel/handler list,
@@ -76,6 +77,15 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
   };
 
   const fetchAbortController = new AbortController();
+  // 'One turn per session': if a previous turn for this session is still
+  // active, abort its controller explicitly before registering this one. A
+  // bare `set` below would overwrite the map entry and orphan the old
+  // controller, leaving the older turn unabortable (its `ai:abortStream`
+  // could never find it again). The old turn's own cleanup (the `turnId ===
+  // turnId` guard in its `finally`) no-ops once this entry replaces it, so
+  // the new turn's handle survives.
+  const supersededTurn = activeTurns.get(sessionId);
+  if (supersededTurn) supersededTurn.controller.abort();
   // Registered for the whole turn — see `activeTurns`. Must happen before
   // the first await so a Stop arriving during attachment-less startup or
   // between rounds always finds an entry to abort.
@@ -219,6 +229,17 @@ export const abortTurn = (sessionId: string): void => {
   if (!turn) return;
   turn.controller.abort();
   activeTurns.delete(sessionId);
+};
+
+/**
+ * Aborts EVERY in-flight turn, across all sessions, and clears the registry
+ * — the app-quit path's counterpart to `abortTurn` (one session). Each turn
+ * settles through its own `finally` as usual — as an abort (no `done` is
+ * emitted), which is all the GUI needs to know to stop generating.
+ */
+export const abortAllTurns = (): void => {
+  for (const turn of activeTurns.values()) turn.controller.abort();
+  activeTurns.clear();
 };
 
 export { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
