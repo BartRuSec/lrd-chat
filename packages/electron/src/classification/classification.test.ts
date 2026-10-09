@@ -21,6 +21,14 @@ vi.mock('../ipc/ipc.notify.js', () => ({
   notifyChanged: mockNotifyChanged,
 }));
 
+// `classification.ts` logs failures through the F3.6 module logger (not
+// `console`) — stub it so the "the failure is logged" assertions target the
+// logger's `error` call.
+const mockLogError = vi.fn();
+vi.mock('../logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 const mockEmbedTextsApi = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new Float32Array([1, 0, 0])));
 const mockIsModelDownloaded = vi.fn(() => true);
@@ -279,22 +287,18 @@ describe('classification', () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockEmbedTextsApi.mockRejectedValueOnce(new Error('network down'));
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await expect(classification.classifySession(baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
-      expect(consoleError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
-      consoleError.mockRestore();
+      expect(mockLogError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
     });
 
     it('surfaces a timed-out (hung) embeddings worker as skipped — the recognisable timeout error is caught like any other embeddings failure', async () => {
       mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockEmbedTextsApi.mockRejectedValueOnce(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       await expect(classification.classifySession(baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
-      expect(consoleError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
-      consoleError.mockRestore();
+      expect(mockLogError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
     });
   });
 
@@ -366,15 +370,13 @@ describe('classification', () => {
         { id: 's2', userMsg: 'c', aiMsg: 'd' },
       ]);
       mockEmbedTextsLocal.mockRejectedValueOnce(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const result = await classification.classifyAllSessions(undefined);
 
       expect(result).toEqual({ checked: 2, assigned: 0 });
-      expect(consoleError).toHaveBeenCalledWith('categor:classifyAllSessions failed:', expect.any(Error));
+      expect(mockLogError).toHaveBeenCalledWith('categor:classifyAllSessions failed:', expect.any(Error));
       expect(mockCentroid.commitAutoClassifications).not.toHaveBeenCalled();
       expect(mockNotifyChanged).not.toHaveBeenCalled();
-      consoleError.mockRestore();
     });
 
     it('wraps unexpected errors', async () => {
@@ -407,10 +409,8 @@ describe('classification', () => {
       mockCentroid.ensureCategoryEmbeddings.mockRejectedValue(new Error('boom'));
 
       mockSettings.embeddingsProvider = 'local';
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       await expect(classification.refreshCentroids()).resolves.toBeUndefined();
-      expect(consoleError).toHaveBeenCalledWith('categor:refreshCentroids failed:', expect.any(Error));
-      consoleError.mockRestore();
+      expect(mockLogError).toHaveBeenCalledWith('categor:refreshCentroids failed:', expect.any(Error));
     });
   });
 

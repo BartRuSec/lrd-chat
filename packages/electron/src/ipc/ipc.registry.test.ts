@@ -87,6 +87,13 @@ vi.mock('electron', () => ({
   utilityProcess: { fork: mockFork },
 }));
 
+// The stream handler logs through the F3.6 module logger (not `console`) —
+// stub it so the "the failure is logged" assertions target `error` calls.
+const mockLogError = vi.fn();
+vi.mock('../logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 vi.mock('../mcp/mcp.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../mcp/mcp.js')>();
   return { ...actual, mcpManager: mockMcpManager };
@@ -455,7 +462,6 @@ describe('AI IPC Handlers', () => {
     const handler = getStreamHandler();
     const event = fakeEvent();
     mockSettings.selectedModel = 'requested-model';
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await handler(event, {
       sessionId: 's-model-req',
@@ -469,8 +475,7 @@ describe('AI IPC Handlers', () => {
     await handler(event2, { sessionId: 's-model-none', turnId: 't2', messages: [{ role: 'user', content: 'Hi' }] });
     expect(eventsOfType(event2.sender.send, 'done')).toHaveLength(0);
     expect(eventsOfType(event2.sender.send, 'error')[0].kind).toBe('no-model');
-    expect(consoleError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
-    consoleError.mockRestore();
+    expect(mockLogError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
   });
 
   it('ai:stream aborts the turn (in-flight request cancelled) when the sender is destroyed mid-stream', async () => {
@@ -604,7 +609,6 @@ describe('AI IPC Handlers', () => {
 
     const handler = getStreamHandler();
     const event = fakeEvent();
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await handler(event, {
       sessionId: 's-recheck',
@@ -614,8 +618,7 @@ describe('AI IPC Handlers', () => {
 
     expect(eventsOfType(event.sender.send, 'error')).toHaveLength(1);
     expect(mockRefreshConnectionState).toHaveBeenCalledTimes(1);
-    expect(consoleError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
-    consoleError.mockRestore();
+    expect(mockLogError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
   });
 
   it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {

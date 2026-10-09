@@ -11,6 +11,9 @@ import {
 } from './mcp.data.js';
 import { mcpManager } from './mcp.manager.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('mcp');
 
 /**
  * Entry point — the only file outside `mcp/` anything may import for MCP
@@ -71,7 +74,7 @@ export const addServer = (input: NewMcpServerInput): McpServerView => {
       // Fire-and-forget — a failing server must not block the Add dialog;
       // the resulting status is surfaced via `mcp:status`.
       mcpManager.connect(server).catch((error: unknown) => {
-        console.error('Failed to connect MCP server:', error);
+        log.error('Failed to connect MCP server:', error);
       });
     }
     return toServerView(server);
@@ -100,7 +103,7 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
     });
     if (updated.enabled) {
       mcpManager.connect(updated).catch((error: unknown) => {
-        console.error('Failed to connect MCP server:', error);
+        log.error('Failed to connect MCP server:', error);
       });
     }
     return toServerView(updated);
@@ -132,7 +135,7 @@ export const setServerEnabled = async (id: string, enabled: boolean): Promise<vo
     if (enabled) {
       const updated = { ...server, enabled: true };
       mcpManager.connect(updated).catch((error: unknown) => {
-        console.error('Failed to connect MCP server:', error);
+        log.error('Failed to connect MCP server:', error);
       });
     } else {
       await mcpManager.disconnect(id).catch(() => {
@@ -229,7 +232,7 @@ export const importServers = (contents: string): McpServerView[] => {
     notifyChanged('mcp');
     for (const server of imported) {
       mcpManager.connect(server).catch((error: unknown) => {
-        console.error('Failed to connect MCP server:', error);
+        log.error('Failed to connect MCP server:', error);
       });
     }
     return imported.map(toServerView);

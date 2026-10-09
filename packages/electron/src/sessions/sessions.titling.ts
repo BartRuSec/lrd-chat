@@ -1,6 +1,9 @@
 import type { ChatMessage } from '../types.js';
 import { generateCompletion } from '../ai/ai.js';
 import { getSettings } from '../settings/settings.js';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('sessions');
 
 /**
  * Private: session-title generation — a business decision that merely USES
@@ -78,7 +81,7 @@ export const generateSessionTitle = async (params: {
 
     return extractTitle(text);
   } catch (error) {
-    console.error('Title generation failed:', error);
+    log.error('Title generation failed:', error);
     throw error;
   }
 };

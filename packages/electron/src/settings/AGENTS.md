@@ -80,9 +80,10 @@ invalidates nothing).
 
 ## Invariants / business rules
 - The API key is never written to `settings.json`, never logged, and never
-  echoed back in an error message — only `console.error('Failed to load API
-  key:', error)` on a decrypt failure (logs the underlying error, not the
-  key). It returns to the renderer in plaintext ONLY inside
+  echoed back in an error message — only `log.error('Failed to load API
+  key:', error)` (the module logger from `logging/`, scope `settings`) on a
+  decrypt failure (logs the underlying error, not the key). It returns to
+  the renderer in plaintext ONLY inside
   `getSettings()`'s result (the Settings panel's Show/Hide key field needs
   the value in memory).
 - `updateSettings` only persists keys from the `SETTING_KEYS` whitelist —
@@ -132,9 +133,23 @@ invalidates nothing).
 ## Cross-module dependencies
 - Calls into: `db/db.ts` (`getDbDir`), `ipc/ipc.notify.ts` (`notifyChanged` —
   the `data:changed` post-write broadcast), `@lrd-chat/shared/constants`
-  (defaults + `DataChangedDomain`).
+  (defaults + `DataChangedDomain`), `logging/logging.ts` (`createLogger` +
+  `registerDebugSettingGetter` — see the note below).
 - Called by: `ipc/ipc.registry.ts` (`registerAllHandlers`), and — for
   `getSettings`/`getEmbeddingsConfig` — `ai/ai.ts`, `ai/ai.probes.ts`,
   `sessions/sessions.titling.ts`, `sessions/sessions.category.ts`,
   `classification/classification.ts`.
+- **The `logging/` dependency is one-way and INVERTED on purpose.** This
+  module creates its logger at module scope (`const log =
+  createLogger('settings')`) — so `logging/` must NOT import `settings/`
+  back (that would be a cycle: `logging → settings → ai → logging`, with
+  `createLogger` in the TDZ — it crashed the first build). Instead THIS
+  module calls `registerDebugSettingGetter(() => getSettings().debug ===
+  true)` at module scope to hand `logging/` a synchronous read of the
+  (future) `debug` setting. The getter is only INVOKED later (at
+  `createLogger`/level-resolution time), is read-only (no
+  `writeSettings`/`saveApiKey`), and is wrapped in a try/catch that treats
+  a failure as "debug off", so an early-read failure can never block
+  startup. `AppSettings` has no `debug` field yet, so it reads `undefined`
+  (→ off) until the setting ships.
 - Exceptions to "logic-to-logic only": none.

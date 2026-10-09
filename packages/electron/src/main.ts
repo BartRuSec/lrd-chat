@@ -12,6 +12,9 @@ import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 import { shutdown as shutdownEmbeddingsWorker } from './embeddings/embeddings.js';
+import { createLogger } from './logging/logging.js';
+
+const log = createLogger('main');
 
 const iconPath = (name: string): string =>
   app.isPackaged
@@ -148,7 +151,7 @@ function createWindow(): BrowserWindow {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (win as any).on('did-fail-load', () => {
-    console.log('Failed to load:', VITE_DEV_SERVER_URL);
+    log.info('Failed to load:', VITE_DEV_SERVER_URL);
   });
 
   win.once('ready-to-show', () => {
@@ -193,7 +196,7 @@ app.whenReady().then(() => {
   for (const server of getAllMcpServers()) {
     if (server.enabled) {
       mcpManager.connect(server).catch((error: unknown) => {
-        console.error('Failed to auto-connect MCP server:', error);
+        log.error('Failed to auto-connect MCP server:', error);
       });
     }
   }
@@ -208,7 +211,7 @@ app.whenReady().then(() => {
   try {
     recoverInterruptedGenerations();
   } catch (error) {
-    console.error('Failed to recover interrupted generations:', error);
+    log.error('Failed to recover interrupted generations:', error);
   }
 
   mainWindow = createWindow();
@@ -247,7 +250,7 @@ const disconnectAllWithTimeout = async (): Promise<boolean> => {
       disconnected = true;
     })
     .catch((error: unknown) => {
-      console.error('Failed to disconnect MCP servers:', error);
+      log.error('Failed to disconnect MCP servers:', error);
     });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<void>((resolve) => {
@@ -275,7 +278,7 @@ app.on('before-quit', (event) => {
       // 2. Kill stdio server child processes and close transports — bounded,
       //    so a wedged child cannot hold quit hostage.
       if (!(await disconnectAllWithTimeout())) {
-        console.error(`MCP disconnectAll did not finish within ${MCP_DISCONNECT_TIMEOUT_MS}ms — proceeding with quit`);
+        log.error(`MCP disconnectAll did not finish within ${MCP_DISCONNECT_TIMEOUT_MS}ms — proceeding with quit`);
       }
       // 3. Reap the lazily-forked embeddings worker (hard kill — the worker
       //    protocol has no graceful shutdown message).
@@ -283,7 +286,7 @@ app.on('before-quit', (event) => {
     } catch (error) {
       // A cleanup failure is logged but must never block exit — the process
       // teardown itself reaps whatever we could not.
-      console.error('Quit cleanup failed:', error);
+      log.error('Quit cleanup failed:', error);
     } finally {
       // 4. Final filesystem/DB cleanup, then let the quit actually proceed
       //    (the re-fired `before-quit` sees `quitting` and passes through).

@@ -11,6 +11,9 @@ import {
   centroidRebuildScheduler,
 } from '../classification/classification.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrd-chat/shared/constants';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('sessions');
 
 /**
  * Private: manual category assignment — menu "Move to category" and drag &
@@ -57,7 +60,7 @@ export const moveSessionToCategory = (
               if (fromCategoryId && !fromNeedsRebuild) unfoldSessionFromCategoryCentroid(fromCategoryId, vector);
               if (categoryId && !toNeedsRebuild) foldSessionIntoCategoryCentroid(categoryId, vector);
             })
-            .catch((e: unknown) => console.error('Failed to update category centroids after move:', e));
+            .catch((e: unknown) => log.error('Failed to update category centroids after move:', e));
         }
       }
     }

@@ -8,6 +8,24 @@ import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './set
 import { readSettings, writeSettings } from './settings.data.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
 import { refreshConnectionState } from '../ai/ai.js';
+import { createLogger, registerDebugSettingGetter } from '../logging/logging.js';
+
+const log = createLogger('settings');
+
+// Hand the logger a synchronous read of the (future) `debug` setting. The
+// dependency is INVERTED (settings owns the setting; the logger never imports
+// settings) to avoid an import cycle — this module creates a logger at module
+// scope, as does every other module. `AppSettings` has no `debug` field yet,
+// so this reads `undefined` (→ off) until the setting ships; no change needed
+// here then. The getter is registered at module scope but only INVOKED later
+// (at `createLogger`/level-resolution time), so it is safe pre-`whenReady`.
+registerDebugSettingGetter(() => {
+  try {
+    return (getSettings() as AppSettings & { debug?: boolean }).debug === true;
+  } catch {
+    return false;
+  }
+});
 
 /**
  * Entry point — the only file outside `settings/` anything may import for
@@ -42,7 +60,7 @@ export function loadApiKey(): string | null {
     if (!encryptionAvailable()) return null;
     return safeStorage.decryptString(fs.readFileSync(apiKeyFile));
   } catch (error) {
-    console.error('Failed to load API key:', error);
+    log.error('Failed to load API key:', error);
     return null;
   }
 }

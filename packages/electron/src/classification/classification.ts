@@ -18,7 +18,10 @@ import type {
   CalibrationOutcome,
 } from '../types.js';
 import { getEmbeddingsConfig } from '../settings/settings.js';
+import { createLogger } from '../logging/logging.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
+
+const log = createLogger('classification');
 
 /**
  * Entry point — the only file outside `classification/` anything may import
@@ -77,7 +80,7 @@ export const classifySession = async (
       runnerUp: match.runnerUp,
     };
   } catch (error) {
-    console.error('categor:classifySession failed:', error);
+    log.error('categor:classifySession failed:', error);
     return { outcome: 'skipped', categoryId: null };
   }
 };
@@ -148,7 +151,7 @@ export const classifyAllSessions = async (
     // invariant and report the skipped batch instead of throwing. Other
     // unexpected errors (e.g. a db failure mid-batch) still surface.
     if (error instanceof EmbeddingsTimeoutError) {
-      console.error('categor:classifyAllSessions failed:', error);
+      log.error('categor:classifyAllSessions failed:', error);
       return { checked, assigned: 0 };
     }
     throw new Error(`Failed to classify sessions: ${error}`);
@@ -169,7 +172,7 @@ export const refreshCentroids = async (): Promise<void> => {
     if (!resolved) return;
     await ensureCategoryEmbeddings(resolved);
   } catch (error) {
-    console.error('categor:refreshCentroids failed:', error);
+    log.error('categor:refreshCentroids failed:', error);
   }
 };
 

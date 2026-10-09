@@ -47,6 +47,14 @@ vi.mock('../settings/settings.js', () => ({
   getEmbeddingsConfig: () => ({ embeddingsProvider: 'local', localEmbeddingsModelId: 'm1' }),
 }));
 
+// `sessions.category.ts` logs failures through the F3.6 module logger (not
+// `console`) — stub it so the "the failure is logged" assertion targets the
+// logger's `error` call.
+const mockLogError = vi.fn();
+vi.mock('../logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 const { moveSessionToCategory } = await import('./sessions.category.js');
 
 describe('moveSessionToCategory', () => {
@@ -176,12 +184,9 @@ describe('moveSessionToCategory', () => {
     seedSession(null);
     mockResolveEmbeddings.mockReturnValue({ key: 'local:m1', embed: vi.fn().mockRejectedValue(new Error('boom')) });
     mockMessages.getFirstExchangeText.mockReturnValue({ userMsg: 'hi', aiMsg: 'hello' });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-
     expect(() => moveSessionToCategory('s1', 'cat-1')).not.toThrow();
     await flush();
     expect(mockClassification.foldSessionIntoCategoryCentroid).not.toHaveBeenCalled();
-    expect(consoleError).toHaveBeenCalledWith('Failed to update category centroids after move:', expect.any(Error));
-    consoleError.mockRestore();
+    expect(mockLogError).toHaveBeenCalledWith('Failed to update category centroids after move:', expect.any(Error));
   });
 });

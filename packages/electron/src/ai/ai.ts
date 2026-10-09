@@ -10,6 +10,9 @@ import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } fr
 import { getModels, testConnection } from './ai.probes.js';
 import { getSettings } from '../settings/settings.js';
 import { getConnectionState, checkConnection, refreshConnectionState } from './ai.connection.js';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('ai');
 
 /**
  * Entry point — the only file outside `ai/` anything may import for AI
@@ -207,7 +210,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     // An abort is a user action, not a failure: the GUI already settled the
     // turn, so nothing is reported for it.
     if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
-    console.error('AI stream failed:', streamError.raw);
+    log.error('AI stream failed:', streamError.raw);
     emit({ type: 'error', ...streamError });
     // The backend may have gone away mid-session — re-check connectivity
     // (fire-and-forget; it broadcasts `models` when the check settles).

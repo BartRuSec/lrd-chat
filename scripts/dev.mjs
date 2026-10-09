@@ -30,7 +30,10 @@ await new Promise(resolve => setTimeout(resolve, 3000));
 const electron = spawn('npx', ['electron', '.', '--remote-debugging-port=9222'], {
   cwd: rootDir,
   stdio: 'inherit',
-  env: { ...process.env }
+  // NODE_ENV=development is the app's "dev" signal — the logger's debug level
+  // and its readable console transport (see packages/electron/src/logging/)
+  // are on only in dev and must not leak into packaged builds.
+  env: { ...process.env, NODE_ENV: 'development' }
 });
 
 // Handle cleanup

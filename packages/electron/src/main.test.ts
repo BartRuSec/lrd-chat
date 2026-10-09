@@ -26,6 +26,13 @@ const mockAppQuit = vi.fn();
 const mockSetPermissionRequestHandler = vi.fn();
 const mockOnHeadersReceived = vi.fn();
 
+// `main.ts` logs through the F3.6 module logger, not `console` — stub it so
+// the "the failure is logged" assertions target the logger's `error` call.
+const mockLogError = vi.fn();
+vi.mock('./logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
@@ -127,7 +134,6 @@ describe('before-quit cleanup (F2.3)', () => {
 
   it('bounds a wedged disconnectAll by the timeout — logs it, and still closes the DB and quits', async () => {
     mockDisconnectAll.mockReturnValue(new Promise(() => {})); // never settles
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.useFakeTimers();
     try {
       const handler = getBeforeQuitHandler();
@@ -140,12 +146,11 @@ describe('before-quit cleanup (F2.3)', () => {
 
       expect(mockCloseDb).toHaveBeenCalled();
       expect(mockAppQuit).toHaveBeenCalled();
-      expect(consoleError).toHaveBeenCalledWith(
+      expect(mockLogError).toHaveBeenCalledWith(
         `MCP disconnectAll did not finish within ${MCP_DISCONNECT_TIMEOUT_MS}ms — proceeding with quit`,
       );
     } finally {
       vi.useRealTimers();
-      consoleError.mockRestore();
     }
   });
 
@@ -153,17 +158,14 @@ describe('before-quit cleanup (F2.3)', () => {
     mockShutdownEmbeddings.mockImplementation(() => {
       throw new Error('worker kill failed');
     });
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-
     const handler = getBeforeQuitHandler();
     const event = { preventDefault: vi.fn() };
     handler(event);
     await flush();
 
-    expect(consoleError).toHaveBeenCalledWith('Quit cleanup failed:', expect.any(Error));
+    expect(mockLogError).toHaveBeenCalledWith('Quit cleanup failed:', expect.any(Error));
     expect(mockCloseDb).toHaveBeenCalled();
     expect(mockAppQuit).toHaveBeenCalled();
-    consoleError.mockRestore();
   });
 });
 

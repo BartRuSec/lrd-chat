@@ -1,5 +1,8 @@
 import { addMessage, findInterruptedSessionIds } from './messages.data.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('messages');
 
 /**
  * The system marker recovery appends to a session that was left mid-
@@ -36,7 +39,7 @@ export const recoverInterruptedGenerations = (): void => {
       });
       notifyChanged('messages', sessionId);
     } catch (error) {
-      console.error(`Recovery failed for session ${sessionId}:`, error);
+      log.error(`Recovery failed for session ${sessionId}:`, error);
     }
   }
 };

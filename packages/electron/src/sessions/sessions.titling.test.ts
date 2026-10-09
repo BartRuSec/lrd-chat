@@ -36,6 +36,14 @@ vi.mock('../settings/settings.js', () => ({
   getSettings: () => mockSettings,
 }));
 
+// `sessions.titling.ts` logs failures through the F3.6 module logger (not
+// `console`) — stub it so the "the failure is logged" assertion targets the
+// logger's `error` call.
+const mockLogError = vi.fn();
+vi.mock('../logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 const ZERO_USAGE = {
   inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: undefined, text: undefined, reasoning: undefined },
@@ -119,12 +127,9 @@ describe('generateSessionTitle', () => {
       },
     });
 
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-
     await expect(
       generateSessionTitle({ userMessage: 'hi', aiResponse: '' }),
     ).rejects.toThrow('backend exploded');
-    expect(consoleError).toHaveBeenCalledWith('Title generation failed:', expect.any(Error));
-    consoleError.mockRestore();
+    expect(mockLogError).toHaveBeenCalledWith('Title generation failed:', expect.any(Error));
   });
 });

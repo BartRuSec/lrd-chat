@@ -19,7 +19,9 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "ai": "7.0.135",
     "better-sqlite3": "^12.11.1",
-    "electron-store": "^10.1.0"
+    "electron-store": "^10.1.0",
+    "winston": "^3.19.0",
+    "winston-daily-rotate-file": "^5.0.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",

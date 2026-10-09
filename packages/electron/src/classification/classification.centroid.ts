@@ -23,6 +23,9 @@ import {
   type ClassifiableCategory,
 } from './classification.classifier.js';
 import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrd-chat/shared/constants';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('classification');
 
 /**
  * Private, pre-existing distinct concern: fold/unfold/rebuild orchestration and the classify
@@ -170,7 +173,7 @@ class CentroidRebuildScheduler {
     try {
       if (category) await embedAndRebuild(category, resolved, controller.signal);
     } catch (error) {
-      console.error(`Background centroid rebuild failed for category ${categoryId}:`, error);
+      log.error(`Background centroid rebuild failed for category ${categoryId}:`, error);
     } finally {
       if (this.pending.get(categoryId)?.controller === controller) this.pending.delete(categoryId);
       this.notify();
