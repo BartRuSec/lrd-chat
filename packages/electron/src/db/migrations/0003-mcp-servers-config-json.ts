@@ -56,6 +56,11 @@ const parseJsonArray = (raw: string | null): string[] | undefined => {
 export const migration0003: Migration = {
   version: 3,
   description: 'Consolidate mcp_servers connection fields into a single config_json column',
+  // Self-manages its own BEGIN/COMMIT/ROLLBACK in up() below — the runner must
+  // NOT wrap it in a transaction, or the inner BEGIN would throw "cannot start
+  // a transaction within a transaction". See the `transactional` field in
+  // `types.ts` and the runner doc comment in `migrate.ts`.
+  transactional: false,
   up(db) {
     db.exec('BEGIN');
     try {

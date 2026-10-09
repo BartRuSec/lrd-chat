@@ -191,6 +191,65 @@ describe('runMigrations — generic mechanism', () => {
   });
 });
 
+describe('runMigrations — transactional wrapping', () => {
+  it('rolls back a default (transactional) migration when up() throws mid-way — no partial schema, error propagates, version not bumped', () => {
+    const file = path.join(tmpDir, 'tx-rollback.db');
+    const d = new Database(file);
+    db.initSchema(d);
+    expect(userVersion(d)).toBe(BASE_VERSION);
+
+    const failingMigration: Migration = {
+      version: BASE_VERSION + 1,
+      description: 'test-only: one DDL then throw',
+      up(d2) {
+        d2.exec('ALTER TABLE sessions ADD COLUMN marker_partial TEXT;'); // must roll back
+        throw new Error('injected mid-up failure');
+      },
+    };
+
+    expect(() => runMigrations(d, [failingMigration], BASE_VERSION)).toThrow('injected mid-up failure');
+
+    // ROLLBACK: the partial DDL did not persist, and the version bump (which
+    // runs OUTSIDE the transaction, after it commits) was never reached.
+    const cols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).not.toContain('marker_partial');
+    expect(userVersion(d)).toBe(BASE_VERSION);
+    d.close();
+  });
+
+  it('leaves a transactional: false migration unwrapped — its internal BEGIN would conflict with a wrapper', () => {
+    const file = path.join(tmpDir, 'tx-unwrapped.db');
+    const d = new Database(file);
+    db.initSchema(d);
+
+    const selfManaging: Migration = {
+      version: BASE_VERSION + 1,
+      description: 'test-only: self-managed transaction',
+      transactional: false,
+      up(d2) {
+        // If the runner had wrapped this in a transaction, this BEGIN would
+        // throw "cannot start a transaction within a transaction". Succeeding
+        // below proves the runner left it unwrapped.
+        d2.exec('BEGIN');
+        try {
+          d2.exec('ALTER TABLE sessions ADD COLUMN self_managed TEXT;');
+          d2.exec('COMMIT');
+        } catch (error) {
+          d2.exec('ROLLBACK');
+          throw error;
+        }
+      },
+    };
+
+    runMigrations(d, [selfManaging], BASE_VERSION);
+
+    expect(userVersion(d)).toBe(BASE_VERSION + 1);
+    const cols = (d.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toContain('self_managed');
+    d.close();
+  });
+});
+
 describe('MIGRATIONS registry — invariants', () => {
   // 2, not BASE_VERSION + 1: BASE_VERSION is squashed forward to track the
   // newest migration (see the next test), so it can no longer anchor this
