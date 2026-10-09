@@ -49,7 +49,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 ## Working rules
 
 - Documentation is **English-only**.
-- When starting a feature: read `ctx/plan.md` + `ctx/progress.md` first, then only the source files the plan names and their direct dependencies.
+- When starting a feature: read `ctx/plan.md` + `ctx/progress.md` first, then only the source files the plan names and their direct dependencies. If `ctx/` is missing (fresh clone / not checked out), skip it and start from `AGENTS.md` + `docs/` instead.
 - When a feature completes: update the affected `docs/` pages — only the sections that changed.
 - SQLite is the source of truth for session/message history; the GUI reads history from the DB at send time.
 - When starting work inside a business module under `packages/electron/src/` (sessions/, categories/,
