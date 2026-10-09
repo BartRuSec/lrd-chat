@@ -13,17 +13,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Per-OS signing: Windows gets the Windows certificate
+        # (CSC_LINK / CSC_KEY_PASSWORD), macOS gets the Apple signing
+        # identity (APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID /
+        # CSC_NAME), Linux stays unsigned. Secrets are bound per matrix
+        # entry so a cert is never exposed to another OS's runner.
         include:
           - os: macos-latest
             target: mac
             args: --mac
+            APPLE_ID: ${{ secrets.APPLE_ID }}
+            APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+            APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+            CSC_NAME: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           - os: windows-latest
             target: windows
             args: --win
+            CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+            CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           - os: ubuntu-latest
             target: linux
             args: --linux
     runs-on: ${{ matrix.os }}
+    env:
+      # Notary token: base64-encoded Apple API key (.p8) for
+      # `xcrun notarytool submit --key`. Optional — when absent the
+      # notarize/staple steps are skipped and packaging still succeeds.
+      NOTARY_TOKEN: ${{ secrets.NOTARY_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -31,7 +47,7 @@ jobs:
           version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm icons:generate
@@ -40,15 +56,30 @@ jobs:
       - name: Package application
         run: pnpm exec electron-builder --config packages/electron/electron-builder.yml ${{ matrix.args }}
         env:
-          CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
-          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          CSC_NAME: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ matrix.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ matrix.APPLE_TEAM_ID }}
+          CSC_NAME: ${{ matrix.CSC_NAME }}
+          CSC_LINK: ${{ matrix.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ matrix.CSC_KEY_PASSWORD }}
+      # Notarize the macOS .zip (stapling is not supported for .dmg) and
+      # staple the ticket so Gatekeeper verifies offline. Skipped entirely
+      # when NOTARY_TOKEN is not configured, so the workflow still packages.
+      - name: Notarize (macOS)
+        if: matrix.target == 'mac' && env.NOTARY_TOKEN != ''
+        run: |
+          for zip in release/*.zip; do
+            xcrun notarytool submit "$zip" --key "$NOTARY_TOKEN" --wait
+          done
+      - name: Staple (macOS)
+        if: matrix.target == 'mac' && env.NOTARY_TOKEN != ''
+        run: |
+          for zip in release/*.zip; do
+            xcrun staple "$zip"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: yaach-${{ matrix.target }}
+          name: release-${{ matrix.target }}
           path: release/*
           if-no-files-found: error
 
@@ -59,9 +90,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
-          pattern: yaach-*
+          pattern: release-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           files: release/*
+          prerelease: true

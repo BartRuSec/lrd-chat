@@ -7,6 +7,8 @@ mac:
   category: public.app-category.utilities
   icon: packages/electron/assets/icons/macos.icns
   hardenedRuntime: true
+  entitlements: packages/electron/entitlements.mac.plist
+  entitlementsInherit: packages/electron/entitlements.mac.plist
   target:
     - dmg
     - zip

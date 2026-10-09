@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Deliberately NOT sandboxed: no com.apple.security.app-sandbox key. -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <!-- Hardened-runtime requirements for Electron/Chromium: V8 JIT and
+         loading native add-ons (better-sqlite3) not signed with the app's
+         Team ID. Without these the notarized app fails to launch. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

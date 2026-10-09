@@ -19,8 +19,8 @@
     "package:platform": "pnpm build:release && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config packages/electron/electron-builder.yml",
     "package": "pnpm build:release && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config packages/electron/electron-builder.yml --mac --win --linux",
     "package:mac": "pnpm build:release && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config packages/electron/electron-builder.yml --mac",
-    "package:win": "pnpm build:release && electron-builder --config packages/electron/electron-builder.yml --win",
-    "package:linux": "pnpm build:release && electron-builder --config packages/electron/electron-builder.yml --linux",
+    "package:win": "pnpm build:release && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config packages/electron/electron-builder.yml --win",
+    "package:linux": "pnpm build:release && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config packages/electron/electron-builder.yml --linux",
     "release:verify": "pnpm icons:validate && pnpm typecheck && pnpm lint && pnpm test && pnpm build",
     "version:bump": "node scripts/bump-version.mjs",
     "preview": "electron-vite preview",
@@ -33,7 +33,7 @@
     "typecheck:electron": "pnpm --filter lrd-chat-electron typecheck",
     "e2e": "pnpm --filter lrd-chat-gui e2e",
     "e2e:gui": "pnpm --filter lrd-chat-gui e2e",
-    "dmg": "pnpm package:mac && open 'release/LRD Chat-0.2.0-arm64.dmg'",
+    "dmg": "pnpm package:mac && open \"$(ls release/*.dmg | head -n 1)\"",
     "postinstall": "electron-builder install-app-deps"
   },
   "devDependencies": {
