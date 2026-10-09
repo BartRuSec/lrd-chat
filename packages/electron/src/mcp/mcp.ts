@@ -89,7 +89,9 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
 
 export const deleteServer = async (id: string): Promise<void> => {
   try {
-    await mcpManager.disconnect(id).catch(() => {
+    // `remove` (not just `disconnect`) — a deleted server must not keep a
+    // stale status/summary in the manager.
+    await mcpManager.remove(id).catch(() => {
       // Ignore — the server may not be connected.
     });
     deleteMcpServer(id);
@@ -158,11 +160,14 @@ const uniqueServerName = (name: string, taken: Set<string>): string => {
  * server must not block the import; its status is surfaced via `mcp:status`.
  *
  * All-or-nothing: the whole document is parsed and validated BEFORE anything
- * is persisted, so a bad entry in entry 4 of 5 imports nothing. Name
- * collisions (existing servers AND within the document — JSON keys are
- * unique, so only the former applies) get deterministic suffixes
- * (`"name (2)"`, ...). `enabled` is never read from the document (portable
- * config never toggles connection state — the parser's invariant).
+ * is persisted, so a bad entry in entry 4 of 5 imports nothing; and if
+ * persistence itself fails mid-way, every entry already written by this
+ * import is rolled back — again nothing imports, and no connects start
+ * (they only start after the WHOLE document is persisted). Name collisions
+ * (existing servers AND within the document — JSON keys are unique, so only
+ * the former applies) get deterministic suffixes (`"name (2)"`, ...).
+ * `enabled` is never read from the document (portable config never toggles
+ * connection state — the parser's invariant).
  */
 export const importServers = (contents: string): McpServer[] => {
   const parsed = parseAllServersJson(contents);
@@ -194,8 +199,11 @@ export const importServers = (contents: string): McpServer[] => {
     }
     inputs.push(input);
   }
+  const imported: McpServer[] = [];
   try {
-    const imported = inputs.map((input) => addMcpServer(input));
+    for (const input of inputs) {
+      imported.push(addMcpServer(input));
+    }
     notifyChanged('mcp');
     for (const server of imported) {
       mcpManager.connect(server).catch((error: unknown) => {
@@ -204,6 +212,18 @@ export const importServers = (contents: string): McpServer[] => {
     }
     return imported;
   } catch (error) {
+    // All-or-nothing: roll back every entry this import already persisted,
+    // so a persistence failure mid-way imports nothing (and connects
+    // nothing — the connects above only start once the WHOLE document is
+    // persisted).
+    for (const server of imported) {
+      try {
+        deleteMcpServer(server.id);
+      } catch {
+        // Best effort — the store is already failing; the error below is
+        // what the user sees.
+      }
+    }
     throw new Error(`Failed to import MCP servers: ${error}`);
   }
 };

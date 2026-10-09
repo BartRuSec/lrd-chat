@@ -14,6 +14,7 @@ const mockDb = {
 const mockMcpManager = {
   connect: vi.fn(),
   disconnect: vi.fn(),
+  remove: vi.fn(),
   getStatuses: vi.fn(),
 };
 
@@ -164,12 +165,15 @@ describe('mcp orchestration', () => {
   });
 
   describe('deleteServer', () => {
-    it('disconnects (ignoring errors) and deletes', async () => {
-      mockMcpManager.disconnect.mockRejectedValue(new Error('not connected'));
+    it('removes the manager entry (ignoring errors) and deletes from the store', async () => {
+      mockMcpManager.remove.mockRejectedValue(new Error('not connected'));
 
       await expect(mcp.deleteServer('srv-1')).resolves.toBeUndefined();
 
-      expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+      // `remove` (disconnect + entry deletion) — a deleted server must not
+      // keep a stale status/summary in the manager.
+      expect(mockMcpManager.remove).toHaveBeenCalledWith('srv-1');
+      expect(mockMcpManager.disconnect).not.toHaveBeenCalled();
       expect(mockDb.deleteMcpServer).toHaveBeenCalledWith('srv-1');
     });
   });
@@ -369,6 +373,24 @@ describe('mcp orchestration', () => {
       });
 
       expect(() => mcp.importServers(exportedDoc())).toThrow('Failed to import MCP servers: Error: store down');
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
+      // Nothing was persisted, so there is nothing to roll back.
+      expect(mockDb.deleteMcpServer).not.toHaveBeenCalled();
+    });
+
+    it('is all-or-nothing on persistence failure: rolls back the entries already written and connects nothing', () => {
+      mockDb.getAllMcpServers.mockReturnValue([]);
+      let call = 0;
+      mockDb.addMcpServer.mockImplementation((input: NewMcpServerInput) => {
+        call += 1;
+        if (call === 2) throw new Error('store down');
+        return server({ id: `imp-${call}`, name: input.name, type: input.type, enabled: input.enabled });
+      });
+
+      expect(() => mcp.importServers(exportedDoc())).toThrow('Failed to import MCP servers: Error: store down');
+      // Entry 1 was written before entry 2 blew up — it must be rolled back.
+      expect(mockDb.deleteMcpServer).toHaveBeenCalledTimes(1);
+      expect(mockDb.deleteMcpServer).toHaveBeenCalledWith('imp-1');
       expect(mockMcpManager.connect).not.toHaveBeenCalled();
     });
   });

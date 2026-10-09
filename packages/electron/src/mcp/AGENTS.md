@@ -8,6 +8,8 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
 ## Public API (from `mcp.ts` — the single entry point; never import a
 ## `mcp.<subconcern>.ts` file directly, even though you can see them here)
 - `mcpManager` — the `McpManager` singleton: `connect`/`disconnect`/`disconnectAll`,
+  `remove(id)` (the delete path — disconnects AND drops the entry, so a deleted
+  server leaves no stale status/summary; `deleteServer` calls it),
   `callTool(qualifiedName, args, signal?)` (the optional caller `AbortSignal` is threaded into
   the SDK request options — see Invariants), `getLlmToolsBundle` (tools for the agentic loop),
   `getToolCallLimits`, `getStatuses`, `getServerSummaries`, `resolveQualifiedName`.
@@ -63,7 +65,9 @@ saves through `files:saveTextFile`; Import opens through `files:openTextFile` (f
 and hands the file contents to `importServers` (`mcp:import`) — which parses with the shared
 `parseAllServersJson` (accepts the export document AND `claude_desktop_config.json` / Claude
 Code MCP configs), validates each entry with `@lrd-chat/shared/mcpValidation`, and persists all-or-
-nothing. Imported servers come in ENABLED with fire-and-forget connects (like `addServer`);
+nothing — INCLUDING a mid-import persistence failure, which rolls back every entry the import
+already wrote (and no connects start until the whole document is persisted; see Invariants).
+Imported servers come in ENABLED with fire-and-forget connects (like `addServer`);
 `enabled` is never read from the document (the shared parser's invariant — portable config
 never toggles connection state); name collisions against existing servers get deterministic
 suffixes (`"name"`, `"name (2)"`, ... — the export's own rule).
@@ -84,6 +88,23 @@ sub-file directly.
   then static fallback dirs. This fixes a Dock/Spotlight-launched Electron having a minimal `PATH`
   that can't find a bare command like `mcp-wrapper`.
 - `connect()` never throws — failures become `status: 'error'`, surfaced via `getStatuses()`.
+- Concurrent `connect()` calls for the same id never clobber each other: every connect (and
+  every `disconnect`/`remove`) bumps a per-id generation counter, and a settling connect
+  applies its status + client ONLY while it still owns the latest generation — a stale attempt
+  (superseded by a newer connect, or disconnected/removed out from under) is discarded and the
+  client it produced is closed. This is what makes `disconnect()` during an in-flight connect
+  race-free: the in-flight connect settles stale, closes its own client, and can never re-mark
+  the entry `connected`.
+- A reconnect closes the previous client before swapping in the new one (and a FAILED
+  reconnect drops the previous client along with marking the entry `error`) — an orphaned
+  stdio child must never survive a connect/disconnect/delete.
+- `remove(id)` = disconnect + `servers.delete(id)`; the broadcast is the caller's job
+  (`deleteServer` in `mcp.ts` already `notifyChanged('mcp')`s). The per-id generation counters
+  are never deleted — deleting one would let an old, still-settling attempt match a fresh
+  counter.
+- `importServers` is all-or-nothing end to end: parse + validate before ANY persistence, and a
+  mid-import persistence failure rolls back every entry the import already wrote (connects
+  only start once the WHOLE document is persisted).
 - `mcp.manager.ts` has its **own**, deliberately separate `maxToolCalls` normalization guard — do
   not deduplicate it against `mcp.data.ts`'s `normalizeMaxToolCalls`. The two serve different
   layers (live runtime default vs. persisted-value shaping) and were kept apart on purpose.
@@ -98,8 +119,9 @@ sub-file directly.
   surface as an error toast; unknown-tool / not-connected / timeout failures still throw.
 
 ## Known gotchas
-- `mcp.manager.ts` is ~390 lines — over the plan's ~300 budget by about 30% (the abort-
-  propagation feature in `callTool` grew it), judged not *significant* enough to force a
+- `mcp.manager.ts` is ~480 lines — over the plan's ~300 budget by about 60% (the abort-
+  propagation feature in `callTool` and the connect generation-token/`remove` lifecycle grew
+  it), judged not *significant* enough to force a
   split; left as one file. An optional future split (connection lifecycle vs. tool-routing vs.
   call-limit tracking) is available if it grows further.
 - `mcp.manager.internals.ts` bundles three small, conceptually unrelated helpers

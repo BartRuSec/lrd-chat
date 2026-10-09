@@ -88,6 +88,23 @@ const buildHttpHeaders = (config: McpServer): Record<string, string> => {
  */
 export class McpManager {
   private servers: Map<string, McpServerEntry> = new Map();
+  /**
+   * The latest in-flight connect promise per server id. A new `connect` for
+   * an id that already has one in flight supersedes it (its settlement is
+   * discarded — see the generation check in `connect`), and the slot is
+   * cleared when the attempt that OWNS it settles.
+   */
+  private inFlightConnects: Map<string, Promise<McpServerStatus>> = new Map();
+  /**
+   * Per-id generation counter, bumped by every `connect`/`disconnect`/
+   * `remove`. A settling connect applies its result only while it still
+   * owns the latest generation, so a stale attempt (superseded by a newer
+   * connect, or disconnected/removed out from under) can never clobber the
+   * entry. Entries are plain high-water marks and are never deleted —
+   * deleting one would let an old, still-settling attempt match a fresh
+   * counter.
+   */
+  private generations: Map<string, number> = new Map();
 
   /**
    * Every status transition pushes a `data:changed` broadcast (domain
@@ -100,91 +117,163 @@ export class McpManager {
     notifyChanged('mcp');
   }
 
+  /** Bumps the per-id generation; returns the new value (the caller's token). */
+  private nextGeneration(serverId: string): number {
+    const next = (this.generations.get(serverId) ?? 0) + 1;
+    this.generations.set(serverId, next);
+    return next;
+  }
+
+  /** The latest generation for an id — settling attempts compare against it. */
+  private currentGeneration(serverId: string): number {
+    return this.generations.get(serverId) ?? 0;
+  }
+
+  /** The entry's current status, or a fresh `disconnected` if the entry is gone. */
+  private currentStatus(serverId: string): McpServerStatus {
+    return this.servers.get(serverId)?.status ?? { serverId, status: 'disconnected' };
+  }
+
+  /** Closes a client, swallowing failures (it may already be closed). */
+  private closeClient(client: Client | null): Promise<void> {
+    if (!client) return Promise.resolve();
+    return client.close().catch(() => {
+      // Already closed.
+    });
+  }
+
   /**
    * Connects (or reconnects) a single MCP server. Never throws — failures
    * are reflected in the returned `status` (`status === 'error'`).
+   *
+   * Concurrent calls for the same id are serialised by a per-id generation
+   * token: every connect (and every `disconnect`/`remove`) bumps the
+   * counter, and a settling attempt applies its status + client only while
+   * it still owns the latest generation. A superseded attempt is discarded
+   * and the client it produced is closed — so a stale connect can neither
+   * orphan a stdio child nor re-mark a disconnected server as connected.
    */
   async connect(config: McpServer): Promise<McpServerStatus> {
-    const entry: McpServerEntry = this.servers.get(config.id) ?? {
+    const id = config.id;
+    const generation = this.nextGeneration(id);
+    const entry: McpServerEntry = this.servers.get(id) ?? {
       config,
       client: null,
-      status: { serverId: config.id, status: 'disconnected' },
+      status: { serverId: id, status: 'disconnected' },
     };
     entry.config = config;
-    this.setStatus(entry, { serverId: config.id, status: 'connecting' });
-    this.servers.set(config.id, entry);
+    this.setStatus(entry, { serverId: id, status: 'connecting' });
+    this.servers.set(id, entry);
 
     const client = new Client({ name: 'lrd-chat', version: '1.0.0' });
     // A transport that dies mid-session (e.g. a stdio process crash) marks
     // the entry as error so the tool bundle excludes it.
     client.onclose = () => {
-      if (this.servers.get(config.id) === entry && entry.client === client) {
-        this.setStatus(entry, { serverId: config.id, status: 'error', error: 'MCP server connection closed' });
+      if (this.servers.get(id) === entry && entry.client === client) {
+        this.setStatus(entry, { serverId: id, status: 'error', error: 'MCP server connection closed' });
       }
     };
     client.onerror = (error: Error) => {
-      if (this.servers.get(config.id) === entry && entry.client === client) {
-        this.setStatus(entry, { serverId: config.id, status: 'error', error: error.message });
+      if (this.servers.get(id) === entry && entry.client === client) {
+        this.setStatus(entry, { serverId: id, status: 'error', error: error.message });
       }
     };
 
-    try {
-      const listed = await withTimeout(
-        (async () => {
-          const transport =
-            config.type === 'stdio'
-              ? new StdioClientTransport({
-                  ...buildStdioTransportConfig(config),
-                  env: await buildStdioEnv(config),
-                })
-              : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
-                  requestInit: { headers: buildHttpHeaders(config) },
-                });
-          await client.connect(transport);
-          return client.listTools();
-        })(),
-        config.timeout ?? MCP_CONNECT_TIMEOUT,
-        `MCP server "${config.name}" connection`,
-      );
-      entry.client = client;
-      this.setStatus(entry, {
-        serverId: config.id,
-        status: 'connected',
-        tools: listed.tools.map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema as Record<string, unknown>,
-        })),
-      });
-    } catch (error) {
-      entry.client = null;
+    const attempt = (async (): Promise<McpServerStatus> => {
       try {
-        await client.close();
-      } catch {
-        // Best effort — the client/transport may already be closed.
+        const listed = await withTimeout(
+          (async () => {
+            const transport =
+              config.type === 'stdio'
+                ? new StdioClientTransport({
+                    ...buildStdioTransportConfig(config),
+                    env: await buildStdioEnv(config),
+                  })
+                : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
+                    requestInit: { headers: buildHttpHeaders(config) },
+                  });
+            await client.connect(transport);
+            return client.listTools();
+          })(),
+          config.timeout ?? MCP_CONNECT_TIMEOUT,
+          `MCP server "${config.name}" connection`,
+        );
+        if (generation === this.currentGeneration(id) && this.servers.get(id) === entry) {
+          // Close the previous client before swapping — a reconnect must
+          // never orphan the old stdio child.
+          await this.closeClient(entry.client);
+          entry.client = client;
+          this.setStatus(entry, {
+            serverId: id,
+            status: 'connected',
+            tools: listed.tools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.inputSchema as Record<string, unknown>,
+            })),
+          });
+        } else {
+          // Stale — superseded by a newer connect, or disconnected/removed
+          // out from under. Discard the result and close the client this
+          // attempt produced; the entry belongs to a newer generation.
+          await this.closeClient(client);
+        }
+      } catch (error) {
+        await this.closeClient(client);
+        if (generation === this.currentGeneration(id) && this.servers.get(id) === entry) {
+          // A failed reconnect drops the previous client too — keeping it
+          // would leave an orphaned stdio child behind.
+          await this.closeClient(entry.client);
+          entry.client = null;
+          this.setStatus(entry, {
+            serverId: id,
+            status: 'error',
+            error: describeMcpConnectError(error, config),
+          });
+        }
       }
-      this.setStatus(entry, {
-        serverId: config.id,
-        status: 'error',
-        error: describeMcpConnectError(error, config),
-      });
-    }
-    return entry.status;
+      // The entry may have been removed meanwhile — report the current
+      // state, whatever the (possibly stale) generation of this attempt.
+      return this.currentStatus(id);
+    })();
+
+    const promise = attempt.then((status) => {
+      // Only the attempt that OWNS the slot (the latest one) clears it — a
+      // superseded attempt must not clear the slot its successor occupies.
+      if (this.inFlightConnects.get(id) === promise) this.inFlightConnects.delete(id);
+      return status;
+    });
+    this.inFlightConnects.set(id, promise);
+    return promise;
   }
 
-  /** Disconnects a single server (no-op for unknown ids). */
+  /**
+   * Disconnects a single server (no-op for unknown ids). Bumps the id's
+   * generation, so a connect still in flight settles stale: it closes its
+   * own client (when it settles) and never re-marks the entry as connected.
+   */
   async disconnect(serverId: string): Promise<void> {
     const entry = this.servers.get(serverId);
     if (!entry) return;
-    if (entry.client) {
-      try {
-        await entry.client.close();
-      } catch {
-        // Already closed.
-      }
-    }
+    this.nextGeneration(serverId);
+    await this.closeClient(entry.client);
     entry.client = null;
     this.setStatus(entry, { serverId, status: 'disconnected' });
+  }
+
+  /**
+   * Disconnects and removes the entry entirely (no-op for unknown ids) — a
+   * deleted server must not keep a stale status/summary in the manager.
+   * Invalidates an in-flight connect exactly like `disconnect`; the change
+   * is broadcast by the caller (`deleteServer` in `mcp.ts`).
+   */
+  async remove(serverId: string): Promise<void> {
+    const entry = this.servers.get(serverId);
+    if (!entry) return;
+    this.nextGeneration(serverId);
+    await this.closeClient(entry.client);
+    entry.client = null;
+    this.servers.delete(serverId);
   }
 
   /** Disconnects every known server. */

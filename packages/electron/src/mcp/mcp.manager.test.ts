@@ -109,6 +109,21 @@ const twoToolList = (): Promise<unknown> =>
     ],
   });
 
+/**
+ * Puts `client.connect` in per-call gated mode: every attempt hangs until
+ * its gate is released, so a test can interleave settlements across
+ * concurrent attempts (stale/successor order) instead of racing real timers.
+ * Returns one release function per attempt, in attempt order.
+ */
+const gatedConnect = (): Array<() => void> => {
+  const gates: Array<() => void> = [];
+  mockState.connectImpl = () =>
+    new Promise<unknown>((resolve) => {
+      gates.push(() => resolve(undefined));
+    });
+  return gates;
+};
+
 const lastClient = (): MockClientInstance => mockInstances[mockInstances.length - 1] as MockClientInstance;
 
 describe('McpManager', () => {
@@ -270,6 +285,74 @@ describe('McpManager', () => {
       expect(manager.getStatuses()).toHaveLength(1);
       expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'connected' });
       expect(manager.getStatuses()[0].tools?.map((t) => t.name)).toEqual(['greet']);
+    });
+
+    it('reconnect closes the previous client before swapping in the new one (no orphaned stdio child)', async () => {
+      await manager.connect(stdioServer());
+      const previous = lastClient();
+      await manager.connect(stdioServer());
+      const current = lastClient();
+      expect(previous.close).toHaveBeenCalled();
+      expect(current.close).not.toHaveBeenCalled();
+      expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'connected' });
+    });
+
+    it('a failed reconnect closes the previous client and marks the entry error', async () => {
+      await manager.connect(stdioServer());
+      const previous = lastClient();
+      mockState.connectImpl = async () => {
+        throw new Error('spawn failed');
+      };
+      const status = await manager.connect(stdioServer());
+      expect(status.status).toBe('error');
+      expect(status.error).toBe('spawn failed');
+      expect(previous.close).toHaveBeenCalled();
+    });
+
+    it('concurrent connects for one id: only the latest generation applies — the stale result is discarded and its client closed', async () => {
+      const gates = gatedConnect();
+      const stale = manager.connect(stdioServer());
+      const latest = manager.connect(stdioServer());
+      // Let both attempts reach `client.connect` (the stdio env build is
+      // async), so both gates exist before we interleave the settlements.
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+      expect(mockInstances).toHaveLength(2);
+
+      // The FIRST attempt settles — but the second connect has superseded
+      // it, so its result must be discarded and its client closed.
+      gates[0]();
+      await stale;
+      expect((mockInstances[0] as MockClientInstance).close).toHaveBeenCalled();
+      // The entry must still be in the SECOND attempt's state — the stale
+      // result did not clobber it.
+      expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'connecting' });
+
+      gates[1]();
+      const status = await latest;
+      const current = lastClient();
+      expect(status.status).toBe('connected');
+      expect(current.close).not.toHaveBeenCalled();
+      // One entry, connected, owned by the latest attempt's client.
+      expect(manager.getStatuses()).toHaveLength(1);
+      expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'connected' });
+    });
+
+    it('disconnect during an in-flight connect: the stale result is discarded, its client closed, status stays disconnected', async () => {
+      const gates = gatedConnect();
+      const pending = manager.connect(stdioServer());
+      // The attempt must be genuinely in flight (at `client.connect`) before
+      // the disconnect invalidates it.
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      await manager.disconnect('srv-1');
+      expect(manager.getStatuses()[0]).toMatchObject({ serverId: 'srv-1', status: 'disconnected' });
+
+      gates[0]();
+      const status = await pending;
+      // The in-flight connect settled AFTER the disconnect — it must not
+      // have marked the entry connected, and its client is closed.
+      expect(status.status).toBe('disconnected');
+      expect(lastClient().close).toHaveBeenCalled();
+      expect(manager.getStatuses()[0]).toEqual({ serverId: 'srv-1', status: 'disconnected' });
     });
   });
 
@@ -523,6 +606,44 @@ describe('McpManager', () => {
         expect((instance as MockClientInstance).close).toHaveBeenCalled();
       }
       expect(manager.getStatuses().every((s) => s.status === 'disconnected')).toBe(true);
+    });
+  });
+
+  describe('remove', () => {
+    it('closes the client and drops the entry (no stale status or summary)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ id: 'srv-1', name: 'Echo' }));
+      expect(manager.getStatuses()).toHaveLength(1);
+      expect(manager.getServerSummaries()).toHaveLength(1);
+
+      await manager.remove('srv-1');
+
+      expect(lastClient().close).toHaveBeenCalled();
+      expect(manager.getStatuses()).toEqual([]);
+      expect(manager.getServerSummaries()).toEqual([]);
+    });
+
+    it('remove during an in-flight connect: the entry is gone and the stale connect is discarded', async () => {
+      const gates = gatedConnect();
+      const pending = manager.connect(stdioServer());
+      // The attempt must be genuinely in flight (at `client.connect`) before
+      // the remove invalidates it.
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      await manager.remove('srv-1');
+      expect(manager.getStatuses()).toEqual([]);
+      expect(manager.getServerSummaries()).toEqual([]);
+
+      gates[0]();
+      const status = await pending;
+      expect(status.status).toBe('disconnected');
+      expect(lastClient().close).toHaveBeenCalled();
+      // The stale connect must not have re-created or re-populated the entry.
+      expect(manager.getStatuses()).toEqual([]);
+    });
+
+    it('is a no-op for unknown ids', async () => {
+      await expect(manager.remove('ghost')).resolves.toBeUndefined();
+      expect(manager.getStatuses()).toEqual([]);
     });
   });
 
