@@ -23,6 +23,8 @@ const mockMcpConnect = vi.fn(async () => {});
 const mockRefreshConnectionState = vi.fn();
 const mockAppOn = vi.fn();
 const mockAppQuit = vi.fn();
+const mockSetPermissionRequestHandler = vi.fn();
+const mockOnHeadersReceived = vi.fn();
 
 vi.mock('electron', () => ({
   app: {
@@ -35,6 +37,12 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
   ipcMain: { on: vi.fn(), handle: vi.fn() },
   shell: { openExternal: vi.fn() },
+  session: {
+    defaultSession: {
+      setPermissionRequestHandler: mockSetPermissionRequestHandler,
+      webRequest: { onHeadersReceived: mockOnHeadersReceived },
+    },
+  },
 }));
 
 vi.mock('./ipc/ipc.registry.js', () => ({ registerAllHandlers: vi.fn() }));
@@ -52,7 +60,7 @@ vi.mock('./mcp/mcp.js', () => ({
 }));
 vi.mock('./embeddings/embeddings.js', () => ({ shutdown: mockShutdownEmbeddings }));
 
-const { MCP_DISCONNECT_TIMEOUT_MS } = await import('./main.js');
+const { MCP_DISCONNECT_TIMEOUT_MS, getCsp } = await import('./main.js');
 
 type BeforeQuitListener = (event: { preventDefault: ReturnType<typeof vi.fn> }) => void;
 
@@ -156,5 +164,99 @@ describe('before-quit cleanup (F2.3)', () => {
     expect(mockCloseDb).toHaveBeenCalled();
     expect(mockAppQuit).toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+});
+
+/**
+ * App-level security hardening (F3.2): every permission request is denied
+ * and the environment-appropriate CSP is injected into response headers.
+ * `main.ts` registers the handlers during import, so the same re-import
+ * dance as above keeps the latest registration in focus.
+ */
+const parseCsp = (csp: string): Record<string, string> => {
+  const directives: Record<string, string> = {};
+  for (const part of csp.split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const [name, ...sources] = trimmed.split(' ');
+    directives[name] = sources.join(' ');
+  }
+  return directives;
+};
+
+type PermissionHandler = (
+  webContents: unknown,
+  permission: string,
+  callback: (permissionGranted: boolean) => void,
+  details: unknown,
+) => void;
+
+type HeadersReceivedListener = (
+  details: { responseHeaders?: Record<string, string | string[]> },
+  callback: (response: { responseHeaders?: Record<string, string | string[]> }) => void,
+) => void;
+
+describe('app security hardening (F3.2)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    // `main.ts` registers the security handlers during import.
+    await import('./main.js');
+  });
+
+  it('denies every permission request — including geolocation, which Electron 43 routes through the unified handler', () => {
+    const calls = mockSetPermissionRequestHandler.mock.calls;
+    const call = calls[calls.length - 1];
+    if (!call) throw new Error('permission request handler not registered');
+    const handler = call[0] as PermissionHandler;
+
+    const callback = vi.fn();
+    const permissions = ['clipboard-read', 'geolocation', 'media', 'notifications', 'pointerLock', 'openExternal'];
+    for (const permission of permissions) {
+      handler({}, permission, callback, {});
+    }
+
+    expect(callback).toHaveBeenCalledTimes(permissions.length);
+    for (const [granted] of callback.mock.calls) {
+      expect(granted).toBe(false);
+    }
+  });
+
+  it('injects the (dev) CSP into response headers, preserving existing headers', () => {
+    const calls = mockOnHeadersReceived.mock.calls;
+    const call = calls[calls.length - 1];
+    if (!call) throw new Error('onHeadersReceived listener not registered');
+    const listener = call[0] as HeadersReceivedListener;
+
+    const callback = vi.fn();
+    listener({ responseHeaders: { 'X-Existing': ['kept'] } }, callback);
+
+    expect(callback).toHaveBeenCalledWith({
+      responseHeaders: {
+        'X-Existing': ['kept'],
+        'Content-Security-Policy': [getCsp(false)],
+      },
+    });
+  });
+
+  it('branches the CSP on the packaged flag — dev gets the HMR relaxations, packaged stays strict', () => {
+    const dev = getCsp(false);
+    const packaged = getCsp(true);
+
+    expect(parseCsp(dev)['script-src']).toBe("'self' 'unsafe-inline' 'unsafe-eval'");
+    expect(parseCsp(dev)['connect-src']).toBe("'self' ws://localhost:5173");
+
+    expect(parseCsp(packaged)['script-src']).toBe("'self'");
+    expect(packaged).not.toContain('unsafe-eval');
+    // The one packaged relaxation — MUI/emotion <style> injection and
+    // Shiki/react-markdown inline style="" attributes.
+    expect(parseCsp(packaged)['style-src']).toBe("'self' 'unsafe-inline'");
+
+    for (const csp of [dev, packaged]) {
+      expect(parseCsp(csp)['default-src']).toBe("'self'");
+      expect(parseCsp(csp)['img-src']).toBe("'self' data: blob:");
+      expect(parseCsp(csp)['font-src']).toBe("'self'");
+    }
+    expect(parseCsp(packaged)['connect-src']).toBe("'self'");
   });
 });

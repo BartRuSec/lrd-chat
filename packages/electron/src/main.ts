@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -21,6 +21,74 @@ const iconPath = (name: string): string =>
 const VITE_DEV_SERVER_URL = 'http://localhost:5173';
 
 const EXTERNAL_URL = /^https?:\/\//i;
+
+/**
+ * The app's Content-Security-Policy, per load path. It is injected as a
+ * response header by the main process (see `installAppSecurity` below) —
+ * deliberately NOT a static `<meta>` tag in `packages/gui/index.html`: a
+ * meta tag would have to serve both load paths with one policy, and the two
+ * paths need different ones. The branch is on `app.isPackaged`, the same dev
+ * flag main.ts already uses for its other dev-vs-packaged behaviour (loadURL
+ * vs loadFile, DevTools, the will-navigate allowlist).
+ */
+const PACKAGED_CSP = [
+  "default-src 'self'",
+  // No 'unsafe-eval', no script 'unsafe-inline' — the renderer only ever
+  // runs the files bundled next to it.
+  "script-src 'self'",
+  // The one packaged relaxation: MUI/emotion inject <style> tags from JS,
+  // and Shiki/react-markdown render model output with inline style="" attrs.
+  "style-src 'self' 'unsafe-inline'",
+  // data: = attachment previews; blob: = drag-and-drop object URLs.
+  "img-src 'self' data: blob:",
+  // @fontsource (Inter, JetBrains Mono) ships with the bundle — no CDN.
+  "font-src 'self'",
+  // The renderer never talks to the AI backend directly — those calls go
+  // through IPC to the main process.
+  "connect-src 'self'",
+].join('; ');
+
+const DEV_CSP = [
+  "default-src 'self'",
+  // Vite dev server: @vitejs/plugin-react injects an inline <script>
+  // preamble, and dev transforms/HMR rely on eval.
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  // The HMR websocket — the ws: scheme is not covered by 'self'.
+  "connect-src 'self' ws://localhost:5173",
+].join('; ');
+
+/** The CSP for a given load path — exported for the unit tests. */
+export const getCsp = (isPackaged: boolean): string => (isPackaged ? PACKAGED_CSP : DEV_CSP);
+
+/**
+ * App-level security hardening (F3.2) — installed once at module load, before
+ * any window exists, on the single session every window uses:
+ *
+ * - Every permission request is denied. Electron 43 routes geolocation
+ *   through the unified permission handler ('geolocation' is one of its
+ *   permission values), so this also covers the location permission — there
+ *   is no separate geolocation handler to install.
+ * - The environment-appropriate CSP is injected into response headers.
+ *   `webRequest.onHeadersReceived` fires for the Vite dev-server responses
+ *   AND for the packaged `loadFile` (file://) responses, which is what lets
+ *   this one code path apply the two different policies.
+ */
+const installAppSecurity = (): void => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [getCsp(app.isPackaged)],
+      },
+    });
+  });
+};
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -96,6 +164,8 @@ function createWindow(): BrowserWindow {
 
 // Suppress EGL/GPU errors on macOS (must be called before app.whenReady)
 app.disableHardwareAcceleration();
+
+installAppSecurity();
 
 app.whenReady().then(() => {
   // Clear attachment copies a crashed run left behind. Age-gated, so a second

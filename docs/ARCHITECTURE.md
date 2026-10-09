@@ -857,3 +857,6 @@ Send message → chatStore.sendMessage(content, …)
 - `sandbox: true` — the preload is sandboxed: it uses only `contextBridge`/`ipcRenderer`/`webUtils`, all of which are available in sandboxed preloads, so it needs no Node builtins
 - `contextBridge` — only way to expose API to renderer
 - No `eval()` in renderer
+- Content-Security-Policy — injected by the main process as a response header (`session.defaultSession.webRequest.onHeadersReceived`, no static meta tag in `index.html`), branched on `app.isPackaged`: the packaged `loadFile` build is strict (`script-src 'self'`, no `unsafe-eval`/script `unsafe-inline` — the only relaxation is `style-src 'unsafe-inline'`, needed by MUI/emotion and Shiki/react-markdown inline styles); the dev build additionally allows script `unsafe-inline`/`unsafe-eval` and the Vite HMR websocket (`ws://localhost:5173`)
+- All permission requests denied — `session.defaultSession.setPermissionRequestHandler` answers `false` for everything; Electron 43 routes geolocation (location) through this same unified handler
+- `window.open` denied (`webContents.setWindowOpenHandler` → `deny`; external URLs open in the OS browser via `shell.openExternal`); `will-navigate` outside the app's own origin is blocked (the app's origin is the Vite dev server in dev, `file://` when packaged)
