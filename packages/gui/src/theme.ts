@@ -92,5 +92,3 @@ export const createAppTheme = (skin: ThemeSkin, mode: PaletteMode): MuiTheme => 
     },
   });
 };
-
-export const getSkinColors = (skin: ThemeSkin, mode: PaletteMode) => skinColors[skin][mode];

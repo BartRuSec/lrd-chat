@@ -76,7 +76,3 @@ export interface StreamEnvelope {
   round: number;
   event: StreamEvent;
 }
-
-/** Narrowing helper: the event types that end a turn. */
-export const isTerminalStreamEvent = (event: StreamEvent): event is Extract<StreamEvent, { type: 'done' | 'error' }> =>
-  event.type === 'done' || event.type === 'error';

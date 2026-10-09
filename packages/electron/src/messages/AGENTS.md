@@ -40,6 +40,10 @@ re-export from `messages.data.ts`. A further business rule (e.g. validation, a r
 goes directly in `messages.ts` too, not a new private file, unless it's a genuinely separate concern
 or pushes the file over ~300 lines.
 
+**Export note:** `addAttachmentFromFile` is exported as the `files:addAttachment` IPC-handler
+surface (the channel is registered via the private `addAttachmentFromFileChannel` wrapper) and is
+imported directly by `messages.test.ts` — it must stay exported.
+
 ## Data & persistence
 Owns tables: `messages`, `messages_fts`, `attachments`. All SQL lives in `messages.data.ts` — the
 single data entry point. Full-text search engine plumbing (`buildLikePattern`, `buildMatchPredicate`,

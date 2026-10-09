@@ -18,7 +18,7 @@ export function getDbDir(): string {
   return app.getPath('userData');
 }
 
-export function getDbPath(): string {
+function getDbPath(): string {
   return path.join(getDbDir(), 'lrd-chat.db');
 }
 

@@ -42,6 +42,10 @@ dependency profile than plain session lifecycle. `generateSessionTitle` lives in
 sibling for the same reason (a different dependency — `ai/` — and a one-shot, not a
 persistence-triggering, operation).
 
+**Export note:** `createSessionFromInput` is exported as the `session:create` IPC-handler surface
+(the channel is registered via the private `createSessionChannel` wrapper) and is imported
+directly by `sessions.data.test.ts` — it must stay exported.
+
 ## Data & persistence
 Owns table: `sessions`. All SQL lives in `sessions.data.ts` — the single data entry point. Row
 shape and `ForkSessionParams` are in `sessions.types.ts`.

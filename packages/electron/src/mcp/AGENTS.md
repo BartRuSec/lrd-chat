@@ -35,6 +35,10 @@ before — `mcp/` still bundles several genuinely distinct runtime concerns unde
 why the connections/capability-detection/artifacts/workspace-hygiene pieces stay private siblings,
 just re-exported through here same as before).
 
+**Export note:** `listServers`/`deleteServer`/`setServerEnabled`/`getServerStatuses` (and the
+other CRUD orchestration) are exported as the `mcp:*` IPC-handler surface — `MCP_EVENTS` registers
+them directly as channel handlers and `mcp.test.ts` imports them — so they must stay exported.
+
 `isTextLikeMime` (MIME classification) used to live here (`mcp.mimeKind.ts`) but had nothing to
 do with MCP — it was only ever used by the attachment pipeline. It moved to `files/files.mime.ts`,
 re-exported from `files/files.ts`; do not add it back here.

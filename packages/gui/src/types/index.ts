@@ -84,23 +84,6 @@ export type CalibrationOutcome = { eligible: true; result: CalibrationResult } |
  */
 export type EmbeddingsProvider = 'local' | 'api';
 
-/** Everything `classifySession`/`classifyAll` need to dispatch to the right embeddings backend. */
-export interface EmbeddingsConfig {
-  /** Missing/undefined (e.g. settings persisted before this field existed) is treated as `'local'`, matching the Settings store's actual default. */
-  embeddingsProvider?: EmbeddingsProvider;
-  localEmbeddingsModelId?: string;
-  embeddingsModel?: string;
-  apiEndpoint?: string;
-  apiKey?: string;
-  apiType?: ApiType;
-  /** Overrides `EMBEDDING_MATCH_FLOOR` for `pickBestCategory` — unset uses the default. */
-  matchThreshold?: number;
-  /** Overrides `EMBEDDING_MATCH_MARGIN` for `pickBestCategory` — unset uses the default. */
-  matchMargin?: number;
-  /** Master on/off for auto-classification. `false` skips classifySession/classifyAll entirely. Unset/true = enabled. */
-  autoClassifyEnabled?: boolean;
-}
-
 /** One curated local embedding model's metadata plus its on-disk download state. */
 export interface LocalEmbeddingModelStatus {
   id: string;
@@ -108,15 +91,6 @@ export interface LocalEmbeddingModelStatus {
   approxSizeMb: number;
   languageNote: string;
   downloaded: boolean;
-}
-
-/** One `embed:downloadModel` progress tick. */
-export interface EmbedDownloadProgress {
-  modelId: string;
-  status: string;
-  file?: string;
-  loaded?: number;
-  total?: number;
 }
 
 /** One session whose user/assistant messages contain the search query. */

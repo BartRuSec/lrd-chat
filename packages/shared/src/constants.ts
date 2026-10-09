@@ -40,10 +40,6 @@ export const mcpToolCallLimitHint = (limit: number): string =>
   ` (Note: at most ${limit} call${limit === 1 ? '' : 's'} to this MCP server are allowed per turn, across all its tools — plan your calls accordingly and avoid requesting more than that at once, including in parallel.)`;
 /** Maximum characters of a single tool result fed back to the model. */
 export const MCP_TOOL_RESULT_CAP = 20000;
-/** GUI status polling while any server status is `connecting`. */
-export const MCP_SETTLE_POLL_INTERVAL_MS = 1500;
-/** Maximum duration of a GUI status settle-poll (bounded, single-flight). */
-export const MCP_SETTLE_POLL_CAP_MS = 20000;
 
 // ── Attachments ──────────────────────────────────────────────────────────────
 /**

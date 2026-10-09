@@ -38,6 +38,10 @@ persistence).
 re-exports `AppSettings` as its `Settings` type — the fields are
 hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
 
+**Export note:** `loadApiKey` is exported as part of this module's public
+entry point (internal-helper surface — read by `getSettings`'s
+merged-key path, not a channel handler) and must stay exported.
+
 ## Data & persistence
 - `settings.json` (electron-store, `name: 'settings'`) — every setting except
   the API key, PLUS one foreign-owned field: `mcpServers` (owned by `mcp/`,
