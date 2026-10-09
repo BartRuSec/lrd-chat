@@ -15,12 +15,12 @@ import {
 } from '@mui/material';
 import type { McpServer, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
-import { validateMcpServerInput } from '@lrdchat/mcpValidation';
+import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
 import McpConnectionFields from '../molecules/McpConnectionFields';
 import McpJsonEditor from '../molecules/McpJsonEditor';
-import { parseCommandLine, formatCommandLine } from '@lrdchat/commandLine';
-import { parseMcpServerConfigJson, serializeSingleServerJson, type ParsedMcpServerConfig } from '@lrdchat/mcpConfigJson';
+import { parseCommandLine, formatCommandLine } from '@lrd-chat/shared/commandLine';
+import { parseMcpServerConfigJson, serializeSingleServerJson, type ParsedMcpServerConfig } from '@lrd-chat/shared/mcpConfigJson';
 
 /** The stdio command line for a server (command + explicit args). */
 const commandFor = (server: McpServer | null): string =>

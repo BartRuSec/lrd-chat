@@ -7,12 +7,12 @@
     "moduleResolution": "NodeNext",
     "baseUrl": ".",
     "paths": {
-      "@lrdchat/constants": ["../shared/src/constants.ts"],
-      "@lrdchat/stream": ["../shared/src/stream.ts"],
-      "@lrdchat/commandLine": ["../shared/src/commandLine.ts"],
-      "@lrdchat/mcpConfigJson": ["../shared/src/mcpConfigJson.ts"],
-      "@lrdchat/mcpValidation": ["../shared/src/mcpValidation.ts"],
-      "@lrdchat/*": ["../shared/src/*"]
+      "@lrd-chat/shared/constants": ["../shared/src/constants.ts"],
+      "@lrd-chat/shared/stream": ["../shared/src/stream.ts"],
+      "@lrd-chat/shared/commandLine": ["../shared/src/commandLine.ts"],
+      "@lrd-chat/shared/mcpConfigJson": ["../shared/src/mcpConfigJson.ts"],
+      "@lrd-chat/shared/mcpValidation": ["../shared/src/mcpValidation.ts"],
+      "@lrd-chat/shared/*": ["../shared/src/*"]
     }
   },
   "include": ["src/**/*", "../../packages/shared/src/**/*"]

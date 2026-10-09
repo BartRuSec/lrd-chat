@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useChatStore } from '../stores/chatStore';
 import { eventsChannel } from '../utils/eventsChannel';
-import type { StreamEnvelope } from '@lrdchat/stream';
+import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 
 // rAF with a setTimeout fallback so the hook also works in environments
 // without an animation frame (headless test runners). Renderer (Chromium)

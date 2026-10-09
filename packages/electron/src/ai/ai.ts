@@ -1,7 +1,7 @@
 import { streamText, stepCountIs, isLoopFinished } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
-import type { StreamEnvelope } from '@lrdchat/stream';
-import { DEFAULT_API_TYPE } from '@lrdchat/constants';
+import type { StreamEnvelope } from '@lrd-chat/shared/stream';
+import { DEFAULT_API_TYPE } from '@lrd-chat/shared/constants';
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './ai.mcp.tools.js';
 import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';

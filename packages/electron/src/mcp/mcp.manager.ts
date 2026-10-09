@@ -1,9 +1,9 @@
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
+import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
-import { parseCommandLine } from '@lrdchat/commandLine';
+import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { getAugmentedPath } from './mcp.shell.js';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';

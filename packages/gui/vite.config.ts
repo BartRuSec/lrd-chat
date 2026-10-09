@@ -7,7 +7,7 @@ export default defineConfig({
   base: './',
   resolve: {
     alias: {
-      '@lrdchat': resolve(__dirname, '../shared/src'),
+      '@lrd-chat/shared': resolve(__dirname, '../shared/src'),
     },
   },
   server: {

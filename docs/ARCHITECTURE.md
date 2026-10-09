@@ -195,7 +195,7 @@ Sessions can be grouped under named, persisted categories. A session belongs to 
 
 ### AI Streaming Protocol
 
-`packages/shared/src/stream.ts` is the **single** declaration of the protocol — unlike the rest of the cross-process types it is not hand-duplicated, because both packages import it through the `@lrdchat/*` alias.
+`packages/shared/src/stream.ts` is the **single** declaration of the protocol — unlike the rest of the cross-process types it is not hand-duplicated, because both packages import it through the `@lrd-chat/shared/*` alias.
 
 Everything travels on one channel, `ai:stream-event`, inside a `StreamEnvelope`:
 
@@ -562,13 +562,13 @@ App reload / SPA navigation
 - **main**: `packages/electron/src/main.ts` → `out/main/main.js` (CJS)
 - **preload**: `packages/electron/src/preload.ts` → `out/preload/preload.js` (CJS)
 - **renderer**: `packages/gui/index.html` → `dist/` (React + Vite)
-- Alias: `@lrdchat` → `packages/shared/src` (shared constants; **types** are not shared — see below)
+- Alias: `@lrd-chat/shared` → `packages/shared/src` (shared constants; **types** are not shared — see below)
 
 ### GUI Vite
 
 `packages/gui/vite.config.ts`:
 - Port: 5173
-- Alias: `@lrdchat` → `packages/shared/src`
+- Alias: `@lrd-chat/shared` → `packages/shared/src`
 - Plugin: `@vitejs/plugin-react`
 
 ### Dev Script

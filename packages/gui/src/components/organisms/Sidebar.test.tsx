@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import Sidebar from './Sidebar';
-import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrd-chat/shared/constants';
 import { setEventsChannel } from '../../test/eventsChannel';
 import { settingsSnapshot } from '../../test/settingsSnapshot';
 

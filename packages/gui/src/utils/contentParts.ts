@@ -1,4 +1,4 @@
-import { ATTACHMENT_TEXT_CHAR_CAP } from '@lrdchat/constants';
+import { ATTACHMENT_TEXT_CHAR_CAP } from '@lrd-chat/shared/constants';
 import type { ChatContentPart, FileData } from '../types';
 
 /**

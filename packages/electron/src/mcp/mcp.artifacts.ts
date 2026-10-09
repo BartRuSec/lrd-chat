@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ATTACHMENT_ARTIFACT_MAX_BYTES, mimeFromFilename } from '@lrdchat/constants';
+import { ATTACHMENT_ARTIFACT_MAX_BYTES, mimeFromFilename } from '@lrd-chat/shared/constants';
 
 /** A file a tool produced, noticed from the arguments the model passed it. */
 export interface ProducedArtifact {

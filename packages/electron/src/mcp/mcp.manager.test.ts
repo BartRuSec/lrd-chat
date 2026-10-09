@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrdchat/constants';
+import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrd-chat/shared/constants';
 import type { McpServer } from '../types.js';
 
 interface MockClientInstance {

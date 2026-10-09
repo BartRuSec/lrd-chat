@@ -110,7 +110,7 @@ invalidates nothing).
 
 ## Cross-module dependencies
 - Calls into: `db/db.ts` (`getDbDir`), `ipc/ipc.notify.ts` (`notifyChanged` —
-  the `data:changed` post-write broadcast), `@lrdchat/constants`
+  the `data:changed` post-write broadcast), `@lrd-chat/shared/constants`
   (defaults + `DataChangedDomain`).
 - Called by: `ipc/ipc.registry.ts` (`registerAllHandlers`), and — for
   `getSettings`/`getEmbeddingsConfig` — `ai/ai.ts`, `ai/ai.probes.ts`,

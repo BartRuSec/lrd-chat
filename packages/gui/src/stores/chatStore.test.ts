@@ -4,7 +4,7 @@ import { generateTitleWithAI, generateSessionTitle, isTooShortOrGeneric } from '
 import { useSessionStore } from './sessionStore';
 import { useUiStore } from './uiStore';
 import type { Session, Message, PendingResponseEntry, FileData, PrepareAttachmentsRequest, AttachmentMeta } from '../types';
-import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrdchat/stream';
+import type { GenerationErrorKind, StreamEnvelope, StreamEvent } from '@lrd-chat/shared/stream';
 import { answerText, createTurn, toolBlocks, type TurnState } from '../utils/turnReducer';
 import { FAILED_MARKER, STOPPED_MARKER } from './chat/finalizeTurn';
 import { setEventsChannel } from '../test/eventsChannel';

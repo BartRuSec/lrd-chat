@@ -1,4 +1,4 @@
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT } from '@lrd-chat/shared/constants';
 import type { SettingsSnapshot } from '../types';
 
 /**

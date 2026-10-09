@@ -1,9 +1,9 @@
 /**
  * The stream protocol is NOT duplicated here: `StreamEvent` / `StreamEnvelope`
  * live once in `packages/shared/src/stream.ts` and are imported by both
- * processes through the `@lrdchat/*` alias.
+ * processes through the `@lrd-chat/shared/*` alias.
  */
-export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrdchat/stream';
+export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrd-chat/shared/stream';
 
 /** A session's chat state plus its owning category. */
 export interface Session {
@@ -178,13 +178,13 @@ export type ApiType = 'openai' | 'anthropic';
 /**
  * All app settings — the main process is the single owner. `AppSettings`
  * lives ONCE in `packages/electron/src/settings/settings.types.ts` (imported
- * through the `@lrdchat-electron/*` alias, the same way `LRDChatAPI` below
- * comes from `@lrdchat-electron/preload`); this re-export keeps every
+ * through the `@lrd-chat/electron/*` alias, the same way `LRDChatAPI` below
+ * comes from `@lrd-chat/electron/preload`); this re-export keeps every
  * existing `import type { Settings } from '../types'` working. The renderer
  * reads them through `useSettings` — it keeps no copy of the fields in
  * a store and no `localStorage`-persisted default.
  */
-export type { AppSettings as Settings, SettingsSnapshot } from '@lrdchat-electron/settings/settings.types';
+export type { AppSettings as Settings, SettingsSnapshot } from '@lrd-chat/electron/settings/settings.types';
 
 /**
  * Categorization of a connection-test failure. The IPC handler is the
@@ -359,4 +359,4 @@ export interface McpToolInfo {
  * not a parallel array.
  */
 
-export type { LRDChatAPI } from '@lrdchat-electron/preload';
+export type { LRDChatAPI } from '@lrd-chat/electron/preload';

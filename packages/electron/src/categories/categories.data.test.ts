@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrd-chat/shared/constants';
 
 interface ShimStatement {
   run: (...params: unknown[]) => unknown;

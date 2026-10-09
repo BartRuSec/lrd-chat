@@ -4,9 +4,9 @@ import { resolve } from 'path'
 export default defineConfig({
   resolve: {
     alias: {
-      '@lrdchat/stream': resolve(__dirname, '../shared/src/stream.ts'),
-      '@lrdchat/constants': resolve(__dirname, '../shared/src/constants.ts'),
-      '@lrdchat': resolve(__dirname, '../shared/src'),
+      '@lrd-chat/shared/stream': resolve(__dirname, '../shared/src/stream.ts'),
+      '@lrd-chat/shared/constants': resolve(__dirname, '../shared/src/constants.ts'),
+      '@lrd-chat/shared': resolve(__dirname, '../shared/src'),
     },
   },
   test: {

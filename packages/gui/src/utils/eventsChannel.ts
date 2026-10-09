@@ -1,4 +1,4 @@
-import type { DataChangedPayload } from '@lrdchat/constants';
+import type { DataChangedPayload } from '@lrd-chat/shared/constants';
 import type { LRDChatAPI } from '../types';
 
 /**

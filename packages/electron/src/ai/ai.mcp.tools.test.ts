@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrdchat/constants';
-import type { StreamEvent } from '@lrdchat/stream';
+import { mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrd-chat/shared/constants';
+import type { StreamEvent } from '@lrd-chat/shared/stream';
 import type { ToolSet } from 'ai';
 
 const mockMcpManager = {

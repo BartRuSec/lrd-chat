@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import SettingsPanel from './SettingsPanel';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT } from '@lrd-chat/shared/constants';
 import { useUiStore } from '../../stores/uiStore';
 import type { Category } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';

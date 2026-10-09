@@ -1,4 +1,4 @@
-import type { GenerationErrorKind } from '@lrdchat/stream';
+import type { GenerationErrorKind } from '@lrd-chat/shared/stream';
 
 /**
  * Non-technical messages for failed AI generations.

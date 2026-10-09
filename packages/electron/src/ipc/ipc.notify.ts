@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron';
-import { DATA_CHANGED_CHANNEL, type DataChangedDomain, type DataChangedPayload } from '@lrdchat/constants';
+import { DATA_CHANGED_CHANNEL, type DataChangedDomain, type DataChangedPayload } from '@lrd-chat/shared/constants';
 
 /**
  * Broadcasts a `data:changed` event to EVERY open window after a write to a

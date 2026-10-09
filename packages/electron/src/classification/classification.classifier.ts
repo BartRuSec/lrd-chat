@@ -1,4 +1,4 @@
-import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrd-chat/shared/constants';
 
 /** A category with its cached embedding, ready for comparison. */
 export interface ClassifiableCategory {

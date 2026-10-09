@@ -1,4 +1,4 @@
-import type { StreamEvent } from '@lrdchat/stream';
+import type { StreamEvent } from '@lrd-chat/shared/stream';
 
 /**
  * Shared shapes with no single natural home among `ai.ts`/`ai.mcp.tools.ts`/

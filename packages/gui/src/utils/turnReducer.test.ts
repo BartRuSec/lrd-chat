@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
+import type { StreamEnvelope, StreamEvent } from '@lrd-chat/shared/stream';
 import {
   answerText,
   applyStreamEvent,

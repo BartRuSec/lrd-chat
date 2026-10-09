@@ -1,6 +1,6 @@
 import type { McpServer } from '../types.js';
-import { parseCommandLine } from '@lrdchat/commandLine';
-import { MCP_TOOL_RESULT_CAP } from '@lrdchat/constants';
+import { parseCommandLine } from '@lrd-chat/shared/commandLine';
+import { MCP_TOOL_RESULT_CAP } from '@lrd-chat/shared/constants';
 
 /**
  * Private helpers for `mcp.manager.ts` — connect-error wording, a promise

@@ -25,7 +25,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
       },
     },
   },
@@ -44,7 +44,7 @@ export default defineConfig({
     // channel name), not just erased types, so it needs the alias too.
     resolve: {
       alias: {
-        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
       },
     },
   },
@@ -74,7 +74,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@lrdchat': resolve(__dirname, 'packages/shared/src'),
+        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
       },
     },
     plugins: [react()],

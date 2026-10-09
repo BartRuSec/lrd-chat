@@ -1,4 +1,4 @@
-import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrdchat/constants';
+import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrd-chat/shared/constants';
 import type { ChatContentPart, ChatMessage } from '../types';
 import { IMAGE_TOKEN_ESTIMATE, truncateForModel } from './contentParts';
 

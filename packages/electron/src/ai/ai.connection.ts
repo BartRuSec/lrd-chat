@@ -1,5 +1,5 @@
 import type { ConnectionState } from '../types.js';
-import { isValidUrlFormat } from '@lrdchat/endpoint';
+import { isValidUrlFormat } from '@lrd-chat/shared/endpoint';
 import { getModels } from './ai.probes.js';
 import { getSettings, updateSettings } from '../settings/settings.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';

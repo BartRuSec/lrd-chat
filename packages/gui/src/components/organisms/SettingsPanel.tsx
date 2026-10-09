@@ -12,7 +12,7 @@ import type { EndpointCheckResult, ApiType, EmbeddingsProvider, SettingsSnapshot
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
-import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrd-chat/shared/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
 import McpServersSection from './McpServersSection';
 import AdvancedSettingsSection from './AdvancedSettingsSection';

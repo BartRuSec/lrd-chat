@@ -5,7 +5,7 @@ import {
   DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
   EMBEDDING_MATCH_FLOOR,
   EMBEDDING_MATCH_MARGIN,
-} from '@lrdchat/constants';
+} from '@lrd-chat/shared/constants';
 
 /**
  * Every app setting the main process owns — the single source of truth.
@@ -52,7 +52,7 @@ export interface AppSettings {
    * `packages/electron/src/embeddings/embeddings.ts`'s `resolveEmbeddings`).
    */
   embeddingsProvider?: EmbeddingsProvider;
-  /** 'local' mode: the curated model id to use — see `LOCAL_EMBEDDING_MODELS` in `@lrdchat/constants`. */
+  /** 'local' mode: the curated model id to use — see `LOCAL_EMBEDDING_MODELS` in `@lrd-chat/shared/constants`. */
   localEmbeddingsModelId?: string;
   /**
    * 'api' mode: the manually-typed embedding model id (e.g.

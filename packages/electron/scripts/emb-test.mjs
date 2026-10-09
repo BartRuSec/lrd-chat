@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
-// `embeddingClassifier.ts` imports `@lrdchat/constants` — a tsconfig-only alias plain Node
+// `embeddingClassifier.ts` imports `@lrd-chat/shared/constants` — a tsconfig-only alias plain Node
 // can't resolve on its own. See `emb-test-loader.mjs`.
 register(new URL('./emb-test-loader.mjs', import.meta.url));
 

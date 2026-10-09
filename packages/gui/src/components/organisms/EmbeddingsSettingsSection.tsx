@@ -23,7 +23,7 @@ import {
   EMBEDDING_MATCH_FLOOR,
   EMBEDDING_MATCH_MARGIN,
   EMBEDDINGS_MODEL_SWITCH_CONFIRM_THRESHOLD,
-} from '@lrdchat/constants';
+} from '@lrd-chat/shared/constants';
 import type { ApiType, CalibrationEligibility, CalibrationOutcome, EmbeddingsProvider, LocalEmbeddingModelStatus } from '../../types';
 import { eventsChannel } from '../../utils/eventsChannel';
 import { useSettings } from '../../hooks/useSettings';

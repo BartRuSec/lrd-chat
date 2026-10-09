@@ -1,4 +1,4 @@
-import type { GenerationErrorKind, StreamEnvelope } from '@lrdchat/stream';
+import type { GenerationErrorKind, StreamEnvelope } from '@lrd-chat/shared/stream';
 import type { ArtifactEvent } from '../types';
 
 /**

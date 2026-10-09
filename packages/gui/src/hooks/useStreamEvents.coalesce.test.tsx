@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act } from '@testing-library/react';
-import type { StreamEnvelope } from '@lrdchat/stream';
+import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { useStreamEvents } from './useStreamEvents';
 import { setEventsChannel } from '../test/eventsChannel';
 

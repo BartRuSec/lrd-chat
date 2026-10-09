@@ -2,9 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
-import type { StreamEnvelope } from '@lrdchat/stream';
-import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrdchat/constants';
+import type { StreamEnvelope } from '@lrd-chat/shared/stream';
+import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
+import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrd-chat/shared/constants';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
 
 const dataChangedCallbacks = new Set<(payload: DataChangedPayload) => void>();

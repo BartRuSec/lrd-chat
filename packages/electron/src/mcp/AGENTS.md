@@ -20,7 +20,7 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   `deleteServer(id)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
   `connectServer(id)` — the `mcp:*` IPC orchestration, moved here from
   `ipc/`. Each combines
-  `@lrdchat/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
+  `@lrd-chat/shared/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
   connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the
   IPC layer used to add, folded directly into the function body — `mcp.data.ts`/`mcpManager` don't
   throw messages specific enough to show the user for every failure mode on their own. (Every
@@ -59,7 +59,7 @@ Import/export: the GUI's Export button serializes via `serializeAllServersJson` 
 saves through `files:saveTextFile`; Import opens through `files:openTextFile` (files module)
 and hands the file contents to `importServers` (`mcp:import`) — which parses with the shared
 `parseAllServersJson` (accepts the export document AND `claude_desktop_config.json` / Claude
-Code MCP configs), validates each entry with `@lrdchat/mcpValidation`, and persists all-or-
+Code MCP configs), validates each entry with `@lrd-chat/shared/mcpValidation`, and persists all-or-
 nothing. Imported servers come in ENABLED with fire-and-forget connects (like `addServer`);
 `enabled` is never read from the document (the shared parser's invariant — portable config
 never toggles connection state); name collisions against existing servers get deterministic

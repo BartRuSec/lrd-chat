@@ -6,12 +6,12 @@ import type { EndpointErrorKind } from '../types';
  * Ownership boundary: this module is NOT the authoritative error-categorization
  * owner — that lives in the IPC handler (`ai:testConnection`). It only owns
  * (a) URL-format validation — shared with the main process through
- * `@lrdchat/endpoint` (re-exported here so existing imports keep working) —
+ * `@lrd-chat/shared/endpoint` (re-exported here so existing imports keep working) —
  * and (b) formatting a *received* `errorKind` into a human-readable string.
  * It never inspects HTTP status.
  */
 
-export { isValidUrlFormat } from '@lrdchat/endpoint';
+export { isValidUrlFormat } from '@lrd-chat/shared/endpoint';
 
 /** Trim trailing slashes so `<base>/models` doesn't become `<base>//models`. */
 export const normalizeEndpoint = (raw: string): string => (raw || '').replace(/\/+$/, '');

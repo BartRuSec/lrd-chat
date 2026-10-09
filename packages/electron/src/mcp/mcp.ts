@@ -1,5 +1,5 @@
-import { validateMcpServerInput } from '@lrdchat/mcpValidation';
-import { parseAllServersJson } from '@lrdchat/mcpConfigJson';
+import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
+import { parseAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
 import {
   getAllMcpServers,
@@ -20,7 +20,7 @@ import { notifyChanged } from '../ipc/ipc.notify.js';
  * file's own content is the `mcp:*` IPC orchestration (`addServer`/
  * `updateServer`/`deleteServer`/`setServerEnabled`/`connectServer`/
  * `listServers`/`getServerStatuses`), moved here from
- * `ipc/` — each combines `@lrdchat/mcpValidation`'s input validation,
+ * `ipc/` — each combines `@lrd-chat/shared/mcpValidation`'s input validation,
  * `mcp.data.ts`'s persistence, and `mcpManager`'s connect/disconnect, and
  * each keeps the exact user-facing `Failed to X: ${error}` wrapping the IPC
  * layer used to add, since `mcp.data.ts`/`mcpManager` don't throw messages

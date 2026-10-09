@@ -1,5 +1,5 @@
 import type { Model, EndpointCheckResult, ApiType } from '../types.js';
-import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, FETCH_TIMEOUT, ANTHROPIC_VERSION } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, FETCH_TIMEOUT, ANTHROPIC_VERSION } from '@lrd-chat/shared/constants';
 import { getSettings } from '../settings/settings.js';
 
 /**

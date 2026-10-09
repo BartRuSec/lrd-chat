@@ -5,7 +5,7 @@ import StopIcon from '@mui/icons-material/Stop';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
-import { mimeFromFilename } from '@lrdchat/constants';
+import { mimeFromFilename } from '@lrd-chat/shared/constants';
 import { useChat } from '../../hooks/useChat';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';

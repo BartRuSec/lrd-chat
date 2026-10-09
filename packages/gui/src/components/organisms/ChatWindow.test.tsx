@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import ChatWindow from './ChatWindow';
-import { DEFAULT_API_ENDPOINT } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT } from '@lrd-chat/shared/constants';
 import { useChatStore } from '../../stores/chatStore';
 import { createTurn, type TurnState } from '../../utils/turnReducer';
 import type { PendingResponseEntry } from '../../types';

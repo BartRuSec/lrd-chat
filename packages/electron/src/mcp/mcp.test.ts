@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
-import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
+import { serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 
 const mockDb = {
   getAllMcpServers: vi.fn(),

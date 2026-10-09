@@ -1,8 +1,8 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { ProgressInfo } from '@huggingface/transformers';
 import type { ChatMessage } from '../types.js';
-import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
-import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrdchat/constants';
+import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
+import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrd-chat/shared/constants';
 
 import { MESSAGE_EVENTS, MESSAGE_FILE_EVENTS, MESSAGE_SESSION_EVENTS } from '../messages/messages.js';
 import { FILE_EVENTS } from '../files/files.js';

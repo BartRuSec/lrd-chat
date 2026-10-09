@@ -1,5 +1,5 @@
 import { tool, jsonSchema, type ToolSet } from 'ai';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrdchat/constants';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN, mcpToolCallLimitMessage, mcpToolCallLimitHint } from '@lrd-chat/shared/constants';
 import { mcpManager, outputCandidates, snapshotCandidates, detectProducedArtifacts } from '../mcp/mcp.js';
 import type { StreamEmit } from './ai.types.js';
 

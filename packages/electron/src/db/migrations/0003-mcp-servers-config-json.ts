@@ -13,7 +13,7 @@ interface OldMcpServerRow {
   max_tool_calls: number | null;
 }
 
-// A frozen copy of MCP_DEFAULT_TOOL_CALLS_PER_TURN (@lrdchat/constants) — this
+// A frozen copy of MCP_DEFAULT_TOOL_CALLS_PER_TURN (@lrd-chat/shared/constants) — this
 // migration must stay self-contained so a future change to the live constant
 // (or to the shared mcpConfigJson serializer) can never silently reinterpret
 // a historical migration.
@@ -49,7 +49,7 @@ const parseJsonArray = (raw: string | null): string[] | undefined => {
  * what the app filters/routes on).
  *
  * The logic below is written inline rather than imported from
- * `@lrdchat/mcpConfigJson` on purpose — a migration must stay frozen so a
+ * `@lrd-chat/shared/mcpConfigJson` on purpose — a migration must stay frozen so a
  * later change to that shared module can never silently reinterpret this
  * historical conversion.
  */

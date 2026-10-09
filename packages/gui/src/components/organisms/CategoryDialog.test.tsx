@@ -4,7 +4,7 @@ import CategoryDialog from './CategoryDialog';
 import type { Category, SettingsSnapshot } from '../../types';
 import { setEventsChannel, emitDataChanged } from '../../test/eventsChannel';
 import { settingsSnapshot as buildSnapshot } from '../../test/settingsSnapshot';
-import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrd-chat/shared/constants';
 
 const makeCategory = (over: Partial<Category> = {}): Category => ({
   id: 'c1',

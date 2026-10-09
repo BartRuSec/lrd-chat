@@ -375,6 +375,6 @@ export interface LlmTool {
 /**
  * The stream protocol is NOT duplicated here: `StreamEvent` / `StreamEnvelope`
  * live once in `packages/shared/src/stream.ts` and are imported by both
- * processes through the `@lrdchat/*` alias.
+ * processes through the `@lrd-chat/shared/*` alias.
  */
-export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrdchat/stream';
+export type { StreamEvent, StreamEnvelope, GenerationErrorKind } from '@lrd-chat/shared/stream';

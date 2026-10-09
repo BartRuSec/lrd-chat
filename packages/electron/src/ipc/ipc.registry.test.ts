@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { mcpToolCallLimitMessage } from '@lrdchat/constants';
-import type { StreamEnvelope, StreamEvent } from '@lrdchat/stream';
-import { STREAM_EVENT_CHANNEL } from '@lrdchat/stream';
+import { mcpToolCallLimitMessage } from '@lrd-chat/shared/constants';
+import type { StreamEnvelope, StreamEvent } from '@lrd-chat/shared/stream';
+import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
 
 /**

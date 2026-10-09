@@ -5,7 +5,7 @@ import { useChat, useActiveTurn } from './useChat';
 import { useChatStore } from '../stores/chatStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { createTurn } from '../utils/turnReducer';
-import type { StreamEnvelope } from '@lrdchat/stream';
+import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 
 /** Reads only the stable derived booleans + actions — the composer's slice. */
 const ComposerProbe = () => {

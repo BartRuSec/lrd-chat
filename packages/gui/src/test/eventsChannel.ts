@@ -1,4 +1,4 @@
-import type { DataChangedPayload } from '@lrdchat/constants';
+import type { DataChangedPayload } from '@lrd-chat/shared/constants';
 
 // Test double for `utils/eventsChannel`. The module is mocked globally in
 // `setup.ts`; a test installs the backend API surface it needs with

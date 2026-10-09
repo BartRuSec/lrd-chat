@@ -1,4 +1,4 @@
-import { mimeFromFilename } from '@lrdchat/constants';
+import { mimeFromFilename } from '@lrd-chat/shared/constants';
 import type { AttachmentMeta, FileData, Message } from '../types.js';
 import { notifyChanged } from '../ipc/ipc.notify.js';
 import {

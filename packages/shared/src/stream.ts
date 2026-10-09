@@ -2,7 +2,7 @@
  * The AI streaming protocol — the single source of truth for what the main
  * process sends the renderer during a generation turn.
  *
- * Both packages import this file through the `@lrdchat/*` alias, so unlike the
+ * Both packages import this file through the `@lrd-chat/shared/*` alias, so unlike the
  * rest of the cross-process types (hand-duplicated between
  * `electron/src/types.ts` and `gui/src/types/index.ts`) the stream protocol is
  * declared exactly once.

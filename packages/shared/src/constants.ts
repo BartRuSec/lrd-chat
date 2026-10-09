@@ -283,7 +283,7 @@ export const DEFAULT_LOCAL_EMBEDDING_MODEL_ID = 'Xenova/multilingual-e5-small';
  */
 export const CATEGORY_CENTROID_MAX_MEMBERS = 50;
 
-/** Main→renderer push channel for `embed:downloadModel` progress (mirrors `STREAM_EVENT_CHANNEL`'s pattern — see `@lrdchat/stream`). */
+/** Main→renderer push channel for `embed:downloadModel` progress (mirrors `STREAM_EVENT_CHANNEL`'s pattern — see `@lrd-chat/shared/stream`). */
 export const EMBED_DOWNLOAD_PROGRESS_CHANNEL = 'embed:download-progress';
 
 /**

@@ -10,7 +10,7 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- o
 |---|---|---|
 | `packages/electron/` | `lrd-chat-electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
 | `packages/gui/` | `lrd-chat-gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
-| `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrdchat` alias |
+| `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrd-chat/shared` alias |
 
 Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better-sqlite3 (native module), TypeScript 5.6 (strict), Vitest 2, Playwright 1.61, ESLint 10 (flat config). Node 24 (`.mise.toml`), pnpm 10.
 
@@ -82,7 +82,7 @@ Full set in `docs/CONVENTIONS.md`. The ones that change your first action:
 - **All streaming progress rides one channel**, `ai:stream-event`, as a discriminated `StreamEvent`. Adding a kind of progress report means adding a union variant, never a channel.
 - **User-facing messages go to `uiStore.showToast`** — one queue, one `ToastHost`. Do not add a component-local `Snackbar` or drill an `onError` callback.
 - **Prefer reusing an existing IPC channel or store over adding one.**
-- Types are hand-duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` — change both. **Exceptions**: the AI streaming protocol — `StreamEvent` / `StreamEnvelope` live once in `packages/shared/src/stream.ts` and are imported by both processes through the `@lrdchat/*` alias — and `LRDChatAPI`, defined once as `typeof lrdChatApi` in `packages/electron/src/ipc/ipc.preload.ts` and re-exported into the GUI through the `@lrdchat-electron/*` alias (see `packages/gui/src/types/index.ts`).
+- Types are hand-duplicated between `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` — change both. **Exceptions**: the AI streaming protocol — `StreamEvent` / `StreamEnvelope` live once in `packages/shared/src/stream.ts` and are imported by both processes through the `@lrd-chat/shared/*` alias — and `LRDChatAPI`, defined once as `typeof lrdChatApi` in `packages/electron/src/ipc/ipc.preload.ts` and re-exported into the GUI through the `@lrd-chat/electron/*` alias (see `packages/gui/src/types/index.ts`).
 - **DB schema changes touch both `baseSchema.ts` and a new migration file** — base schema is kept always current for fresh installs, not frozen; see `docs/CONVENTIONS.md` → Schema Migrations.
 
 ## Testing

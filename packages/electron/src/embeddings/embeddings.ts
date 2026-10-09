@@ -1,7 +1,7 @@
 import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
 import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel } from './embeddings.local.js';
-import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrdchat/constants';
+import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/constants';
 
 /**
  * Entry point — the only file outside `embeddings/` anything may import for

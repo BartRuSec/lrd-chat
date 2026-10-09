@@ -1,5 +1,5 @@
 import { countOtherActiveClassifyCategories } from './categories.embedding.data.js';
-import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrd-chat/shared/constants';
 import type { Category } from '../types.js';
 
 /**

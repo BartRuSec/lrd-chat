@@ -11,7 +11,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrdchat/constants';
+import { MAX_ACTIVE_CLASSIFY_CATEGORIES } from '@lrd-chat/shared/constants';
 import type { Category, CategoryContentInput } from '../../types';
 import { useCategories } from '../../hooks/useCategories';
 import { useSettings } from '../../hooks/useSettings';

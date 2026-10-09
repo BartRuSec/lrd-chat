@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrdchat/constants';
+import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrd-chat/shared/constants';
 import {
   estimateTokens,
   estimateContentTokens,

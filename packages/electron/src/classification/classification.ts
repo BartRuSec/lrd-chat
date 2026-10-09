@@ -11,7 +11,7 @@ import {
 } from './classification.centroid.js';
 import { sessionEmbeddingText, pickBestCategory, withE5Prefix } from './classification.classifier.js';
 import { checkCalibrationEligibility, runCalibration } from './classification.calibration.js';
-import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrdchat/constants';
+import { EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrd-chat/shared/constants';
 import type {
   ClassifySessionResult,
   ClassifyAllResult,

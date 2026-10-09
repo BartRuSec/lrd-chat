@@ -31,7 +31,7 @@ import { eventsChannel } from '../../utils/eventsChannel';
 import { useUiStore } from '../../stores/uiStore';
 import { nextNewChatNumber } from '../../utils/naming';
 import { reorderList } from '../../utils/reorderList';
-import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrdchat/constants';
+import { CATEGORY_CLASSIFY_APPLY_CONFIRM_THRESHOLD, CATEGORY_CLASSIFY_APPLY_BATCH_SIZE } from '@lrd-chat/shared/constants';
 import { buildSessionGroups } from '../../utils/sessionGroups';
 import type { Session, SessionSearchHit, Category, CategoryContentInput } from '../../types';
 import SessionRow from '../molecules/SessionRow';

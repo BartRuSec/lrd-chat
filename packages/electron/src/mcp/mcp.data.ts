@@ -1,5 +1,5 @@
 import type { McpServer, NewMcpServerInput } from '../types.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrdchat/constants';
+import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
 import { readStoredMcpServers, writeStoredMcpServers } from '../settings/settings.data.js';
 
 /**

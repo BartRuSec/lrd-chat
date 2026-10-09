@@ -20,7 +20,7 @@ import {
   CALIBRATION_WRONG_PENALTY,
   CALIBRATION_EMBED_BATCH_SIZE,
   CATEGORY_CENTROID_MAX_MEMBERS,
-} from '@lrdchat/constants';
+} from '@lrd-chat/shared/constants';
 
 export interface CalibrationEligibility {
   eligible: boolean;

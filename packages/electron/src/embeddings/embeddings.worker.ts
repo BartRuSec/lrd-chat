@@ -1,5 +1,5 @@
 import { pipeline, env, type FeatureExtractionPipeline, type ProgressInfo } from '@huggingface/transformers';
-import { LOCAL_EMBEDDING_DTYPE } from '@lrdchat/constants';
+import { LOCAL_EMBEDDING_DTYPE } from '@lrd-chat/shared/constants';
 import type { WorkerRequest } from './embeddings.protocol.js';
 
 /**

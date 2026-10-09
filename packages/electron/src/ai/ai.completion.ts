@@ -1,6 +1,6 @@
 import { generateText } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
-import { DEFAULT_API_TYPE } from '@lrdchat/constants';
+import { DEFAULT_API_TYPE } from '@lrd-chat/shared/constants';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 
 /**

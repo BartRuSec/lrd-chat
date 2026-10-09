@@ -8,7 +8,7 @@ import {
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type { ChatMessage, ChatContentPart, ApiType } from '../types.js';
-import { DEFAULT_API_ENDPOINT, computeReasoningBudget } from '@lrdchat/constants';
+import { DEFAULT_API_ENDPOINT, computeReasoningBudget } from '@lrd-chat/shared/constants';
 import type { ReasoningProviderOptions } from './ai.types.js';
 import { NoModelSelectedError } from './ai.stream.error.js';
 

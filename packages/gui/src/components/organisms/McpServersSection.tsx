@@ -13,7 +13,7 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import type { McpServer, McpServerStatus } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { useUiStore } from '../../stores/uiStore';
-import { serializeAllServersJson } from '@lrdchat/mcpConfigJson';
+import { serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 import AddMcpDialog from './AddMcpDialog';
 import McpServerRow from '../molecules/McpServerRow';
 import SettingsSection from '../atoms/SettingsSection';

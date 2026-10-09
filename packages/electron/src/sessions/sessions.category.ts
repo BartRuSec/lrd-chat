@@ -10,7 +10,7 @@ import {
   unfoldSessionFromCategoryCentroid,
   centroidRebuildScheduler,
 } from '../classification/classification.js';
-import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrdchat/constants';
+import { CATEGORY_CENTROID_MAX_MEMBERS } from '@lrd-chat/shared/constants';
 
 /**
  * Private: manual category assignment — menu "Move to category" and drag &

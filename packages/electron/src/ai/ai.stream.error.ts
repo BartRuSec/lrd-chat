@@ -1,5 +1,5 @@
 import { APICallError } from 'ai';
-import type { GenerationErrorKind } from '@lrdchat/stream';
+import type { GenerationErrorKind } from '@lrd-chat/shared/stream';
 
 /**
  * A non-OK HTTP response from the AI endpoint. Still used by the plain HTTP

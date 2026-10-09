@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { McpServer } from '../types.js';
-import { MCP_TOOL_RESULT_CAP } from '@lrdchat/constants';
+import { MCP_TOOL_RESULT_CAP } from '@lrd-chat/shared/constants';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 
 const stdioConfig = (command: string): McpServer => ({
