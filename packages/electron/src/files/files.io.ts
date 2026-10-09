@@ -11,10 +11,29 @@ import type { FileData } from '../types.js';
  */
 
 /**
+ * A `filePath` arrives over IPC from the renderer, so it is untrusted input
+ * and is checked before any dialog or filesystem work. A bad path is an
+ * input error, not a silent failure — throw, and the message propagates to
+ * the renderer as a rejected invoke (see `ipc/ipc.registry.ts`).
+ */
+const assertAbsolutePath = (filePath: unknown): string => {
+  if (typeof filePath !== 'string' || filePath === '') {
+    throw new Error('file path must be a non-empty string');
+  }
+  if (!path.isAbsolute(filePath)) {
+    throw new Error(`file path must be absolute: ${filePath}`);
+  }
+  return filePath;
+};
+
+/**
  * Copies a file a tool produced to wherever the user picks. The artifact is
- * left where the tool wrote it — the app never moves or deletes it.
+ * left where the tool wrote it — the app never moves or deletes it. Throws
+ * when `filePath` is not a non-empty absolute path; `false` only when the
+ * user cancels the dialog.
  */
 export const saveArtifact = async (filePath: string, suggestedName: string): Promise<boolean> => {
+  assertAbsolutePath(filePath);
   const result = await dialog.showSaveDialog({ defaultPath: suggestedName });
   if (result.canceled || !result.filePath) return false;
   await fs.promises.copyFile(filePath, result.filePath);
@@ -53,15 +72,25 @@ export const openTextFile = async (): Promise<{ path: string; contents: string }
   }
 };
 
-/** Reads a produced file back so it can be attached to the conversation. */
+/**
+ * Reads a produced file back so it can be attached to the conversation.
+ * Throws when `filePath` is not a non-empty absolute path, the file does not
+ * exist, or it is not a regular file; returns `null` only when the file
+ * exceeds `ATTACHMENT_ARTIFACT_MAX_BYTES`.
+ */
 export const readArtifact = async (filePath: string): Promise<FileData | null> => {
+  const target = assertAbsolutePath(filePath);
+  let stats: fs.Stats;
   try {
-    const stats = await fs.promises.stat(filePath);
-    if (!stats.isFile() || stats.size > ATTACHMENT_ARTIFACT_MAX_BYTES) return null;
-    const data = await fs.promises.readFile(filePath);
-    const name = path.basename(filePath);
-    return { name, mimeType: mimeFromFilename(name), data: new Uint8Array(data) };
-  } catch {
-    return null;
+    stats = fs.statSync(target);
+  } catch (error) {
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    if (code === 'ENOENT') throw new Error(`file does not exist: ${target}`);
+    throw error;
   }
+  if (!stats.isFile()) throw new Error(`file is not a regular file: ${target}`);
+  if (stats.size > ATTACHMENT_ARTIFACT_MAX_BYTES) return null;
+  const data = await fs.promises.readFile(target);
+  const name = path.basename(target);
+  return { name, mimeType: mimeFromFilename(name), data: new Uint8Array(data) };
 };

@@ -49,6 +49,10 @@ implementer is `messages/`, just grouped under this channel prefix).
   whose text it already has invites it to call the tool again, once per agentic round.
 - `allowAttachments` is the only per-server opt-out; tool detection itself is automatic
   (`mcp/mcp.js`'s `detectTools`/`selectHandler`).
+- `saveArtifact`/`readArtifact` validate their path for input hygiene only — non-empty string,
+  absolute, and (reads) `stat().isFile()`. File locations are intentionally unrestricted, no
+  directory allowlist: this is a local multi-OS desktop app, and the user may attach a file from
+  any folder via dialog or drag-and-drop.
 
 ## Known gotchas
 - `files.io.ts` imports `dialog` from `electron` directly — a business module reaching into an
