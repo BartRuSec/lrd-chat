@@ -16,15 +16,15 @@
     "@ai-sdk/anthropic": "4.0.62",
     "@ai-sdk/openai-compatible": "3.0.55",
     "@huggingface/transformers": "^4.3.0",
-    "@modelcontextprotocol/sdk": "1.30.0",
-    "ai": "7.0.113",
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "ai": "7.0.135",
     "better-sqlite3": "^12.11.1",
     "electron-store": "^10.1.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",
     "electron": "^43.1.1",
-    "eslint": "^10.5.0",
+    "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1"
   }
 }
