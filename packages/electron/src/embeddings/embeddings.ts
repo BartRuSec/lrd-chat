@@ -1,6 +1,6 @@
 import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
-import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel, shutdown } from './embeddings.local.js';
+import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTimeoutError } from './embeddings.local.js';
 import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/constants';
 
 /**
@@ -13,6 +13,8 @@ import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/
  * (`embed:downloadModel` is the one exception — it needs `event.sender` for
  * progress push, so it stays hand-written there). `shutdown` (the app-quit
  * worker reap) is re-exported for `main.ts`'s `before-quit` cleanup.
+ * `EmbeddingsTimeoutError` (the recognisable hung-worker rejection) is
+ * re-exported for `classification/classification.ts`'s timeout recognition.
  */
 
 export interface ResolvedEmbeddings {
@@ -43,7 +45,7 @@ export const resolveEmbeddings = (config: EmbeddingsConfig): ResolvedEmbeddings 
   return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
 };
 
-export { isModelDownloaded, requestDownload, deleteModel, shutdown };
+export { isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTimeoutError };
 
 /** The `embed:listModels` shape: every known local model, annotated with whether it's downloaded. */
 export const listLocalEmbeddingModels = (): LocalEmbeddingModelStatus[] =>

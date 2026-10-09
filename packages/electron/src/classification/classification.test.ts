@@ -65,6 +65,15 @@ vi.mock('../embeddings/embeddings.local.js', () => ({
   isModelDownloaded: mockIsModelDownloaded,
   requestDownload: vi.fn(),
   deleteModel: vi.fn(),
+  // The real `embeddings.ts` (loaded unmocked here) re-exports this class from
+  // the mocked file — the factory must provide it or the `instanceof` check in
+  // `classifyAllSessions`'s catch would run against `undefined`.
+  EmbeddingsTimeoutError: class EmbeddingsTimeoutError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = 'EmbeddingsTimeoutError';
+    }
+  },
 }));
 
 // `calibrateMatching`'s own concern is resolving the embeddings backend and
@@ -107,6 +116,11 @@ vi.mock('../settings/settings.js', () => ({
 }));
 
 const classification = await import('./classification.js');
+
+// The error class exactly as `classification.ts` sees it — through the real
+// (unmocked) `embeddings.ts` entry point, which re-exports it from the
+// mocked `embeddings.local.js` above. Same identity, so `instanceof` matches.
+const { EmbeddingsTimeoutError } = await import('../embeddings/embeddings.js');
 
 describe('classification', () => {
   beforeEach(() => {
@@ -271,6 +285,17 @@ describe('classification', () => {
       expect(consoleError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
       consoleError.mockRestore();
     });
+
+    it('surfaces a timed-out (hung) embeddings worker as skipped — the recognisable timeout error is caught like any other embeddings failure', async () => {
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockEmbedTextsApi.mockRejectedValueOnce(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(classification.classifySession(baseParams)).resolves.toEqual({ outcome: 'skipped', categoryId: null });
+      expect(consoleError).toHaveBeenCalledWith('categor:classifySession failed:', expect.any(Error));
+      consoleError.mockRestore();
+    });
   });
 
   describe('classifyAllSessions', () => {
@@ -331,6 +356,25 @@ describe('classification', () => {
       expect(mockCentroid.commitAutoClassifications).toHaveBeenCalledWith([]);
       expect(mockCentroid.foldSessionsIntoCategoryCentroid).not.toHaveBeenCalled();
       expect(result).toEqual({ checked: 1, assigned: 0 });
+    });
+
+    it('reports a timed-out (hung) embeddings worker as the skipped batch { checked, assigned: 0 } instead of throwing', async () => {
+      mockSettings.embeddingsProvider = 'local';
+      mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
+      mockCentroid.getUnassignedSessionsForClassification.mockReturnValue([
+        { id: 's1', userMsg: 'a', aiMsg: 'b' },
+        { id: 's2', userMsg: 'c', aiMsg: 'd' },
+      ]);
+      mockEmbedTextsLocal.mockRejectedValueOnce(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const result = await classification.classifyAllSessions(undefined);
+
+      expect(result).toEqual({ checked: 2, assigned: 0 });
+      expect(consoleError).toHaveBeenCalledWith('categor:classifyAllSessions failed:', expect.any(Error));
+      expect(mockCentroid.commitAutoClassifications).not.toHaveBeenCalled();
+      expect(mockNotifyChanged).not.toHaveBeenCalled();
+      consoleError.mockRestore();
     });
 
     it('wraps unexpected errors', async () => {

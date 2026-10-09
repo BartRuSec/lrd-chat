@@ -12,7 +12,11 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
 - `classifyAllSessions(limit?)` — "Autoclassify": classifies every currently-
   unassigned session at once, each to its own single best-matching category. Embeddings config
   (provider/model/floor/margin/autoClassifyEnabled) is main-process-owned — read from the
-  settings module here, never passed in.
+  settings module here, never passed in. A timed-out embeddings backend (the local worker
+  hanging — recognised specifically as `EmbeddingsTimeoutError` in its catch, imported through
+  `embeddings/embeddings.ts`) is reported as the skipped batch `{ checked, assigned: 0 }`, never
+  thrown; other unexpected errors still throw the function's own
+  `Failed to classify sessions` message.
 - `refreshCentroids()` — eagerly re-indexes stale category centroids after a
   model/provider switch, instead of waiting for the next `classifySession`/`classifyAllSessions`
   call to do it lazily. Fire-and-forget; never throws. Embeddings config read from settings.
@@ -33,7 +37,9 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
   points at a wrapper (`calibrateMatchingChannel`, private) rather than the real function —
   `classifySession`/`refreshCentroids` never throw (they swallow and log instead) and
   `classifyAllSessions` already threw its own `Failed to classify sessions` message before this
-  split, so neither needed the generic IPC-era `Failed to X: ${error}` safety net restored.
+  split — still true for non-embeddings errors (an embeddings timeout is now reported as the
+  skipped batch `{ checked, assigned: 0 }` instead) — so neither needed the generic IPC-era
+  `Failed to X: ${error}` safety net restored.
 
 `classification.ts` directly implements `classifySession`/`classifyAllSessions`/
 `refreshCentroids`/`calibrateMatching` (this module's primary callable operations, moved here
@@ -51,9 +57,13 @@ registers this module's own `CLASSIFICATION_CATEGORY_EVENTS` under the `categor:
 `categor:checkCalibrationEligibility`, `categor:calibrateMatching`.
 
 ## Invariants / business rules
-- `classifySession`/`classifyAllSessions` never throw past their own boundary — a bad/unreachable
-  embeddings backend is caught and reported as `{ outcome: 'skipped', ... }` /
-  `{ checked, assigned: 0 }`, since these run well after the triggering turn was already persisted.
+- `classifySession`/`classifyAllSessions` never throw past their own boundary for an
+  embeddings-backend failure — a bad/unreachable backend, or a hung local worker timing out
+  (recognised as `EmbeddingsTimeoutError` in `classifyAllSessions`'s catch and returned as
+  `{ checked, assigned: 0 }`), is caught and reported as `{ outcome: 'skipped', ... }` /
+  `{ checked, assigned: 0 }`, since these run well after the triggering turn was already
+  persisted. (`classifyAllSessions` still throws its own `Failed to classify sessions` message
+  for NON-embeddings unexpected errors, e.g. a db failure mid-batch.)
 - `getActiveClassifiableCategories` filters on the EXACT embedding source (model id + provider),
   not just "has an embedding" — a category whose vector came from a different model/provider sits
   out classification until its centroid is rebuilt, rather than being compared incorrectly.

@@ -34,6 +34,34 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const getModelsCacheDir = (): string => path.join(app.getPath('userData'), 'models');
 
 /**
+ * Per-request liveness bound for the worker bridge. The timer measures SILENCE,
+ * not total work — ANY reply for a request (a progress tick, a result, an
+ * error) re-arms it — so a slow model download that keeps reporting progress,
+ * or a legitimately large batch, never trips it. A worker that goes silent
+ * past the bound while a request is in flight is HUNG (blocked in native code
+ * without crashing/exiting) and is reaped + respawned like a crash. 120s of
+ * silence is long enough for a quiet stretch of CPU inference on a slow
+ * machine (batches are capped small — 25 for Autoclassify, 50 for a centroid
+ * rebuild), short enough that a true hang is caught in two minutes instead of
+ * leaving `classifySession`/`classifyAllSessions` pending forever.
+ */
+export const EMBEDDINGS_REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * Recognisable "the worker hung" failure — `instanceof`-able by callers that
+ * need to distinguish a timeout (the worker was reaped and will be lazily
+ * respawned on the next call) from any other failure. `classification.ts`
+ * imports it through `embeddings.ts` to report a timed-out batch as the
+ * skipped `{ checked, assigned: 0 }` result instead of throwing.
+ */
+export class EmbeddingsTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EmbeddingsTimeoutError';
+  }
+}
+
+/**
  * Cheap on-disk check — does NOT load the model. Transformers.js lays a
  * downloaded model out as `<cacheDir>/<modelId>/onnx/*.onnx` (plus
  * `config.json`/`tokenizer.json` alongside). Checks for the SPECIFIC
@@ -60,6 +88,8 @@ interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   onProgress?: (info: ProgressInfo) => void;
+  /** Re-arms this request's liveness timer — any reply proves the worker is alive. */
+  renew: () => void;
 }
 
 let worker: ReturnType<typeof utilityProcess.fork> | null = null;
@@ -87,11 +117,35 @@ const getWorker = (): ReturnType<typeof utilityProcess.fork> => {
  * A native crash in the worker (the whole reason it's a separate process)
  * takes only that process down — `exit` is Electron's clean signal that it
  * happened. Every in-flight request rejects with a readable error instead
- * of hanging forever; the next call lazily forks a fresh worker.
+ * of hanging forever; the next call lazily forks a fresh worker. The
+ * stale-worker guard makes any `exit` from a worker that is no longer the
+ * current one a no-op — a hung-timeout kill (or the quit-time `shutdown`)
+ * can land its `exit` AFTER a fresh worker was already forked, and it must
+ * never reject a request already riding that fresh worker.
  */
 const handleWorkerExit = (exited: ReturnType<typeof utilityProcess.fork>): void => {
-  if (worker === exited) worker = null;
+  if (worker !== exited) return;
+  worker = null;
   const error = new Error('Embeddings worker crashed — try again');
+  for (const request of pending.values()) request.reject(error);
+  pending.clear();
+};
+
+/**
+ * A HUNG worker — blocked in native code, never replying, never exiting — is
+ * reaped exactly like a crash: hard `kill()` (the protocol has no graceful
+ * shutdown), every in-flight request rejects with the recognisable
+ * `EmbeddingsTimeoutError` instead of hanging forever, and the next call
+ * lazily forks a fresh worker. The reaped worker's own `exit` event arrives
+ * late — `handleWorkerExit`'s stale-worker guard turns it into the no-op it
+ * is.
+ */
+const handleWorkerHung = (hung: ReturnType<typeof utilityProcess.fork>): void => {
+  if (worker === hung) {
+    worker = null;
+    hung.kill();
+  }
+  const error = new EmbeddingsTimeoutError('Embeddings worker timed out — restarted');
   for (const request of pending.values()) request.reject(error);
   pending.clear();
 };
@@ -101,6 +155,7 @@ const handleWorkerMessage = (message: WorkerResponse): void => {
   if (!request) return;
   switch (message.type) {
     case 'progress':
+      request.renew();
       request.onProgress?.(message.info);
       break;
     case 'result':
@@ -121,7 +176,24 @@ const handleWorkerMessage = (message: WorkerResponse): void => {
 const sendRequest = <T>(request: IdRequest, onProgress?: (info: ProgressInfo) => void): Promise<T> => {
   const w = getWorker();
   return new Promise<T>((resolve, reject) => {
-    pending.set(request.id, { resolve: resolve as (value: unknown) => void, reject, onProgress });
+    // Per-request liveness timer (see EMBEDDINGS_REQUEST_TIMEOUT_MS): any
+    // reply for this id re-arms it, silence past the bound means the worker
+    // is HUNG and gets reaped like a crash.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const renew = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => handleWorkerHung(w), EMBEDDINGS_REQUEST_TIMEOUT_MS);
+    };
+    const settleResolve = (value: unknown): void => {
+      clearTimeout(timer);
+      resolve(value as T);
+    };
+    const settleReject = (error: Error): void => {
+      clearTimeout(timer);
+      reject(error);
+    };
+    renew();
+    pending.set(request.id, { resolve: settleResolve, reject: settleReject, onProgress, renew });
     w.postMessage(request);
   });
 };

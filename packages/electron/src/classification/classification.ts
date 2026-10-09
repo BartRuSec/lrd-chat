@@ -1,5 +1,5 @@
 import { getSession } from '../sessions/sessions.js';
-import { resolveEmbeddings } from '../embeddings/embeddings.js';
+import { resolveEmbeddings, EmbeddingsTimeoutError } from '../embeddings/embeddings.js';
 import {
   ensureCategoryEmbeddings,
   getActiveClassifiableCategories,
@@ -90,6 +90,9 @@ export const classifySession = async (
 export const classifyAllSessions = async (
   limit: number | undefined,
 ): Promise<ClassifyAllResult> => {
+  // Hoisted so the embeddings-timeout catch below can still report how many
+  // sessions were checked even though the fetch itself happens inside the try.
+  let checked = 0;
   try {
     // Embeddings config is main-process-owned — read it here, not per-call.
     const cfg = getEmbeddingsConfig();
@@ -105,6 +108,7 @@ export const classifyAllSessions = async (
 
     const sessions = getUnassignedSessionsForClassification(limit);
     if (sessions.length === 0) return { checked: 0, assigned: 0 };
+    checked = sessions.length;
 
     // A session with no messages yet has nothing to embed and can never match.
     const embeddable = sessions.filter((s) => s.userMsg !== '' || s.aiMsg !== '');
@@ -137,8 +141,16 @@ export const classifyAllSessions = async (
       notifyChanged('categories');
     }
 
-    return { checked: sessions.length, assigned: assignedIds.length };
+    return { checked, assigned: assignedIds.length };
   } catch (error) {
+    // A timed-out (hung) embeddings worker is a "backend unusable right now"
+    // condition, not a caller bug — honour the never-throw-past-boundary
+    // invariant and report the skipped batch instead of throwing. Other
+    // unexpected errors (e.g. a db failure mid-batch) still surface.
+    if (error instanceof EmbeddingsTimeoutError) {
+      console.error('categor:classifyAllSessions failed:', error);
+      return { checked, assigned: 0 };
+    }
     throw new Error(`Failed to classify sessions: ${error}`);
   }
 };

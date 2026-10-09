@@ -169,11 +169,102 @@ describe('embeddings worker bridge', () => {
     await expect(p2).resolves.toEqual([new Float32Array([1])]);
   });
 
+  it('a hung worker (no reply within the per-request bound) is reaped: pending rejects with the recognisable timeout error, the next call respawns', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = bridge.embedTextsLocal(['x'], MODEL_ID);
+      void p.catch(() => {}); // keeps the timeout rejection handled while the fake clock advances
+      const w = fakeWorkers[0];
+      expect(w.kill).not.toHaveBeenCalled();
+
+      // The worker never replies — advance past the per-request liveness bound.
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS);
+
+      await expect(p).rejects.toBeInstanceOf(bridge.EmbeddingsTimeoutError);
+      await expect(p).rejects.toThrow('Embeddings worker timed out');
+      expect(w.kill).toHaveBeenCalledTimes(1);
+
+      // The next call lazily forks a fresh worker (exactly like after a crash).
+      const p2 = bridge.embedTextsLocal(['y'], MODEL_ID);
+      expect(mockFork).toHaveBeenCalledTimes(2);
+      fakeWorkers[1].emit('message', { id: 2, type: 'result', vectors: [new Float32Array([1])] });
+      await expect(p2).resolves.toEqual([new Float32Array([1])]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a late exit from the reaped (hung) worker is a no-op — it cannot reject a request riding the fresh worker', async () => {
+    vi.useFakeTimers();
+    try {
+      // The hung request is rejected by the timeout — handled so it doesn't
+      // surface an unhandled rejection.
+      void bridge.embedTextsLocal(['x'], MODEL_ID).catch(() => {});
+      const hung = fakeWorkers[0];
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS);
+      expect(hung.kill).toHaveBeenCalledTimes(1);
+
+      // The next call forks a fresh worker and posts a new request on it...
+      const p2 = bridge.embedTextsLocal(['y'], MODEL_ID);
+      expect(mockFork).toHaveBeenCalledTimes(2);
+
+      // ...and only NOW does the reaped worker's `exit` finally arrive.
+      hung.emit('exit', 0);
+
+      // The new request survives the stale exit and settles on the new worker.
+      fakeWorkers[1].emit('message', { id: 2, type: 'result', vectors: [new Float32Array([1])] });
+      await expect(p2).resolves.toEqual([new Float32Array([1])]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a reply within the bound settles the request and cancels its liveness timer (a healthy worker is never reaped)', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = bridge.embedTextsLocal(['x'], MODEL_ID);
+      const w = fakeWorkers[0];
+      w.emit('message', { id: 1, type: 'result', vectors: [new Float32Array([1])] });
+      await expect(p).resolves.toEqual([new Float32Array([1])]);
+
+      // Well past the bound — the settled request's timer must already be gone.
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS * 2);
+
+      expect(w.kill).not.toHaveBeenCalled();
+      expect(mockFork).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a progress tick re-arms the bound — a slow download that keeps reporting is not reaped, but silence after the last tick still is', async () => {
+    vi.useFakeTimers();
+    try {
+      // The download is still pending when the final timeout below fires —
+      // handled so it doesn't surface an unhandled rejection.
+      void bridge.requestDownload(MODEL_ID, () => {}).catch(() => {});
+      const w = fakeWorkers[0];
+
+      // Just short of the bound, the worker reports progress — the clock resets.
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS - 1000);
+      w.emit('message', { id: 1, type: 'progress', info: { status: 'download', file: 'model_quantized.onnx', progress: 0.5 } });
+      expect(w.kill).not.toHaveBeenCalled();
+
+      // ...but a full bound of further silence from the tick still hangs it.
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS);
+      expect(w.kill).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('deleteModel posts evict only to an already-running worker, and never forks one on its own', () => {
     bridge.deleteModel(MODEL_ID);
     expect(mockFork).not.toHaveBeenCalled();
 
-    void bridge.embedTextsLocal(['z'], MODEL_ID);
+    // The request is deliberately never settled — the catch keeps its
+    // per-request liveness timer from surfacing an unhandled rejection later.
+    void bridge.embedTextsLocal(['z'], MODEL_ID).catch(() => {});
     bridge.deleteModel(MODEL_ID);
     expect(fakeWorkers[0].postMessage).toHaveBeenCalledWith({ type: 'evict', modelId: MODEL_ID });
   });

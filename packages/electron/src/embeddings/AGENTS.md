@@ -17,6 +17,9 @@ a classification call should use, and owns both backend implementations. Table-l
   (the in-memory pipeline dies with the process). No-op when the worker was never forked; the
   killed worker's own `exit` event still reaches `handleWorkerExit`, which no-ops (the `worker`
   ref and `pending` are already cleared).
+- `EmbeddingsTimeoutError` — re-exported from `embeddings.local.ts` (the recognisable
+  "worker hung" rejection): `classification/classification.ts` imports it through this entry
+  point to `instanceof`-distinguish a timeout from any other failure.
 - `listLocalEmbeddingModels()` — the `embed:listModels` orchestration (moved here from `ipc/`):
   every known local model, annotated with its real on-disk download state.
 - `EMBEDDINGS_EVENTS` — this module's own IPC channel/handler pairs (`embed:listModels`,
@@ -25,7 +28,8 @@ a classification call should use, and owns both backend implementations. Table-l
 
 `embeddings.ts` itself directly implements `resolveEmbeddings` (this module's primary job) and
 `listLocalEmbeddingModels`, and only re-exports the handful of local-model-lifecycle functions
-`ipc/ipc.registry.ts` and `main.ts` (the quit-time `shutdown`) need — `embedTexts`/
+`ipc/ipc.registry.ts` and `main.ts` (the quit-time `shutdown`) need, plus the
+`EmbeddingsTimeoutError` class for `classification`'s timeout recognition — `embedTexts`/
 `embedTextsLocal` themselves are never re-exported,
 since nothing outside this module calls them directly anymore (they used to be imported straight
 into `ipc/` before `resolveEmbeddings` moved here too).
@@ -55,6 +59,15 @@ fold/unfold) — both cross-module calls, not channels this module owns.
   in-flight requests with a readable error on a crash instead of hanging, and reaps the worker on
   quit (`shutdown` — a hard `kill()`, since the protocol has no graceful shutdown message; the
   next call after a *crash* would lazily fork a fresh worker, which at quit time never comes).
+- A per-request liveness timer (`EMBEDDINGS_REQUEST_TIMEOUT_MS` — 120_000 ms of SILENCE, re-armed
+  by ANY reply for that request — a progress tick, a result, an error — so a slow model download
+  that keeps reporting, or a legitimately large batch, never trips it) catches a HUNG worker: one
+  blocked in native code that neither replies nor exits (a crash would have fired `exit`). It is
+  reaped exactly like a crash — hard `kill()`, every in-flight request rejected with the
+  recognisable `EmbeddingsTimeoutError`, next call lazily forks a fresh worker — and
+  `handleWorkerExit`'s stale-worker guard (ignore any `exit` from a worker that is no longer the
+  current one) makes the reaped worker's late `exit` a no-op, so it can never reject a request
+  already riding the fresh worker.
 - `isModelDownloaded` checks specifically for the quantized (`dtype: q8`) `.onnx` file, not just
   any `.onnx` file — a stale full-precision-only cache must report "not downloaded."
 
