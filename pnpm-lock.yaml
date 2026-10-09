@@ -192,6 +192,9 @@ importers:
         specifier: ^4.4.3
         version: 4.4.3
     devDependencies:
+      '@lrd-chat/electron':
+        specifier: workspace:*
+        version: link:../electron
       '@playwright/test':
         specifier: ^1.64.0
         version: 1.64.0
@@ -207,9 +210,6 @@ importers:
       eslint-plugin-react-hooks:
         specifier: ^7.1.1
         version: 7.1.1(eslint@10.12.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
-      lrd-chat-electron:
-        specifier: workspace:*
-        version: link:../electron
       playwright:
         specifier: ^1.64.0
         version: 1.64.0
