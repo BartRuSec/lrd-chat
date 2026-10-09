@@ -51,17 +51,38 @@ const buildStdioTransportConfig = (config: McpServer): { command: string; args: 
 };
 
 /**
- * Builds the spawn environment for stdio transports: a copy of the process
- * env with `PATH` replaced by the augmented user PATH (login-shell probe +
- * static fallbacks), so bare commands (e.g. `mcp-wrapper`) resolve exactly
- * as they do in the user's login shell. The server's own `config.env` is
+ * Environment variable keys that are safe and useful to pass through to a
+ * stdio MCP server. HOME lets tools find the user's home directory; LANG /
+ * LC_* control locale and encoding; the proxy variables let outbound HTTP
+ * work through a corporate proxy. Everything else (tokens, secrets, the
+ * full process env) is intentionally excluded.
+ */
+const STDIO_ENV_ALLOWLIST = new Set([
+  'HOME',
+  'LANG',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'no_proxy',
+]);
+
+/** Returns true for allowlisted keys and any `LC_*` locale variable. */
+const isAllowlistedEnvKey = (key: string): boolean =>
+  STDIO_ENV_ALLOWLIST.has(key) || key.startsWith('LC_');
+
+/**
+ * Builds the spawn environment for stdio transports: a minimal set of
+ * process env vars (HOME, locale, proxy) plus `PATH` replaced by the
+ * augmented user PATH (login-shell probe + static fallbacks), so bare
+ * commands resolve exactly as they do in the user's login shell without
+ * leaking the full process environment. The server's own `config.env` is
  * then overlaid — server values **win**, including a custom `PATH`. The SDK
  * types `env` as `Record<string, string>`, so undefined values are dropped.
  */
 const buildStdioEnv = async (config: McpServer): Promise<Record<string, string>> => {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[key] = value;
+    if (value !== undefined && isAllowlistedEnvKey(key)) env[key] = value;
   }
   env.PATH = await getAugmentedPath();
   for (const [key, value] of Object.entries(config.env ?? {})) env[key] = value;

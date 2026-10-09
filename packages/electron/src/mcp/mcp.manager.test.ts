@@ -186,20 +186,28 @@ describe('McpManager', () => {
       expect(getAugmentedPath).not.toHaveBeenCalled();
     });
 
-    it('stdio: overlays server env vars over the base env (process keys preserved)', async () => {
-      mockState.listToolsImpl = twoToolList;
-      const status = await manager.connect(stdioServer({ env: { FOO: 'bar' } }));
-      const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
-      const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };
-      // The server's vars are merged over the base env — process keys stay,
-      // and the augmented PATH (plain process PATH in this mock) is present.
-      expect(arg.env).toEqual(
-        expect.objectContaining({
-          FOO: 'bar',
-          PATH: expect.stringContaining(process.env.PATH ?? ''),
-        }),
-      );
-      expect(status.status).toBe('connected');
+    it('stdio: spawns with a minimal env allowlist (process secrets not leaked)', async () => {
+      // Sentinel keys to verify allowlist filtering.
+      process.env.LRD_TEST_SENTINEL_SECRET = 'should-not-leak';
+      process.env.LC_LRD_TEST = 'locale-should-pass';
+      try {
+        mockState.listToolsImpl = twoToolList;
+        const status = await manager.connect(stdioServer({ env: { FOO: 'bar' } }));
+        const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
+        const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };
+        // Server's own vars are present.
+        expect(arg.env.FOO).toBe('bar');
+        // Augmented PATH is present.
+        expect(arg.env.PATH).toBe(process.env.PATH ?? '');
+        // LC_* locale vars pass through the allowlist.
+        expect(arg.env.LC_LRD_TEST).toBe('locale-should-pass');
+        // Non-allowlisted process secrets do NOT leak.
+        expect(arg.env.LRD_TEST_SENTINEL_SECRET).toBeUndefined();
+        expect(status.status).toBe('connected');
+      } finally {
+        delete process.env.LRD_TEST_SENTINEL_SECRET;
+        delete process.env.LC_LRD_TEST;
+      }
     });
 
     it('stdio: a server env PATH overrides the augmented PATH', async () => {

@@ -1,14 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import McpServerRow from './McpServerRow';
-import type { McpServer, McpServerStatus } from '../../types';
+import type { McpServerView, McpServerStatus } from '../../types';
 
-const makeServer = (over: Partial<McpServer> = {}): McpServer => ({
+const makeServer = (over: Partial<McpServerView> = {}): McpServerView => ({
   id: 'srv1',
   name: 'File server',
   type: 'stdio',
   command: 'node',
   enabled: true,
+  hasApiKey: false,
   createdAt: 1700000000000,
   updatedAt: 1700000000000,
   ...over,

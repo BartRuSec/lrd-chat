@@ -4,7 +4,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import type { McpServer, McpServerStatus } from '../../types';
+import type { McpServerView, McpServerStatus } from '../../types';
 
 /** Status dot colors — gray for anything not yet connected. */
 const STATUS_COLORS: Record<string, string> = {
@@ -15,11 +15,11 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 interface McpServerRowProps {
-  server: McpServer;
+  server: McpServerView;
   status: McpServerStatus;
   onToggleEnabled: (id: string, enabled: boolean) => void;
   onRetry: (id: string) => void;
-  onEdit: (server: McpServer) => void;
+  onEdit: (server: McpServerView) => void;
   onDelete: (id: string) => void;
 }
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import McpServersSection from './McpServersSection';
-import type { McpServer, McpServerStatus } from '../../types';
+import type { McpServerView, McpServerStatus } from '../../types';
 import { setEventsChannel, emitDataChanged } from '../../test/eventsChannel';
 
 const { mockShowToast, mockMcpList, mockMcpStatus, mockMcpSetEnabled, mockMcpDelete, mockMcpConnect } = vi.hoisted(() => ({
@@ -32,22 +32,24 @@ const baselineChannel = {
 };
 setEventsChannel(baselineChannel);
 
-const serverA: McpServer = {
+const serverA: McpServerView = {
   id: 'a',
   name: 'Alpha',
   type: 'stdio',
   command: 'node a.js',
   enabled: true,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
 
-const serverB: McpServer = {
+const serverB: McpServerView = {
   id: 'b',
   name: 'Beta',
   type: 'http',
   url: 'http://beta/mcp',
   enabled: false,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -60,7 +62,7 @@ const errorStatus: McpServerStatus = {
 
 const flushPromises = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-const seed = (partial: { servers?: McpServer[]; statuses?: Map<string, McpServerStatus> } = {}): void => {
+const seed = (partial: { servers?: McpServerView[]; statuses?: Map<string, McpServerStatus> } = {}): void => {
   mockMcpList.mockResolvedValue(partial.servers ?? []);
   mockMcpStatus.mockResolvedValue([...(partial.statuses ?? new Map()).values()]);
 };
@@ -156,20 +158,21 @@ describe('McpServersSection', () => {
       expect(screen.getByRole('button', { name: 'Export MCP servers' })).not.toBeDisabled();
     });
 
-    it('clicking export calls saveTextFile with a mcpServers-shaped JSON document', async () => {
+    it('clicking export calls mcpExport then saveTextFile with the returned JSON', async () => {
+      const exportJson = JSON.stringify({ mcpServers: { Alpha: { command: 'node a.js' }, Beta: { url: 'http://beta/mcp' } } });
+      const mcpExport = vi.fn().mockResolvedValue(exportJson);
       const saveTextFile = vi.fn().mockResolvedValue(true);
-      setEventsChannel({ saveTextFile, mcpList: mockMcpList, mcpStatus: mockMcpStatus });
+      setEventsChannel({ mcpExport, saveTextFile, mcpList: mockMcpList, mcpStatus: mockMcpStatus });
       seed({ servers: [serverA, serverB] });
-      await renderSection();;
+      await renderSection();
 
       fireEvent.click(screen.getByRole('button', { name: 'Export MCP servers' }));
 
       await vi.waitFor(() => expect(saveTextFile).toHaveBeenCalledTimes(1));
+      expect(mcpExport).toHaveBeenCalledTimes(1);
       const [json, suggestedName] = saveTextFile.mock.calls[0] as [string, string];
+      expect(json).toBe(exportJson);
       expect(suggestedName).toBe('mcp-servers.json');
-      const parsed = JSON.parse(json) as { mcpServers: Record<string, { command?: string; url?: string }> };
-      expect(parsed.mcpServers.Alpha.command).toBe('node a.js');
-      expect(parsed.mcpServers.Beta.url).toBe('http://beta/mcp');
     });
   });
 

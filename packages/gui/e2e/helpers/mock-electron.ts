@@ -802,6 +802,23 @@ window.electron = {
     if (created.length) this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve(created);
   },
+  mcpExport() {
+    // Mirrors the main-process exportServersJson: serializes the current
+    // server list to the portable { mcpServers: { name: cfg } } shape.
+    const map = {};
+    for (const s of this.__mcpServers) {
+      const cfg = { name: s.name, type: s.type };
+      if (s.command) cfg.command = s.command;
+      if (s.env && Object.keys(s.env).length) cfg.env = { ...s.env };
+      if (s.url) cfg.url = s.url;
+      if (s.apiKey) cfg.apiKey = s.apiKey;
+      if (s.enabled !== undefined) cfg.enabled = s.enabled;
+      if (s.maxToolCalls !== undefined) cfg.maxToolCalls = s.maxToolCalls;
+      if (s.allowAttachments !== undefined) cfg.allowAttachments = s.allowAttachments;
+      map[s.name] = cfg;
+    }
+    return Promise.resolve(JSON.stringify({ mcpServers: map }, null, 2));
+  },
   mcpUpdate(id, input) {
     if (this.__mcpUpdateError) return Promise.reject(new Error(this.__mcpUpdateError));
     const s = this.__mcpServers.find((x) => x.id === id);

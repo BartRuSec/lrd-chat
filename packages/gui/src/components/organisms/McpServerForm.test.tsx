@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import McpServerForm from './McpServerForm';
-import type { McpServer, NewMcpServerInput } from '../../types';
+import type { McpServerView, NewMcpServerInput } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 
 // The REAL `useMcp` hook — only the channel is mocked. Add/save resolve to
@@ -11,7 +11,7 @@ import { setEventsChannel } from '../../test/eventsChannel';
 const { mockMcpAdd, mockMcpUpdate, serverList } = vi.hoisted(() => ({
   mockMcpAdd: vi.fn().mockResolvedValue(undefined),
   mockMcpUpdate: vi.fn().mockResolvedValue(undefined),
-  serverList: [] as McpServer[],
+  serverList: [] as McpServerView[],
 }));
 
 const baselineChannel = {
@@ -21,7 +21,7 @@ const baselineChannel = {
   mcpUpdate: mockMcpUpdate,
 };
 
-const editServer: McpServer = {
+const editServer: McpServerView = {
   id: 'srv-edit',
   name: 'Seeded',
   type: 'stdio',
@@ -29,11 +29,12 @@ const editServer: McpServer = {
   args: ['--port', '9000'],
   enabled: true,
   allowAttachments: true,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
 
-const httpServer: McpServer = {
+const httpServer: McpServerView = {
   id: 'srv-http',
   name: 'Web',
   type: 'http',
@@ -41,11 +42,12 @@ const httpServer: McpServer = {
   headers: { Authorization: 'Bearer x' },
   enabled: true,
   allowAttachments: true,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
 
-const renderForm = async (server: McpServer | null = null, onClose = vi.fn()) => {
+const renderForm = async (server: McpServerView | null = null, onClose = vi.fn()) => {
   const view = render(<McpServerForm server={server} onClose={onClose} />);
   // Settle the hook's mount fetch (mcp:list) so edit-mode live re-reads see the rows.
   await act(async () => {
@@ -380,7 +382,7 @@ describe('McpServerForm', () => {
     });
 
     it('preserves enabled: false on the live row (false stays false)', async () => {
-      const disabled: McpServer = { ...editServer, enabled: false };
+      const disabled: McpServerView = { ...editServer, enabled: false };
       serverList.push(disabled);
       await renderForm(disabled);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -563,15 +565,15 @@ describe('McpServerForm', () => {
   });
 
   describe('edit mode credentials', () => {
-    const stdioWithEnv: McpServer = {
+    const stdioWithEnv: McpServerView = {
       ...editServer,
       id: 'srv-env',
       env: { HOST: '127.0.0.1', PORT: '8000' },
     };
 
-    const httpWithKey: McpServer = {
+    const httpWithKey: McpServerView = {
       ...httpServer,
-      apiKey: 'sk-seed',
+      hasApiKey: true,
     };
 
     it('prefills env rows from the stdio server record', async () => {
@@ -593,18 +595,35 @@ describe('McpServerForm', () => {
       expect(input.env).toEqual({ HOST: '127.0.0.1', PORT: '8000' });
     });
 
-    it('prefills and persists the apiKey for an http server', async () => {
+    it('leaves the API key field blank in edit mode (no prefill) and shows the keep/replace helper', async () => {
       serverList.push(httpWithKey);
       await renderForm(httpWithKey);
-      expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('sk-seed');
+      // The key is never prefilled into the field.
+      expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+      // The helper text tells the user a key is already set.
+      expect(screen.getByText(/A key is already set/)).toBeInTheDocument();
+    });
 
+    it('saving with the API key field blank submits apiKey: undefined (keep existing)', async () => {
+      serverList.push(httpWithKey);
+      await renderForm(httpWithKey);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+      const [, input] = mockMcpUpdate.mock.calls[0] as [string, NewMcpServerInput];
+      expect(input.apiKey).toBeUndefined();
+      expect(input.headers).toEqual({ Authorization: 'Bearer x' }); // still preserved
+    });
+
+    it('entering a new API key submits the replacement value', async () => {
+      serverList.push(httpWithKey);
+      await renderForm(httpWithKey);
       fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-new' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
       const [, input] = mockMcpUpdate.mock.calls[0] as [string, NewMcpServerInput];
       expect(input.apiKey).toBe('sk-new');
-      expect(input.headers).toEqual({ Authorization: 'Bearer x' }); // still preserved
     });
 
     it('clearing the env rows in edit mode submits env: undefined (column reset)', async () => {

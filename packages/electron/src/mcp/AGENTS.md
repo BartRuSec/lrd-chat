@@ -23,7 +23,7 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   produced, from the arguments the model passed.
 - `listServers()`, `addServer(input)`, `importServers(contents)`, `updateServer(id, input)`,
   `deleteServer(id)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
-  `connectServer(id)` — the `mcp:*` IPC orchestration, moved here from
+  `connectServer(id)`, `exportServersJson()` — the `mcp:*` IPC orchestration, moved here from
   `ipc/`. Each combines
   `@lrd-chat/shared/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
   connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the
@@ -35,6 +35,10 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   functions have no internal callers besides the IPC layer, so wrapping them directly is safe.)
   `addServer`/`updateServer` additionally guard against a non-object top-level input
   (`isServerInputObject` — F3.4) before the field-level `validateMcpServerInput` runs.
+  Server-returning handlers (`listServers`/`addServer`/`updateServer`/`importServers`) return
+  `McpServerView` (apiKey stripped, `hasApiKey` boolean added) — the key never crosses IPC.
+  `exportServersJson()` runs `serializeAllServersJson` in the main process so the export
+  file includes keys without ever sending them to the renderer.
 - `MCP_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`.
 
 `mcp.ts` now holds this real orchestration content directly (it was a pure re-export manifest
@@ -62,11 +66,13 @@ accessor there). `normalizeMaxToolCalls`/`toStored` are internal shaping helpers
 this file's own CRUD — they are not re-exported through `mcp.ts`'s logic manifest and nothing
 outside `mcp.data.ts` should import them.
 
-Import/export: the GUI's Export button serializes via `serializeAllServersJson` (shared) and
-saves through `files:saveTextFile`; Import opens through `files:openTextFile` (files module)
-and hands the file contents to `importServers` (`mcp:import`) — which parses with the shared
-`parseAllServersJson` (accepts the export document AND `claude_desktop_config.json` / Claude
-Code MCP configs), validates each entry with `@lrd-chat/shared/mcpValidation`, and persists all-or-
+Import/export: the GUI's Export button calls `mcp:export` (main-side `exportServersJson()`
+serializes via `serializeAllServersJson` and returns the JSON string) and then saves through
+`files:saveTextFile` — the renderer never holds the API keys during export. Import opens through
+`files:openTextFile` (files module) and hands the file contents to `importServers` (`mcp:import`) —
+which parses with the shared `parseAllServersJson` (accepts the export document AND
+`claude_desktop_config.json` / Claude Code MCP configs), validates each entry with
+`@lrd-chat/shared/mcpValidation`, and persists all-or-
 nothing — INCLUDING a mid-import persistence failure, which rolls back every entry the import
 already wrote (and no connects start until the whole document is persisted; see Invariants).
 Imported servers come in ENABLED with fire-and-forget connects (like `addServer`);
@@ -85,6 +91,16 @@ business logic, only wiring, registered from one place: `ipc/ipc.registry.ts`'s
 sub-file directly.
 
 ## Invariants / business rules
+- **API keys never cross IPC.** Server-returning handlers return `McpServerView` (apiKey
+  stripped, replaced by `hasApiKey: boolean`). The renderer shows "A key is already set"
+  in the form but never the key itself. Export runs in the main process (`mcp:export`) so
+  the serialized JSON (which includes keys) goes straight to the save dialog without
+  passing through renderer state.
+- **Stdio env is a minimal allowlist, not a process.env copy.** The spawn environment
+  passes only: `HOME`, `LANG`, all `LC_*`-prefixed keys, `HTTP_PROXY`, `HTTPS_PROXY`,
+  `NO_PROXY`, `no_proxy`, plus the augmented `PATH`. Per-server `config.env` is merged
+  last (server values win). This prevents tokens/secrets in the Electron process env
+  from leaking into MCP server child processes.
 - Stdio transports are spawned with an augmented `PATH` (`mcp.shell.ts`'s `getAugmentedPath`):
   process `PATH` first, then the user's real login-shell `PATH` (cached, in-flight-deduped probe),
   then static fallback dirs. This fixes a Dock/Spotlight-launched Electron having a minimal `PATH`

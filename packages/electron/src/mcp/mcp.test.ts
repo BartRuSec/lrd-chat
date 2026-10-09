@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+import type { McpServer, McpServerStatus, McpServerView, NewMcpServerInput } from '../types.js';
 import { serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 
 const mockDb = {
@@ -50,6 +50,12 @@ const server = (over: Partial<McpServer> = {}): McpServer => ({
   ...over,
 });
 
+/** Converts a full server record to the view shape the IPC layer returns (no apiKey, has hasApiKey). */
+const view = (s: McpServer): McpServerView => {
+  const { apiKey, ...rest } = s;
+  return { ...rest, hasApiKey: Boolean(apiKey) };
+};
+
 const status = (over: Partial<McpServerStatus> = {}): McpServerStatus => ({
   serverId: 'srv-1',
   status: 'connected',
@@ -68,9 +74,9 @@ describe('mcp orchestration', () => {
   });
 
   describe('listServers', () => {
-    it('returns all servers from the DB', () => {
-      mockDb.getAllMcpServers.mockReturnValue([server()]);
-      expect(mcp.listServers()).toEqual([server()]);
+    it('returns all servers from the DB as views (no apiKey, has hasApiKey)', () => {
+      mockDb.getAllMcpServers.mockReturnValue([server(), server({ apiKey: 'sk-1' })]);
+      expect(mcp.listServers()).toEqual([view(server()), view(server({ apiKey: 'sk-1' }))]);
     });
 
     it('wraps DB failures in a real Error', () => {
@@ -88,7 +94,7 @@ describe('mcp orchestration', () => {
       mockMcpManager.connect.mockResolvedValue(status());
       const input = stdioInput({ env: { FOO: 'bar' }, apiKey: 'sk-1' });
 
-      expect(mcp.addServer(input)).toEqual(added);
+      expect(mcp.addServer(input)).toEqual(view(added));
 
       expect(mockDb.addMcpServer).toHaveBeenCalledWith(input);
       expect(mockMcpManager.connect).toHaveBeenCalledWith(added);
@@ -98,7 +104,7 @@ describe('mcp orchestration', () => {
       const added = server({ enabled: false });
       mockDb.addMcpServer.mockReturnValue(added);
 
-      expect(mcp.addServer(stdioInput({ enabled: false }))).toEqual(added);
+      expect(mcp.addServer(stdioInput({ enabled: false }))).toEqual(view(added));
 
       expect(mockMcpManager.connect).not.toHaveBeenCalled();
     });
@@ -130,7 +136,7 @@ describe('mcp orchestration', () => {
       mockMcpManager.disconnect.mockResolvedValue(undefined);
       mockMcpManager.connect.mockResolvedValue(status());
 
-      await expect(mcp.updateServer('srv-1', stdioInput({ name: 'Renamed' }))).resolves.toEqual(updated);
+      await expect(mcp.updateServer('srv-1', stdioInput({ name: 'Renamed' }))).resolves.toEqual(view(updated));
 
       expect(mockDb.updateMcpServer).toHaveBeenCalledWith('srv-1', stdioInput({ name: 'Renamed' }));
       expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
@@ -142,7 +148,7 @@ describe('mcp orchestration', () => {
       mockDb.updateMcpServer.mockReturnValue(updated);
       mockMcpManager.disconnect.mockResolvedValue(undefined);
 
-      await expect(mcp.updateServer('srv-1', stdioInput({ enabled: false }))).resolves.toEqual(updated);
+      await expect(mcp.updateServer('srv-1', stdioInput({ enabled: false }))).resolves.toEqual(view(updated));
 
       expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
       expect(mockMcpManager.connect).not.toHaveBeenCalled();
@@ -405,6 +411,27 @@ describe('mcp orchestration', () => {
       expect(mockDb.deleteMcpServer).toHaveBeenCalledTimes(1);
       expect(mockDb.deleteMcpServer).toHaveBeenCalledWith('imp-1');
       expect(mockMcpManager.connect).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('exportServersJson', () => {
+    it('serializes all servers including apiKey (main-side, keys never cross IPC)', () => {
+      const servers = [server(), server({ id: 'srv-2', name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1' })];
+      mockDb.getAllMcpServers.mockReturnValue(servers);
+
+      const json = mcp.exportServersJson();
+
+      const parsed = JSON.parse(json) as { mcpServers: Record<string, unknown> };
+      expect(Object.keys(parsed.mcpServers)).toHaveLength(2);
+      // The http server's apiKey is included in the export.
+      expect((parsed.mcpServers.Web as Record<string, unknown>).apiKey).toBe('sk-1');
+    });
+
+    it('wraps failures in a real Error', () => {
+      mockDb.getAllMcpServers.mockImplementation(() => {
+        throw new Error('store down');
+      });
+      expect(() => mcp.exportServersJson()).toThrow('Failed to export MCP servers');
     });
   });
 });

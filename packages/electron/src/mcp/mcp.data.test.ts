@@ -158,10 +158,22 @@ describe('mcp.data CRUD (settings store `mcpServers` field)', () => {
     expect(mcpData.getMcpServer(created.id)?.env).toBeUndefined();
   });
 
-  it('updateMcpServer clears apiKey when passed undefined', () => {
+  it('updateMcpServer keeps existing apiKey when input apiKey is undefined', () => {
     const created = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
     mcpData.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', enabled: true });
+    expect(mcpData.getMcpServer(created.id)?.apiKey).toBe('sk-1');
+  });
+
+  it('updateMcpServer clears apiKey when passed empty string', () => {
+    const created = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
+    mcpData.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', apiKey: '', enabled: true });
     expect(mcpData.getMcpServer(created.id)?.apiKey).toBeUndefined();
+  });
+
+  it('updateMcpServer replaces apiKey when passed a non-empty string', () => {
+    const created = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
+    mcpData.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-2', enabled: true });
+    expect(mcpData.getMcpServer(created.id)?.apiKey).toBe('sk-2');
   });
 
   it('omitted args/headers load as undefined', () => {

@@ -13,7 +13,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
 } from '@mui/material';
-import type { McpServer, McpTransportType, NewMcpServerInput } from '../../types';
+import type { McpServerView, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
@@ -23,7 +23,7 @@ import { parseCommandLine, formatCommandLine } from '@lrd-chat/shared/commandLin
 import { parseMcpServerConfigJson, serializeSingleServerJson, type ParsedMcpServerConfig } from '@lrd-chat/shared/mcpConfigJson';
 
 /** The stdio command line for a server (command + explicit args). */
-const commandFor = (server: McpServer | null): string =>
+const commandFor = (server: McpServerView | null): string =>
   server ? [server.command ?? '', ...(server.args ?? [])].join(' ').trim() : '';
 
 /** Builds a `{key, value}` row list from a record, for KeyValueRows prefill. */
@@ -32,7 +32,7 @@ const rowsFromRecord = (record: Record<string, string> | undefined): Array<{ key
 
 interface McpServerFormProps {
   onClose: () => void;
-  server: McpServer | null;
+  server: McpServerView | null;
 }
 
 type FormMode = 'visual' | 'json';
@@ -66,7 +66,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const [url, setUrl] = useState(server?.url ?? '');
   const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.env));
   const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.headers));
-  const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
+  const [apiKey, setApiKey] = useState('');
   const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
   // Per-server per-turn tool-call limit (0 = unlimited). String state; an
   // absent server value (add mode, or a pre-v8 row) prefills the default 8.
@@ -95,7 +95,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setUrl(server?.url ?? '');
     setEnvRows(rowsFromRecord(server?.env));
     setHeaderRows(rowsFromRecord(server?.headers));
-    setApiKey(server?.apiKey ?? '');
+    setApiKey('');
     setAllowAttachments(server?.allowAttachments !== false);
     setMaxToolCalls(String(server?.maxToolCalls ?? 8));
     setTimeoutInput(server?.timeout !== undefined ? String(server.timeout) : '');
@@ -416,7 +416,11 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
                     autoComplete="off"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    helperText="Sent as Authorization: Bearer <key> on every request."
+                    helperText={
+                      server?.hasApiKey
+                        ? 'A key is already set. Leave blank to keep it, or enter a new key to replace it. Sent as Authorization: Bearer <key> on every request.'
+                        : 'Sent as Authorization: Bearer <key> on every request.'
+                    }
                   />
                   <KeyValueRows
                     rows={headerRows}

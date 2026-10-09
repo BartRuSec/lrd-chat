@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
-import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrd-chat/shared/constants';
@@ -157,14 +157,16 @@ const lrdChatApi = {
   abortStream: (sessionId: string): void =>
     ipcRenderer.send('ai:abortStream', { sessionId }),
   // MCP (Model Context Protocol) server management.
-  mcpList: (): Promise<McpServer[]> =>
+  mcpList: (): Promise<McpServerView[]> =>
     ipcRenderer.invoke('mcp:list'),
-  mcpAdd: (input: NewMcpServerInput): Promise<McpServer> =>
+  mcpAdd: (input: NewMcpServerInput): Promise<McpServerView> =>
     ipcRenderer.invoke('mcp:add', input),
-  mcpImport: (contents: string): Promise<McpServer[]> =>
+  mcpImport: (contents: string): Promise<McpServerView[]> =>
     ipcRenderer.invoke('mcp:import', contents),
-  mcpUpdate: (id: string, input: NewMcpServerInput): Promise<McpServer> =>
+  mcpUpdate: (id: string, input: NewMcpServerInput): Promise<McpServerView> =>
     ipcRenderer.invoke('mcp:update', id, input),
+  mcpExport: (): Promise<string> =>
+    ipcRenderer.invoke('mcp:export'),
   mcpDelete: (id: string): Promise<void> =>
     ipcRenderer.invoke('mcp:delete', id),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>

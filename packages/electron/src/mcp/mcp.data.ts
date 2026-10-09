@@ -46,14 +46,16 @@ export const addMcpServer = (input: NewMcpServerInput): McpServer => {
 /**
  * Updates every mutable field of an MCP server (full-record replace — covers
  * type switches stdio↔http because the dialog sends the complete config).
- * Returns the refreshed record, or `null` for unknown ids (so the IPC
+ * API key resolution: `undefined` → keep existing, `''` → clear, non-empty →
+ * set. Returns the refreshed record, or `null` for unknown ids (so the IPC
  * handler can surface a clean "not found" error).
  */
 export const updateMcpServer = (id: string, input: NewMcpServerInput): McpServer | null => {
   const current = readStoredMcpServers();
   const index = current.findIndex((s) => s.id === id);
   if (index === -1) return null;
-  const updated = toStored(input, id, current[index].createdAt, Date.now());
+  const resolvedApiKey = input.apiKey === undefined ? current[index].apiKey : input.apiKey || undefined;
+  const updated = toStored({ ...input, apiKey: resolvedApiKey }, id, current[index].createdAt, Date.now());
   // A FRESH array — never mutate the one read() handed back (it may be the
   // store's live reference).
   writeStoredMcpServers(current.map((s, i) => (i === index ? updated : s)));

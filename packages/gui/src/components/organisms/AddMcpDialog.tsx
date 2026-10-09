@@ -1,5 +1,5 @@
 import React from 'react';
-import type { McpServer } from '../../types';
+import type { McpServerView } from '../../types';
 import McpServerForm from './McpServerForm';
 
 interface AddMcpDialogProps {
@@ -9,7 +9,7 @@ interface AddMcpDialogProps {
    * `null`/absent → add mode; a server record → edit mode (fields prefilled
    * from the record; Save persists via `mcpUpdate` and re-connects).
    */
-  server?: McpServer | null;
+  server?: McpServerView | null;
 }
 
 /**

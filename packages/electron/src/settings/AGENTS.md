@@ -105,6 +105,16 @@ invalidates nothing).
   connection" button, before any `settings:update`.
 
 ## Known gotchas
+- **Linux `basic_text` safeStorage backend:** on Linux distributions where
+  the `libsecret` (GNOME Keyring / KWallet) backend is unavailable,
+  `safeStorage` falls back to `basic_text` — which XORs the key with a
+  process-local value and stores it in `apikey.enc` with NO real encryption.
+  The file is still `mode: 0o600`, but any local user who can read the
+  `userData` directory can recover the key. This is an Electron platform
+  limitation, not an app bug; the app cannot detect or work around it.
+  Documented here because `safeStorage` is the sole encryption layer for the
+  backend API key (and, by extension, for any future secret this module
+  owns).
 - Both `settings.data.ts`'s `getStore()` and this file's `getApiKeyFile()`
   are LAZY singletons/callers: the electron-store `Store` constructor and
   `getDbDir()` resolve `app.getPath('userData')` immediately, and this module

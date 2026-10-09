@@ -10,10 +10,9 @@ import {
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
-import type { McpServer, McpServerStatus } from '../../types';
+import type { McpServerView, McpServerStatus } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { useUiStore } from '../../stores/uiStore';
-import { serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 import AddMcpDialog from './AddMcpDialog';
 import McpServerRow from '../molecules/McpServerRow';
 import SettingsSection from '../atoms/SettingsSection';
@@ -34,10 +33,10 @@ const McpServersSection: React.FC = () => {
   const showToast = useUiStore((s) => s.showToast);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<McpServer | null>(null);
+  const [editing, setEditing] = useState<McpServerView | null>(null);
 
   const handleExport = async (): Promise<void> => {
-    const json = serializeAllServersJson(servers);
+    const json = await eventsChannel().mcpExport();
     await eventsChannel().saveTextFile(json, 'mcp-servers.json');
   };
 

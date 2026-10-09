@@ -1,18 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import AddMcpDialog from './AddMcpDialog';
-import type { McpServer } from '../../types';
+import type { McpServerView } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 
 const mockOnClose = vi.fn();
 
-const editServer: McpServer = {
+const editServer: McpServerView = {
   id: 'srv-edit',
   name: 'Seeded',
   type: 'stdio',
   command: 'node seeded.js',
   enabled: true,
   allowAttachments: true,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };

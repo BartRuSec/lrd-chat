@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useMcp } from './useMcp';
 import { useUiStore } from '../stores/uiStore';
-import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
+import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types';
 import { setEventsChannel, emitDataChanged } from '../test/eventsChannel';
 
 const mockMcpList = vi.fn();
@@ -14,12 +14,13 @@ const mockMcpSetEnabled = vi.fn();
 const mockMcpConnect = vi.fn();
 const mockMcpImport = vi.fn();
 
-const server: McpServer = {
+const server: McpServerView = {
   id: 's1',
   name: 'Echo',
   type: 'stdio',
   command: 'node echo.js',
   enabled: true,
+  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -36,7 +37,7 @@ const flushPromises = (): Promise<void> => new Promise((resolve) => setTimeout(r
  * mounted hooks re-read list + status, and the next `mcp:list` / `mcp:status`
  * answers with `servers` / `statuses`.
  */
-const emitMcp = async (servers: McpServer[], statuses: McpServerStatus[]): Promise<void> => {
+const emitMcp = async (servers: McpServerView[], statuses: McpServerStatus[]): Promise<void> => {
   mockMcpList.mockResolvedValue(servers);
   mockMcpStatus.mockResolvedValue(statuses);
   await act(async () => {
@@ -47,7 +48,7 @@ const emitMcp = async (servers: McpServer[], statuses: McpServerStatus[]): Promi
 
 describe('useMcp (mcp fetch hook)', () => {
   /** Renders the hook with seeded list + status and waits for the mount fetch to land. */
-  const renderMcp = async (servers: McpServer[], statuses: McpServerStatus[]) => {
+  const renderMcp = async (servers: McpServerView[], statuses: McpServerStatus[]) => {
     mockMcpList.mockResolvedValue(servers);
     mockMcpStatus.mockResolvedValue(statuses);
     const rendered = renderHook(() => useMcp());

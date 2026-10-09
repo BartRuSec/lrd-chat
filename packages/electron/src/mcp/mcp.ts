@@ -1,6 +1,6 @@
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
-import { parseAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
-import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types.js';
+import { parseAllServersJson, serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
+import type { McpServer, McpServerStatus, McpServerView, NewMcpServerInput } from '../types.js';
 import {
   getAllMcpServers,
   addMcpServer,
@@ -32,6 +32,12 @@ import { notifyChanged } from '../ipc/ipc.notify.js';
 const validationErrorMessage = (errors: Record<string, string | undefined>): string =>
   Object.values(errors).filter((v): v is string => Boolean(v)).join('; ');
 
+/** Strips the API key and replaces it with a presence flag — the renderer never sees the key. */
+const toServerView = (server: McpServer): McpServerView => {
+  const { apiKey, ...rest } = server;
+  return { ...rest, hasApiKey: Boolean(apiKey) };
+};
+
 /**
  * Top-level shape guard before the field-level `validateMcpServerInput` —
  * a non-object (null, string, number, array) would otherwise reach the
@@ -42,15 +48,15 @@ const validationErrorMessage = (errors: Record<string, string | undefined>): str
 const isServerInputObject = (input: unknown): input is NewMcpServerInput =>
   typeof input === 'object' && input !== null && !Array.isArray(input);
 
-export const listServers = (): McpServer[] => {
+export const listServers = (): McpServerView[] => {
   try {
-    return getAllMcpServers();
+    return getAllMcpServers().map(toServerView);
   } catch (error) {
     throw new Error(`Failed to list MCP servers: ${error}`);
   }
 };
 
-export const addServer = (input: NewMcpServerInput): McpServer => {
+export const addServer = (input: NewMcpServerInput): McpServerView => {
   if (!isServerInputObject(input)) {
     throw new Error('Invalid MCP server config: input must be an object');
   }
@@ -68,13 +74,13 @@ export const addServer = (input: NewMcpServerInput): McpServer => {
         console.error('Failed to connect MCP server:', error);
       });
     }
-    return server;
+    return toServerView(server);
   } catch (error) {
     throw new Error(`Failed to add MCP server: ${error}`);
   }
 };
 
-export const updateServer = async (id: string, input: NewMcpServerInput): Promise<McpServer> => {
+export const updateServer = async (id: string, input: NewMcpServerInput): Promise<McpServerView> => {
   if (!isServerInputObject(input)) {
     throw new Error('Invalid MCP server config: input must be an object');
   }
@@ -97,7 +103,7 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
         console.error('Failed to connect MCP server:', error);
       });
     }
-    return updated;
+    return toServerView(updated);
   } catch (error) {
     throw new Error(`Failed to update MCP server: ${error}`);
   }
@@ -185,7 +191,7 @@ const uniqueServerName = (name: string, taken: Set<string>): string => {
  * `enabled` is never read from the document (portable config never toggles
  * connection state — the parser's invariant).
  */
-export const importServers = (contents: string): McpServer[] => {
+export const importServers = (contents: string): McpServerView[] => {
   const parsed = parseAllServersJson(contents);
   if (!parsed.ok) {
     throw new Error(`Failed to import MCP servers: ${parsed.error}`);
@@ -226,7 +232,7 @@ export const importServers = (contents: string): McpServer[] => {
         console.error('Failed to connect MCP server:', error);
       });
     }
-    return imported;
+    return imported.map(toServerView);
   } catch (error) {
     // All-or-nothing: roll back every entry this import already persisted,
     // so a persistence failure mid-way imports nothing (and connects
@@ -244,6 +250,15 @@ export const importServers = (contents: string): McpServer[] => {
   }
 };
 
+/** Serializes all servers (including API keys) for export — runs in the main process so the renderer never holds the keys. */
+export const exportServersJson = (): string => {
+  try {
+    return serializeAllServersJson(getAllMcpServers());
+  } catch (error) {
+    throw new Error(`Failed to export MCP servers: ${error}`);
+  }
+};
+
 export const MCP_EVENTS = [
   { channel: 'mcp:list', handler: listServers },
   { channel: 'mcp:add', handler: addServer },
@@ -253,6 +268,7 @@ export const MCP_EVENTS = [
   { channel: 'mcp:setEnabled', handler: setServerEnabled },
   { channel: 'mcp:status', handler: getServerStatuses },
   { channel: 'mcp:connect', handler: connectServer },
+  { channel: 'mcp:export', handler: exportServersJson },
 ] as const;
 
 export { mcpManager } from './mcp.manager.js';

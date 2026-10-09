@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { McpServer, McpServerStatus, NewMcpServerInput } from '../types';
+import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types';
 import { useUiStore } from '../stores/uiStore';
 import { eventsChannel, subscribeDataChanged } from '../utils/eventsChannel';
 
@@ -15,7 +15,7 @@ import { eventsChannel, subscribeDataChanged } from '../utils/eventsChannel';
  */
 
 interface McpData {
-  servers: McpServer[];
+  servers: McpServerView[];
   statuses: Map<string, McpServerStatus>;
 }
 

@@ -335,6 +335,9 @@ export interface McpServer {
   updatedAt: number;
 }
 
+/** What the renderer receives for an MCP server — `apiKey` is never crossed over IPC. */
+export type McpServerView = Omit<McpServer, 'apiKey'> & { hasApiKey: boolean };
+
 /** Input for creating an MCP server (no id/timestamps — assigned by the DB layer). */
 export type NewMcpServerInput = Omit<McpServer, 'id' | 'createdAt' | 'updatedAt'>;
 
