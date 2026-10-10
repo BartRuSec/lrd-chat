@@ -133,8 +133,9 @@ const DEV_CSP = [
 export const getCsp = (isPackaged: boolean): string => (isPackaged ? PACKAGED_CSP : DEV_CSP);
 
 /**
- * App-level security hardening (F3.2) — installed once at module load, before
- * any window exists, on the single session every window uses:
+ * App-level security hardening (F3.2) — installed once when the app is ready
+ * (`session.defaultSession` throws earlier), before the first window exists,
+ * on the single session every window uses:
  *
  * - Every permission request is denied. Electron 43 routes geolocation
  *   through the unified permission handler ('geolocation' is one of its
@@ -238,10 +239,13 @@ function createWindow(): BrowserWindow {
 // Suppress EGL/GPU errors on macOS (must be called before app.whenReady)
 app.disableHardwareAcceleration();
 
-installAppSecurity();
 installCrashHandlers();
 
 app.whenReady().then(() => {
+  // `session.defaultSession` is unavailable before ready — and this must be in
+  // place before the first window issues its first request.
+  installAppSecurity();
+
   // Clear attachment copies a crashed run left behind. Age-gated, so a second
   // instance running right now keeps its own files.
   sweepStaleWorkspaces();

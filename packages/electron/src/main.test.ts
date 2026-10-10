@@ -47,6 +47,13 @@ vi.mock('./logging/logging.js', () => ({
 const whenReadyResolvers: Array<() => void> = [];
 
 /**
+ * Mirrors real Electron: `session.defaultSession` throws until the app is
+ * ready. Reset on every `app.whenReady()` call (each fresh `main.ts` import),
+ * set when a test resolves it — so an access at module load fails the suite.
+ */
+let appReady = false;
+
+/**
  * A `BrowserWindow` double with a capturing `webContents` — the only
  * window-facing surface the window test needs. `main.ts` does
  * `new BrowserWindow({...})` and `BrowserWindow.getAllWindows()`.
@@ -77,7 +84,15 @@ vi.mock('electron', () => ({
   app: {
     isPackaged: false,
     disableHardwareAcceleration: vi.fn(),
-    whenReady: () => new Promise<void>((resolve) => whenReadyResolvers.push(resolve)),
+    whenReady: () => {
+      appReady = false;
+      return new Promise<void>((resolve) =>
+        whenReadyResolvers.push(() => {
+          appReady = true;
+          resolve();
+        }),
+      );
+    },
     on: mockAppOn,
     quit: mockAppQuit,
   },
@@ -85,9 +100,12 @@ vi.mock('electron', () => ({
   ipcMain: { on: vi.fn(), handle: vi.fn() },
   shell: { openExternal: vi.fn() },
   session: {
-    defaultSession: {
-      setPermissionRequestHandler: mockSetPermissionRequestHandler,
-      webRequest: { onHeadersReceived: mockOnHeadersReceived },
+    get defaultSession() {
+      if (!appReady) throw new TypeError('Session can only be received when app is ready');
+      return {
+        setPermissionRequestHandler: mockSetPermissionRequestHandler,
+        webRequest: { onHeadersReceived: mockOnHeadersReceived },
+      };
     },
   },
 }));
@@ -297,8 +315,13 @@ describe('app security hardening (F3.2)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.resetModules();
-    // `main.ts` registers the security handlers during import.
+    // `main.ts` installs the security handlers once the app is ready —
+    // NOT at import (`session.defaultSession` throws before that).
     await import('./main.js');
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
   });
 
   it('denies every permission request — including geolocation, which Electron 43 routes through the unified handler', () => {

@@ -188,11 +188,21 @@ const isDebugSettingOn = (): boolean => {
 /** The logger level: `debug` in dev or with the debug setting on, else `info`. */
 export const resolveLogLevel = (): string => (isDevelopment() || isDebugSettingOn() ? 'debug' : 'info');
 
+/**
+ * ANSI colour per level for the dev console. Hand-rolled instead of
+ * `winston.format.colorize()`: that throws (`colors[undefined] is not a
+ * function`) for this logger's custom levels unless colours are registered,
+ * and it pulls in `@colors/colors`, which does not survive bundling.
+ */
+const LEVEL_COLORS: Record<string, string> = { error: '31', warn: '33', info: '32', debug: '36' };
+
 /** The readable dev-console line: `timestamp level (scope) message {meta}`. */
 const consoleLine = (info: Record<string, unknown>): string => {
   const { level, message, scope, timestamp, ...rest } = info;
   const meta = Object.keys(rest).length > 0 ? ` ${JSON.stringify(rest)}` : '';
-  return `${timestamp} ${String(level)} (${String(scope ?? 'app')}) ${message}${meta}`;
+  const color = LEVEL_COLORS[String(level)];
+  const levelText = color ? `\u001b[${color}m${String(level)}\u001b[39m` : String(level);
+  return `${timestamp} ${levelText} (${String(scope ?? 'app')}) ${message}${meta}`;
 };
 
 /**
@@ -210,7 +220,7 @@ export const createLogger = (scope: string): winston.Logger => {
   // Shared prefix: timestamp → error flattening → redaction → scope stamp.
   // Each transport appends its own presentation format (json / console).
   const shared = [
-    winston.format.timestamp({ format: 'iso' }),
+    winston.format.timestamp(),
     winston.format.errors({ stack: true }),
     redact(),
     makeFormat((info) => {
@@ -236,7 +246,7 @@ export const createLogger = (scope: string): winston.Logger => {
   if (isDevelopment()) {
     transports.push(
       new winston.transports.Console({
-        format: winston.format.combine(...shared, winston.format.colorize(), winston.format.printf(consoleLine)),
+        format: winston.format.combine(...shared, winston.format.printf(consoleLine)),
       }),
     );
   }
