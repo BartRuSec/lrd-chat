@@ -8,5 +8,5 @@
       "@lrd-chat/electron/*": ["../electron/src/*"]
     }
   },
-  "include": ["src/**/*", "../shared/src/**/*"]
+  "include": ["src/**/*", "e2e/**/*", "../shared/src/**/*"]
 }

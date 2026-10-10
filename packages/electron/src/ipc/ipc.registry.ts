@@ -20,14 +20,16 @@ const log = createLogger('ipc');
 
 /**
  * One channel's name paired with the module function that implements it.
- * `handler` is deliberately untyped beyond `unknown[] -> unknown` — each
- * event comes from a different module function with its own real signature,
- * and that signature is already enforced where the function is defined.
+ * `handler` is deliberately untyped beyond `never[] -> unknown` — each event
+ * comes from a different module function with its own real signature, and
+ * that signature is already enforced where the function is defined.
+ * `never[]` (not `any[]`) keeps both directions type-safe: any module
+ * handler, whatever its real parameter types, is assignable here, and the
+ * `ipcMain.handle` rest args still flow through at the call site.
  */
 export interface IpcEvent {
   channel: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  handler: (...args: any[]) => unknown;
+  handler: (...args: never[]) => unknown;
 }
 
 /**
@@ -92,7 +94,10 @@ export const registerEvents = (events: readonly IpcEvent[]): void => {
       if (!isTrustedSenderFrame(event)) {
         throw new Error(`IPC request from untrusted sender frame (channel: ${channel})`);
       }
-      return handler(...args);
+      // `args` is `any[]` per Electron's `ipcMain.handle` typing — this cast
+      // is the one escape hatch for the untyped `never[]` bag; each handler's
+      // real signature is already enforced where the module function lives.
+      return (handler as (...a: unknown[]) => unknown)(...args);
     });
   }
 };

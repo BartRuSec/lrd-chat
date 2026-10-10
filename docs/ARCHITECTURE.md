@@ -89,7 +89,7 @@ webPreferences: {
 
 ### Components
 
-Components live under `packages/gui/src/components/` in Atomic-Design tiers: `atoms/` → `molecules/` → `organisms/` → `layouts/`, composing downward only. `templates/` and `pages/` exist as README stubs only. The app's single page **`src/App.tsx` stays at the root** — it wires `stores/` + `hooks/` + `theme`, and moving it down would churn every relative import for no user-facing gain.
+Components live under `packages/gui/src/components/` in Atomic-Design tiers: `atoms/` → `molecules/` → `organisms/` → `layouts/`, composing downward only (lint-enforced in the root `eslint.config.mjs` — see [IPC Bridge](#ipc-bridge)). `templates/` and `pages/` exist as README stubs only. The app's single page **`src/App.tsx` stays at the root** — it wires `stores/` + `hooks/` + `theme`, and moving it down would churn every relative import for no user-facing gain.
 
 **The per-component catalog — purpose, props, consumers, test file — is [`packages/gui/COMPONENTS.md`](../packages/gui/COMPONENTS.md). Read that, not this file, to find a component.**
 
@@ -264,6 +264,8 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 - Preload uses `ipcRenderer.invoke()` (returns value) or `ipcRenderer.send()` (streaming events)
 - Main uses `ipcMain.handle()` (for invoke) or `ipcMain.on()` (for streaming)
 - Streaming uses event-based IPC with cleanup functions: `ipcRenderer.on()` + `removeListener`
+
+**Import boundaries (lint-enforced since F4.1, warn mode — starting-point violations in `ctx/arch-debt/baseline-F4.1.md`):** the root `eslint.config.mjs` encodes three of them — GUI code must not import the electron package (the renderer talks to main only through `window.electron`; the two TYPE-ONLY re-exports in `packages/gui/src/types/index.ts` are the accepted exception until they move to `@lrd-chat/shared` in F4.4/F4.5); inside electron, from outside a module folder only the entry `<m>.ts` and `*.types.ts` may be imported (`db/` exception: `db.ts` + `transaction.ts` together form its data-access surface); Atomic Design tiers compose downward only. `modules` → `ipc/` is deliberately NOT enforced yet — F4.2 breaks that cycle (notifier moves to a leaf) before the rule goes on.
 
 ### IPC Channels
 
