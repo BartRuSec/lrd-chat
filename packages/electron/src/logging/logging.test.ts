@@ -20,7 +20,7 @@ vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => mockLogsDir) },
 }));
 
-const { createLogger, redact, LOG_LEVELS } = await import('./logging.js');
+const { createLogger, redact, flushLoggers, LOG_LEVELS } = await import('./logging.js');
 
 const SK_KEY = 'sk-0123456789abcdef0123456789abcdef';
 
@@ -196,5 +196,36 @@ describe('createLogger()', () => {
       const reset = await import('./logging.js');
       expect(reset.resolveLogLevel()).toBe('info');
     }
+  });
+});
+
+describe('flushLoggers()', () => {
+  /** The rotating log file for today in the mocked logs dir (synchronous read). */
+  const readLogFile = (): string => {
+    const file = path.join(mockLogsDir, `lrd-chat-${todayStamp()}.log`);
+    if (!fs.existsSync(file)) throw new Error(`log file not created: ${file}`);
+    return fs.readFileSync(file, 'utf8');
+  };
+
+  it('guarantees buffered lines are on disk — no tick-sleep race (the exit-path drain)', async () => {
+    const log = createLogger('unit-flush-drain');
+    log.info('drain me');
+    await flushLoggers();
+
+    // No `setTimeout` here on purpose: `finish` was awaited, so the line is
+    // on disk the moment the flush resolves.
+    expect(readLogFile()).toContain('drain me');
+  });
+
+  it('is idempotent and terminal — a second flush resolves, and the logger can no longer write', async () => {
+    const log = createLogger('unit-flush-twice');
+    log.info('first line');
+    await flushLoggers();
+    await expect(flushLoggers()).resolves.toBeUndefined();
+
+    // Closing the transport is terminal: this line never reaches the file.
+    log.info('must not appear');
+    expect(readLogFile()).toContain('first line');
+    expect(readLogFile()).not.toContain('must not appear');
   });
 });

@@ -1,16 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 
 /**
  * The app-quit cleanup in `main.ts`'s `before-quit` handler (F2.3):
  * preventDefault once → abort all turns → bounded `disconnectAll` →
- * embeddings worker shutdown → sweep → `closeDb` → `app.quit`.
+ * embeddings worker shutdown → sweep → `closeDb` → flush logs (F3.6b) →
+ * `app.quit`; the F3.6b crash handlers (process/app level) and the
+ * `did-fail-load` webContents handler; and the F3.2 security hardening.
  * `main.ts` is re-imported fresh per test (`vi.resetModules()`) because the
  * handler's "preventDefault only once" state lives at module level; every
  * mocked dependency is a module-level `vi.fn` so the mock factories re-run
  * against the same fn objects and call-order assertions survive the
- * re-import. `app.whenReady` never resolves, so the startup body (window
- * creation, auto-connects, recovery) must not run under test — only the
- * `before-quit` registration matters here.
+ * re-import. `app.whenReady` stays pending except in the window test, which
+ * resolves it on demand so the startup body (window creation) runs there —
+ * elsewhere only the listener registrations matter.
  */
 
 const mockAbortAllTurns = vi.fn();
@@ -27,21 +29,59 @@ const mockSetPermissionRequestHandler = vi.fn();
 const mockOnHeadersReceived = vi.fn();
 
 // `main.ts` logs through the F3.6 module logger, not `console` — stub it so
-// the "the failure is logged" assertions target the logger's `error` call.
+// the "the failure is logged" assertions target the logger's `error`/`warn`
+// calls. `flushLoggers` is the F3.6b drain the quit / fatal-exit paths await.
 const mockLogError = vi.fn();
+const mockLogWarn = vi.fn();
+const mockFlushLoggers = vi.fn(() => Promise.resolve());
 vi.mock('./logging/logging.js', () => ({
-  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: mockLogWarn, info: vi.fn(), debug: vi.fn() })),
+  flushLoggers: mockFlushLoggers,
 }));
+
+/**
+ * Resolves `main.ts`'s `app.whenReady()` on demand — the window test needs
+ * the startup body to run (window creation); every other test leaves it
+ * pending (as before, so the startup body must not run there).
+ */
+const whenReadyResolvers: Array<() => void> = [];
+
+/**
+ * A `BrowserWindow` double with a capturing `webContents` — the only
+ * window-facing surface the window test needs. `main.ts` does
+ * `new BrowserWindow({...})` and `BrowserWindow.getAllWindows()`.
+ */
+class MockBrowserWindow {
+  static instances: MockBrowserWindow[] = [];
+  static getAllWindows = vi.fn(() => []);
+  webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn() };
+  on = vi.fn();
+  once = vi.fn();
+  show = vi.fn();
+  loadFile = vi.fn();
+  loadURL = vi.fn();
+  constructor(_options?: unknown) {
+    MockBrowserWindow.instances.push(this);
+  }
+}
+
+// `process` is not mocked: spy on `on` to capture the F3.6b crash handlers
+// `main.ts` registers at import time, and on `exit` so a captured handler
+// can be invoked in a test without killing the Vitest worker.
+const mockProcessOn = vi.spyOn(process, 'on');
+const mockProcessExit = vi.spyOn(process, 'exit').mockImplementation(
+  (() => undefined) as unknown as (code?: string | number | null | undefined) => never,
+);
 
 vi.mock('electron', () => ({
   app: {
     isPackaged: false,
     disableHardwareAcceleration: vi.fn(),
-    whenReady: () => new Promise(() => {}),
+    whenReady: () => new Promise<void>((resolve) => whenReadyResolvers.push(resolve)),
     on: mockAppOn,
     quit: mockAppQuit,
   },
-  BrowserWindow: { getAllWindows: vi.fn(() => []) },
+  BrowserWindow: MockBrowserWindow,
   ipcMain: { on: vi.fn(), handle: vi.fn() },
   shell: { openExternal: vi.fn() },
   session: {
@@ -67,7 +107,20 @@ vi.mock('./mcp/mcp.js', () => ({
 }));
 vi.mock('./embeddings/embeddings.js', () => ({ shutdown: mockShutdownEmbeddings }));
 
-const { MCP_DISCONNECT_TIMEOUT_MS, getCsp } = await import('./main.js');
+/**
+ * `main.ts` (F3.6b) registers REAL `process` listeners at import time. The
+ * initial import (below) does so before the first `vi.clearAllMocks()` can
+ * wipe the spy's call history, so its registrations are remembered here for
+ * the `afterEach` that removes them (see below).
+ */
+let initialProcessRegistrations: Array<[string, unknown]> = [];
+
+const { MCP_DISCONNECT_TIMEOUT_MS, LOG_FLUSH_TIMEOUT_MS, getCsp } = await import('./main.js');
+
+// Remember the initial import's REAL `process` listener registrations (see above).
+initialProcessRegistrations = mockProcessOn.mock.calls
+  .filter((call) => call[0] === 'uncaughtException' || call[0] === 'unhandledRejection')
+  .map((call) => [String(call[0]), call[1]]);
 
 type BeforeQuitListener = (event: { preventDefault: ReturnType<typeof vi.fn> }) => void;
 
@@ -75,6 +128,46 @@ const getBeforeQuitHandler = (): BeforeQuitListener => {
   const registration = mockAppOn.mock.calls.find((call: unknown[]) => call[0] === 'before-quit');
   if (!registration) throw new Error('before-quit handler not registered');
   return registration[1] as BeforeQuitListener;
+};
+
+/**
+ * `main.ts` (F3.6b) registers REAL `process` listeners at import time. Remove
+ * the ones each import captured, so a genuine uncaught exception in this
+ * worker is still reported by Vitest instead of being swallowed by the app's
+ * fatal-exit handler. `initialProcessRegistrations` covers the import that
+ * happened before the first `vi.clearAllMocks()` (see its declaration above).
+ */
+afterEach(() => {
+  const registrations = [...mockProcessOn.mock.calls, ...initialProcessRegistrations];
+  for (const [event, handler] of registrations) {
+    if (event === 'uncaughtException' || event === 'unhandledRejection') {
+      process.removeListener(event, handler as NodeJS.UncaughtExceptionListener);
+    }
+  }
+});
+
+/**
+ * The `process` spies are worker globals, not module state — restore them
+ * when this file is done so a later test file in the same worker gets the
+ * REAL `process.on` / `process.exit` back.
+ */
+afterAll(() => {
+  mockProcessOn.mockRestore();
+  mockProcessExit.mockRestore();
+});
+
+type ProcessListener = (...args: unknown[]) => void;
+
+const getProcessHandler = (event: 'uncaughtException' | 'unhandledRejection'): ProcessListener => {
+  const registration = mockProcessOn.mock.calls.find((call) => call[0] === event);
+  if (!registration) throw new Error(`${event} handler not registered`);
+  return registration[1] as ProcessListener;
+};
+
+const getAppHandler = (event: string): ProcessListener => {
+  const registration = mockAppOn.mock.calls.find((call: unknown[]) => call[0] === event);
+  if (!registration) throw new Error(`${event} handler not registered`);
+  return registration[1] as ProcessListener;
 };
 
 /** One macrotask tick — every step of the cleanup chain resolves on microtasks. */
@@ -86,12 +179,13 @@ describe('before-quit cleanup (F2.3)', () => {
     // `clearAllMocks` keeps implementations — restore the defaults explicitly.
     mockDisconnectAll.mockResolvedValue(undefined);
     mockShutdownEmbeddings.mockImplementation(() => {});
+    mockFlushLoggers.mockImplementation(() => Promise.resolve());
     vi.resetModules();
     // `main.ts` registers its listeners during import.
     await import('./main.js');
   });
 
-  it('prevents the default quit, then runs the cleanup in order: abort turns → disconnectAll → worker shutdown → sweep → closeDb → quit', async () => {
+  it('prevents the default quit, then runs the cleanup in order: abort turns → disconnectAll → worker shutdown → sweep → closeDb → flush logs → quit', async () => {
     const handler = getBeforeQuitHandler();
     const event = { preventDefault: vi.fn() };
 
@@ -106,6 +200,7 @@ describe('before-quit cleanup (F2.3)', () => {
       mockShutdownEmbeddings,
       mockSweepWorkspace,
       mockCloseDb,
+      mockFlushLoggers,
       mockAppQuit,
     ].map(callOrder);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -260,5 +355,128 @@ describe('app security hardening (F3.2)', () => {
       expect(parseCsp(csp)['font-src']).toBe("'self'");
     }
     expect(parseCsp(packaged)['connect-src']).toBe("'self'");
+  });
+});
+
+/**
+ * Crash handlers (F3.6b): `uncaughtException` / `unhandledRejection` (process
+ * level) and `render-process-gone` / `child-process-gone` (app level) are
+ * registered at import time and routed through the module logger. The fatal
+ * handlers exit 1 only AFTER the logger flush; the flush is bounded so a
+ * wedged transport cannot hold the exit hostage.
+ */
+describe('crash handlers (F3.6b)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mockFlushLoggers.mockImplementation(() => Promise.resolve());
+    whenReadyResolvers.length = 0;
+    vi.resetModules();
+    // `main.ts` registers its listeners during import.
+    await import('./main.js');
+  });
+
+  it('uncaughtException: logs through the logger and exits 1 only AFTER the logger flush', async () => {
+    const handler = getProcessHandler('uncaughtException');
+    const error = new Error('fatal kaboom');
+
+    handler(error);
+    await flush();
+
+    expect(mockLogError).toHaveBeenCalledWith('Fatal uncaught exception — exiting:', error);
+    expect(mockFlushLoggers).toHaveBeenCalledTimes(1);
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+    // The exit is strictly AFTER the flush resolved — otherwise the crash
+    // log lines would still be in the transport buffer and lost with them.
+    const flushOrder = mockFlushLoggers.mock.invocationCallOrder[0];
+    const exitOrder = mockProcessExit.mock.invocationCallOrder[0];
+    if (flushOrder === undefined || exitOrder === undefined) throw new Error('flush or exit was not called');
+    expect(flushOrder).toBeLessThan(exitOrder);
+  });
+
+  it('unhandledRejection: logs the reason through the logger and exits 1 only AFTER the logger flush', async () => {
+    const handler = getProcessHandler('unhandledRejection');
+    const reason = new Error('rejection kaboom');
+
+    handler(reason, Promise.resolve());
+    await flush();
+
+    expect(mockLogError).toHaveBeenCalledWith('Fatal unhandled promise rejection — exiting:', reason);
+    expect(mockProcessExit).toHaveBeenCalledWith(1);
+  });
+
+  it('a wedged logger flush does not hold the fatal exit hostage — bounded by LOG_FLUSH_TIMEOUT_MS', async () => {
+    mockFlushLoggers.mockImplementation(() => new Promise(() => {})); // never settles
+    vi.useFakeTimers();
+    try {
+      const handler = getProcessHandler('uncaughtException');
+      handler(new Error('fatal kaboom'));
+      expect(mockProcessExit).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(LOG_FLUSH_TIMEOUT_MS);
+
+      expect(mockProcessExit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('render-process-gone: logs the reason and exit code (the app-level listener also gets the webContents)', () => {
+    const handler = getAppHandler('render-process-gone');
+
+    handler({}, {}, { reason: 'crashed', exitCode: 134 });
+
+    expect(mockLogError).toHaveBeenCalledWith('Renderer process gone:', { reason: 'crashed', exitCode: 134 });
+  });
+
+  it('child-process-gone: logs the process type, reason and exit code (the embeddings utility worker lands here)', () => {
+    const handler = getAppHandler('child-process-gone');
+
+    handler({}, { type: 'Utility', reason: 'crashed', exitCode: 1 });
+
+    expect(mockLogWarn).toHaveBeenCalledWith('Child process gone:', { type: 'Utility', reason: 'crashed', exitCode: 1 });
+  });
+});
+
+/**
+ * `did-fail-load` (F3.6b): registered on the window's `webContents` (BrowserWindow
+ * does not re-declare the event in the Electron typings) and logging the URL
+ * that ACTUALLY failed — the event's `validatedURL` — so a packaged build
+ * logs the bundled `file://` path, not the dev-server URL.
+ */
+describe('window load failure (F3.6b)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    whenReadyResolvers.length = 0;
+    MockBrowserWindow.instances.length = 0;
+    vi.resetModules();
+    // `main.ts` registers its listeners during import.
+    await import('./main.js');
+  });
+
+  it('logs the URL that actually failed (validatedURL) — the packaged file:// path, not the dev server', async () => {
+    // Let the (mocked) app become ready so the startup body creates the window.
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
+
+    const win = MockBrowserWindow.instances[MockBrowserWindow.instances.length - 1];
+    if (!win) throw new Error('window was not created');
+    const registration = win.webContents.on.mock.calls.find((call) => call[0] === 'did-fail-load');
+    if (!registration) throw new Error('did-fail-load handler not registered');
+    const listener = registration[1] as (
+      _event: unknown,
+      _errorCode: number,
+      errorDescription: string,
+      validatedURL: string,
+      _isMainFrame: boolean,
+      _frameProcessId: number,
+      _frameRoutingId: number,
+    ) => void;
+
+    const packagedUrl = 'file:///Applications/LRD%20Chat.app/Contents/Resources/gui/dist/index.html';
+    listener({}, -108, 'ERR_FAILED', packagedUrl, true, 1, 2);
+
+    expect(mockLogError).toHaveBeenCalledWith('Failed to load:', { url: packagedUrl, errorDescription: 'ERR_FAILED' });
   });
 });

@@ -49,6 +49,10 @@ import DailyRotateFile from 'winston-daily-rotate-file';
  * before the path resolves, or a unit test with a bare `electron` mock),
  * the file transport is dropped and the logger is console-only (dev) or a
  * no-op — logging must never crash the module that imports it.
+ *
+ * Created loggers are kept in a module-level set so `flushLoggers()` (the
+ * quit / fatal-exit drain, F3.6b) can close every file transport at once —
+ * winston has no global flush, and each scope owns its own transports.
  */
 
 /** The four log levels, most severe first. */
@@ -191,6 +195,12 @@ const consoleLine = (info: Record<string, unknown>): string => {
 };
 
 /**
+ * Every logger created by `createLogger` — retained so `flushLoggers` can
+ * reach them all (see the module doc).
+ */
+const allLoggers = new Set<winston.Logger>();
+
+/**
  * Creates the winston logger for one module scope — the ONLY way main
  * modules obtain a logger (see the module doc for output, levels and
  * redaction). Arrow function per repo convention.
@@ -229,5 +239,42 @@ export const createLogger = (scope: string): winston.Logger => {
       }),
     );
   }
-  return winston.createLogger({ levels: { ...LOG_LEVELS }, level: resolveLogLevel(), transports });
+  const logger = winston.createLogger({ levels: { ...LOG_LEVELS }, level: resolveLogLevel(), transports });
+  allLoggers.add(logger);
+  return logger;
+};
+
+/**
+ * Awaits every pending write in the rotating file transports of all loggers
+ * created via `createLogger`: each file transport's stream is ended and its
+ * `finish` awaited, which guarantees the buffered lines are on disk. Closing
+ * is TERMINAL — a transport cannot write after it, so call this only on the
+ * exit paths (`before-quit`, fatal-error exit). The dev console transport
+ * writes synchronously and is skipped. Never rejects: a transport that
+ * cannot be closed is simply skipped — a flush failure must never block
+ * exit.
+ */
+export const flushLoggers = (): Promise<void> => {
+  const fileTransports: DailyRotateFile[] = [];
+  for (const logger of allLoggers) {
+    for (const transport of logger.transports) {
+      if (transport instanceof DailyRotateFile) {
+        fileTransports.push(transport);
+      }
+    }
+  }
+  if (fileTransports.length === 0) return Promise.resolve();
+  return Promise.all(
+    fileTransports.map(
+      (transport) =>
+        new Promise<void>((resolve) => {
+          transport.once('finish', () => resolve());
+          try {
+            transport.close?.();
+          } catch {
+            resolve();
+          }
+        }),
+    ),
+  ).then(() => undefined);
 };

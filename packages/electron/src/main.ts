@@ -12,9 +12,75 @@ import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 import { shutdown as shutdownEmbeddingsWorker } from './embeddings/embeddings.js';
-import { createLogger } from './logging/logging.js';
+import { createLogger, flushLoggers } from './logging/logging.js';
 
 const log = createLogger('main');
+
+/**
+ * Crash handlers (F3.6b) — installed once at module load, before
+ * `app.whenReady()`, so they are in place for the whole life of the process.
+ *
+ * Every report goes through the module logger, so redaction applies to crash
+ * payloads too (an error whose message or stack embeds an API key never
+ * reaches the log file). A fatal error exits the process ONLY after the
+ * logger's async file transport has been flushed — otherwise the very lines
+ * that explain the crash would still sit in the stream buffer and die with
+ * the process. The flush is bounded (see `LOG_FLUSH_TIMEOUT_MS`): a wedged
+ * transport must not hold the app hostage, the same rule as the MCP
+ * disconnect bound in the quit cleanup.
+ */
+
+/** How long quit / fatal exit wait for the logger flush before proceeding. */
+export const LOG_FLUSH_TIMEOUT_MS = 3000;
+
+/**
+ * Awaits `flushLoggers` bounded by `LOG_FLUSH_TIMEOUT_MS` — always resolves:
+ * the flush drains the logger's async file transport, and a wedged transport
+ * must never block quit or fatal exit.
+ */
+const flushLoggersBounded = async (): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, LOG_FLUSH_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([flushLoggers(), bound]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+/** The fatal-error exit path: flush the logger first, then exit. */
+const exitAfterFlush = (code: number): void => {
+  void (async () => {
+    await flushLoggersBounded();
+    process.exit(code);
+  })();
+};
+
+const installCrashHandlers = (): void => {
+  process.on('uncaughtException', (error) => {
+    log.error('Fatal uncaught exception — exiting:', error);
+    exitAfterFlush(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    log.error('Fatal unhandled promise rejection — exiting:', reason);
+    exitAfterFlush(1);
+  });
+  // A renderer process disappeared (any window — this app has one, re-created
+  // on `activate`). The window is broken; reason + exit code say whether it
+  // crashed, was OOM-killed, or failed to launch. (The app-level listener
+  // also receives the window's webContents — unused here, one window only.)
+  app.on('render-process-gone', (_event, _webContents, details) => {
+    log.error('Renderer process gone:', { reason: details.reason, exitCode: details.exitCode });
+  });
+  // A non-renderer child process disappeared. The embeddings worker is this
+  // app's own `utilityProcess` child — it lands here (expected when the quit
+  // cleanup hard-kills it, noteworthy otherwise).
+  app.on('child-process-gone', (_event, details) => {
+    log.warn('Child process gone:', { type: details.type, reason: details.reason, exitCode: details.exitCode });
+  });
+};
 
 const iconPath = (name: string): string =>
   app.isPackaged
@@ -149,9 +215,13 @@ function createWindow(): BrowserWindow {
     win.loadURL(VITE_DEV_SERVER_URL);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (win as any).on('did-fail-load', () => {
-    log.info('Failed to load:', VITE_DEV_SERVER_URL);
+  // `did-fail-load` is a `webContents` event — BrowserWindow does not
+  // re-declare it in the Electron typings (which is what the old
+  // `(win as any)` cast worked around). `validatedURL` is the URL that
+  // actually failed: the dev-server URL in dev, the bundled `index.html`'s
+  // `file://` URL when packaged — so the log is right on both load paths.
+  win.webContents.on('did-fail-load', (_event, _errorCode, errorDescription, validatedURL) => {
+    log.error('Failed to load:', { url: validatedURL, errorDescription });
   });
 
   win.once('ready-to-show', () => {
@@ -169,6 +239,7 @@ function createWindow(): BrowserWindow {
 app.disableHardwareAcceleration();
 
 installAppSecurity();
+installCrashHandlers();
 
 app.whenReady().then(() => {
   // Clear attachment copies a crashed run left behind. Age-gated, so a second
@@ -288,10 +359,16 @@ app.on('before-quit', (event) => {
       // teardown itself reaps whatever we could not.
       log.error('Quit cleanup failed:', error);
     } finally {
-      // 4. Final filesystem/DB cleanup, then let the quit actually proceed
-      //    (the re-fired `before-quit` sees `quitting` and passes through).
+      // 4. Final filesystem/DB cleanup.
       sweepWorkspace();
       closeDb();
+      // 5. Flush the logger's async file transport (every module-scope logger
+      //    has its own) before the process goes — a line still in a buffer
+      //    would be lost with it. Bounded: a wedged transport must not hold
+      //    quit hostage (same rule as the MCP disconnect above).
+      await flushLoggersBounded();
+      // 6. Let the quit actually proceed (the re-fired `before-quit` sees
+      //    `quitting` and passes through).
       app.quit();
     }
   })();

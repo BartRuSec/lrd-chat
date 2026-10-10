@@ -25,6 +25,17 @@ module's job; later F3.6 sub-phases route renderer errors here over IPC.
 - `resolveLogDir(): string | null` — `app.getPath('logs')` with the
   directory guaranteed to exist, or `null` when the path is unusable (the
   crash-handler sub-phase places crash dumps next to the rotating logs).
+- `flushLoggers(): Promise<void>` — the exit-path drain (F3.6b): awaits
+  every pending write in the rotating file transports of ALL loggers
+  created via `createLogger` (each scope owns its own transports and
+  winston has no global flush, so `logging.ts` retains every created
+  logger in a module-level set). Each file transport's stream is ended and
+  its `finish` awaited — after the flush resolves, the buffered lines are
+  guaranteed on disk. Closing is TERMINAL (a transport cannot write after
+  it), so call it ONLY on exit paths (`before-quit`, fatal-error exit —
+  `main.ts` wraps it in a bounded wait so a wedged transport cannot hold
+  quit/exit hostage). The dev console transport writes synchronously and
+  is skipped. Never rejects.
 - `resolveLogLevel(): 'debug' | 'info'` — the level a fresh logger gets.
 - `isDevelopment(): boolean` — `NODE_ENV === 'development'`.
 - `LOG_LEVELS` — `{ error, warn, info, debug }` (the only four levels).
@@ -112,5 +123,7 @@ module's job; later F3.6 sub-phases route renderer errors here over IPC.
   `sessions/sessions.category.ts`, `messages/messages.recovery.ts`,
   `settings/settings.ts`, `classification/classification.ts`,
   `classification/classification.centroid.ts`. `settings/settings.ts`
-  additionally calls `registerDebugSettingGetter` (the inverted
-  `debug`-setting read).
+  also calls `registerDebugSettingGetter` (the inverted `debug`-setting
+  read). `main.ts` also calls `flushLoggers` on the exit paths (F3.6b:
+  `before-quit` cleanup and the fatal-error exit), bounded by its own
+  timeout.
