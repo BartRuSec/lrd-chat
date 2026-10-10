@@ -1,6 +1,6 @@
 import { mimeFromFilename } from '@lrd-chat/shared/constants';
 import type { AttachmentMeta, FileData, Message } from '../types.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 import {
   getMessages,
   addMessage,
@@ -68,7 +68,7 @@ const getMessagesChannel = (sessionId: string): Message[] => {
 const addMessageChannel = (message: Omit<Message, 'createdAt'>): Message => {
   try {
     const saved = addMessage(message);
-    notifyChanged('messages', saved.sessionId);
+    notifier.notifyChanged('messages', saved.sessionId);
     return saved;
   } catch (error) {
     throw new Error(`Failed to add message: ${error}`);
@@ -78,7 +78,7 @@ const addMessageChannel = (message: Omit<Message, 'createdAt'>): Message => {
 const deleteMessagesFromChannel = (sessionId: string, anchorMessageId: string): void => {
   try {
     deleteMessagesFrom(sessionId, anchorMessageId);
-    notifyChanged('messages', sessionId);
+    notifier.notifyChanged('messages', sessionId);
   } catch (error) {
     throw new Error(`Failed to delete messages: ${error}`);
   }
@@ -90,7 +90,7 @@ const addAttachmentFromFileChannel = (messageId: string, fileData: FileData): At
     // The attachment changes what `getMessages` returns for its message's
     // session (the metadata is joined on the read) — broadcast that session.
     const sessionId = getSessionIdForMessage(messageId);
-    if (sessionId) notifyChanged('messages', sessionId);
+    if (sessionId) notifier.notifyChanged('messages', sessionId);
     return meta;
   } catch (error) {
     throw new Error(`Failed to add attachment: ${error}`);

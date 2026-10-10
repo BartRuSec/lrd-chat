@@ -11,13 +11,13 @@ vi.mock('./messages.data.js', () => ({
   getSessionIdForMessage: vi.fn(),
 }));
 
-vi.mock('../ipc/ipc.notify.js', () => ({
-  notifyChanged: vi.fn(),
+vi.mock('../notify/notify.js', () => ({
+  notifier: { notifyChanged: vi.fn() },
 }));
 
 const { MESSAGE_EVENTS, MESSAGE_FILE_EVENTS, addAttachmentFromFile } = await import('./messages.js');
 const { addAttachment, addMessage, deleteMessagesFrom, getSessionIdForMessage } = await import('./messages.data.js');
-const { notifyChanged } = await import('../ipc/ipc.notify.js');
+const { notifier } = await import('../notify/notify.js');
 
 const enc = (t: string): Uint8Array => new TextEncoder().encode(t);
 
@@ -54,16 +54,16 @@ describe('channel wrappers broadcast data:changed after the write', () => {
     const result = handler('messages:add')({ id: 'm1', sessionId: 's9', role: 'user', content: 'hi' });
 
     expect(result).toBe(saved);
-    expect(notifyChanged).toHaveBeenCalledTimes(1);
-    expect(notifyChanged).toHaveBeenCalledWith('messages', 's9');
+    expect(notifier.notifyChanged).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyChanged).toHaveBeenCalledWith('messages', 's9');
   });
 
   it('messages:deleteFrom notifies the session', () => {
     handler('messages:deleteFrom')('s9', 'm1');
 
     expect(vi.mocked(deleteMessagesFrom)).toHaveBeenCalledWith('s9', 'm1');
-    expect(notifyChanged).toHaveBeenCalledTimes(1);
-    expect(notifyChanged).toHaveBeenCalledWith('messages', 's9');
+    expect(notifier.notifyChanged).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyChanged).toHaveBeenCalledWith('messages', 's9');
   });
 
   it('files:addAttachment notifies the message session (getMessages joins the attachment metadata)', () => {
@@ -72,8 +72,8 @@ describe('channel wrappers broadcast data:changed after the write', () => {
 
     handler('files:addAttachment')('m1', fileData);
 
-    expect(notifyChanged).toHaveBeenCalledTimes(1);
-    expect(notifyChanged).toHaveBeenCalledWith('messages', 's9');
+    expect(notifier.notifyChanged).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyChanged).toHaveBeenCalledWith('messages', 's9');
   });
 
   it('files:addAttachment without a resolvable session does not broadcast', () => {
@@ -82,6 +82,6 @@ describe('channel wrappers broadcast data:changed after the write', () => {
 
     handler('files:addAttachment')('ghost', fileData);
 
-    expect(notifyChanged).not.toHaveBeenCalled();
+    expect(notifier.notifyChanged).not.toHaveBeenCalled();
   });
 });

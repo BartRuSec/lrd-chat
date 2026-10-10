@@ -13,8 +13,8 @@ vi.mock('./messages.data.js', () => ({
   addMessage: mockData.addMessage,
 }));
 
-vi.mock('../ipc/ipc.notify.js', () => ({
-  notifyChanged: mockNotifyChanged,
+vi.mock('../notify/notify.js', () => ({
+  notifier: { notifyChanged: mockNotifyChanged },
 }));
 
 import { recoverInterruptedGenerations, STOPPED_MARKER } from './messages.recovery.js';

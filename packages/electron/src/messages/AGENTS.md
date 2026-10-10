@@ -62,7 +62,8 @@ doesn't own the prefix for).
 
 ## Invariants / business rules
 - **Write channels broadcast after commit.** `messages:add`, `messages:deleteFrom` and
-  `files:addAttachment` emit `notifyChanged('messages', sessionId)` (from `ipc/ipc.notify.ts`)
+  `files:addAttachment` emit `notifier.notifyChanged('messages', sessionId)` (through the
+  `notify/notify.ts` leaf)
   synchronously, after the write succeeds — the renderer's `useMessages` TanStack Query
   (`['messages', sessionId]`) refreshes on that broadcast; there is no renderer-side list mirror
   to patch. `files:addAttachment` must broadcast even though it writes an attachment row, not a
@@ -91,7 +92,7 @@ doesn't own the prefix for).
   violation of the entry-point rule (test fixtures, not production code).
 
 ## Cross-module dependencies
-- Calls into: `ipc/ipc.notify.ts`'s `notifyChanged` (glue, not a business module — the
+- Calls into: `notify/notify.ts`'s `notifier.notifyChanged` (the `notify/` leaf — the
   `data:changed` broadcast after write commits; the same import every other business module has);
   nothing else.
 - Called by: `ipc/ipc.registry.ts` (all three event arrays above, plus `searchSessionsByContent`),

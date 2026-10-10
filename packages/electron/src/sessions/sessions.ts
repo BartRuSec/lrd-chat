@@ -12,7 +12,7 @@ import {
   getMessageRowIdInSession,
 } from './sessions.data.js';
 import { moveSessionToCategory } from './sessions.category.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 import { generateSessionTitle } from './sessions.titling.js';
 import { deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyAttachmentsForMessage } from '../messages/messages.js';
 
@@ -117,7 +117,7 @@ export const forkSessionFromInput = (
 const createSessionChannel = (name: string, model: string, systemPrompt?: string): Session => {
   try {
     const session = createSessionFromInput(name, model, systemPrompt);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
     return session;
   } catch (error) {
     throw new Error(`Failed to create session: ${error}`);
@@ -132,7 +132,7 @@ const forkSessionChannel = (
 ): Session => {
   try {
     const session = forkSessionFromInput(sourceSessionId, anchorMessageId, mode, newName);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
     return session;
   } catch (error) {
     throw new Error(`Failed to fork session: ${error}`);
@@ -142,7 +142,7 @@ const forkSessionChannel = (
 const deleteSessionChannel = (id: string): void => {
   try {
     deleteSession(id);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
   } catch (error) {
     throw new Error(`Failed to delete session: ${error}`);
   }
@@ -151,7 +151,7 @@ const deleteSessionChannel = (id: string): void => {
 const renameSessionChannel = (id: string, name: string): void => {
   try {
     renameSession(id, name);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
   } catch (error) {
     throw new Error(`Failed to rename session: ${error}`);
   }
@@ -176,7 +176,7 @@ const getAllSessionsChannel = (): Session[] => {
 const reorderSessionsChannel = (orderedIds: string[]): void => {
   try {
     reorderSessions(orderedIds);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
   } catch (error) {
     throw new Error(`Failed to reorder sessions: ${error}`);
   }
@@ -188,7 +188,7 @@ const setSessionCategoryChannel = (
 ): Session => {
   try {
     const session = moveSessionToCategory(sessionId, categoryId);
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
     return session;
   } catch (error) {
     throw new Error(`Failed to set session category: ${error}`);

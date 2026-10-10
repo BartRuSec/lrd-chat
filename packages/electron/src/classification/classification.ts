@@ -19,7 +19,7 @@ import type {
 } from '../types.js';
 import { getEmbeddingsConfig } from '../settings/settings.js';
 import { createLogger } from '../logging/logging.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 
 const log = createLogger('classification');
 
@@ -70,8 +70,8 @@ export const classifySession = async (
       foldSessionIntoCategoryCentroid(assignedId, sessionVector);
       // The session's categoryId changed — the sessions list (grouping) and
       // the categories (session counts) both need to learn it went stale.
-      notifyChanged('sessions');
-      notifyChanged('categories');
+      notifier.notifyChanged('sessions');
+      notifier.notifyChanged('categories');
     }
     return {
       outcome: assignedId ? 'classified' : 'skipped',
@@ -140,8 +140,8 @@ export const classifyAllSessions = async (
     for (const [categoryId, vecs] of vectorsByCategory) foldSessionsIntoCategoryCentroid(categoryId, vecs);
 
     if (assignedIds.length > 0) {
-      notifyChanged('sessions');
-      notifyChanged('categories');
+      notifier.notifyChanged('sessions');
+      notifier.notifyChanged('categories');
     }
 
     return { checked, assigned: assignedIds.length };

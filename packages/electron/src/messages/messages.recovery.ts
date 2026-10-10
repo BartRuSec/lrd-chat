@@ -1,5 +1,5 @@
 import { addMessage, findInterruptedSessionIds } from './messages.data.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
 
 const log = createLogger('messages');
@@ -24,7 +24,7 @@ export const STOPPED_MARKER = '⏹ Generation stopped';
  * matches nothing, because the last row is now `system`. Per-session
  * isolation: one failing session must not block the others.
  *
- * The `notifyChanged('messages', sessionId)` broadcasts are no-ops at this
+ * The `notifier.notifyChanged('messages', sessionId)` broadcasts are no-ops at this
  * point (no windows exist yet) but keep the function honest if it is ever
  * called again after windows open.
  */
@@ -37,7 +37,7 @@ export const recoverInterruptedGenerations = (): void => {
         role: 'system',
         content: STOPPED_MARKER,
       });
-      notifyChanged('messages', sessionId);
+      notifier.notifyChanged('messages', sessionId);
     } catch (error) {
       log.error(`Recovery failed for session ${sessionId}:`, error);
     }

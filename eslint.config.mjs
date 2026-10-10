@@ -22,9 +22,11 @@ import reactPlugins from 'eslint-plugin-react-hooks';
  *     categories/categories.ts                     -> sessions/sessions.data.ts
  *     mcp/mcp.data.ts                              -> settings/settings.data.ts
  *     main.ts (composition root)                   -> mcp/mcp.data.ts
- * - `modules` -> `ipc/` is deliberately NOT enforced here: the modules ->
- *   `ipc/ipc.notify.ts` imports are part of the cycle that F4.2 breaks
- *   (notifier moves to a leaf). `ipc/` -> modules stays allowed.
+ * - `modules` -> `ipc/` IS enforced (added in F4.2b, once the last such
+ *   import — the `ipc/ipc.notify.ts` notify cycle — was broken by moving the
+ *   notifier to the `notify/` leaf). `ipc/` -> modules stays allowed;
+ *   main.ts (composition root) and preload.ts (build-entry shim) are not
+ *   business modules and stay exempt.
  */
 const ELECTRON_INTERNAL_FILES = [
   // ai/ (entry: ai.ts, types: ai.types.ts)
@@ -133,6 +135,36 @@ export default tseslint.config(
     files: ['packages/electron/src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': ['warn', { patterns: ELECTRON_INTERNAL_FILES }],
+    },
+  },
+  {
+    // F4.2b — business modules must not import from `ipc/`. The notify
+    // cycle (modules -> `ipc/ipc.notify.ts`) was the last such import; the
+    // `data:changed` broadcast now lives in the `notify/` leaf, which the
+    // modules depend on as an interface. `ipc/` -> modules stays allowed,
+    // and main.ts (composition root) / preload.ts (build-entry shim) are
+    // not business modules — hence scoped to the module folders only.
+    files: [
+      'packages/electron/src/ai/**/*.{ts,tsx}',
+      'packages/electron/src/categories/**/*.{ts,tsx}',
+      'packages/electron/src/classification/**/*.{ts,tsx}',
+      'packages/electron/src/embeddings/**/*.{ts,tsx}',
+      'packages/electron/src/files/**/*.{ts,tsx}',
+      'packages/electron/src/mcp/**/*.{ts,tsx}',
+      'packages/electron/src/messages/**/*.{ts,tsx}',
+      'packages/electron/src/notify/**/*.{ts,tsx}',
+      'packages/electron/src/sessions/**/*.{ts,tsx}',
+      'packages/electron/src/settings/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': ['warn', {
+        patterns: [
+          {
+            group: ['**/ipc/**'],
+            message: 'Business modules must not import from ipc/ — ipc/ is the dumb registration layer; the data:changed broadcast lives in the notify/ leaf (F4.2b).',
+          },
+        ],
+      }],
     },
   },
   {

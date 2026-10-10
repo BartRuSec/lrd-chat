@@ -72,8 +72,8 @@ channels return a `SettingsSnapshot` (`AppSettings` + derived
 `localEmbeddingsModelReady` (via `embeddings/`'s `isModelDownloaded`),
 `embeddingsReady` and `autoClassifyActive`, all computed in `toSnapshot`) — never persisted, not in `SETTING_KEYS`.
 
-`settings:update` and `settings:reset` call `ipc/ipc.notify.ts`'s
-`notifyChanged('settings')` to every open window — ALWAYS after the
+`settings:update` and `settings:reset` call the `notify/notify.ts` leaf's
+`notifier.notifyChanged('settings')` to every open window — ALWAYS after the
 synchronous write has committed (the renderer's re-read must not race the
 write), and only on success. `settings:get` broadcasts nothing (a read
 invalidates nothing).
@@ -131,7 +131,7 @@ invalidates nothing).
   `saveApiKey` throws its own clear "encryption is not available" message.
 
 ## Cross-module dependencies
-- Calls into: `db/db.ts` (`getDbDir`), `ipc/ipc.notify.ts` (`notifyChanged` —
+- Calls into: `db/db.ts` (`getDbDir`), `notify/notify.ts` (`notifier.notifyChanged` —
   the `data:changed` post-write broadcast), `@lrd-chat/shared/constants`
   (defaults + `DataChangedDomain`), `logging/logging.ts` (`createLogger` +
   `registerDebugSettingGetter` — see the note below).

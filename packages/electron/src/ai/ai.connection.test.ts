@@ -4,7 +4,7 @@ import type { AppSettings } from '../settings/settings.types.js';
 
 // The main process's OWNED connection state — moved from the renderer's
 // connectionStore. The probe module and settings store are mocked (no fetch,
-// no keychain); the broadcast is spied through ipc.notify.
+// no keychain); the broadcast is spied through the notify/ leaf.
 const mockGetModels = vi.fn();
 const mockUpdateSettings = vi.fn();
 const mockNotifyChanged = vi.fn();
@@ -32,8 +32,8 @@ vi.mock('../settings/settings.js', () => ({
   },
 }));
 
-vi.mock('../ipc/ipc.notify.js', () => ({
-  notifyChanged: (domain: string) => mockNotifyChanged(domain),
+vi.mock('../notify/notify.js', () => ({
+  notifier: { notifyChanged: (domain: string) => mockNotifyChanged(domain) },
 }));
 
 const { refreshConnectionState, getConnectionState, checkConnection } = await import('./ai.connection.js');

@@ -2,7 +2,7 @@ import type { ConnectionState } from '../types.js';
 import { isValidUrlFormat } from '@lrd-chat/shared/endpoint';
 import { getModels } from './ai.probes.js';
 import { getSettings, updateSettings } from '../settings/settings.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 
 /**
  * The main process's OWNED connection state — whether the configured backend
@@ -21,7 +21,7 @@ let connectionCheckSeq = 0;
 const publishConnectionState = (): void => {
   // The state write just committed (synchronously) — tell every window its
   // copy may be stale.
-  notifyChanged('models');
+  notifier.notifyChanged('models');
 };
 
 /**
@@ -53,7 +53,7 @@ export const refreshConnectionState = async (): Promise<void> => {
       updateSettings({ selectedModel: models[0].id });
       // The plain write skips the channel wrapper's broadcast — the windows'
       // `selectedModel` copy is stale until this.
-      notifyChanged('settings');
+      notifier.notifyChanged('settings');
     }
     connectionState = { status: 'connected', models };
     publishConnectionState();

@@ -14,7 +14,7 @@ import { checkActiveClassifyCap, contentChanged, RENAME_ALWAYS_INVALIDATES } fro
 import { getSessionIdsByCategory } from '../sessions/sessions.js';
 import { deleteSessionRow } from '../sessions/sessions.data.js';
 import { deleteFtsForSession } from '../messages/messages.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 
 /**
  * Entry point — the only file outside `categories/` anything may import for
@@ -148,7 +148,7 @@ const listCategoriesChannel = (): Category[] => {
 const createCategoryChannel = (name: string): Category => {
   try {
     const category = createCategory(name);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
     return category;
   } catch (error) {
     throw new Error(`Failed to create category: ${error}`);
@@ -158,7 +158,7 @@ const createCategoryChannel = (name: string): Category => {
 const renameCategoryChannel = (id: string, name: string): Category => {
   try {
     const category = renameCategory(id, name);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
     return category;
   } catch (error) {
     throw new Error(`Failed to rename category: ${error}`);
@@ -168,10 +168,10 @@ const renameCategoryChannel = (id: string, name: string): Category => {
 const deleteCategoryChannel = (id: string, mode: 'with-sessions' | 'only'): void => {
   try {
     deleteCategory(id, mode);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
     // 'with-sessions' deletes sessions outright and 'only' unassigns them
     // (FK SET NULL) — the session list is stale either way.
-    notifyChanged('sessions');
+    notifier.notifyChanged('sessions');
   } catch (error) {
     throw new Error(`Failed to delete category: ${error}`);
   }
@@ -180,7 +180,7 @@ const deleteCategoryChannel = (id: string, mode: 'with-sessions' | 'only'): void
 const reorderCategoriesChannel = (orderedIds: string[]): void => {
   try {
     reorderCategories(orderedIds);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
   } catch (error) {
     throw new Error(`Failed to reorder categories: ${error}`);
   }
@@ -189,7 +189,7 @@ const reorderCategoriesChannel = (orderedIds: string[]): void => {
 const setCategoryCollapsedChannel = (id: string, collapsed: boolean): void => {
   try {
     setCategoryCollapsed(id, collapsed);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
   } catch (error) {
     throw new Error(`Failed to update category: ${error}`);
   }
@@ -198,7 +198,7 @@ const setCategoryCollapsedChannel = (id: string, collapsed: boolean): void => {
 const setCategoryContentChannel = (id: string, content: CategoryContentInput): Category => {
   try {
     const category = setCategoryContent(id, content);
-    notifyChanged('categories');
+    notifier.notifyChanged('categories');
     return category;
   } catch (error) {
     throw new Error(`Failed to update category: ${error}`);

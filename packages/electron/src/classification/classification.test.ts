@@ -17,8 +17,8 @@ const mockCentroid = {
 
 const mockNotifyChanged = vi.fn();
 
-vi.mock('../ipc/ipc.notify.js', () => ({
-  notifyChanged: mockNotifyChanged,
+vi.mock('../notify/notify.js', () => ({
+  notifier: { notifyChanged: mockNotifyChanged },
 }));
 
 // `classification.ts` logs failures through the F3.6 module logger (not

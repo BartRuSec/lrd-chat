@@ -6,7 +6,7 @@ import type { EmbeddingsConfig } from '../types.js';
 import { isModelDownloaded } from '../embeddings/embeddings.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './settings.types.js';
 import { readSettings, writeSettings } from './settings.data.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 import { refreshConnectionState } from '../ai/ai.js';
 import { createLogger, registerDebugSettingGetter } from '../logging/logging.js';
 
@@ -296,7 +296,7 @@ const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot 
     const snapshot = toSnapshot(updateSettings(partial));
     // The write is committed (settings.json + apikey.enc) — tell every
     // window its settings copy may be stale.
-    notifyChanged('settings');
+    notifier.notifyChanged('settings');
     // A connection-relevant change (endpoint/key/type) invalidates the
     // cached connection state — re-probe in the background.
     if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();
@@ -310,7 +310,7 @@ const resetSettingsChannel = (): SettingsSnapshot => {
   try {
     const before = getSettings();
     const snapshot = toSnapshot(resetSettings());
-    notifyChanged('settings');
+    notifier.notifyChanged('settings');
     // A reset that moves endpoint/key/type re-probes like any other
     // connection-relevant write.
     if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();

@@ -6,6 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 import { registerAllHandlers } from './ipc/ipc.registry.js';
+import { createBrowserWindowNotifier, registerConcreteNotifier } from './notify/notify.js';
 import { abortAllTurns, refreshConnectionState } from './ai/ai.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
@@ -257,6 +258,12 @@ app.whenReady().then(() => {
   if (!app.isPackaged && process.platform === 'darwin') {
     app.dock?.setIcon(iconPath('icon-transparent.png'));
   }
+
+  // Install the concrete `data:changed` notifier (the `notifier` singleton
+  // is a no-op by default) — before the first window exists and before any
+  // write can commit, so every broadcast from here on reaches a real
+  // implementation.
+  registerConcreteNotifier(createBrowserWindowNotifier());
 
   registerAllHandlers();
 

@@ -6,7 +6,7 @@ import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { getAugmentedPath } from './mcp.shell.js';
 import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
-import { notifyChanged } from '../ipc/ipc.notify.js';
+import { notifier } from '../notify/notify.js';
 
 /**
  * The resolved value of a `callTool` that the caller's `signal` aborted — a
@@ -135,7 +135,7 @@ export class McpManager {
    */
   private setStatus(entry: McpServerEntry, status: McpServerStatus): void {
     entry.status = status;
-    notifyChanged('mcp');
+    notifier.notifyChanged('mcp');
   }
 
   /** Bumps the per-id generation; returns the new value (the caller's token). */
