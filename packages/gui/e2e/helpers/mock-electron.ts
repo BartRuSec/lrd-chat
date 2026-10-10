@@ -937,6 +937,7 @@ window.electron = {
   saveTextFile(_contents, _suggestedName) { return Promise.resolve(true); },
   openTextFile() { return Promise.resolve(null); },
   readArtifact() { return Promise.resolve(null); },
+  writeLog(_entry) { return void 0; },
 
   // ── legacy LM-Studio load/unload events (kept for model-selector helpers) ──
   loadModel(apiEndpoint, model) {

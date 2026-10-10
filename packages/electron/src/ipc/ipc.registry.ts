@@ -13,6 +13,10 @@ import { CATEGORY_EVENTS } from '../categories/categories.js';
 import { CLASSIFICATION_CATEGORY_EVENTS, centroidRebuildScheduler } from '../classification/classification.js';
 import { EMBEDDINGS_EVENTS, requestDownload } from '../embeddings/embeddings.js';
 import { AI_EVENTS, runStreamTurn, abortTurn } from '../ai/ai.js';
+import { LOG_EVENTS, createLogger } from '../logging/logging.js';
+
+/** The F3.6 module logger — the `ai:stream` handler's backstop logs through it. */
+const log = createLogger('ipc');
 
 /**
  * One channel's name paired with the module function that implements it.
@@ -184,17 +188,36 @@ function registerAIHandlers(): void {
       return;
     }
 
-    await runStreamTurn(params, (envelope) => {
-      // A closed/hidden window destroys the sender mid-stream. Rather than
-      // keep generating into the void, abort the turn outright — the interim
-      // safe choice (the decision is coupled to the streaming-model work in
-      // 05; until then, abort) — and push no further events.
-      if (event.sender.isDestroyed()) {
-        abortTurn(envelope.sessionId);
-        return;
+    try {
+      await runStreamTurn(params, (envelope) => {
+        // A closed/hidden window destroys the sender mid-stream. Rather than
+        // keep generating into the void, abort the turn outright — the interim
+        // safe choice (the decision is coupled to the streaming-model work in
+        // 05; until then, abort) — and push no further events.
+        if (event.sender.isDestroyed()) {
+          abortTurn(envelope.sessionId);
+          return;
+        }
+        event.sender.send(STREAM_EVENT_CHANNEL, envelope);
+      });
+    } catch (err) {
+      // Backstop: an error that escaped `runStreamTurn`'s OWN try/catch (e.g.
+      // the settings read at the top of the turn) must still settle the turn
+      // with a single error event — the GUI must never sit on "Generating…".
+      // `runStreamTurn` already logs and emits for the failures it catches
+      // itself, so this fires only for the ones it does NOT — the two cannot
+      // overlap, hence no double-emit.
+      const raw = err instanceof Error ? err.message : String(err);
+      log.error('AI stream handler error:', raw);
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(STREAM_EVENT_CHANNEL, {
+          sessionId: params.sessionId,
+          turnId: params.turnId,
+          round: 0,
+          event: { type: 'error', kind: 'other', raw },
+        } satisfies StreamEnvelope);
       }
-      event.sender.send(STREAM_EVENT_CHANNEL, envelope);
-    });
+    }
   });
 
   // Abort stream event handler — GUI fires this when user clicks Stop.
@@ -219,10 +242,21 @@ function registerSimpleHandlers(): void {
   ]);
 }
 
+/**
+ * The renderer-error logging channel (`log:write`) — registered through the
+ * generic loop so it inherits the fail-closed sender-frame check. The handler
+ * lives in the logging module (`LOG_EVENTS`); it only writes a redacted line to
+ * the winston logger, so no `event.sender` / extra wiring is needed here.
+ */
+function registerLoggingHandlers(): void {
+  registerEvents(LOG_EVENTS);
+}
+
 /** The one thing `main.ts` calls to set up every IPC channel. */
 export function registerAllHandlers(): void {
   registerSimpleHandlers();
   registerCategoryHandlers();
   registerEmbeddingsHandlers();
   registerAIHandlers();
+  registerLoggingHandlers();
 }

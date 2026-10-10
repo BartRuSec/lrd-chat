@@ -67,6 +67,12 @@ vi.mock('./hooks/useAutoResolveIndicators', () => ({
   useAutoResolveIndicators: vi.fn(),
 }));
 
+// App.test's uiStore mock exposes no `getState`, and this test doesn't exercise
+// renderer-error routing (covered in useErrorBoundary.test.tsx) — stub it out.
+vi.mock('./hooks/useErrorBoundary', () => ({
+  useErrorBoundary: vi.fn(),
+}));
+
 vi.mock('./components/organisms/Sidebar', () => ({
   default: () => <div data-testid="sidebar">Sidebar</div>,
 }));

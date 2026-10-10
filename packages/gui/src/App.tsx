@@ -10,6 +10,7 @@ import { useUiStore, DEFAULT_SIDEBAR_WIDTH } from './stores/uiStore';
 import { useSessionStore } from './stores/sessionStore';
 import { useAutoResolveIndicators } from './hooks/useAutoResolveIndicators';
 import { useStreamEvents } from './hooks/useStreamEvents';
+import { useErrorBoundary } from './hooks/useErrorBoundary';
 import { useSessionList } from './hooks/useSessions';
 import { isNewChatName } from './utils/naming';
 import { eventsChannel } from './utils/eventsChannel';
@@ -33,6 +34,9 @@ const App: React.FC = () => {
   useAutoResolveIndicators();
   // The app's single AI-stream subscription — mounted once, for every session.
   useStreamEvents();
+  // Last-resort renderer-error surfacing (F3.6) — toast + route to the main
+  // process log. Mounted once, for the app's entire lifetime.
+  useErrorBoundary();
 
   // Recovery of a never-renamed "New Chat" lost across navigation/reload:
   // `pendingSessionId` is transient GUI state (not persisted), so once the

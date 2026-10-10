@@ -376,6 +376,23 @@ export interface LlmTool {
 }
 
 /**
+ * A renderer-side error the GUI routes to the main process for logging (F3.6)
+ * — the payload of the `log:write` IPC channel. `source` names the originating
+ * `window` event so the main process can tell a thrown error from an unhandled
+ * promise rejection. The main process logs it through its (redacting) logger;
+ * it is NOT shown to the user — that is the GUI toast's job, raised in the same
+ * handler before this channel is called.
+ */
+export interface RendererLogEntry {
+  /** Which `window` event fired: a thrown error or an unhandled promise rejection. */
+  source: 'window.onerror' | 'window.unhandledrejection';
+  /** The error's message (the user-safe string — no endpoint internals beyond what the message carries). */
+  message: string;
+  /** The error's stack, when the offending value was an `Error`. */
+  stack?: string;
+}
+
+/**
  * The stream protocol is NOT duplicated here: `StreamEvent` / `StreamEnvelope`
  * live once in `packages/shared/src/stream.ts` and are imported by both
  * processes through the `@lrd-chat/shared/*` alias.

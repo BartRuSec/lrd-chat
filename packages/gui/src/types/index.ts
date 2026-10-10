@@ -362,4 +362,22 @@ export interface McpToolInfo {
  * not a parallel array.
  */
 
+/**
+ * A renderer-side error the GUI routes to the main process for logging (F3.6)
+ * — the payload of the `log:write` IPC channel. `source` names the originating
+ * `window` event so the main process can tell a thrown error from an unhandled
+ * promise rejection. The main process logs it through its (redacting) logger;
+ * it is NOT shown to the user — that is the GUI toast's job, raised in the same
+ * handler before this channel is called. (Duplicated in electron/src/types.ts
+ * — the packages cannot import from each other.)
+ */
+export interface RendererLogEntry {
+  /** Which `window` event fired: a thrown error or an unhandled promise rejection. */
+  source: 'window.onerror' | 'window.unhandledrejection';
+  /** The error's message (the user-safe string — no endpoint internals beyond what the message carries). */
+  message: string;
+  /** The error's stack, when the offending value was an `Error`. */
+  stack?: string;
+}
+
 export type { LRDChatAPI } from '@lrd-chat/electron/preload';

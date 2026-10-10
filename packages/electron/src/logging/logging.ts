@@ -2,6 +2,7 @@ import { app } from 'electron';
 import * as fs from 'fs';
 import winston from 'winston';
 import DailyRotateFile from 'winston-daily-rotate-file';
+import type { RendererLogEntry } from '../types.js';
 
 /**
  * Main-process logging (F3.6) — one winston logger per module scope.
@@ -278,3 +279,28 @@ export const flushLoggers = (): Promise<void> => {
     ),
   ).then(() => undefined);
 };
+
+/**
+ * The logger scope for renderer-routed errors (F3.6) — a `window` error or
+ * unhandled promise rejection the GUI forwards over `log:write` (see
+ * `LOG_EVENTS`). A fixed scope, created once at module scope, so those lines
+ * are greppable (`scope: "renderer"`) alongside every other main-process line.
+ */
+const rendererLogger = createLogger('renderer');
+
+/**
+ * The `log:write` channel — the GUI's `useErrorBoundary` hook routes a
+ * renderer-side error here so it lands in the rotating log file through the
+ * SAME redacting logger every main module uses. Wired by `registerEvents` from
+ * `ipc/ipc.registry.ts` — the registry loop's fail-closed sender-frame check is
+ * INHERITED, so there is no separate sender check in this handler. `stack` is
+ * optional (a rejection reason that isn't an `Error` has none).
+ */
+export const LOG_EVENTS = [
+  {
+    channel: 'log:write',
+    handler: (entry: RendererLogEntry): void => {
+      rendererLogger.error(`Renderer ${entry.source}: ${entry.message}`, { stack: entry.stack });
+    },
+  },
+];

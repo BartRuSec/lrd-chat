@@ -5,7 +5,8 @@ logger per module scope — every main module does
 `const log = createLogger('<module>')` at module scope instead of using
 `console.*`. Rotating JSON-lines file under `app.getPath('logs')` plus a
 readable console transport in dev. The GUI's `console.*` is NOT this
-module's job; later F3.6 sub-phases route renderer errors here over IPC.
+module's job; renderer-side errors ARE routed here over the `log:write` IPC
+channel (F3.6c — see `LOG_EVENTS` in the Public API).
 
 ## Public API (from `logging.ts` — the single entry point)
 - `createLogger(scope: string): winston.Logger` — the ONLY way main
@@ -40,6 +41,15 @@ module's job; later F3.6 sub-phases route renderer errors here over IPC.
 - `isDevelopment(): boolean` — `NODE_ENV === 'development'`.
 - `LOG_LEVELS` — `{ error, warn, info, debug }` (the only four levels).
 - `REDACTED` — the sentinel stamped over credentials (`[REDACTED]`).
+- `LOG_EVENTS` — the `log:write` channel/handler pair (F3.6c). Registered by
+  `ipc/ipc.registry.ts` through its generic `registerEvents` loop, so it
+  INHERITS the loop's fail-closed sender-frame check (no separate check). The
+  handler writes a renderer-routed error through a module-scope `renderer`
+  logger (a fixed scope, so those lines are greppable) — the SAME redacting
+  pipeline every main module uses. The GUI's `useErrorBoundary` hook raises the
+  user-facing toast first, then fires this channel off; the main process only
+  logs (it never re-surfaces it to the user). `stack` is optional (a rejection
+  reason that isn't an `Error` has none).
 
 ## Transports & levels
 - **File** (always, when the logs dir is resolvable):

@@ -199,6 +199,33 @@ describe('createLogger()', () => {
   });
 });
 
+describe('log:write (renderer error routing)', () => {
+  // Runs before the `flushLoggers()` describe on purpose: that describe closes
+  // every logger's file transport (terminal), and `LOG_EVENTS`' handler writes
+  // through the module-scope `renderer` logger the initial import created.
+  it('writes a redacted, scope-stamped line for a renderer-routed error', async () => {
+    // Use a FRESH module (post-churn): the dev test above calls `vi.resetModules()`,
+    // and a pre-churn `renderer` logger's rotating-file transport goes quiet once
+    // other scopes' transports have claimed the shared audit file. Re-importing
+    // gives a `renderer` logger created cleanly, mirroring production (one set of
+    // module-scope loggers, no churn).
+    vi.resetModules();
+    const mod = await import('./logging.js');
+    const writeLog = mod.LOG_EVENTS.find((e) => e.channel === 'log:write')?.handler;
+    if (!writeLog) throw new Error('log:write handler not found');
+    writeLog({ source: 'window.onerror', message: `renderer blew up with key ${SK_KEY}`, stack: `at leak (${SK_KEY})` });
+
+    const lines = await readLogLines();
+    const line = lines.find((l) => l.scope === 'renderer');
+    expect(line).toBeDefined();
+    expect(line).toMatchObject({ level: 'error', scope: 'renderer' });
+    // The credential is scrubbed out of BOTH the message and the stack.
+    expect(JSON.stringify(line)).not.toContain(SK_KEY);
+    expect(String(line?.message)).toContain('[REDACTED]');
+    expect(String(line?.stack)).toContain('[REDACTED]');
+  });
+});
+
 describe('flushLoggers()', () => {
   /** The rotating log file for today in the mocked logs dir (synchronous read). */
   const readLogFile = (): string => {

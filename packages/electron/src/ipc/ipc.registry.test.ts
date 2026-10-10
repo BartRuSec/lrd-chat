@@ -90,8 +90,15 @@ vi.mock('electron', () => ({
 // The stream handler logs through the F3.6 module logger (not `console`) —
 // stub it so the "the failure is logged" assertions target `error` calls.
 const mockLogError = vi.fn();
+const mockWriteLog = vi.fn();
 vi.mock('../logging/logging.js', () => ({
   createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+  // `LOG_EVENTS` is exported from the (mocked) logging module — the registry
+  // loop registers its `log:write` handler. This file only verifies the
+  // wiring (the loop dispatches the payload to the module handler), so the
+  // handler is spied via `mockWriteLog` rather than the real winston logger
+  // (that redacting-write behavior is covered in `logging/logging.test.ts`).
+  LOG_EVENTS: [{ channel: 'log:write', handler: (entry: unknown) => mockWriteLog(entry) }],
 }));
 
 vi.mock('../mcp/mcp.js', async (importOriginal) => {
@@ -177,14 +184,23 @@ const mockSettings = {
   apiType: 'openai' as 'openai' | 'anthropic',
 };
 
+// `getSettings` can be made to throw — to exercise the `ai:stream` handler's
+// backstop for an error that escapes `runStreamTurn`'s OWN try/catch (the
+// settings read happens before that try block). The `mock` prefix is required
+// for vi.mock factory hoisting.
+let mockGetSettingsShouldThrow = false;
 vi.mock('../settings/settings.js', () => ({
-  getSettings: () => mockSettings,
+  getSettings: () => {
+    if (mockGetSettingsShouldThrow) throw new Error('settings store is wedged');
+    return mockSettings;
+  },
   // No settings:* channel is exercised in this file — the registry just
   // spreads the array into registerSimpleHandlers.
   SETTINGS_EVENTS: [],
 }));
 
 const resetMockSettings = () => {
+  mockGetSettingsShouldThrow = false;
   mockSettings.apiEndpoint = 'http://localhost:8000/v1';
   mockSettings.temperature = undefined;
   mockSettings.maxTokens = undefined;
@@ -369,6 +385,27 @@ describe('AI IPC Handlers', () => {
     ) => Promise<void>;
 
   const fakeEvent = () => ({ sender: { mainFrame: TRUSTED_FRAME, send: vi.fn(), isDestroyed: () => false }, senderFrame: TRUSTED_FRAME });
+
+  it('an error that escapes runStreamTurn (a settings-store failure before the stream opens) settles the turn with a single error event — the handler backstop, no double-emit', async () => {
+    mockGetSettingsShouldThrow = true;
+    const handler = getStreamHandler();
+    const event = fakeEvent();
+    await handler(event, {
+      sessionId: 's-backstop',
+      turnId: 't1',
+      messages: [{ role: 'user', content: 'Hello' }],
+    });
+
+    // `getSettings` threw before the turn's own try/catch could run, so ONLY
+    // the handler backstop fired: exactly one error event, no `done`, no second
+    // (stream) error.
+    const errors = eventsOfType(event.sender.send, 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ type: 'error', kind: 'other', raw: 'settings store is wedged' });
+    expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
+    // The failure is logged through the ipc module logger (observability).
+    expect(mockLogError).toHaveBeenCalledWith('AI stream handler error:', 'settings store is wedged');
+  });
 
   it('sendMessage handler streams a plain text response', async () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hello'), ...textDelta(' world'), finish()])]);
@@ -1308,5 +1345,28 @@ describe('IPC security (F3.4 sender check + stream arg validation)', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].kind).toBe('other');
     expect(errors[0].raw).toContain('messages');
+  });
+});
+
+describe('log:write (renderer error routing)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    registerAllHandlers();
+  });
+
+  it('is registered through the registry loop and forwards the payload to the logging handler (inheriting the sender-frame check)', async () => {
+    const handler = mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === 'log:write')?.[1] as
+      (event: unknown, payload: unknown) => unknown;
+    expect(handler).toBeDefined();
+    await handler(trustedEvent(), { source: 'window.onerror', message: 'boom' });
+    expect(mockWriteLog).toHaveBeenCalledWith({ source: 'window.onerror', message: 'boom' });
+  });
+
+  it('rejects an untrusted sender frame — the inherited F3.4 check, not a separate one', () => {
+    const handler = mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === 'log:write')?.[1] as
+      (event: unknown, payload: unknown) => unknown;
+    const untrusted = { sender: { mainFrame: {}, send: vi.fn(), isDestroyed: () => false }, senderFrame: { different: true } };
+    expect(() => handler(untrusted, { source: 'window.onerror', message: 'boom' })).toThrow(/untrusted sender frame/);
+    expect(mockWriteLog).not.toHaveBeenCalled();
   });
 });

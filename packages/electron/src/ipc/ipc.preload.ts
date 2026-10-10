@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState } from '../types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState, RendererLogEntry } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
@@ -183,6 +183,15 @@ const lrdChatApi = {
     ipcRenderer.invoke('files:openTextFile'),
   readArtifact: (filePath: string): Promise<FileData | null> =>
     ipcRenderer.invoke('files:readArtifact', filePath),
+  /**
+   * Routes a renderer-side error (a thrown `window` error or an unhandled
+   * promise rejection) to the main process for logging (F3.6). Fire-and-forget:
+   * the GUI never awaits it — a failed log must never surface as a UI error of
+   * its own. The main process writes a redacted line to the rotating log file.
+   */
+  writeLog: (entry: RendererLogEntry): void => {
+    void ipcRenderer.invoke('log:write', entry).catch(() => {});
+  },
 };
 
 contextBridge.exposeInMainWorld('electron', lrdChatApi);

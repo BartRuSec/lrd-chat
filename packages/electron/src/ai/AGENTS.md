@@ -67,7 +67,12 @@ doesn't support. Both are gated by the same fail-closed sender-frame check the l
 (early return — `ipcMain.on` has no rejection mechanism). `ai:stream` additionally validates its
 payload shape (`validateStreamParams` in `ipc.registry.ts`) before handing it to `runStreamTurn`;
 a malformed payload emits a single `error` `StreamEvent` (`kind: 'other'`) on the sender's
-stream channel and returns without starting a turn.
+stream channel and returns without starting a turn. The handler also wraps `runStreamTurn` in a
+try/catch BACKSTOP: an error that escapes the turn's OWN try/catch (e.g. the settings read at the
+top of the turn, which runs before that try block) is logged through the `ipc` logger and settled
+with a single `error` envelope (`kind: 'other'`) so the GUI never sits on 'Generating…'.
+`runStreamTurn` already logs+emits for the failures it catches itself, so the backstop fires only
+for the ones it does NOT — the two cannot overlap, hence no double-emit.
 
 ## Invariants / business rules
 - **No domain knowledge lives in `ai/`.** Session-title generation used to be inline here; it moved
