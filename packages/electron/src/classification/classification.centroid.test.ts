@@ -70,7 +70,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 import * as db from '../db/db.js';
 import * as categories from '../categories/categories.js';
 import * as messages from '../messages/messages.data.js';
-import * as sessions from '../sessions/sessions.js';
+import * as sessions from '../sessions/sessions.data.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import * as centroid from './classification.centroid.js';
 

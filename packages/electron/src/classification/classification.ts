@@ -1,4 +1,4 @@
-import { getSession } from '../sessions/sessions.js';
+import { getSession } from '../sessions/sessions.data.js';
 import { resolveEmbeddings, EmbeddingsTimeoutError } from '../embeddings/embeddings.js';
 import {
   ensureCategoryEmbeddings,

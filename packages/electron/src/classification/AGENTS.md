@@ -84,7 +84,7 @@ This module has THREE separate, narrower-than-"logic-to-logic" exceptions — do
   cross-table analytical reads that don't belong to any one module's own workflow: plain reads
   `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`
   (from `categories.data.ts`); `getRecentSessionIdsInCategory`, `getRecentSessionIdsInCategories`,
-  `getUnassignedSessionIds` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
+  `getUnassignedSessionIds`, `getSession` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
   `messages.data.ts`). It must never import another module's **logic** entry (`categories.ts`,
   `sessions.ts`, `messages.ts`) for this — only `.data.ts` entries.
 - **Write exception — categories' embedding columns**: `setCategoryEmbedding`,
@@ -119,8 +119,8 @@ in `categories/`.
   lives in `messages/messages.data.test.ts`.
 
 ## Cross-module dependencies
-- Calls into: `sessions/sessions.js` (`getSession`), `embeddings/embeddings.js`
-  (`resolveEmbeddings`), plus the read/write exceptions above.
+- Calls into: `embeddings/embeddings.js`
+   (`resolveEmbeddings`), plus the read/write exceptions above.
 - Called by: `ipc/ipc.registry.ts` (all `categor:classify*`/`refreshCentroids`/`calibrat*`/
   `checkCalibrationEligibility` channels), `sessions/sessions.category.ts` (`foldSessionIntoCategoryCentroid`,
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`, `withE5Prefix`).

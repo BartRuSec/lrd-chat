@@ -34,7 +34,7 @@ const mockEmbedTextsLocal = vi.fn(async (texts: string[]) => texts.map(() => new
 const mockIsModelDownloaded = vi.fn(() => true);
 const mockPickBestCategory = vi.fn(() => null as { categoryId: string; score: number; runnerUp?: { categoryId: string; score: number } } | null);
 
-vi.mock('../sessions/sessions.js', () => ({
+vi.mock('../sessions/sessions.data.js', () => ({
   getSession: mockDb.getSession,
 }));
 

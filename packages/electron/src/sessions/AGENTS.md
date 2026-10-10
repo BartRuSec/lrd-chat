@@ -103,7 +103,6 @@ generation is user-visible as part of the AI flow), not by owning module.
   `withE5Prefix` — the single classification entry point, not its private siblings), `ai/ai.ts`
   (`generateCompletion`, via `sessions.titling.ts`).
 - Called by: `ipc/ipc.registry.ts` (`SESSION_EVENTS`/`SESSION_AI_EVENTS` — every `session:*` channel
-  and `ai:generateTitle`), `classification/classification.ts` (`getSession`, for
-  `classifySession`'s session lookup).
+   and `ai:generateTitle`).
 - Exceptions to "logic-to-logic only": the two documented above (categories'
   `deleteSessionRow` call, classification's `setSessionCategoryRow` write).
