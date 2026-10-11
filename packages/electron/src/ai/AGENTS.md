@@ -81,8 +81,12 @@ for the ones it does NOT — the two cannot overlap, hence no double-emit.
 - **No domain knowledge lives in `ai/`.** Session-title generation used to be inline here; it moved
   to `sessions/sessions.titling.ts`, which calls this module's generic `generateCompletion`. Any
   future "use the model for X" feature follows the same pattern: the owning domain module calls a
-  generic capability here, never the other way around, and this module never imports from a domain
-  module (`sessions/`, `categories/`, etc.).
+  generic capability here, never the other way around. The import rule (made explicit in F4.2d,
+  encoded in the root `eslint.config.mjs`, warn mode): `ai/` may import `mcp/` and `settings/`
+  (and the leaves `notify/`, `logging/`, db-free modules — today the shared `types.ts`); it must
+  NOT import `sessions/`, `messages/`, `categories/`, `classification/` or `ipc/`. Nothing in
+  `settings/` or `mcp/` may import `ai/` (the settings side is enforced by F4.2c; the mcp side by
+  the module-entry boundary).
 - `runStreamTurn`'s `prepareStep` (via `ai.mcp.tools.ts`'s `activeToolNames`) is the PRIMARY
   per-server tool-call limit enforcement — stops offering an exhausted server's tools before the
   model can retry. `ai.mcp.tools.ts`'s `execute`-time rejection is a safety net only, for calls a

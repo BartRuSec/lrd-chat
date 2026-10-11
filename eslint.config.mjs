@@ -168,6 +168,32 @@ export default tseslint.config(
     },
   },
   {
+    // F4.2d — `ai/`'s own invariant, made explicit and encoded (user
+    // decision: amend, do not split — a split is revisited only when the
+    // stream code actually needs domain-free reuse). No domain knowledge
+    // lives in `ai/`: the owning domain module calls a generic capability
+    // here, never the reverse. `ai/` may import `mcp/`, `settings/` and the
+    // db-free leaves (`notify/`, `logging/`); it must not import the domain
+    // modules or `ipc/` (the `ipc/` side is additionally covered by the
+    // F4.2b modules↛ipc rule above). Nothing in `settings/` or `mcp/` may
+    // import `ai/` (settings: F4.2c; mcp: module-entry boundary).
+    files: ['packages/electron/src/ai/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['warn', {
+        patterns: [
+          {
+            group: ['**/sessions/**', '**/messages/**', '**/categories/**', '**/classification/**'],
+            message: '`ai/` must not import a domain module (sessions/, messages/, categories/, classification/) — no domain knowledge lives in `ai/`; the owning domain module calls a generic capability here, never the reverse. Allowed imports: mcp/, settings/, and the leaves notify/ and logging/ (F4.2d).',
+          },
+          {
+            group: ['**/ipc/**'],
+            message: '`ai/` must not import from ipc/ — ipc/ is the dumb registration layer (it registers this module\'s AI_EVENTS, never the other way); the data:changed broadcast lives in the notify/ leaf (F4.2d).',
+          },
+        ],
+      }],
+    },
+  },
+  {
     files: ['packages/gui/src/components/atoms/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': ['warn', { patterns: tierForbidden(['molecules', 'organisms', 'layouts', 'pages', 'templates']) }],
