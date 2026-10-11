@@ -5,15 +5,7 @@
     "rootDir": "../../",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "baseUrl": ".",
-    "paths": {
-      "@lrd-chat/shared/constants": ["../shared/src/constants.ts"],
-      "@lrd-chat/shared/stream": ["../shared/src/stream.ts"],
-      "@lrd-chat/shared/commandLine": ["../shared/src/commandLine.ts"],
-      "@lrd-chat/shared/mcpConfigJson": ["../shared/src/mcpConfigJson.ts"],
-      "@lrd-chat/shared/mcpValidation": ["../shared/src/mcpValidation.ts"],
-      "@lrd-chat/shared/*": ["../shared/src/*"]
-    }
+    "baseUrl": "."
   },
   "include": ["src/**/*", "../../packages/shared/src/**/*"]
 }

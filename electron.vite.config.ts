@@ -23,11 +23,6 @@ export default defineConfig({
         external: ['electron'],
       },
     },
-    resolve: {
-      alias: {
-        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
-      },
-    },
   },
   preload: {
     build: {
@@ -38,13 +33,6 @@ export default defineConfig({
       },
       rollupOptions: {
         external: ['electron'],
-      },
-    },
-    // The preload now imports a VALUE from the shared package (the stream
-    // channel name), not just erased types, so it needs the alias too.
-    resolve: {
-      alias: {
-        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
       },
     },
   },
@@ -70,11 +58,6 @@ export default defineConfig({
           }
           defaultHandler(warning);
         },
-      },
-    },
-    resolve: {
-      alias: {
-        '@lrd-chat/shared': resolve(__dirname, 'packages/shared/src'),
       },
     },
     plugins: [react()],

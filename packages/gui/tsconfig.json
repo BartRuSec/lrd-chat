@@ -4,7 +4,6 @@
     "outDir": "dist",
     "baseUrl": ".",
     "paths": {
-      "@lrd-chat/shared/*": ["../shared/src/*"],
       "@lrd-chat/electron/*": ["../electron/src/*"]
     }
   },
