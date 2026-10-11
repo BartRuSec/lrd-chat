@@ -1,0 +1,34 @@
+{
+  "name": "@lrd-chat/shared",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./endpoint": {
+      "types": "./src/endpoint.ts",
+      "default": "./src/endpoint.ts"
+    },
+    "./stream": {
+      "types": "./src/stream.ts",
+      "default": "./src/stream.ts"
+    },
+    "./constants": {
+      "types": "./src/constants.ts",
+      "default": "./src/constants.ts"
+    },
+    "./commandLine": {
+      "types": "./src/commandLine.ts",
+      "default": "./src/commandLine.ts"
+    },
+    "./mcpConfigJson": {
+      "types": "./src/mcpConfigJson.ts",
+      "default": "./src/mcpConfigJson.ts"
+    },
+    "./mcpValidation": {
+      "types": "./src/mcpValidation.ts",
+      "default": "./src/mcpValidation.ts"
+    }
+  },
+  "files": [
+    "src"
+  ]
+}

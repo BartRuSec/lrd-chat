@@ -69,9 +69,11 @@ export const getCategory = (id: string): Category | null => {
  */
 export const getCategoriesByIds = (categoryIds: string[]): Array<{ id: string; name: string; description: string }> => {
   const placeholders = categoryIds.map(() => '?').join(',');
-  return getDb()
+  const rows = getDb()
     .prepare(`SELECT id, name, description FROM categories WHERE id IN (${placeholders})`)
     .all(...categoryIds) as Array<{ id: string; name: string; description: string }>;
+  const order = new Map(categoryIds.map((id, i) => [id, i]));
+  return rows.filter((r) => order.has(r.id)).sort((x, y) => order.get(x.id)! - order.get(y.id)!);
 };
 
 /** Transaction-naive: just the `categories` row. `categories.ts`'s `deleteCategory` wraps this

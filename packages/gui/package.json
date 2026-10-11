@@ -33,6 +33,7 @@
     "@codemirror/view": "^6.43.13",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
+    "@lrd-chat/shared": "workspace:*",
     "@uiw/codemirror-theme-github": "^4.25.12",
     "@uiw/react-codemirror": "^4.25.12",
     "react-markdown": "^10.1.0",
