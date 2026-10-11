@@ -33,13 +33,12 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
 - `sessionEmbeddingText`, `withE5Prefix` — re-exported from `classification.classifier.ts`,
   for the same caller.
 - `CLASSIFICATION_CATEGORY_EVENTS` — this module's `categor:*` IPC channel/handler list,
-  registered by `ipc/ipc.registry.ts` (see "IPC surface" below). Only `categor:calibrateMatching`
-  points at a wrapper (`calibrateMatchingChannel`, private) rather than the real function —
-  `classifySession`/`refreshCentroids` never throw (they swallow and log instead) and
-  `classifyAllSessions` already threw its own `Failed to classify sessions` message before this
-  split — still true for non-embeddings errors (an embeddings timeout is now reported as the
-  skipped batch `{ checked, assigned: 0 }` instead) — so neither needed the generic IPC-era
-  `Failed to X: ${error}` safety net restored.
+  registered by `ipc/ipc.registry.ts` (see "IPC surface" below). Failure contract per entry: `classifyAll`
+  (`'classify sessions'`) and `calibrateMatching` (`'calibrate matching'`) declare an `errorContext`
+  and reject via `wrapIpc`; `classifySession`/`refreshCentroids` are background fire-and-forget
+  channels that never reject — they log the error and resolve (`skipped` / void), so they declare no
+  `errorContext`. (An embeddings timeout in `classifyAllSessions` is reported as the skipped batch
+  `{ checked, assigned: 0 }` instead of rejecting.)
 
 `classification.ts` directly implements `classifySession`/`classifyAllSessions`/
 `refreshCentroids`/`calibrateMatching` (this module's primary callable operations, moved here

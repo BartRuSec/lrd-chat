@@ -42,8 +42,7 @@ persistence).
   semantics: `saveApiKey(undefined)`/`saveApiKey('')` delete the file;
   throws when `safeStorage` encryption is unavailable.
 - `SETTINGS_EVENTS` — `settings:get` / `settings:update` / `settings:reset`,
-  each behind a `Failed to X: ${error}`
-  channel wrapper, registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
+  each with a module-owned `errorContext` (applied by `wrapIpc`), registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
   (folded into its "simple" group — no `event.sender` need).
 
 `AppSettings`/`SettingsSnapshot` are declared in `@lrd-chat/shared/settings` (the GUI

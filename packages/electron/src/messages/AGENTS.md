@@ -16,11 +16,11 @@ Purpose: owns chat messages and their attachments — persistence, full-text sea
   the id, and trims the result to the `AttachmentMeta` shape the renderer needs.
 - `MESSAGE_EVENTS`, `MESSAGE_FILE_EVENTS`, `MESSAGE_SESSION_EVENTS` — this module's IPC
   channel/handler pairs, all registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
-  (see "IPC surface" below). Each entry points at a private
-  `<fn>Channel` wrapper (e.g. `getMessagesChannel`), not the real function directly — the wrapper
-  restores the exact `Failed to X: ${error}` user-facing context the old `ipc/*.ts` handlers added
-  in a try/catch, kept separate so a direct/internal caller still sees the plain error. The
-  WRITE-channel wrappers (`addMessageChannel`, `deleteMessagesFromChannel`,
+  (see "IPC surface" below). Each entry declares a module-owned
+  `errorContext` (`'get messages'`, …) that `wrapIpc` turns into `Failed to <context>: <message>`;
+  the private `<fn>Channel` handlers exist only for the work a channel adds, so a direct/internal
+  caller of the real function still sees the plain error. The
+  WRITE-channel handlers (`addMessageChannel`, `deleteMessagesFromChannel`,
   `addAttachmentFromFileChannel`) additionally emit the session-scoped
   `notifyChanged('messages', sessionId)` broadcast AFTER the write commits (see
   "Invariants / business rules" → broadcast).

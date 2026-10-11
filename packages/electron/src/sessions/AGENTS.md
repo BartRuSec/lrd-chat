@@ -26,11 +26,10 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
   short session title from the first exchange via a non-streaming LLM call. `params` is just
   `{ userMessage, aiResponse }` — endpoint/model/prompt/limits come from the settings module.
 - `SESSION_EVENTS` — this module's own `session:*` IPC channel/handler pairs, registered by
-  `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry points at a private `<fn>Channel`
-  wrapper (e.g. `deleteSessionChannel`), not the real function directly — the wrapper restores the
-  exact `Failed to X: ${error}` user-facing context the pre-consolidation `ipc/` handlers added in
-  a try/catch, kept separate so a direct/internal caller (e.g. `forkSession` calling `getSession`)
-  still sees the plain error.
+  `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry declares a module-owned `errorContext`
+  (`'create session'`, …) that `wrapIpc` turns into `Failed to <context>: <message>`; the private
+  `<fn>Channel` handlers hold only what a channel adds (the post-commit `notifyChanged`), so a
+  direct/internal caller (e.g. `forkSession` calling `getSession`) still sees the plain error.
 - `SESSION_AI_EVENTS` — `ai:generateTitle`'s channel/handler pair; real implementer is this
   module, not `ai/ai.ts`, registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
 

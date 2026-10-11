@@ -23,9 +23,10 @@ business rules around a category's embedding-based auto-classify participation
   `setCategoryCollapsed(id, collapsed)` — plain CRUD, re-exported from
   `categories.data.ts` unchanged.
 - `CATEGORY_EVENTS` — this module's own IPC channel/handler pairs, registered
-  by `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry points at a
-  private `<fn>Channel` wrapper (e.g. `createCategoryChannel`), not the real
-  function directly — see "Known gotchas" for why both exist.
+  by `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry carries a
+  module-owned `errorContext` (`'create category'`, …) that `wrapIpc` turns into
+  `Failed to <context>: <message>`; entries point at a private `<fn>Channel` handler only where the
+  channel adds work (post-commit `notifyChanged`).
 
 `categories.ts` directly implements `createCategory`/`renameCategory`/
 `setCategoryContent`/`deleteCategory` (this module's primary job) and calls
@@ -85,20 +86,12 @@ because it groups by feature area, not by owning module).
   exception — it calls this module's `getCategoriesNeedingEmbedding`, which
   maps rows via `rowToCategory` itself, so classification never needs its
   own copy of the mapping.
-- **`*Channel` wrappers exist alongside the real functions, not folded into
-  them.** `categor:*`'s `Failed to X: ${error}` user-facing context (what the
-  pre-module-split IPC layer added in a try/catch around every handler) now
-  lives in `categories.ts` as a private `createCategoryChannel`/
-  `renameCategoryChannel`/etc. per channel — `CATEGORY_EVENTS` points at
-  these, never at `createCategory`/`renameCategory` directly. This is
-  deliberate, not duplication to clean up: `createCategory`/`renameCategory`/
-  `deleteCategory`/`setCategoryContent` already throw a specific message for
-  every failure case they know about (e.g. `` `renameCategory: unknown
-  category id '${id}'` ``), and a direct/internal caller (and the direct-call
-  tests in `categories.data.test.ts`) should keep seeing that plain message,
-  not a double-wrapped one. Only the IPC-facing path needs the generic
-  `Failed to X` safety net, for whatever failure mode a function doesn't
-  already name itself (e.g. an unexpected DB error).
+- **The `Failed to X` context is the entry's `errorContext`, not a try/catch in the function.**
+  `createCategory`/`renameCategory`/`deleteCategory`/`setCategoryContent` throw a specific message
+  for every failure they know about (e.g. `` `renameCategory: unknown category id '${id}'` ``), and a
+  direct/internal caller (and the direct-call tests in `categories.data.test.ts`) keeps seeing that
+  plain message. Only the IPC path adds the generic `Failed to <context>: <message>` — applied by the
+  registry's `wrapIpc`, which also logs the original error with its stack.
 
 ## Cross-module dependencies
 - Calls into: `sessions/sessions.ts` (`getSessionIdsByCategory`,

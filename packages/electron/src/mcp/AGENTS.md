@@ -26,13 +26,11 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   `connectServer(id)`, `exportServersJson()` — the `mcp:*` IPC orchestration, moved here from
   `ipc/`. Each combines
   `@lrd-chat/shared/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
-  connect/disconnect, and each keeps the exact `Failed to X: ${error}` user-facing wrapping the
-  IPC layer used to add, folded directly into the function body — `mcp.data.ts`/`mcpManager` don't
-  throw messages specific enough to show the user for every failure mode on their own. (Every
-  other migrated module restores this same wrapping too, but as a separate `*Channel` function
-  next to the real one, since their real functions have other internal callers that must keep
-  seeing the plain, unwrapped error — see e.g. `categories/AGENTS.md`. `mcp.ts`'s orchestration
-  functions have no internal callers besides the IPC layer, so wrapping them directly is safe.)
+  connect/disconnect, and each gets its user-facing `Failed to X: <message>` from the `errorContext` on its `MCP_EVENTS`
+  entry (applied by the registry's `wrapIpc`, which also logs the original error). Exceptions that
+  OWN their full error text and declare no `errorContext`: `addServer`/`updateServer` (an
+  `Invalid MCP server config: …` validation error is deliberately not prefixed) and `importServers`
+  (rolls back its partial writes, then throws `Failed to import MCP servers: …` itself).
   `addServer`/`updateServer` additionally guard against a non-object top-level input
   (`isServerInputObject` — F3.4) before the field-level `validateMcpServerInput` runs.
   Server-returning handlers (`listServers`/`addServer`/`updateServer`/`importServers`) return
