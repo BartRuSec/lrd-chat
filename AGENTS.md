@@ -98,7 +98,7 @@ Patterns and the mock profile: `docs/TESTING.md`.
 ## Gotchas
 
 - Ports: Vite `5173`, Electron CDP `9222`, AI backend `8000`.
-- `settings.ts` ↔ `ai.ts` is a **deliberate module cycle** (the connection-state trigger lives in the settings write path; the connection state reads settings) — all cross-references are runtime-only; see `packages/electron/src/ai/AGENTS.md` → Cross-module dependencies before "fixing" it.
+- The `settings` ↔ `ai` dependency is **one-way: `ai` → `settings` only** (F4.2c). `ai.connection.ts` reads settings and writes `selectedModel` on auto-select; the connection-reprobe trigger on connection-relevant settings writes is a hook in `settings.ts` (`onConnectionSettingsChanged`) wired to `refreshConnectionState()` in `main.ts` — `settings.ts` never imports `ai/` (the cycle that used to be here is broken; do not re-introduce the settings→ai edge). See `packages/electron/src/ai/AGENTS.md` → Cross-module dependencies.
 - `better-sqlite3` is a native module (allowed build in `pnpm-workspace.yaml`); it needs a rebuild after an Electron/Node upgrade.
 - DB file: `app.getPath('userData')` + `lrd-chat.db` (WAL; on macOS today, `~/Library/Application Support/LRD Chat/lrd-chat.db`) — base schema in `db/schema/baseSchema.ts`, migrations applied by `db/migrate.ts`.
 - `ctx/**` is gitignored — never rely on it existing in a fresh clone.

@@ -27,6 +27,14 @@ persistence).
   `saveApiKey()` (may throw when encryption is unavailable), merges the rest
   over the current state and writes. Returns the fresh full settings.
 - `resetSettings(): AppSettings` — `DEFAULT_SETTINGS` + cleared API key.
+- `onConnectionSettingsChanged(listener: () => void): void` — installs the
+  connection re-probe hook (F4.2c): `settings:update` / `settings:reset` fire
+  it after a write that moved a connection-relevant key
+  (`apiEndpoint` / `apiKey` / `apiType`). The module default is a no-op
+  (unit tests / an unwired entry point see no re-probe); `main.ts` installs
+  the real listener exactly once at startup, before `registerAllHandlers()`,
+  wiring it to `ai/ai.js`'s `refreshConnectionState()`. This hook is how the
+  old settings→ai import edge was removed — see "Cross-module dependencies".
 - `getEmbeddingsConfig(): EmbeddingsConfig` — maps `AppSettings` onto the
   existing `EmbeddingsConfig` (`embeddingsMatchThreshold` → `matchThreshold`,
   `embeddingsMatchMargin` → `matchMargin`) so `embeddings/` needs no change.
@@ -76,7 +84,13 @@ channels return a `SettingsSnapshot` (`AppSettings` + derived
 `notifier.notifyChanged('settings')` to every open window — ALWAYS after the
 synchronous write has committed (the renderer's re-read must not race the
 write), and only on success. `settings:get` broadcasts nothing (a read
-invalidates nothing).
+invalidates nothing). Both write channels ALSO fire the
+`onConnectionSettingsChanged` hook when a connection-relevant key
+(`apiEndpoint` / `apiKey` / `apiType`) actually moved (`connectionSettingsChanged`
+compares the before/after settings) — after the write committed and the
+`data:changed` broadcast. The installed listener (wired in `main.ts` to `ai/`'s
+`refreshConnectionState`) re-probes in the background; the module default is a
+no-op, so nothing touches `ai/` until `main.ts` wires it (F4.2c).
 
 ## Invariants / business rules
 - The API key is never written to `settings.json`, never logged, and never
@@ -103,7 +117,14 @@ invalidates nothing).
   `sessions/sessions.category.ts`) — those IPC calls no longer accept
   settings as parameters. `ai:testConnection` is the deliberate exception:
   it probes UNSAVED draft values from the Settings panel's "Test
-  connection" button, before any `settings:update`.
+   connection" button, before any `settings:update`.
+- **`settings/` never imports `ai/` (F4.2c)** — the connection-reprobe
+  trigger on connection-relevant writes is the inverted
+  `onConnectionSettingsChanged` hook: this module owns the listener (default
+  no-op) and fires it from the channel wrappers; `main.ts` wires it to
+  `ai/ai.js`'s `refreshConnectionState()`. Do not re-introduce a settings→ai
+  import — the old `settings.ts` → `ai.ts` → `ai.connection.ts` →
+  `settings.ts` cycle is what this hook removed.
 
 ## Known gotchas
 - **Linux `basic_text` safeStorage backend:** on Linux distributions where
@@ -139,10 +160,21 @@ invalidates nothing).
   `getSettings`/`getEmbeddingsConfig` — `ai/ai.ts`, `ai/ai.probes.ts`,
   `sessions/sessions.titling.ts`, `sessions/sessions.category.ts`,
   `classification/classification.ts`.
+- **The re-probe hook is INVERTED — this module never imports `ai/`
+  (F4.2c).** A connection-relevant write invalidates `ai/`'s cached
+  connection state, but the trigger is a hook THIS module owns
+  (`connectionListener`, installed via `onConnectionSettingsChanged`): the
+  channel wrappers fire the (default no-op) listener, and `main.ts` wires it
+  to `ai/ai.js`'s `refreshConnectionState()` at startup, before
+  `registerAllHandlers()`. Same inversion pattern as the `notify/` leaf
+  (F4.2b) and the `registerDebugSettingGetter` note below. The old
+  `settings.ts` → `ai.ts` → `ai.connection.ts` → `settings.ts` cycle is
+  broken; `ai/` → `settings/` (reads + the auto-select `selectedModel`
+  write) is the only remaining edge and is one-way.
 - **The `logging/` dependency is one-way and INVERTED on purpose.** This
   module creates its logger at module scope (`const log =
   createLogger('settings')`) — so `logging/` must NOT import `settings/`
-  back (that would be a cycle: `logging → settings → ai → logging`, with
+  back (that would be a cycle: `logging → settings → logging`, with
   `createLogger` in the TDZ — it crashed the first build). Instead THIS
   module calls `registerDebugSettingGetter(() => getSettings().debug ===
   true)` at module scope to hand `logging/` a synchronous read of the

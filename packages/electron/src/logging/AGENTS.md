@@ -96,12 +96,14 @@ channel (F3.6c — see `LOG_EVENTS` in the Public API).
 ## Known gotchas
 - **Do NOT import `settings/` from `logging/`** — it would create an import
   CYCLE. `settings.ts` (like every other module) calls `createLogger(...)`
-  at module scope and imports `ai/ai.js`, which also calls `createLogger`
   at module scope — so if `logging.ts` imported `settings.ts`, evaluating
-  `logging.ts` would pull in `settings.ts` → `ai.ts` → back to a
-  half-initialised `logging.ts`, and `createLogger` would be in the TDZ
+  `logging.ts` would pull in `settings.ts` → back to a half-initialised
+  `logging.ts`, and `createLogger` would be in the TDZ
   (`TypeError: createLogger is not a function`). That is exactly what
-  happened on the first build. The dependency is therefore INVERTED:
+  happened on the first build. (The original crash path ran
+  `settings.ts` → `ai.ts` → `logging.ts`; the settings→ai edge is gone
+  since F4.2c — the two-hop `logging → settings → logging` cycle is the one
+  to avoid now.) The dependency is therefore INVERTED:
   `settings/` calls `registerDebugSettingGetter(...)` to hand `logging/` a
   synchronous read of the (future) `debug` setting, and `logging/` imports
   nothing from `settings/`. If you add a new module-scope `createLogger`

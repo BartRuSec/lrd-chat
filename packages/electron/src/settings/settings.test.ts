@@ -40,15 +40,25 @@ vi.mock('../embeddings/embeddings.js', () => ({
   isModelDownloaded: (id: string) => mockIsModelDownloaded(id),
 }));
 
-// The channel wrappers trigger a background re-probe on connection-relevant
-// writes — mock the ai entry point so the real probe (fetch) never runs.
-const mockRefreshConnectionState = vi.fn().mockResolvedValue(undefined);
-vi.mock('../ai/ai.js', () => ({
-  refreshConnectionState: () => mockRefreshConnectionState(),
-}));
+const {
+  getSettings,
+  updateSettings,
+  resetSettings,
+  getEmbeddingsConfig,
+  toSnapshot,
+  SETTINGS_EVENTS,
+  onConnectionSettingsChanged,
+} = await import('./settings.js');
 
-const { getSettings, updateSettings, resetSettings, getEmbeddingsConfig, toSnapshot, SETTINGS_EVENTS } =
-  await import('./settings.js');
+// The channel wrappers trigger a background re-probe through a module hook on
+// connection-relevant writes (F4.2c) — settings no longer imports `../ai/ai.js`
+// (`main.ts` wires the real `refreshConnectionState` into this hook at
+// startup). Register a spy in its place: the module's DEFAULT listener is a
+// no-op, so nothing touches `ai/` (or `BrowserWindow`) unless a listener is
+// installed — this test file's ability to import `./settings.js` without
+// mocking `../ai/ai.js` is itself the proof that the settings→ai edge is gone.
+const mockConnectionListener = vi.fn();
+onConnectionSettingsChanged(() => mockConnectionListener());
 
 const apiKeyFile = () => path.join(tmpDir, 'apikey.enc');
 
@@ -213,32 +223,32 @@ describe('settings (main-process owner)', () => {
 
     it('re-probes when the endpoint changes', () => {
       update({ apiEndpoint: 'http://localhost:9999/v1' });
-      expect(mockRefreshConnectionState).toHaveBeenCalledTimes(1);
+      expect(mockConnectionListener).toHaveBeenCalledTimes(1);
     });
 
     it('re-probes when the API key or type changes', () => {
       update({ apiKey: 'secret' });
       update({ apiType: 'anthropic' });
-      expect(mockRefreshConnectionState).toHaveBeenCalledTimes(2);
+      expect(mockConnectionListener).toHaveBeenCalledTimes(2);
     });
 
     it('does not re-probe for unrelated settings', () => {
       update({ temperature: 0.3, systemPrompt: 'be brief', selectedModel: 'm2' });
-      expect(mockRefreshConnectionState).not.toHaveBeenCalled();
+      expect(mockConnectionListener).not.toHaveBeenCalled();
     });
 
     it('does not re-probe when the relevant values are unchanged', () => {
       update({ apiEndpoint: DEFAULT_SETTINGS.apiEndpoint });
-      expect(mockRefreshConnectionState).not.toHaveBeenCalled();
+      expect(mockConnectionListener).not.toHaveBeenCalled();
     });
 
     it('a reset that moves endpoint/key/type re-probes; a no-op reset does not', () => {
       expect(reset()).toBeDefined(); // already at defaults — no change
-      expect(mockRefreshConnectionState).not.toHaveBeenCalled();
+      expect(mockConnectionListener).not.toHaveBeenCalled();
 
       update({ apiEndpoint: 'http://localhost:9999/v1' });
       reset();
-      expect(mockRefreshConnectionState).toHaveBeenCalledTimes(2);
+      expect(mockConnectionListener).toHaveBeenCalledTimes(2);
     });
   });
 

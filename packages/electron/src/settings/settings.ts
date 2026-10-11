@@ -7,10 +7,28 @@ import { isModelDownloaded } from '../embeddings/embeddings.js';
 import { DEFAULT_SETTINGS, type AppSettings, type SettingsSnapshot } from './settings.types.js';
 import { readSettings, writeSettings } from './settings.data.js';
 import { notifier } from '../notify/notify.js';
-import { refreshConnectionState } from '../ai/ai.js';
 import { createLogger, registerDebugSettingGetter } from '../logging/logging.js';
 
 const log = createLogger('settings');
+
+// The settings→main re-probe hook (F4.2c): a connection-relevant write
+// (endpoint/key/type) invalidates the main process's cached connection state,
+// so the channel wrappers fire this listener. The DEFAULT is a no-op (unit
+// tests see no re-probe rather than a crash); `main.ts` installs the real one
+// once at startup, wiring it to `ai/ai.ts`'s `refreshConnectionState`. The
+// dependency is INVERTED the same way as the `notifier` leaf (F4.2b) and the
+// `registerDebugSettingGetter` call above — settings never imports `ai/`,
+// which is what breaks the old settings↔ai cycle.
+let connectionListener: () => void = () => {};
+
+/**
+ * Install the real connection-reprobe listener — called exactly once from
+ * `main.ts` at startup, before `registerAllHandlers()`, so the very first
+ * connection-relevant settings write already triggers a re-probe.
+ */
+export const onConnectionSettingsChanged = (listener: () => void): void => {
+  connectionListener = listener;
+};
 
 // Hand the logger a synchronous read of the (future) `debug` setting. The
 // dependency is INVERTED (settings owns the setting; the logger never imports
@@ -298,8 +316,9 @@ const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot 
     // window its settings copy may be stale.
     notifier.notifyChanged('settings');
     // A connection-relevant change (endpoint/key/type) invalidates the
-    // cached connection state — re-probe in the background.
-    if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();
+    // cached connection state — re-probe in the background (the installed
+    // listener, wired in `main.ts`, fires `refreshConnectionState`).
+    if (connectionSettingsChanged(before, snapshot)) connectionListener();
     return snapshot;
   } catch (error) {
     throw new Error(`Failed to update settings: ${error}`);
@@ -313,7 +332,7 @@ const resetSettingsChannel = (): SettingsSnapshot => {
     notifier.notifyChanged('settings');
     // A reset that moves endpoint/key/type re-probes like any other
     // connection-relevant write.
-    if (connectionSettingsChanged(before, snapshot)) void refreshConnectionState();
+    if (connectionSettingsChanged(before, snapshot)) connectionListener();
     return snapshot;
   } catch (error) {
     throw new Error(`Failed to reset settings: ${error}`);

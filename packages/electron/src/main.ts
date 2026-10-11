@@ -8,6 +8,7 @@ const __dirname = path.dirname(__filename);
 import { registerAllHandlers } from './ipc/ipc.registry.js';
 import { createBrowserWindowNotifier, registerConcreteNotifier } from './notify/notify.js';
 import { abortAllTurns, refreshConnectionState } from './ai/ai.js';
+import { onConnectionSettingsChanged } from './settings/settings.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
@@ -264,6 +265,12 @@ app.whenReady().then(() => {
   // write can commit, so every broadcast from here on reaches a real
   // implementation.
   registerConcreteNotifier(createBrowserWindowNotifier());
+
+  // The settings→main re-probe hook (F4.2c): a connection-relevant settings
+  // write (endpoint/key/type) re-probes the cached connection state via THIS
+  // wiring, not via a settings→ai import — the hook is the settings side of
+  // the old settings↔ai cycle, now broken (see `settings/settings.ts`).
+  onConnectionSettingsChanged(() => refreshConnectionState());
 
   registerAllHandlers();
 

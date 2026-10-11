@@ -35,9 +35,12 @@ no `ai.data.ts`.
 - `refreshConnectionState()` — runs the connection check (validate the endpoint URL, probe
   `GET /models` via `getModels`, auto-select `selectedModel = models[0].id` when none is selected,
   publish the settled state and broadcast `data:changed` domain `models`). Fire-and-forget from
-  `main.ts` at startup, from `settings/` on connection-relevant writes, and from `runStreamTurn`'s
-  catch on a non-abort stream error. Never throws — a probe failure settles the state to
-  `disconnected`.
+`main.ts` at startup, from `main.ts`'s `onConnectionSettingsChanged` wiring
+   when a connection-relevant settings write commits (the trigger now comes
+   through `settings.ts`'s hook, not a settings→ai import — see
+   "Cross-module dependencies"), and from `runStreamTurn`'s catch on a
+   non-abort stream error. Never throws — a probe failure settles the state to
+   `disconnected`.
 - `getConnectionState()` — zero-arg read of the CACHED state (`{ status, models }`, a copy) — the
   cheap read for `ai:connectionState`; it never probes.
 - `checkConnection()` — triggers a fresh check and resolves with the state once it settles — the
@@ -145,13 +148,18 @@ for the ones it does NOT — the two cannot overlap, hence no double-emit.
   actual tool bundle/calls); `settings/settings.js` (the connection state reads the settings
   store; `ai.connection.ts` also writes `selectedModel` on auto-select).
 - Called by: `ipc/ipc.registry.ts`, `sessions/sessions.titling.ts` (`generateCompletion`),
-  `main.ts` (the startup `void refreshConnectionState()`, and the `before-quit` cleanup's
-  `abortAllTurns()` — turns are aborted FIRST, before MCP disconnect/DB close),
-  `settings/settings.ts` (the connection-relevant-write trigger).
-- **Known module cycle, deliberately safe**: `settings.ts` → `ai.ts` → `ai.connection.ts` →
-  `settings.ts`. Every cross-reference is runtime-only (inside function bodies — the trigger
-  reads `refreshConnectionState` when a channel write happens; `ai.connection` reads
-  `getSettings`/`updateSettings` inside the check), never at module top level, so neither module
-  evaluates the other during initialization. Don't "fix" it by hoisting a call to top level —
-  the cycle exists because the settings write IS the connection-state invalidation.
+  `main.ts` (the startup `void refreshConnectionState()`, the `onConnectionSettingsChanged`
+  wiring of `refreshConnectionState` to `settings.ts`'s re-probe hook, and the `before-quit`
+  cleanup's `abortAllTurns()` — turns are aborted FIRST, before MCP disconnect/DB close).
+- **No settings→ai edge (F4.2c)**: the connection-relevant-write trigger used to be a
+  `settings.ts` → `ai.ts` import — the old `settings.ts` → `ai.ts` → `ai.connection.ts` →
+  `settings.ts` cycle, documented as a "deliberate" one. It is broken: `settings.ts` now fires
+  its own `onConnectionSettingsChanged` hook (default no-op) from the `settings:update` /
+  `settings:reset` channel wrappers when a connection-relevant key
+  (`apiEndpoint` / `apiKey` / `apiType`) moved, and `main.ts` wires that hook to
+  `refreshConnectionState()` at startup, before `registerAllHandlers()` — the same
+  inverted-leaf pattern as `notify/` (F4.2b) and `logging/`'s
+  `registerDebugSettingGetter`. The only remaining edge is `ai/` → `settings/` (reads + the
+  auto-select `selectedModel` write) and it is one-way. Do not re-introduce a settings→ai
+  import.
 - Exceptions to "logic-to-logic only": none.

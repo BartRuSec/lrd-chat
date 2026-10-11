@@ -23,6 +23,7 @@ const mockShutdownEmbeddings = vi.fn();
 const mockDisconnectAll = vi.fn(async () => {});
 const mockMcpConnect = vi.fn(async () => {});
 const mockRefreshConnectionState = vi.fn();
+const mockOnConnectionSettingsChanged = vi.fn();
 const mockAppOn = vi.fn();
 const mockAppQuit = vi.fn();
 const mockSetPermissionRequestHandler = vi.fn();
@@ -114,6 +115,13 @@ vi.mock('./ipc/ipc.registry.js', () => ({ registerAllHandlers: vi.fn() }));
 vi.mock('./ai/ai.js', () => ({
   refreshConnectionState: mockRefreshConnectionState,
   abortAllTurns: mockAbortAllTurns,
+}));
+// F4.2c: `main.ts` imports the settings module directly for the re-probe hook
+// — mock it (the real `settings.ts` drags in electron-store/safeStorage and
+// calls `registerDebugSettingGetter` at module scope, which this suite's
+// `logging` mock does not provide).
+vi.mock('./settings/settings.js', () => ({
+  onConnectionSettingsChanged: mockOnConnectionSettingsChanged,
 }));
 vi.mock('./db/db.js', () => ({ closeDb: mockCloseDb }));
 vi.mock('./mcp/mcp.data.js', () => ({ getAllMcpServers: vi.fn(() => []) }));
@@ -501,5 +509,35 @@ describe('window load failure (F3.6b)', () => {
     listener({}, -108, 'ERR_FAILED', packagedUrl, true, 1, 2);
 
     expect(mockLogError).toHaveBeenCalledWith('Failed to load:', { url: packagedUrl, errorDescription: 'ERR_FAILED' });
+  });
+});
+
+/**
+ * The settings→main re-probe hook (F4.2c): `main.ts` wires the `settings.ts`
+ * hook to `refreshConnectionState` at startup — the settings side of the old
+ * settings↔ai cycle, now broken (no settings→ai import).
+ */
+describe('settings re-probe wiring (F4.2c)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    whenReadyResolvers.length = 0;
+    vi.resetModules();
+    await import('./main.js');
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
+  });
+
+  it('installs onConnectionSettingsChanged with a listener that fires refreshConnectionState', () => {
+    expect(mockOnConnectionSettingsChanged).toHaveBeenCalledTimes(1);
+    const listener = mockOnConnectionSettingsChanged.mock.calls[0]?.[0] as (() => void) | undefined;
+    expect(typeof listener).toBe('function');
+    if (!listener) return;
+    // The startup body already fired the first probe — the hook must fire a
+    // further one when a connection-relevant settings write happens.
+    const before = mockRefreshConnectionState.mock.calls.length;
+    listener();
+    expect(mockRefreshConnectionState.mock.calls.length).toBe(before + 1);
   });
 });
