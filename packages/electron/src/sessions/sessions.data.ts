@@ -152,6 +152,19 @@ export const setSessionCategoryRow = (
   return refreshed;
 };
 
+/**
+ * Classification read exception (see `classification/AGENTS.md`): a single session's
+ * `category_id` — the guard read `commitAutoClassification` runs before assigning. Returns `null`
+ * both when the session row is absent and when it's uncategorized (the two are indistinguishable
+ * here, and both mean "not already categorized" from the guard's point of view).
+ */
+export const getSessionCategoryId = (sessionId: string): string | null => {
+  const row = getDb()
+    .prepare('SELECT category_id FROM sessions WHERE id = ?')
+    .get(sessionId) as { category_id: string | null } | undefined;
+  return row ? row.category_id : null;
+};
+
 /** The ids of every session assigned to a category — used by `categories.ts`'s `deleteCategory('with-sessions')`. */
 export const getSessionIdsByCategory = (categoryId: string): string[] =>
   (getDb().prepare('SELECT id FROM sessions WHERE category_id = ?').all(categoryId) as Array<{ id: string }>).map((r) => r.id);

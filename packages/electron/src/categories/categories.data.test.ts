@@ -69,6 +69,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as categories from './categories.js';
+import { getCategoriesByIds } from './categories.data.js';
 import * as sessions from '../sessions/sessions.js';
 import { setSessionCategoryRow } from '../sessions/sessions.data.js';
 import * as messages from '../messages/messages.data.js';
@@ -305,5 +306,23 @@ describe('setCategoryContent', () => {
     expect(() =>
       categories.setCategoryContent(all[0].id, { name: all[0].name, description: 'updated', active: true }),
     ).not.toThrow();
+  });
+
+  it('getCategoriesByIds returns id/name/description for the matching ids, omitting unknown ones', () => {
+    const a = categories.createCategory('Alpha');
+    categories.setCategoryContent(a.id, { name: 'Alpha', description: 'about alphas', active: false });
+    const b = categories.createCategory('Beta');
+
+    const rows = getCategoriesByIds([a.id, 'ghost', b.id]);
+    expect(rows).toEqual([
+      { id: a.id, name: 'Alpha', description: 'about alphas' },
+      { id: b.id, name: 'Beta', description: '' },
+    ]);
+  });
+
+  it('getCategoriesByIds returns an empty array for no matches', () => {
+    const a = categories.createCategory('Alpha');
+    expect(getCategoriesByIds(['ghost'])).toEqual([]);
+    expect(getCategoriesByIds([a.id, 'ghost'])).toHaveLength(1);
   });
 });

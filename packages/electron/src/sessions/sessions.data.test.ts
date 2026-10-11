@@ -68,7 +68,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as sessions from './sessions.js';
-import { setSessionCategoryRow, getSessionCountInCategory } from './sessions.data.js';
+import { setSessionCategoryRow, getSessionCountInCategory, getSessionCategoryId } from './sessions.data.js';
 import * as messages from '../messages/messages.data.js';
 import * as categories from '../categories/categories.js';
 
@@ -499,5 +499,23 @@ describe('setSessionCategoryRow — sort_order placement', () => {
       .all() as Array<{ id: string; sort_order: number }>;
     const sortOrders = raw.map((r) => r.sort_order);
     expect(new Set(sortOrders).size).toBe(sortOrders.length);
+  });
+});
+
+describe('getSessionCategoryId (classification guard read)', () => {
+  it('returns the category_id of a categorized session', () => {
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    const cat = categories.createCategory('Work');
+    setSessionCategoryRow(s.id, cat.id);
+    expect(getSessionCategoryId(s.id)).toBe(cat.id);
+  });
+
+  it('returns null for an uncategorized session', () => {
+    const s = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    expect(getSessionCategoryId(s.id)).toBeNull();
+  });
+
+  it('returns null for an absent session (indistinguishable from uncategorized)', () => {
+    expect(getSessionCategoryId('ghost')).toBeNull();
   });
 });

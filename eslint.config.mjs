@@ -18,7 +18,7 @@ import reactPlugins from 'eslint-plugin-react-hooks';
  * - Documented `.data` read exceptions (current violations, listed in the
  *   baseline — to be resolved in F4.2/F4.3):
  *     classification/classification.centroid.ts    -> categories/categories.data.ts, sessions/sessions.data.ts, messages/messages.data.ts
- *     classification/classification.calibration.ts -> sessions/sessions.data.ts, messages/messages.data.ts
+ *     classification/classification.calibration.ts -> categories/categories.data.ts, sessions/sessions.data.ts, messages/messages.data.ts
  *     categories/categories.ts                     -> sessions/sessions.data.ts
  *     mcp/mcp.data.ts                              -> settings/settings.data.ts
  *     main.ts (composition root)                   -> mcp/mcp.data.ts

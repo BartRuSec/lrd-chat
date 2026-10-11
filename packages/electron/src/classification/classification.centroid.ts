@@ -11,7 +11,7 @@ import {
   foldSessionsIntoCategoryCentroid,
   unfoldSessionFromCategoryCentroid,
 } from '../categories/categories.data.js';
-import { getRecentSessionIdsInCategory, getUnassignedSessionIds, setSessionCategoryRow } from '../sessions/sessions.data.js';
+import { getRecentSessionIdsInCategory, getUnassignedSessionIds, getSessionCategoryId, setSessionCategoryRow } from '../sessions/sessions.data.js';
 import { getFirstExchangeTextBatch } from '../messages/messages.data.js';
 import type { ResolvedEmbeddings } from '../embeddings/embeddings.js';
 import {
@@ -75,11 +75,9 @@ export const getActiveClassifiableCategories = (model: string): ClassifiableCate
  * categorized by the time this runs (a manual move, or a concurrent call, won the race).
  */
 export const commitAutoClassification = (sessionId: string, categoryId: string): string | null => {
-  const db = getDb();
-  const session = db.prepare('SELECT category_id FROM sessions WHERE id = ?').get(sessionId) as
-    | { category_id: string | null }
-    | undefined;
-  if (!session || session.category_id !== null) return null;
+  // `getSessionCategoryId` returns `null` for both an absent session and an uncategorized one;
+  // only a non-null value (already categorized) is the guard this function has always applied.
+  if (getSessionCategoryId(sessionId) !== null) return null;
   // classification exception: writes sessions.data.ts directly, skips sessions.ts's
   // moveSessionToCategory fold orchestration (bulk classification folds separately) —
   // see sessions/AGENTS.md and the backend reorg plan's "write exception".

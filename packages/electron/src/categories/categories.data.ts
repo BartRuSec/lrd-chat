@@ -61,6 +61,19 @@ export const getCategory = (id: string): Category | null => {
   return row ? rowToCategory(row) : null;
 };
 
+/**
+ * Classification read exception (see `classification/AGENTS.md`): several categories' identity
+ * columns (`id`, `name`, `description`) by their ids, in one `IN (...)` query — `runCalibration`
+ * loads the seed-embedding text for every qualifying category this way. Returns only the rows
+ * whose id matched (ids that don't exist are simply absent from the result).
+ */
+export const getCategoriesByIds = (categoryIds: string[]): Array<{ id: string; name: string; description: string }> => {
+  const placeholders = categoryIds.map(() => '?').join(',');
+  return getDb()
+    .prepare(`SELECT id, name, description FROM categories WHERE id IN (${placeholders})`)
+    .all(...categoryIds) as Array<{ id: string; name: string; description: string }>;
+};
+
 /** Transaction-naive: just the `categories` row. `categories.ts`'s `deleteCategory` wraps this
  *  (for `'with-sessions'` mode) together with the per-session public `deleteSession` calls in one
  *  transaction (the nested calls join it via `withTransaction`'s savepoint re-entrancy); the

@@ -71,22 +71,29 @@ registers this module's own `CLASSIFICATION_CATEGORY_EVENTS` under the `categor:
   `BEGIN`/`COMMIT` — predates `db/transaction.ts`'s `withTransaction` helper, not yet migrated);
   `commitAutoClassification` itself stays transaction-naive since `classifySession` also calls it
   standalone, outside any transaction.
-- `checkCalibrationEligibility`'s three-table JOIN (categories/sessions/messages) and
-  `runCalibration`'s category-by-ids SELECT stay as local raw SQL in
-  `classification.calibration.ts` — no single natural table-owner for either, and splitting
-  the JOIN would force N+1 queries for purity's sake.
+- `checkCalibrationEligibility`'s three-table JOIN (categories/sessions/messages) stays as local
+  raw SQL in `classification.calibration.ts` — no single natural table-owner, and splitting the
+  JOIN would force N+1 queries for purity's sake. (The two pure per-row reads that used to sit
+  here are now in their owning modules' `.data.ts`, reached via the read exception:
+  `runCalibration`'s category-by-ids SELECT → `categories.data.ts`'s `getCategoriesByIds`, and
+  `commitAutoClassification`'s `category_id` guard read → `sessions.data.ts`'s
+  `getSessionCategoryId`.)
 
 ## Known gotchas
 This module has THREE separate, narrower-than-"logic-to-logic" exceptions — don't conflate them:
 
 - **Read exception**: this module may call `categories/categories.data.ts`, `sessions/sessions.data.ts`,
   and `messages/messages.data.ts` directly — each module's single persistence entry point — for
-  cross-table analytical reads that don't belong to any one module's own workflow: plain reads
-  `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`
-  (from `categories.data.ts`); `getRecentSessionIdsInCategory`, `getRecentSessionIdsInCategories`,
-  `getUnassignedSessionIds`, `getSession` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
-  `messages.data.ts`). It must never import another module's **logic** entry (`categories.ts`,
-  `sessions.ts`, `messages.ts`) for this — only `.data.ts` entries.
+   cross-table analytical reads that don't belong to any one module's own workflow: plain reads
+   `getCategoriesNeedingEmbedding`, `categoryHasEmbedding`, `getActiveClassifiableCategoryEmbeddings`,
+   `getCategoriesByIds` (from `categories.data.ts`); `getRecentSessionIdsInCategory`,
+   `getRecentSessionIdsInCategories`, `getUnassignedSessionIds`, `getSession`,
+   `getSessionCategoryId` (from `sessions.data.ts`); `getFirstExchangeTextBatch` (from
+   `messages.data.ts`). It must never import another module's **logic** entry (`categories.ts`,
+   `sessions.ts`, `messages.ts`) for this — only `.data.ts` entries. `commitAutoClassification`
+   reads `sessions.data.ts`'s `getSessionCategoryId` and `runCalibration` reads
+   `categories.data.ts`'s `getCategoriesByIds` — both are plain reads within this same exception,
+   no new rule.
 - **Write exception — categories' embedding columns**: `setCategoryEmbedding`,
   `foldSessionIntoCategoryCentroid`, `foldSessionsIntoCategoryCentroid`,
   `unfoldSessionFromCategoryCentroid` all WRITE to `categories`' `embedding`/`embedding_model`/

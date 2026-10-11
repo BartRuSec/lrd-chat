@@ -1,4 +1,5 @@
 import { getDb } from '../db/db.js';
+import { getCategoriesByIds } from '../categories/categories.data.js';
 import { getRecentSessionIdsInCategories } from '../sessions/sessions.data.js';
 import { getFirstExchangeTextBatch } from '../messages/messages.data.js';
 import {
@@ -144,13 +145,10 @@ export const runCalibration = async (resolved: ResolvedEmbeddings, currentFloor:
   const eligibility = checkCalibrationEligibility();
   if (!eligibility.eligible) return { eligible: false };
 
-  const db = getDb();
   const categoryIds = eligibility.perCategory
     .filter((r) => r.count >= CALIBRATION_MIN_SESSIONS_PER_CATEGORY)
     .map((r) => r.categoryId);
-  const categoryRows = db
-    .prepare(`SELECT id, name, description FROM categories WHERE id IN (${categoryIds.map(() => '?').join(',')})`)
-    .all(...categoryIds) as Array<{ id: string; name: string; description: string }>;
+  const categoryRows = getCategoriesByIds(categoryIds);
 
   const members = getQualifyingLabeledMembers(categoryIds);
   const membersByCategory = new Map<string, LabeledMember[]>();
