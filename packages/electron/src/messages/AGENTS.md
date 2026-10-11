@@ -74,9 +74,11 @@ doesn't own the prefix for).
   stopped") are never inserted into the shadow table.
 - `messages_fts` has no FK to `messages`, so `deleteMessagesFrom`/`deleteFtsForSession` delete the
   FTS rows explicitly (no FK cascade covers the shadow table).
-- FTS search degrades to `LIKE` for queries under 3 characters (trigram tokenizer needs 3+), and
-  degrades permanently (for the process's life) the first time an FTS query throws at runtime —
-  `resetFtsBrokenForTests()` is the only way to un-stick it, and only exists for tests.
+- FTS search degrades to `LIKE` for queries under 3 characters (trigram tokenizer needs 3+); the
+  first time an FTS query throws at runtime it degrades for the process's life by design — there
+  is deliberately no runtime reset (the DB is a process-wide singleton, so a reset could never
+  fire, and the LIKE fallback covers every FTS5 throw). `resetFtsBrokenForTests()` is the only
+  reset and exists only for tests.
 - `getFirstExchangeText`/`getFirstExchangeTextBatch` order by `created_at ASC`, messages-table-only
   — this exact shape matters because `classification/`'s not-yet-migrated call sites rely on it.
 - `copyMessageWithFts`/`copyAttachmentsForMessage` are structural `INSERT ... SELECT ... WHERE id = ?`

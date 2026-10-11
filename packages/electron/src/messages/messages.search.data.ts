@@ -120,9 +120,11 @@ const LIKE_ROWS_SQL = `
 `;
 
 /**
- * One-shot degradation flag (L-9): once any FTS query throws, every later
- * call goes straight to the LIKE path. Reset between tests via
- * `resetFtsBrokenForTests()` (same seam pattern as `setDbPathForTests`).
+ * Degradation flag (L-9): once any FTS query throws, every later call goes
+ * straight to the LIKE path. Deliberately sticky for the process's life —
+ * the DB is a process-wide singleton (`db/db.ts`), so there is deliberately
+ * no runtime reset. Reset only through the `resetFtsBrokenForTests()` test
+ * seam (same pattern as `setDbPathForTests`).
  */
 let ftsBroken = false;
 
