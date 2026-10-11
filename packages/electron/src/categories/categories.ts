@@ -11,9 +11,7 @@ import {
   setCategoryCollapsed,
 } from './categories.data.js';
 import { checkActiveClassifyCap, contentChanged, RENAME_ALWAYS_INVALIDATES } from './categories.embedding.js';
-import { getSessionIdsByCategory } from '../sessions/sessions.js';
-import { deleteSessionRow } from '../sessions/sessions.data.js';
-import { deleteFtsForSession } from '../messages/messages.js';
+import { getSessionIdsByCategory, deleteSession } from '../sessions/sessions.js';
 import { notifier } from '../notify/notify.js';
 
 /**
@@ -98,11 +96,9 @@ export const setCategoryContent = (id: string, content: CategoryContentInput): C
  * Deletes a category. The unknown-id check is a PRE-CHECK so a bad id
  * throws before anything is written.
  *
- * - `'with-sessions'`: one transaction — per-session `messages_fts` rows
- *   (via `messages/messages.ts`'s `deleteFtsForSession`), then the sessions
- *   themselves (via `sessions/sessions.data.ts`'s `deleteSessionRow`
- *   directly — a documented exception: going through `sessions.ts`'s public
- *   `deleteSession` would try to open a second, nested transaction), then
+ * - `'with-sessions'`: one outer transaction — `sessions.ts`'s public
+ *   `deleteSession` per member session (each nested `withTransaction` call
+ *   joins this one via `db/transaction.ts`'s savepoint re-entrancy), then
  *   the category.
  * - `'only'`: NO transaction — a single DELETE unassigns the category's
  *   sessions via the FK `ON DELETE SET NULL`. FK enforcement rides on
@@ -116,8 +112,7 @@ export const deleteCategory = (id: string, mode: 'with-sessions' | 'only'): void
   if (mode === 'with-sessions') {
     withTransaction(getDb(), () => {
       for (const sessionId of getSessionIdsByCategory(id)) {
-        deleteFtsForSession(sessionId);
-        deleteSessionRow(sessionId);
+        deleteSession(sessionId);
       }
       deleteCategoryRow(id);
     });

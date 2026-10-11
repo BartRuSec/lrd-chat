@@ -72,14 +72,13 @@ generation is user-visible as part of the AI flow), not by owning module.
 - Transaction rule: `deleteSession` and `forkSession` are the only two functions here that open a
   transaction (via `db/transaction.ts`'s `withTransaction`); everything they call
   (`deleteSessionRow`, `deleteFtsForSession`, `copyMessageWithFts`, `copyAttachmentsForMessage`) is
-  transaction-naive by design — SQLite doesn't support nested `BEGIN`.
+  transaction-naive. `withTransaction` is re-entrant (the outermost call owns
+  `BEGIN`/`COMMIT`/`ROLLBACK`, nested calls nest via `SAVEPOINT f43sp_<depth>`), so
+  `deleteSession` may be called from inside another `withTransaction` —
+  `categories.deleteCategory('with-sessions')` does exactly that.
 
 ## Known gotchas
-- **Narrow exception**: `categories/categories.ts`'s `deleteCategory('with-sessions')` calls
-  `sessions.data.ts`'s `deleteSessionRow` directly, inside its own transaction, rather than this
-  module's public `deleteSession` — going through `deleteSession` would open a second, nested
-  transaction. Don't "fix" that call site to use the public API; it's intentional. Documented in
-  both this file and `categories/AGENTS.md`.
+
 - **Write exception**: `classification/classification.centroid.ts`'s `commitAutoClassification`
   calls `sessions.data.ts`'s `setSessionCategoryRow` directly, bypassing `moveSessionToCategory`'s
   fold orchestration entirely — bulk/auto classification folds separately in its own batched step,
@@ -104,5 +103,5 @@ generation is user-visible as part of the AI flow), not by owning module.
   (`generateCompletion`, via `sessions.titling.ts`).
 - Called by: `ipc/ipc.registry.ts` (`SESSION_EVENTS`/`SESSION_AI_EVENTS` — every `session:*` channel
    and `ai:generateTitle`).
-- Exceptions to "logic-to-logic only": the two documented above (categories'
-  `deleteSessionRow` call, classification's `setSessionCategoryRow` write).
+- Exceptions to "logic-to-logic only": the one documented above (classification's
+  `setSessionCategoryRow` write).

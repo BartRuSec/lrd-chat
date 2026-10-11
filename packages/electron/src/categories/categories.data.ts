@@ -62,8 +62,9 @@ export const getCategory = (id: string): Category | null => {
 };
 
 /** Transaction-naive: just the `categories` row. `categories.ts`'s `deleteCategory` wraps this
- *  (for `'with-sessions'` mode) together with `sessions.data.ts`/`messages.data.ts` calls in one
- *  transaction; the `'only'` mode calls this standalone, no transaction needed. */
+ *  (for `'with-sessions'` mode) together with the per-session public `deleteSession` calls in one
+ *  transaction (the nested calls join it via `withTransaction`'s savepoint re-entrancy); the
+ *  `'only'` mode calls this standalone, no transaction needed. */
 export const deleteCategoryRow = (id: string): void => {
   getDb().prepare('DELETE FROM categories WHERE id = ?').run(id);
 };

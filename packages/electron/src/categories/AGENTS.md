@@ -15,9 +15,10 @@ business rules around a category's embedding-based auto-classify participation
   actually changed; enforces `MAX_ACTIVE_CLASSIFY_CATEGORIES` when activating.
   Throws for an unknown id.
 - `deleteCategory(id, mode)` — `'only'`: single DELETE, sessions unassigned
-  via FK `ON DELETE SET NULL`. `'with-sessions'`: one transaction deleting
-  every member session's FTS rows + row, then the category. Throws for an
-  unknown id.
+  via FK `ON DELETE SET NULL`. `'with-sessions'`: one outer transaction — the
+  public `sessions.ts`'s `deleteSession` per member session (each nested call
+  joins the outer transaction via `db/transaction.ts`'s savepoint
+  re-entrancy), then the category. Throws for an unknown id.
 - `getAllCategories()`, `getCategory(id)`, `reorderCategories(orderedIds)`,
   `setCategoryCollapsed(id, collapsed)` — plain CRUD, re-exported from
   `categories.data.ts` unchanged.
@@ -73,13 +74,12 @@ because it groups by feature area, not by owning module).
   `SET NULL` off.
 
 ## Known gotchas
-- **Narrow exception**: `deleteCategory('with-sessions')` calls
-  `sessions/sessions.data.ts`'s `deleteSessionRow` directly inside its own
-  `withTransaction`, not `sessions/sessions.ts`'s public `deleteSession` —
-  going through `deleteSession` would open a second, nested transaction
-  (SQLite doesn't support nested `BEGIN`). Don't "fix" this call site to use
-  the public API; it's intentional. Documented in both this file and
-  `sessions/AGENTS.md`.
+- `deleteCategory('with-sessions')` calls the public `sessions.ts`'s
+  `deleteSession` per member session from inside its own `withTransaction` —
+  nested transactions are safe because `db/transaction.ts`'s `withTransaction`
+  is re-entrant (the outer call owns `BEGIN`/`COMMIT`/`ROLLBACK`; each nested
+  call nests via `SAVEPOINT f43sp_<depth>`, released on success and rolled
+  back to on error).
 - `rowToCategory` is exported from `categories.data.ts` (not kept private)
   for `classification/classification.centroid.ts`'s documented read
   exception — it calls this module's `getCategoriesNeedingEmbedding`, which
@@ -101,15 +101,16 @@ because it groups by feature area, not by owning module).
   already name itself (e.g. an unexpected DB error).
 
 ## Cross-module dependencies
-- Calls into: `sessions/sessions.ts` (`getSessionIdsByCategory`),
-  `sessions/sessions.data.ts` (`deleteSessionRow` — the documented exception
-  above), `messages/messages.ts` (`deleteFtsForSession`), `db/transaction.ts`
-  (`withTransaction`).
+- Calls into: `sessions/sessions.ts` (`getSessionIdsByCategory`,
+  `deleteSession` — the latter nested inside this module's own
+  `withTransaction`, safe via its savepoint re-entrancy),
+  `db/transaction.ts` (`withTransaction`).
 - Called by: `ipc/ipc.registry.ts` (all `categor:list/create/rename/delete/
   reorder/setCollapsed/setContent` channels).
-- Exceptions to "logic-to-logic only": the one documented above (writing
-  `sessions.data.ts`'s `deleteSessionRow` directly instead of going through
-  `sessions.ts`'s `deleteSession`). Separately, `classification/` has both a
+- Exceptions to "logic-to-logic only": none left in this module — the former
+  `sessions.data.ts`'s `deleteSessionRow` workaround was removed when
+  `db/transaction.ts`'s `withTransaction` became re-entrant (see "Known
+  gotchas"). Separately, `classification/` has both a
   read exception (importing `categories.data.ts` directly — including the
   exported `rowToCategory` — for its own cross-table analytical reads) and a
   narrower write exception (writing this module's embedding columns via
