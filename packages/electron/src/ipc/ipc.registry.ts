@@ -30,7 +30,36 @@ const log = createLogger('ipc');
 export interface IpcEvent {
   channel: string;
   handler: (...args: never[]) => unknown;
+  /** Module-owned phrase for `Failed to <errorContext>: …` — see `wrapIpc`. */
+  errorContext?: string;
 }
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Wraps one handler with the IPC failure contract: the ORIGINAL error (stack
+ * and all) is logged in main — Electron only ships `.message` to the renderer
+ * — and, when the module declared an `errorContext`, rethrown as
+ * `Failed to <errorContext>: <message>` (the text the renderer displays;
+ * owned by the module, applied here). Without a context the error passes
+ * through untouched. Always async, so a sync throw becomes a rejection like
+ * the one `ipcMain.handle` would produce anyway.
+ */
+export const wrapIpc = (
+  channel: string,
+  errorContext: string | undefined,
+  handler: (...args: never[]) => unknown,
+): ((...args: unknown[]) => Promise<unknown>) => {
+  return async (...args: unknown[]): Promise<unknown> => {
+    try {
+      return await (handler as (...a: unknown[]) => unknown)(...args);
+    } catch (error) {
+      log.warn(`${channel} failed:`, error);
+      if (!errorContext) throw error;
+      throw Object.assign(new Error(`Failed to ${errorContext}: ${errorMessage(error)}`), { cause: error });
+    }
+  };
+};
 
 /**
  * Fail-closed sender-frame check: the event's `senderFrame` must be the
@@ -80,24 +109,25 @@ const validateStreamParams = (params: unknown): string | null => {
 /**
  * Wires every `{ channel, handler }` pair to `ipcMain.handle` — the one
  * mechanical loop every business module's `*_EVENTS` array goes through.
- * Error handling is NOT this loop's job: a thrown `Error`'s `.message`
- * already propagates to the renderer as a rejected promise, and each module
- * already throws a message appropriate to show the user.
+ * Failures go through `wrapIpc`: logged with the original stack, and — when
+ * the module's entry declares an `errorContext` — rethrown as the
+ * user-facing `Failed to <context>: <message>` the module owns.
  *
  * Every request is gated by a fail-closed sender-frame check
  * (`isTrustedSenderFrame`): a child frame (e.g. an `<iframe>` rendering
  * untrusted content) cannot invoke any channel registered through this loop.
  */
 export const registerEvents = (events: readonly IpcEvent[]): void => {
-  for (const { channel, handler } of events) {
+  for (const { channel, handler, errorContext } of events) {
+    const wrapped = wrapIpc(channel, errorContext, handler);
     ipcMain.handle(channel, (event, ...args) => {
       if (!isTrustedSenderFrame(event)) {
         throw new Error(`IPC request from untrusted sender frame (channel: ${channel})`);
       }
-      // `args` is `any[]` per Electron's `ipcMain.handle` typing — this cast
-      // is the one escape hatch for the untyped `never[]` bag; each handler's
-      // real signature is already enforced where the module function lives.
-      return (handler as (...a: unknown[]) => unknown)(...args);
+      // `args` is `any[]` per Electron's `ipcMain.handle` typing — the
+      // `never[]` handler is cast inside `wrapIpc`; each handler's real
+      // signature is enforced by `defineEvents` against `IpcInvokeMap`.
+      return wrapped(...args);
     });
   }
 };

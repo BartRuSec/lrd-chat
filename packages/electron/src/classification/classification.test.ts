@@ -379,12 +379,12 @@ describe('classification', () => {
       expect(mockNotifyChanged).not.toHaveBeenCalled();
     });
 
-    it('wraps unexpected errors', async () => {
+    it('rethrows unexpected errors (the IPC context is applied by wrapIpc)', async () => {
       mockCentroid.getActiveClassifiableCategories.mockImplementation(() => {
         throw new Error('boom');
       });
 
-      await expect(classification.classifyAllSessions(undefined)).rejects.toThrow('Failed to classify sessions:');
+      await expect(classification.classifyAllSessions(undefined)).rejects.toThrow('boom');
     });
   });
 

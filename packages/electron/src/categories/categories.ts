@@ -125,88 +125,56 @@ export const deleteCategory = (id: string, mode: 'with-sessions' | 'only'): void
 export { getAllCategories, getCategory, reorderCategories, setCategoryCollapsed };
 
 /**
- * `CATEGORY_EVENTS`'s own channel handlers, one per channel — each wraps its
- * real function with the exact `Failed to X: ${error}` context the IPC layer
- * used to add. Kept separate from the real functions above (not folded into
- * them) so a direct/internal caller (and the direct-call tests) still sees
- * the plain, specific error — only the IPC-facing path adds this generic
- * safety-net context for whatever failure mode a function doesn't already
- * name itself.
+ * `CATEGORY_EVENTS`'s own channel handlers, one per channel. The user-facing `Failed to <context>: …`
+ * text is each entry's `errorContext`, applied by the registry's `wrapIpc`; a direct/internal caller
+ * (and the direct-call tests) still sees the plain, specific error.
  */
 const listCategoriesChannel = (): Category[] => {
-  try {
-    return getAllCategories();
-  } catch (error) {
-    throw new Error(`Failed to list categories: ${error}`);
-  }
+  return getAllCategories();
 };
 
 const createCategoryChannel = (name: string): Category => {
-  try {
-    const category = createCategory(name);
-    notifier.notifyChanged('categories');
-    return category;
-  } catch (error) {
-    throw new Error(`Failed to create category: ${error}`);
-  }
+  const category = createCategory(name);
+  notifier.notifyChanged('categories');
+  return category;
 };
 
 const renameCategoryChannel = (id: string, name: string): Category => {
-  try {
-    const category = renameCategory(id, name);
-    notifier.notifyChanged('categories');
-    return category;
-  } catch (error) {
-    throw new Error(`Failed to rename category: ${error}`);
-  }
+  const category = renameCategory(id, name);
+  notifier.notifyChanged('categories');
+  return category;
 };
 
 const deleteCategoryChannel = (id: string, mode: 'with-sessions' | 'only'): void => {
-  try {
-    deleteCategory(id, mode);
-    notifier.notifyChanged('categories');
-    // 'with-sessions' deletes sessions outright and 'only' unassigns them
-    // (FK SET NULL) — the session list is stale either way.
-    notifier.notifyChanged('sessions');
-  } catch (error) {
-    throw new Error(`Failed to delete category: ${error}`);
-  }
+  deleteCategory(id, mode);
+  notifier.notifyChanged('categories');
+  // 'with-sessions' deletes sessions outright and 'only' unassigns them
+  // (FK SET NULL) — the session list is stale either way.
+  notifier.notifyChanged('sessions');
 };
 
 const reorderCategoriesChannel = (orderedIds: string[]): void => {
-  try {
-    reorderCategories(orderedIds);
-    notifier.notifyChanged('categories');
-  } catch (error) {
-    throw new Error(`Failed to reorder categories: ${error}`);
-  }
+  reorderCategories(orderedIds);
+  notifier.notifyChanged('categories');
 };
 
 const setCategoryCollapsedChannel = (id: string, collapsed: boolean): void => {
-  try {
-    setCategoryCollapsed(id, collapsed);
-    notifier.notifyChanged('categories');
-  } catch (error) {
-    throw new Error(`Failed to update category: ${error}`);
-  }
+  setCategoryCollapsed(id, collapsed);
+  notifier.notifyChanged('categories');
 };
 
 const setCategoryContentChannel = (id: string, content: CategoryContentInput): Category => {
-  try {
-    const category = setCategoryContent(id, content);
-    notifier.notifyChanged('categories');
-    return category;
-  } catch (error) {
-    throw new Error(`Failed to update category: ${error}`);
-  }
+  const category = setCategoryContent(id, content);
+  notifier.notifyChanged('categories');
+  return category;
 };
 
 export const CATEGORY_EVENTS = defineEvents([
-  { channel: 'categor:list', handler: listCategoriesChannel },
-  { channel: 'categor:create', handler: createCategoryChannel },
-  { channel: 'categor:rename', handler: renameCategoryChannel },
-  { channel: 'categor:delete', handler: deleteCategoryChannel },
-  { channel: 'categor:reorder', handler: reorderCategoriesChannel },
-  { channel: 'categor:setCollapsed', handler: setCategoryCollapsedChannel },
-  { channel: 'categor:setContent', handler: setCategoryContentChannel },
+  { channel: 'categor:list', handler: listCategoriesChannel, errorContext: 'list categories' },
+  { channel: 'categor:create', handler: createCategoryChannel, errorContext: 'create category' },
+  { channel: 'categor:rename', handler: renameCategoryChannel, errorContext: 'rename category' },
+  { channel: 'categor:delete', handler: deleteCategoryChannel, errorContext: 'delete category' },
+  { channel: 'categor:reorder', handler: reorderCategoriesChannel, errorContext: 'reorder categories' },
+  { channel: 'categor:setCollapsed', handler: setCategoryCollapsedChannel, errorContext: 'update category' },
+  { channel: 'categor:setContent', handler: setCategoryContentChannel, errorContext: 'update category' },
 ]);

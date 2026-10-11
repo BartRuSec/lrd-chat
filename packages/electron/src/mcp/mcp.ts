@@ -26,9 +26,10 @@ const log = createLogger('mcp');
  * `listServers`/`getServerStatuses`), moved here from
  * `ipc/` — each combines `@lrd-chat/shared/mcpValidation`'s input validation,
  * `mcp.data.ts`'s persistence, and `mcpManager`'s connect/disconnect, and
- * each keeps the exact user-facing `Failed to X: ${error}` wrapping the IPC
- * layer used to add, since `mcp.data.ts`/`mcpManager` don't throw messages
- * specific enough to show the user for every failure mode on their own.
+ * each gets its user-facing `Failed to X: …` wrapping from the `errorContext` on its
+ * `MCP_EVENTS` entry (applied by `wrapIpc`) — except `addServer`/`updateServer`/`importServers`,
+ * which own their full error text (validation errors are deliberately NOT prefixed, and
+ * `importServers` rolls back before rethrowing).
  * Everything else below is a pass-through re-export from a private sibling.
  */
 
@@ -53,11 +54,7 @@ const isServerInputObject = (input: unknown): input is NewMcpServerInput =>
   typeof input === 'object' && input !== null && !Array.isArray(input);
 
 export const listServers = (): McpServerView[] => {
-  try {
-    return getAllMcpServers().map(toServerView);
-  } catch (error) {
-    throw new Error(`Failed to list MCP servers: ${error}`);
-  }
+  return getAllMcpServers().map(toServerView);
 };
 
 export const addServer = (input: NewMcpServerInput): McpServerView => {
@@ -114,56 +111,40 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
 };
 
 export const deleteServer = async (id: string): Promise<void> => {
-  try {
-    // `remove` (not just `disconnect`) — a deleted server must not keep a
-    // stale status/summary in the manager.
-    await mcpManager.remove(id).catch(() => {
-      // Ignore — the server may not be connected.
-    });
-    deleteMcpServer(id);
-    notifier.notifyChanged('mcp');
-  } catch (error) {
-    throw new Error(`Failed to delete MCP server: ${error}`);
-  }
+  // `remove` (not just `disconnect`) — a deleted server must not keep a
+  // stale status/summary in the manager.
+  await mcpManager.remove(id).catch(() => {
+    // Ignore — the server may not be connected.
+  });
+  deleteMcpServer(id);
+  notifier.notifyChanged('mcp');
 };
 
 export const setServerEnabled = async (id: string, enabled: boolean): Promise<void> => {
-  try {
-    const server = getMcpServer(id);
-    if (!server) throw new Error(`MCP server not found: ${id}`);
-    setMcpServerEnabled(id, enabled);
-    notifier.notifyChanged('mcp');
-    if (enabled) {
-      const updated = { ...server, enabled: true };
-      mcpManager.connect(updated).catch((error: unknown) => {
-        log.error('Failed to connect MCP server:', error);
-      });
-    } else {
-      await mcpManager.disconnect(id).catch(() => {
-        // Ignore — the server may not be connected.
-      });
-    }
-  } catch (error) {
-    throw new Error(`Failed to set MCP server enabled: ${error}`);
+  const server = getMcpServer(id);
+  if (!server) throw new Error(`MCP server not found: ${id}`);
+  setMcpServerEnabled(id, enabled);
+  notifier.notifyChanged('mcp');
+  if (enabled) {
+    const updated = { ...server, enabled: true };
+    mcpManager.connect(updated).catch((error: unknown) => {
+      log.error('Failed to connect MCP server:', error);
+    });
+  } else {
+    await mcpManager.disconnect(id).catch(() => {
+      // Ignore — the server may not be connected.
+    });
   }
 };
 
 export const getServerStatuses = (): McpServerStatus[] => {
-  try {
-    return mcpManager.getStatuses();
-  } catch (error) {
-    throw new Error(`Failed to get MCP server statuses: ${error}`);
-  }
+  return mcpManager.getStatuses();
 };
 
 export const connectServer = async (id: string): Promise<McpServerStatus> => {
-  try {
-    const server = getMcpServer(id);
-    if (!server) throw new Error(`MCP server not found: ${id}`);
-    return await mcpManager.connect(server);
-  } catch (error) {
-    throw new Error(`Failed to connect MCP server: ${error}`);
-  }
+  const server = getMcpServer(id);
+  if (!server) throw new Error(`MCP server not found: ${id}`);
+  return await mcpManager.connect(server);
 };
 
 /**
@@ -256,23 +237,19 @@ export const importServers = (contents: string): McpServerView[] => {
 
 /** Serializes all servers (including API keys) for export — runs in the main process so the renderer never holds the keys. */
 export const exportServersJson = (): string => {
-  try {
-    return serializeAllServersJson(getAllMcpServers());
-  } catch (error) {
-    throw new Error(`Failed to export MCP servers: ${error}`);
-  }
+  return serializeAllServersJson(getAllMcpServers());
 };
 
 export const MCP_EVENTS = defineEvents([
-  { channel: 'mcp:list', handler: listServers },
+  { channel: 'mcp:list', handler: listServers, errorContext: 'list MCP servers' },
   { channel: 'mcp:add', handler: addServer },
   { channel: 'mcp:import', handler: importServers },
   { channel: 'mcp:update', handler: updateServer },
-  { channel: 'mcp:delete', handler: deleteServer },
-  { channel: 'mcp:setEnabled', handler: setServerEnabled },
-  { channel: 'mcp:status', handler: getServerStatuses },
-  { channel: 'mcp:connect', handler: connectServer },
-  { channel: 'mcp:export', handler: exportServersJson },
+  { channel: 'mcp:delete', handler: deleteServer, errorContext: 'delete MCP server' },
+  { channel: 'mcp:setEnabled', handler: setServerEnabled, errorContext: 'set MCP server enabled' },
+  { channel: 'mcp:status', handler: getServerStatuses, errorContext: 'get MCP server statuses' },
+  { channel: 'mcp:connect', handler: connectServer, errorContext: 'connect MCP server' },
+  { channel: 'mcp:export', handler: exportServersJson, errorContext: 'export MCP servers' },
 ]);
 
 export { mcpManager } from './mcp.manager.js';

@@ -134,9 +134,17 @@ export type IpcHandler<C extends IpcInvokeChannel> = (
   ...args: IpcInvokeMap[C]['args']
 ) => IpcInvokeMap[C]['result'] | Promise<IpcInvokeMap[C]['result']>;
 
-/** One `{ channel, handler }` registration whose handler is checked against the map. */
+/**
+ * One registration whose handler is checked against the map.
+ *
+ * `errorContext` is the module-owned, user-facing phrase for a failure
+ * ("create session"): the registry's `wrapIpc` turns any throw into
+ * `Failed to <errorContext>: <message>` for the renderer toast and logs the
+ * original error (with stack) in main. Omit it for a handler whose own error
+ * text is already complete.
+ */
 export type IpcEventOf = {
-  [C in IpcInvokeChannel]: { channel: C; handler: IpcHandler<C> };
+  [C in IpcInvokeChannel]: { channel: C; handler: IpcHandler<C>; errorContext?: string };
 }[IpcInvokeChannel];
 
 /**

@@ -109,20 +109,15 @@ export const forkSessionFromInput = (
 ): Session => forkSession({ sourceSessionId, anchorMessageId, mode, newSessionId: crypto.randomUUID(), newName });
 
 /**
- * Channel handlers for `SESSION_EVENTS`, one per channel — each wraps its real function with the
- * exact `Failed to X: ${error}` context the IPC layer used to add. Kept separate from the real
- * functions (not folded into them) so a direct/internal caller still sees the plain error — only
- * the IPC-facing path adds this generic safety-net context for whatever failure mode a function
- * doesn't already name itself.
+ * Channel handlers for `SESSION_EVENTS`, one per channel. The user-facing `Failed to <context>: …` text
+ * is declared as each entry's `errorContext` and applied by the registry's `wrapIpc` (which also
+ * logs the original error with its stack); a direct/internal caller of the real function still
+ * sees the plain error.
  */
 const createSessionChannel = (name: string, model: string, systemPrompt?: string): Session => {
-  try {
-    const session = createSessionFromInput(name, model, systemPrompt);
-    notifier.notifyChanged('sessions');
-    return session;
-  } catch (error) {
-    throw new Error(`Failed to create session: ${error}`);
-  }
+  const session = createSessionFromInput(name, model, systemPrompt);
+  notifier.notifyChanged('sessions');
+  return session;
 };
 
 const forkSessionChannel = (
@@ -131,78 +126,50 @@ const forkSessionChannel = (
   mode: 'prefix' | 'suffix',
   newName: string,
 ): Session => {
-  try {
-    const session = forkSessionFromInput(sourceSessionId, anchorMessageId, mode, newName);
-    notifier.notifyChanged('sessions');
-    return session;
-  } catch (error) {
-    throw new Error(`Failed to fork session: ${error}`);
-  }
+  const session = forkSessionFromInput(sourceSessionId, anchorMessageId, mode, newName);
+  notifier.notifyChanged('sessions');
+  return session;
 };
 
 const deleteSessionChannel = (id: string): void => {
-  try {
-    deleteSession(id);
-    notifier.notifyChanged('sessions');
-  } catch (error) {
-    throw new Error(`Failed to delete session: ${error}`);
-  }
+  deleteSession(id);
+  notifier.notifyChanged('sessions');
 };
 
 const renameSessionChannel = (id: string, name: string): void => {
-  try {
-    renameSession(id, name);
-    notifier.notifyChanged('sessions');
-  } catch (error) {
-    throw new Error(`Failed to rename session: ${error}`);
-  }
+  renameSession(id, name);
+  notifier.notifyChanged('sessions');
 };
 
 const getSessionChannel = (id: string): Session | null => {
-  try {
-    return getSession(id);
-  } catch (error) {
-    throw new Error(`Failed to get session: ${error}`);
-  }
+  return getSession(id);
 };
 
 const getAllSessionsChannel = (): Session[] => {
-  try {
-    return getAllSessions();
-  } catch (error) {
-    throw new Error(`Failed to get all sessions: ${error}`);
-  }
+  return getAllSessions();
 };
 
 const reorderSessionsChannel = (orderedIds: string[]): void => {
-  try {
-    reorderSessions(orderedIds);
-    notifier.notifyChanged('sessions');
-  } catch (error) {
-    throw new Error(`Failed to reorder sessions: ${error}`);
-  }
+  reorderSessions(orderedIds);
+  notifier.notifyChanged('sessions');
 };
 
 const setSessionCategoryChannel = (
   sessionId: string,
   categoryId: string | null,
 ): Session => {
-  try {
-    const session = moveSessionToCategory(sessionId, categoryId);
-    notifier.notifyChanged('sessions');
-    return session;
-  } catch (error) {
-    throw new Error(`Failed to set session category: ${error}`);
-  }
+  const session = moveSessionToCategory(sessionId, categoryId);
+  notifier.notifyChanged('sessions');
+  return session;
 };
 
 export const SESSION_EVENTS = defineEvents([
-  { channel: 'session:create', handler: createSessionChannel },
-  { channel: 'session:fork', handler: forkSessionChannel },
-  { channel: 'session:delete', handler: deleteSessionChannel },
-  { channel: 'session:rename', handler: renameSessionChannel },
-  { channel: 'session:get', handler: getSessionChannel },
-  { channel: 'session:getAll', handler: getAllSessionsChannel },
-  { channel: 'session:reorder', handler: reorderSessionsChannel },
-  { channel: 'session:setCategory', handler: setSessionCategoryChannel },
+  { channel: 'session:create', handler: createSessionChannel, errorContext: 'create session' },
+  { channel: 'session:fork', handler: forkSessionChannel, errorContext: 'fork session' },
+  { channel: 'session:delete', handler: deleteSessionChannel, errorContext: 'delete session' },
+  { channel: 'session:rename', handler: renameSessionChannel, errorContext: 'rename session' },
+  { channel: 'session:get', handler: getSessionChannel, errorContext: 'get session' },
+  { channel: 'session:getAll', handler: getAllSessionsChannel, errorContext: 'get all sessions' },
+  { channel: 'session:reorder', handler: reorderSessionsChannel, errorContext: 'reorder sessions' },
+  { channel: 'session:setCategory', handler: setSessionCategoryChannel, errorContext: 'set session category' },
 ]);

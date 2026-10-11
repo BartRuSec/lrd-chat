@@ -90,9 +90,10 @@ vi.mock('electron', () => ({
 // The stream handler logs through the F3.6 module logger (not `console`) —
 // stub it so the "the failure is logged" assertions target `error` calls.
 const mockLogError = vi.fn();
+const mockLogWarn = vi.fn();
 const mockWriteLog = vi.fn();
 vi.mock('../logging/logging.js', () => ({
-  createLogger: vi.fn(() => ({ error: mockLogError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+  createLogger: vi.fn(() => ({ error: mockLogError, warn: mockLogWarn, info: vi.fn(), debug: vi.fn() })),
   // `LOG_EVENTS` is exported from the (mocked) logging module — the registry
   // loop registers its `log:write` handler. This file only verifies the
   // wiring (the loop dispatches the payload to the module handler), so the
@@ -211,7 +212,7 @@ const resetMockSettings = () => {
 
 vi.stubGlobal('fetch', vi.fn());
 
-const { registerAllHandlers } = await import('./ipc.registry.js');
+const { registerAllHandlers, registerEvents } = await import('./ipc.registry.js');
 const { computeTurnRoundBudget, toModelMessages, buildLanguageModel, abortAllTurns } = await import('../ai/ai.js');
 const { isModelDownloaded } = await import('../embeddings/embeddings.js');
 
@@ -1216,10 +1217,10 @@ describe('Local Embeddings IPC Handlers (registerAllHandlers → registerEmbeddi
 
   const getHandler = (channel: string) => mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === channel)?.[1];
 
-  it('embed:listModels annotates the curated list with real download state', () => {
+  it('embed:listModels annotates the curated list with real download state', async () => {
     seedDownloaded(MODEL_ID);
     const handler = getHandler('embed:listModels');
-    const result = handler(trustedEvent()) as Array<{ id: string; downloaded: boolean }>;
+    const result = (await handler(trustedEvent())) as Array<{ id: string; downloaded: boolean }>;
 
     const entry = result.find((m) => m.id === MODEL_ID);
     expect(entry?.downloaded).toBe(true);
@@ -1368,5 +1369,52 @@ describe('log:write (renderer error routing)', () => {
     const untrusted = { sender: { mainFrame: {}, send: vi.fn(), isDestroyed: () => false }, senderFrame: { different: true } };
     expect(() => handler(untrusted, { source: 'window.onerror', message: 'boom' })).toThrow(/untrusted sender frame/);
     expect(mockWriteLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('wrapIpc (failure contract of the registration loop)', () => {
+  const register = (event: { channel: string; handler: (...a: never[]) => unknown; errorContext?: string }) => {
+    registerEvents([event]);
+    return mockIpcMain.handle.mock.calls.find((c: unknown[]) => c[0] === event.channel)?.[1] as
+      (e: unknown, ...a: unknown[]) => Promise<unknown>;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('prefixes the module-owned context with the bare message (no "Error: Error:") and keeps the cause', async () => {
+    const original = new Error('db down');
+    const handler = register({ channel: 'x:fail', errorContext: 'do the thing', handler: () => { throw original; } });
+    const rejection = (await handler(trustedEvent()).catch((e: unknown) => e)) as Error & { cause?: unknown };
+    expect(rejection.message).toBe('Failed to do the thing: db down');
+    expect(rejection.cause).toBe(original);
+  });
+
+  it('logs the original error (with its stack) in main before rethrowing', async () => {
+    const original = new Error('db down');
+    const handler = register({ channel: 'x:log', errorContext: 'do the thing', handler: () => { throw original; } });
+    await handler(trustedEvent()).catch(() => {});
+    expect(mockLogWarn).toHaveBeenCalledWith('x:log failed:', original);
+  });
+
+  it('wraps async rejections and non-Error throws', async () => {
+    const asyncHandler = register({ channel: 'x:async', errorContext: 'ctx', handler: async () => { throw new Error('late'); } });
+    await expect(asyncHandler(trustedEvent())).rejects.toThrow('Failed to ctx: late');
+    const stringHandler = register({ channel: 'x:str', errorContext: 'ctx', handler: () => { throw 'plain'; } });
+    await expect(stringHandler(trustedEvent())).rejects.toThrow('Failed to ctx: plain');
+  });
+
+  it('passes the error through untouched when the entry declares no errorContext', async () => {
+    const original = new Error('already user-facing');
+    const handler = register({ channel: 'x:raw', handler: () => { throw original; } });
+    await expect(handler(trustedEvent())).rejects.toBe(original);
+  });
+
+  it('returns the handler result and forwards the args on success', async () => {
+    const fn = vi.fn((a: string, b: number) => `${a}${b}`);
+    const handler = register({ channel: 'x:ok', errorContext: 'ctx', handler: fn as (...a: never[]) => unknown });
+    await expect(handler(trustedEvent(), 'n', 2)).resolves.toBe('n2');
+    expect(fn).toHaveBeenCalledWith('n', 2);
   });
 });

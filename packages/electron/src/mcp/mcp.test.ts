@@ -79,11 +79,11 @@ describe('mcp orchestration', () => {
       expect(mcp.listServers()).toEqual([view(server()), view(server({ apiKey: 'sk-1' }))]);
     });
 
-    it('wraps DB failures in a real Error', () => {
+    it('lets DB failures propagate (the IPC context is applied by wrapIpc)', () => {
       mockDb.getAllMcpServers.mockImplementation(() => {
         throw new Error('db down');
       });
-      expect(() => mcp.listServers()).toThrow('Failed to list MCP servers');
+      expect(() => mcp.listServers()).toThrow('db down');
     });
   });
 
@@ -162,7 +162,7 @@ describe('mcp orchestration', () => {
       expect(mockMcpManager.connect).not.toHaveBeenCalled();
     });
 
-    it('wraps DB failures in a real Error', async () => {
+    it('lets DB failures propagate (the IPC context is applied by wrapIpc)', async () => {
       mockDb.updateMcpServer.mockImplementation(() => {
         throw new Error('update failed');
       });
@@ -427,11 +427,11 @@ describe('mcp orchestration', () => {
       expect((parsed.mcpServers.Web as Record<string, unknown>).apiKey).toBe('sk-1');
     });
 
-    it('wraps failures in a real Error', () => {
+    it('lets failures propagate (the IPC context is applied by wrapIpc)', () => {
       mockDb.getAllMcpServers.mockImplementation(() => {
         throw new Error('store down');
       });
-      expect(() => mcp.exportServersJson()).toThrow('Failed to export MCP servers');
+      expect(() => mcp.exportServersJson()).toThrow('store down');
     });
   });
 });

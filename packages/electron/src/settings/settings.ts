@@ -299,49 +299,37 @@ const CONNECTION_RELEVANT_KEYS: ReadonlyArray<keyof AppSettings> = ['apiEndpoint
 const connectionSettingsChanged = (before: AppSettings, after: AppSettings): boolean =>
   CONNECTION_RELEVANT_KEYS.some((key) => before[key] !== after[key]);
 
-// Channel wrappers — the exact `Failed to X: ${error}` context the IPC layer
-// used to add (see `sessions/sessions.ts`'s `*Channel` functions).
+// Channel handlers — the `Failed to X` context is each `SETTINGS_EVENTS` entry's `errorContext`
+// (applied by `wrapIpc`), so these hold only the work and the post-commit notifications.
 const getSettingsChannel = (): SettingsSnapshot => {
-  try {
-    return toSnapshot(getSettings());
-  } catch (error) {
-    throw new Error(`Failed to get settings: ${error}`);
-  }
+  return toSnapshot(getSettings());
 };
 
 const updateSettingsChannel = (partial: Partial<AppSettings>): SettingsSnapshot => {
-  try {
-    const before = getSettings();
-    const snapshot = toSnapshot(updateSettings(partial));
-    // The write is committed (settings.json + apikey.enc) — tell every
-    // window its settings copy may be stale.
-    notifier.notifyChanged('settings');
-    // A connection-relevant change (endpoint/key/type) invalidates the
-    // cached connection state — re-probe in the background (the installed
-    // listener, wired in `main.ts`, fires `refreshConnectionState`).
-    if (connectionSettingsChanged(before, snapshot)) connectionListener();
-    return snapshot;
-  } catch (error) {
-    throw new Error(`Failed to update settings: ${error}`);
-  }
+  const before = getSettings();
+  const snapshot = toSnapshot(updateSettings(partial));
+  // The write is committed (settings.json + apikey.enc) — tell every
+  // window its settings copy may be stale.
+  notifier.notifyChanged('settings');
+  // A connection-relevant change (endpoint/key/type) invalidates the
+  // cached connection state — re-probe in the background (the installed
+  // listener, wired in `main.ts`, fires `refreshConnectionState`).
+  if (connectionSettingsChanged(before, snapshot)) connectionListener();
+  return snapshot;
 };
 
 const resetSettingsChannel = (): SettingsSnapshot => {
-  try {
-    const before = getSettings();
-    const snapshot = toSnapshot(resetSettings());
-    notifier.notifyChanged('settings');
-    // A reset that moves endpoint/key/type re-probes like any other
-    // connection-relevant write.
-    if (connectionSettingsChanged(before, snapshot)) connectionListener();
-    return snapshot;
-  } catch (error) {
-    throw new Error(`Failed to reset settings: ${error}`);
-  }
+  const before = getSettings();
+  const snapshot = toSnapshot(resetSettings());
+  notifier.notifyChanged('settings');
+  // A reset that moves endpoint/key/type re-probes like any other
+  // connection-relevant write.
+  if (connectionSettingsChanged(before, snapshot)) connectionListener();
+  return snapshot;
 };
 
 export const SETTINGS_EVENTS = defineEvents([
-  { channel: 'settings:get', handler: getSettingsChannel },
-  { channel: 'settings:update', handler: updateSettingsChannel },
-  { channel: 'settings:reset', handler: resetSettingsChannel },
+  { channel: 'settings:get', handler: getSettingsChannel, errorContext: 'get settings' },
+  { channel: 'settings:update', handler: updateSettingsChannel, errorContext: 'update settings' },
+  { channel: 'settings:reset', handler: resetSettingsChannel, errorContext: 'reset settings' },
 ]);

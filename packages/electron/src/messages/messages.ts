@@ -44,18 +44,13 @@ export const addAttachmentFromFile = (messageId: string, fileData: FileData): At
 };
 
 /**
- * Channel handlers for `MESSAGE_EVENTS`/`MESSAGE_FILE_EVENTS`/`MESSAGE_SESSION_EVENTS`, one per
- * channel — each wraps its real function with the exact `Failed to X: ${error}` context the IPC
- * layer used to add. Kept separate from the real functions (not folded into them) so a
- * direct/internal caller still sees the plain error — only the IPC-facing path adds this generic
- * safety-net context for whatever failure mode a function doesn't already name itself.
+ * Channel handlers for `MESSAGE_EVENTS`/`MESSAGE_FILE_EVENTS`/`MESSAGE_SESSION_EVENTS`, one per channel. The user-facing `Failed to <context>: …` text
+ * is declared as each entry's `errorContext` and applied by the registry's `wrapIpc` (which also
+ * logs the original error with its stack); a direct/internal caller of the real function still
+ * sees the plain error.
  */
 const getMessagesChannel = (sessionId: string): Message[] => {
-  try {
-    return getMessages(sessionId);
-  } catch (error) {
-    throw new Error(`Failed to get messages: ${error}`);
-  }
+  return getMessages(sessionId);
 };
 
 /**
@@ -67,68 +62,48 @@ const getMessagesChannel = (sessionId: string): Message[] => {
  * too slow to run inline here.
  */
 const addMessageChannel = (message: Omit<Message, 'createdAt'>): Message => {
-  try {
-    const saved = addMessage(message);
-    notifier.notifyChanged('messages', saved.sessionId);
-    return saved;
-  } catch (error) {
-    throw new Error(`Failed to add message: ${error}`);
-  }
+  const saved = addMessage(message);
+  notifier.notifyChanged('messages', saved.sessionId);
+  return saved;
 };
 
 const deleteMessagesFromChannel = (sessionId: string, anchorMessageId: string): void => {
-  try {
-    deleteMessagesFrom(sessionId, anchorMessageId);
-    notifier.notifyChanged('messages', sessionId);
-  } catch (error) {
-    throw new Error(`Failed to delete messages: ${error}`);
-  }
+  deleteMessagesFrom(sessionId, anchorMessageId);
+  notifier.notifyChanged('messages', sessionId);
 };
 
 const addAttachmentFromFileChannel = (messageId: string, fileData: FileData): AttachmentMeta => {
-  try {
-    const meta = addAttachmentFromFile(messageId, fileData);
-    // The attachment changes what `getMessages` returns for its message's
-    // session (the metadata is joined on the read) — broadcast that session.
-    const sessionId = getSessionIdForMessage(messageId);
-    if (sessionId) notifier.notifyChanged('messages', sessionId);
-    return meta;
-  } catch (error) {
-    throw new Error(`Failed to add attachment: ${error}`);
-  }
+  const meta = addAttachmentFromFile(messageId, fileData);
+  // The attachment changes what `getMessages` returns for its message's
+  // session (the metadata is joined on the read) — broadcast that session.
+  const sessionId = getSessionIdForMessage(messageId);
+  if (sessionId) notifier.notifyChanged('messages', sessionId);
+  return meta;
 };
 
 const getFileChannel = (attachmentId: string): { data: Uint8Array; mime: string } | null => {
-  try {
-    return getFile(attachmentId);
-  } catch (error) {
-    throw new Error(`Failed to get file: ${error}`);
-  }
+  return getFile(attachmentId);
 };
 
 const searchSessionsByContentChannel = (rawQuery: string): ReturnType<typeof searchSessionsByContent> => {
-  try {
-    return searchSessionsByContent(rawQuery);
-  } catch (error) {
-    throw new Error(`Failed to search sessions: ${error}`);
-  }
+  return searchSessionsByContent(rawQuery);
 };
 
 export const MESSAGE_EVENTS = defineEvents([
-  { channel: 'messages:get', handler: getMessagesChannel },
-  { channel: 'messages:add', handler: addMessageChannel },
-  { channel: 'messages:deleteFrom', handler: deleteMessagesFromChannel },
+  { channel: 'messages:get', handler: getMessagesChannel, errorContext: 'get messages' },
+  { channel: 'messages:add', handler: addMessageChannel, errorContext: 'add message' },
+  { channel: 'messages:deleteFrom', handler: deleteMessagesFromChannel, errorContext: 'delete messages' },
 ]);
 
 /** `files:*` channels whose real implementer is this module, not `files/files.ts` — see `ipc/ipc.registry.ts`. */
 export const MESSAGE_FILE_EVENTS = defineEvents([
-  { channel: 'files:addAttachment', handler: addAttachmentFromFileChannel },
-  { channel: 'files:getFile', handler: getFileChannel },
+  { channel: 'files:addAttachment', handler: addAttachmentFromFileChannel, errorContext: 'add attachment' },
+  { channel: 'files:getFile', handler: getFileChannel, errorContext: 'get file' },
 ]);
 
 /** `session:search`'s real implementer is this module, not `sessions/sessions.ts` — see `ipc/ipc.registry.ts`. */
 export const MESSAGE_SESSION_EVENTS = defineEvents([
-  { channel: 'session:search', handler: searchSessionsByContentChannel },
+  { channel: 'session:search', handler: searchSessionsByContentChannel, errorContext: 'search sessions' },
 ]);
 
 export { recoverInterruptedGenerations, STOPPED_MARKER } from './messages.recovery.js';

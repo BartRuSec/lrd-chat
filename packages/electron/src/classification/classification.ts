@@ -155,7 +155,7 @@ export const classifyAllSessions = async (
       log.error('categor:classifyAllSessions failed:', error);
       return { checked, assigned: 0 };
     }
-    throw new Error(`Failed to classify sessions: ${error}`);
+    throw error;
   }
 };
 
@@ -204,23 +204,12 @@ export type { CentroidRebuildListener } from './classification.centroid.js';
 export { sessionEmbeddingText, withE5Prefix } from './classification.classifier.js';
 export { checkCalibrationEligibility, runCalibration };
 
-/**
- * `categor:calibrateMatching`'s channel handler — wraps `calibrateMatching` with the exact
- * `Failed to calibrate matching: ${error}` context the IPC layer used to add. Kept separate from
- * the real function so a direct/internal caller still sees the plain error.
- */
-const calibrateMatchingChannel = async (): Promise<CalibrationOutcome> => {
-  try {
-    return await calibrateMatching();
-  } catch (error) {
-    throw new Error(`Failed to calibrate matching: ${error}`);
-  }
-};
-
 export const CLASSIFICATION_CATEGORY_EVENTS = defineEvents([
+  // Background channels that swallow-and-log (`classifySession`, `refreshCentroids`) take no
+  // `errorContext` — they never reject. The user-initiated ones reject with `Failed to <context>`.
   { channel: 'categor:classifySession', handler: classifySession },
-  { channel: 'categor:classifyAll', handler: classifyAllSessions },
+  { channel: 'categor:classifyAll', handler: classifyAllSessions, errorContext: 'classify sessions' },
   { channel: 'categor:checkCalibrationEligibility', handler: checkCalibrationEligibility },
-  { channel: 'categor:calibrateMatching', handler: calibrateMatchingChannel },
+  { channel: 'categor:calibrateMatching', handler: calibrateMatching, errorContext: 'calibrate matching' },
   { channel: 'categor:refreshCentroids', handler: refreshCentroids },
 ]);
