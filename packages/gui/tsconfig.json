@@ -4,7 +4,7 @@
     "outDir": "dist",
     "baseUrl": ".",
     "paths": {
-      "@lrd-chat/electron/*": ["../electron/src/*"]
+      "@lrd-chat/electron/preload": ["../electron/src/preload.ts"]
     }
   },
   "include": ["src/**/*", "e2e/**/*", "../shared/src/**/*"]

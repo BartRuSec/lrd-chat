@@ -17,7 +17,7 @@
     "outDir": "dist",
     "baseUrl": ".",
     "paths": {
-      "@lrd-chat/electron/*": ["packages/electron/src/*"]
+      "@lrd-chat/electron/preload": ["packages/electron/src/preload.ts"]
     }
   },
   "exclude": ["node_modules", "dist"]

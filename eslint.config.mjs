@@ -219,18 +219,19 @@ export default tseslint.config(
   },
   {
     // GUI must not reach into the electron package — the renderer talks to
-    // the main process only through `window.electron`. The only accepted
-    // cross-package imports today are the two TYPE-ONLY re-exports in
-    // packages/gui/src/types/index.ts (LRDChatAPI, AppSettings/SettingsSnapshot);
-    // they show up in the F4.1 baseline and move to @lrd-chat/shared in
-    // F4.4/F4.5.
+    // the main process only through `window.electron`. The single accepted
+    // cross-package import is the TYPE-ONLY `LRDChatAPI` re-export in
+    // packages/gui/src/types/index.ts (`@lrd-chat/electron/preload`, the only
+    // path the alias resolves); a value import from it is flagged (F4.4c).
     files: ['packages/gui/src/**/*.{ts,tsx}', 'packages/gui/e2e/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': ['warn', {
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': ['warn', {
         patterns: [
           {
             group: ['@lrd-chat/electron/**'],
-            message: 'GUI code must not import from the electron package (process boundary — use window.electron). Only the type-only re-exports in gui/src/types/index.ts are accepted (F4.1 baseline; F4.4/F4.5).',
+            allowTypeImports: true,
+            message: 'GUI code may only `import type` from the electron package (process boundary — use window.electron at runtime). F4.4c.',
           },
           {
             group: ['**/electron/src/**'],
