@@ -195,7 +195,7 @@ Sessions can be grouped under named, persisted categories. A session belongs to 
 
 ### AI Streaming Protocol
 
-`packages/shared/src/stream.ts` is the **single** declaration of the protocol — unlike the rest of the cross-process types it is not hand-duplicated, because both packages import it through the `@lrd-chat/shared/*` alias.
+`packages/shared/src/stream.ts` is the **single** declaration of the protocol — unlike the rest of the cross-process types like the other cross-process types (`packages/shared/src/types.ts`) it is declared once and imported by both packages through `@lrd-chat/shared/*`.
 
 Everything travels on one channel, `ai:stream-event`, inside a `StreamEnvelope`:
 
@@ -832,7 +832,7 @@ Send message → chatStore.sendMessage(content, …)
 
 ### Types
 
-`packages/electron/src/types.ts` (duplicated in `packages/gui/src/types/index.ts`):
+`packages/shared/src/types.ts` (re-exported by `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts`):
 
 - `McpServer` — persisted config (`id`, `name`, `type: 'stdio'|'http'`, `command`/`args` for stdio, `url`/`headers` for http, `enabled`, timestamps), plus per-server credentials: `env` (stdio, environment variables applied to the spawned process) and `apiKey` (http, sent as `Authorization: Bearer <key>`).
 - `McpServerStatus` — live connection state (`connected` | `disconnected` | `connecting` | `error`), optional `error`, and listed `tools`.

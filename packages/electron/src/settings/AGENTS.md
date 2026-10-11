@@ -46,9 +46,9 @@ persistence).
   channel wrapper, registered by `ipc/ipc.registry.ts`'s `registerAllHandlers`
   (folded into its "simple" group — no `event.sender` need).
 
-`AppSettings` + `DEFAULT_SETTINGS` live in `settings.types.ts` (the GUI
-re-exports `AppSettings` as its `Settings` type — the fields are
-hand-duplicated nowhere). The store wrapper lives in `settings.data.ts`.
+`AppSettings`/`SettingsSnapshot` are declared in `@lrd-chat/shared/settings` (the GUI
+re-exports `AppSettings` as its `Settings` type; `settings.types.ts` re-exports both) and
+`DEFAULT_SETTINGS` lives in `settings.types.ts`. The store wrapper lives in `settings.data.ts`.
 
 **Export note:** `loadApiKey` is exported as part of this module's public
 entry point (internal-helper surface — read by `getSettings`'s

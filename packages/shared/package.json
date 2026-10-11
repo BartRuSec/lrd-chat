@@ -26,6 +26,14 @@
     "./mcpValidation": {
       "types": "./src/mcpValidation.ts",
       "default": "./src/mcpValidation.ts"
+    },
+    "./types": {
+      "types": "./src/types.ts",
+      "default": "./src/types.ts"
+    },
+    "./settings": {
+      "types": "./src/settings.ts",
+      "default": "./src/settings.ts"
     }
   },
   "files": [
