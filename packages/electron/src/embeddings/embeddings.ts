@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
 import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTimeoutError } from './embeddings.local.js';
@@ -51,7 +52,7 @@ export { isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTi
 export const listLocalEmbeddingModels = (): LocalEmbeddingModelStatus[] =>
   LOCAL_EMBEDDING_MODELS.map((m) => ({ ...m, downloaded: isModelDownloaded(m.id) }));
 
-export const EMBEDDINGS_EVENTS = [
+export const EMBEDDINGS_EVENTS = defineEvents([
   { channel: 'embed:listModels', handler: listLocalEmbeddingModels },
   { channel: 'embed:deleteModel', handler: deleteModel },
-] as const;
+]);

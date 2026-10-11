@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import { parseAllServersJson, serializeAllServersJson } from '@lrd-chat/shared/mcpConfigJson';
 import type { McpServer, McpServerStatus, McpServerView, NewMcpServerInput } from '../types.js';
@@ -262,7 +263,7 @@ export const exportServersJson = (): string => {
   }
 };
 
-export const MCP_EVENTS = [
+export const MCP_EVENTS = defineEvents([
   { channel: 'mcp:list', handler: listServers },
   { channel: 'mcp:add', handler: addServer },
   { channel: 'mcp:import', handler: importServers },
@@ -272,7 +273,7 @@ export const MCP_EVENTS = [
   { channel: 'mcp:status', handler: getServerStatuses },
   { channel: 'mcp:connect', handler: connectServer },
   { channel: 'mcp:export', handler: exportServersJson },
-] as const;
+]);
 
 export { mcpManager } from './mcp.manager.js';
 export { detectTools, selectHandler } from './mcp.capabilities.js';

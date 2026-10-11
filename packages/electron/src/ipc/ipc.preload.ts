@@ -5,7 +5,20 @@ import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrd-chat/shared/constants';
+import type { IpcInvokeChannel, IpcInvokeMap, IpcSendChannel, IpcSendMap } from '@lrd-chat/shared/ipc';
 import type { FileData, PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
+
+/**
+ * Typed wrappers over `ipcRenderer.invoke`/`send`: the channel name, wire
+ * args and result all come from `IpcInvokeMap`/`IpcSendMap`
+ * (`@lrd-chat/shared/ipc`), so a method cannot drift from its handler.
+ */
+const invoke = <C extends IpcInvokeChannel>(
+  channel: C,
+  ...args: IpcInvokeMap[C]['args']
+): Promise<IpcInvokeMap[C]['result']> => ipcRenderer.invoke(channel, ...args);
+const send = <C extends IpcSendChannel>(channel: C, ...args: IpcSendMap[C]['args']): void =>
+  ipcRenderer.send(channel, ...args);
 
 const dataChangedCallbacks = new Set<(payload: DataChangedPayload) => void>();
 const dataChangedHandler = (_event: Electron.IpcRendererEvent, payload: DataChangedPayload): void => {
@@ -14,53 +27,53 @@ const dataChangedHandler = (_event: Electron.IpcRendererEvent, payload: DataChan
 
 const lrdChatApi = {
   createSession: (name: string, model: string, systemPrompt?: string): Promise<Session> =>
-    ipcRenderer.invoke('session:create', name, model, systemPrompt),
+    invoke('session:create', name, model, systemPrompt),
   deleteSession: (id: string): Promise<void> =>
-    ipcRenderer.invoke('session:delete', id),
+    invoke('session:delete', id),
   renameSession: (id: string, name: string): Promise<void> =>
-    ipcRenderer.invoke('session:rename', id, name),
+    invoke('session:rename', id, name),
   getSession: (id: string): Promise<Session | null> =>
-    ipcRenderer.invoke('session:get', id),
+    invoke('session:get', id),
   getAllSessions: (): Promise<Session[]> =>
-    ipcRenderer.invoke('session:getAll'),
+    invoke('session:getAll'),
   forkSession: (sourceSessionId: string, anchorMessageId: string, mode: 'prefix' | 'suffix', newName: string): Promise<Session> =>
-    ipcRenderer.invoke('session:fork', sourceSessionId, anchorMessageId, mode, newName),
+    invoke('session:fork', sourceSessionId, anchorMessageId, mode, newName),
   reorderSessions: (orderedIds: string[]): Promise<void> =>
-    ipcRenderer.invoke('session:reorder', orderedIds),
+    invoke('session:reorder', orderedIds),
   searchSessions: (query: string): Promise<SessionSearchHit[]> =>
-    ipcRenderer.invoke('session:search', query),
+    invoke('session:search', query),
   getCategories: (): Promise<Category[]> =>
-    ipcRenderer.invoke('categor:list'),
+    invoke('categor:list'),
   createCategory: (name: string): Promise<Category> =>
-    ipcRenderer.invoke('categor:create', name),
-  renameCategory: (id: string, name: string): Promise<void> =>
-    ipcRenderer.invoke('categor:rename', id, name),
+    invoke('categor:create', name),
+  renameCategory: (id: string, name: string): Promise<Category> =>
+    invoke('categor:rename', id, name),
   deleteCategory: (id: string, mode: 'with-sessions' | 'only'): Promise<void> =>
-    ipcRenderer.invoke('categor:delete', id, mode),
+    invoke('categor:delete', id, mode),
   reorderCategories: (orderedIds: string[]): Promise<void> =>
-    ipcRenderer.invoke('categor:reorder', orderedIds),
+    invoke('categor:reorder', orderedIds),
   setCategoryCollapsed: (id: string, collapsed: boolean): Promise<void> =>
-    ipcRenderer.invoke('categor:setCollapsed', id, collapsed),
+    invoke('categor:setCollapsed', id, collapsed),
   setCategoryContent: (id: string, content: CategoryContentInput): Promise<Category> =>
-    ipcRenderer.invoke('categor:setContent', id, content),
+    invoke('categor:setContent', id, content),
   classifySession: (
     params: { sessionId: string; userMsg: string; aiMsg: string },
   ): Promise<ClassifySessionResult> =>
-    ipcRenderer.invoke('categor:classifySession', params),
+    invoke('categor:classifySession', params),
   classifyAll: (limit?: number): Promise<ClassifyAllResult> =>
-    ipcRenderer.invoke('categor:classifyAll', limit),
+    invoke('categor:classifyAll', limit),
   checkCalibrationEligibility: (): Promise<CalibrationEligibility> =>
-    ipcRenderer.invoke('categor:checkCalibrationEligibility'),
+    invoke('categor:checkCalibrationEligibility'),
   calibrateMatching: (): Promise<CalibrationOutcome> =>
-    ipcRenderer.invoke('categor:calibrateMatching'),
+    invoke('categor:calibrateMatching'),
   refreshCentroids: (): Promise<void> =>
-    ipcRenderer.invoke('categor:refreshCentroids'),
+    invoke('categor:refreshCentroids'),
   listLocalEmbeddingModels: (): Promise<LocalEmbeddingModelStatus[]> =>
-    ipcRenderer.invoke('embed:listModels'),
+    invoke('embed:listModels'),
   downloadLocalEmbeddingModel: (modelId: string): Promise<void> =>
-    ipcRenderer.invoke('embed:downloadModel', modelId),
+    invoke('embed:downloadModel', modelId),
   deleteLocalEmbeddingModel: (modelId: string): Promise<void> =>
-    ipcRenderer.invoke('embed:deleteModel', modelId),
+    invoke('embed:deleteModel', modelId),
   onEmbedDownloadProgress: (cb: (progress: EmbedDownloadProgress) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: EmbedDownloadProgress) => cb(progress);
     ipcRenderer.on(EMBED_DOWNLOAD_PROGRESS_CHANNEL, handler);
@@ -88,17 +101,17 @@ const lrdChatApi = {
     };
   },
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
-    ipcRenderer.invoke('session:setCategory', sessionId, categoryId),
+    invoke('session:setCategory', sessionId, categoryId),
   getMessages: (sessionId: string): Promise<Message[]> =>
-    ipcRenderer.invoke('messages:get', sessionId),
+    invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>
-    ipcRenderer.invoke('messages:add', message),
+    invoke('messages:add', message),
   deleteMessagesFrom: (sessionId: string, anchorMessageId: string): Promise<void> =>
-    ipcRenderer.invoke('messages:deleteFrom', sessionId, anchorMessageId),
+    invoke('messages:deleteFrom', sessionId, anchorMessageId),
   // Connection/generation settings are main-process-owned — the stream call
   // carries only the turn identity and the pre-built context window.
   streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], reasoningEnabled?: boolean): void =>
-    ipcRenderer.send('ai:stream', { sessionId, turnId, messages, reasoningEnabled }),
+    send('ai:stream', { sessionId, turnId, messages, reasoningEnabled }),
   /**
    * The ONE streaming subscription. Every kind of progress report — text,
    * thinking, tool calls, artifacts, completion, failure — arrives here as a
@@ -110,11 +123,11 @@ const lrdChatApi = {
     return () => ipcRenderer.removeListener(STREAM_EVENT_CHANNEL, handler);
   },
   addAttachment: (messageId: string, file: FileData): Promise<AttachmentMeta> =>
-    ipcRenderer.invoke('files:addAttachment', messageId, file),
-  getFile: (attachmentId: string): Promise<{ data: Uint8Array; mime: string }> =>
-    ipcRenderer.invoke('files:getFile', attachmentId),
+    invoke('files:addAttachment', messageId, file),
+  getFile: (attachmentId: string): Promise<{ data: Uint8Array; mime: string } | null> =>
+    invoke('files:getFile', attachmentId),
   prepareAttachments: (req: PrepareAttachmentsRequest): Promise<PreparedAttachment[]> =>
-    ipcRenderer.invoke('files:prepare', req),
+    invoke('files:prepare', req),
   /**
    * The real on-disk path of a File the user just picked. Lets an MCP tool be
    * pointed at the actual file instead of a copy. Returns '' when the runtime
@@ -132,11 +145,11 @@ const lrdChatApi = {
   // them through `useSettings` (every write round-trips through
   // settings:update).
   getSettings: (): Promise<SettingsSnapshot> =>
-    ipcRenderer.invoke('settings:get'),
+    invoke('settings:get'),
   updateSettings: (partial: Partial<AppSettings>): Promise<SettingsSnapshot> =>
-    ipcRenderer.invoke('settings:update', partial),
+    invoke('settings:update', partial),
   resetSettings: (): Promise<SettingsSnapshot> =>
-    ipcRenderer.invoke('settings:reset'),
+    invoke('settings:reset'),
   // The main process reads its OWN apiEndpoint/apiKey/apiType from the
   // settings store (testConnection below is the one explicit-param call: it
   // probes unsaved draft values from the Settings panel).
@@ -144,45 +157,45 @@ const lrdChatApi = {
     userMessage: string;
     aiResponse: string;
   }): Promise<string> =>
-    ipcRenderer.invoke('ai:generateTitle', params),
+    invoke('ai:generateTitle', params),
   testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>
-    ipcRenderer.invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
+    invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
   // The main process's OWNED connection state (`{ status, models }`) — a
   // cheap cache read; `checkConnection` triggers a fresh probe and resolves
   // with the state once it settles.
   getConnectionState: (): Promise<ConnectionState> =>
-    ipcRenderer.invoke('ai:connectionState'),
+    invoke('ai:connectionState'),
   checkConnection: (): Promise<ConnectionState> =>
-    ipcRenderer.invoke('ai:checkConnection'),
+    invoke('ai:checkConnection'),
   abortStream: (sessionId: string): void =>
-    ipcRenderer.send('ai:abortStream', { sessionId }),
+    send('ai:abortStream', { sessionId }),
   // MCP (Model Context Protocol) server management.
   mcpList: (): Promise<McpServerView[]> =>
-    ipcRenderer.invoke('mcp:list'),
+    invoke('mcp:list'),
   mcpAdd: (input: NewMcpServerInput): Promise<McpServerView> =>
-    ipcRenderer.invoke('mcp:add', input),
+    invoke('mcp:add', input),
   mcpImport: (contents: string): Promise<McpServerView[]> =>
-    ipcRenderer.invoke('mcp:import', contents),
+    invoke('mcp:import', contents),
   mcpUpdate: (id: string, input: NewMcpServerInput): Promise<McpServerView> =>
-    ipcRenderer.invoke('mcp:update', id, input),
+    invoke('mcp:update', id, input),
   mcpExport: (): Promise<string> =>
-    ipcRenderer.invoke('mcp:export'),
+    invoke('mcp:export'),
   mcpDelete: (id: string): Promise<void> =>
-    ipcRenderer.invoke('mcp:delete', id),
+    invoke('mcp:delete', id),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>
-    ipcRenderer.invoke('mcp:setEnabled', id, enabled),
+    invoke('mcp:setEnabled', id, enabled),
   mcpStatus: (): Promise<McpServerStatus[]> =>
-    ipcRenderer.invoke('mcp:status'),
+    invoke('mcp:status'),
   mcpConnect: (id: string): Promise<McpServerStatus> =>
-    ipcRenderer.invoke('mcp:connect', id),
+    invoke('mcp:connect', id),
   saveArtifact: (filePath: string, suggestedName: string): Promise<boolean> =>
-    ipcRenderer.invoke('files:saveArtifact', filePath, suggestedName),
+    invoke('files:saveArtifact', filePath, suggestedName),
   saveTextFile: (contents: string, suggestedName: string): Promise<boolean> =>
-    ipcRenderer.invoke('files:saveTextFile', contents, suggestedName),
+    invoke('files:saveTextFile', contents, suggestedName),
   openTextFile: (): Promise<{ path: string; contents: string } | null> =>
-    ipcRenderer.invoke('files:openTextFile'),
+    invoke('files:openTextFile'),
   readArtifact: (filePath: string): Promise<FileData | null> =>
-    ipcRenderer.invoke('files:readArtifact', filePath),
+    invoke('files:readArtifact', filePath),
   /**
    * Routes a renderer-side error (a thrown `window` error or an unhandled
    * promise rejection) to the main process for logging (F3.6). Fire-and-forget:
@@ -190,7 +203,7 @@ const lrdChatApi = {
    * its own. The main process writes a redacted line to the rotating log file.
    */
   writeLog: (entry: RendererLogEntry): void => {
-    void ipcRenderer.invoke('log:write', entry).catch(() => {});
+    void invoke('log:write', entry).catch(() => {});
   },
 };
 

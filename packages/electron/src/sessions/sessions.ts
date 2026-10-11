@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { getDb } from '../db/db.js';
 import { withTransaction } from '../db/transaction.js';
 import type { Session } from '../types.js';
@@ -91,9 +92,9 @@ export { moveSessionToCategory };
 export { generateSessionTitle };
 
 /** `ai:generateTitle`'s real implementer is this module, not `ai/ai.ts` — see `ipc/ipc.registry.ts`. */
-export const SESSION_AI_EVENTS = [
+export const SESSION_AI_EVENTS = defineEvents([
   { channel: 'ai:generateTitle', handler: generateSessionTitle },
-] as const;
+]);
 
 /** `session:create`'s positional (name, model, systemPrompt) shape → `createSession`'s object input, with a generated id. */
 export const createSessionFromInput = (name: string, model: string, systemPrompt?: string): Session =>
@@ -195,7 +196,7 @@ const setSessionCategoryChannel = (
   }
 };
 
-export const SESSION_EVENTS = [
+export const SESSION_EVENTS = defineEvents([
   { channel: 'session:create', handler: createSessionChannel },
   { channel: 'session:fork', handler: forkSessionChannel },
   { channel: 'session:delete', handler: deleteSessionChannel },
@@ -204,4 +205,4 @@ export const SESSION_EVENTS = [
   { channel: 'session:getAll', handler: getAllSessionsChannel },
   { channel: 'session:reorder', handler: reorderSessionsChannel },
   { channel: 'session:setCategory', handler: setSessionCategoryChannel },
-] as const;
+]);

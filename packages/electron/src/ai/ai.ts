@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { streamText, stepCountIs, isLoopFinished } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
@@ -251,8 +252,8 @@ export { getModels, testConnection };
 export { getConnectionState, checkConnection, refreshConnectionState } from './ai.connection.js';
 
 /** This module's own `ai:*` IPC channel/handler pairs — `ai:stream`/`ai:abortStream` stay hand-written in `ipc/ipc.registry.ts` (they need `event.sender`/`ipcMain.on`). */
-export const AI_EVENTS = [
+export const AI_EVENTS = defineEvents([
   { channel: 'ai:testConnection', handler: testConnection },
   { channel: 'ai:connectionState', handler: getConnectionState },
   { channel: 'ai:checkConnection', handler: checkConnection },
-] as const;
+]);

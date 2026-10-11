@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { mimeFromFilename } from '@lrd-chat/shared/constants';
 import type { AttachmentMeta, FileData, Message } from '../types.js';
 import { notifier } from '../notify/notify.js';
@@ -113,22 +114,22 @@ const searchSessionsByContentChannel = (rawQuery: string): ReturnType<typeof sea
   }
 };
 
-export const MESSAGE_EVENTS = [
+export const MESSAGE_EVENTS = defineEvents([
   { channel: 'messages:get', handler: getMessagesChannel },
   { channel: 'messages:add', handler: addMessageChannel },
   { channel: 'messages:deleteFrom', handler: deleteMessagesFromChannel },
-] as const;
+]);
 
 /** `files:*` channels whose real implementer is this module, not `files/files.ts` — see `ipc/ipc.registry.ts`. */
-export const MESSAGE_FILE_EVENTS = [
+export const MESSAGE_FILE_EVENTS = defineEvents([
   { channel: 'files:addAttachment', handler: addAttachmentFromFileChannel },
   { channel: 'files:getFile', handler: getFileChannel },
-] as const;
+]);
 
 /** `session:search`'s real implementer is this module, not `sessions/sessions.ts` — see `ipc/ipc.registry.ts`. */
-export const MESSAGE_SESSION_EVENTS = [
+export const MESSAGE_SESSION_EVENTS = defineEvents([
   { channel: 'session:search', handler: searchSessionsByContentChannel },
-] as const;
+]);
 
 export { recoverInterruptedGenerations, STOPPED_MARKER } from './messages.recovery.js';
 

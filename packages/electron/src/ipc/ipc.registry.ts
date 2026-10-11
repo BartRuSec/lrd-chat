@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron';
 import type { ProgressInfo } from '@huggingface/transformers';
-import type { ChatMessage } from '../types.js';
+import type { IpcSendMap } from '@lrd-chat/shared/ipc';
 import { STREAM_EVENT_CHANNEL, type StreamEnvelope } from '@lrd-chat/shared/stream';
 import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from '@lrd-chat/shared/constants';
 
@@ -169,12 +169,7 @@ function registerEmbeddingsHandlers(): void {
 }
 
 function registerAIHandlers(): void {
-  ipcMain.on('ai:stream', async (event, params: {
-    sessionId: string;
-    turnId: string;
-    messages: ChatMessage[];
-    reasoningEnabled?: boolean;
-  }) => {
+  ipcMain.on('ai:stream', async (event, params: IpcSendMap['ai:stream']['args'][0]) => {
     if (!isTrustedSenderFrame(event)) return;
 
     const validationError = validateStreamParams(params);
@@ -226,7 +221,7 @@ function registerAIHandlers(): void {
   });
 
   // Abort stream event handler — GUI fires this when user clicks Stop.
-  ipcMain.on('ai:abortStream', (event, { sessionId }: { sessionId: string }) => {
+  ipcMain.on('ai:abortStream', (event, { sessionId }: IpcSendMap['ai:abortStream']['args'][0]) => {
     if (!isTrustedSenderFrame(event)) return;
     abortTurn(sessionId);
   });

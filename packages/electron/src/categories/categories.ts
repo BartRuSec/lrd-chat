@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { getDb } from '../db/db.js';
 import { withTransaction } from '../db/transaction.js';
 import type { Category, CategoryContentInput } from '../types.js';
@@ -200,7 +201,7 @@ const setCategoryContentChannel = (id: string, content: CategoryContentInput): C
   }
 };
 
-export const CATEGORY_EVENTS = [
+export const CATEGORY_EVENTS = defineEvents([
   { channel: 'categor:list', handler: listCategoriesChannel },
   { channel: 'categor:create', handler: createCategoryChannel },
   { channel: 'categor:rename', handler: renameCategoryChannel },
@@ -208,4 +209,4 @@ export const CATEGORY_EVENTS = [
   { channel: 'categor:reorder', handler: reorderCategoriesChannel },
   { channel: 'categor:setCollapsed', handler: setCategoryCollapsedChannel },
   { channel: 'categor:setContent', handler: setCategoryContentChannel },
-] as const;
+]);

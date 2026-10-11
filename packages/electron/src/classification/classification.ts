@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { getSession } from '../sessions/sessions.data.js';
 import { resolveEmbeddings, EmbeddingsTimeoutError } from '../embeddings/embeddings.js';
 import {
@@ -216,10 +217,10 @@ const calibrateMatchingChannel = async (): Promise<CalibrationOutcome> => {
   }
 };
 
-export const CLASSIFICATION_CATEGORY_EVENTS = [
+export const CLASSIFICATION_CATEGORY_EVENTS = defineEvents([
   { channel: 'categor:classifySession', handler: classifySession },
   { channel: 'categor:classifyAll', handler: classifyAllSessions },
   { channel: 'categor:checkCalibrationEligibility', handler: checkCalibrationEligibility },
   { channel: 'categor:calibrateMatching', handler: calibrateMatchingChannel },
   { channel: 'categor:refreshCentroids', handler: refreshCentroids },
-] as const;
+]);

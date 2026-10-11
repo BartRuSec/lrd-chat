@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { app } from 'electron';
 import * as fs from 'fs';
 import winston from 'winston';
@@ -306,11 +307,11 @@ const rendererLogger = createLogger('renderer');
  * INHERITED, so there is no separate sender check in this handler. `stack` is
  * optional (a rejection reason that isn't an `Error` has none).
  */
-export const LOG_EVENTS = [
+export const LOG_EVENTS = defineEvents([
   {
     channel: 'log:write',
     handler: (entry: RendererLogEntry): void => {
       rendererLogger.error(`Renderer ${entry.source}: ${entry.message}`, { stack: entry.stack });
     },
   },
-];
+]);

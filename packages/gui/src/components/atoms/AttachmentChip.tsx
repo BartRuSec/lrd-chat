@@ -24,7 +24,7 @@ const AttachmentChip: React.FC<AttachmentChipProps> = ({ attachment }) => {
     channel
       .getFile(attachment.id)
       .then((file) => {
-        if (cancelled) return;
+        if (cancelled || !file) return;
         objectUrl = URL.createObjectURL(new Blob([file.data], { type: file.mime }));
         setImageUrl(objectUrl);
       })

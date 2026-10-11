@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import * as messages from '../messages/messages.js';
 import { mcpManager, detectTools, selectHandler, resolveAttachmentPath } from '../mcp/mcp.js';
 import type { PrepareAttachmentsRequest, PreparedAttachment } from '../types.js';
@@ -100,10 +101,10 @@ export const prepareAttachments = async (
 export { isTextLikeMime } from './files.mime.js';
 export { saveArtifact, saveTextFile, openTextFile, readArtifact };
 
-export const FILE_EVENTS = [
+export const FILE_EVENTS = defineEvents([
   { channel: 'files:prepare', handler: (req: PrepareAttachmentsRequest) => prepareAttachments(req.ids, req) },
   { channel: 'files:saveArtifact', handler: saveArtifact },
   { channel: 'files:saveTextFile', handler: saveTextFile },
   { channel: 'files:openTextFile', handler: openTextFile },
   { channel: 'files:readArtifact', handler: readArtifact },
-] as const;
+]);

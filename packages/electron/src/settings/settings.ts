@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import { safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -339,8 +340,8 @@ const resetSettingsChannel = (): SettingsSnapshot => {
   }
 };
 
-export const SETTINGS_EVENTS = [
+export const SETTINGS_EVENTS = defineEvents([
   { channel: 'settings:get', handler: getSettingsChannel },
   { channel: 'settings:update', handler: updateSettingsChannel },
   { channel: 'settings:reset', handler: resetSettingsChannel },
-] as const;
+]);
