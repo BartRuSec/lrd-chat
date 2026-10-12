@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState, RendererLogEntry } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types.js';
-import type { PreparedTool } from '@lrd-chat/shared/turn';
+import type { PreparedTool, TurnState } from '@lrd-chat/shared/turn';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrd-chat/shared/constants';
@@ -164,6 +164,7 @@ const lrdChatApi = {
     aiResponse: string;
   }): Promise<string> =>
     invoke('ai:generateTitle', params),
+  getActiveTurns: (): Promise<TurnState[]> => invoke('turns:getActive'),
   testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>
     invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
   // The main process's OWNED connection state (`{ status, models }`) — a

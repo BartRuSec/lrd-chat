@@ -76,6 +76,10 @@ export const useStreamEvents = (): void => {
       }
     });
 
+    // Subscribed first, so nothing is missed between the snapshot and the
+    // live events (the final `done`/DB row is authoritative for any gap).
+    void useChatStore.getState().rehydrateTurns();
+
     return () => {
       off();
       if (frameId != null) cancelRaf(frameId);

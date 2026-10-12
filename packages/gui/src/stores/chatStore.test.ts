@@ -1174,6 +1174,88 @@ describe('Chat Store — abort', () => {
   });
 });
 
+describe('Chat Store — rehydrateTurns (window opened mid-generation)', () => {
+  const snapshot = (sessionId: string, turnId: string, text: string, startedAt = 1): TurnState => ({
+    ...createTurn(sessionId, turnId, 'streaming', startedAt),
+    blocks: [{ kind: 'text', round: 0, text }],
+  });
+
+  /** The mock channel is copied on install, so a late method must be re-installed. */
+  const withActiveTurns = (h: ReturnType<typeof createStreamMock>, getActiveTurns: Mock): void =>
+    setEventsChannel({ ...h.channel, getActiveTurns });
+
+  it('installs the running turns as open turns, locking the composer', async () => {
+    const h = createStreamMock();
+    withActiveTurns(h, vi.fn().mockResolvedValue([snapshot('A', 'tA', 'So far')]));
+
+    await useChatStore.getState().rehydrateTurns();
+
+    const turn = requireTurn('A');
+    expect(turn.turnId).toBe('tA');
+    expect(answerText(turn)).toBe('So far');
+    expect(isTurnActive(turn)).toBe(true);
+  });
+
+  it('follows the turn along: later events apply, `settled` primes and drops it', async () => {
+    const h = createStreamMock();
+    withActiveTurns(h, vi.fn().mockResolvedValue([snapshot('A', 'tA', 'So far')]));
+    mockedSessionState().activeSessionId = 'A';
+    await useChatStore.getState().rehydrateTurns();
+
+    const apply = (event: StreamEvent) => useChatStore.getState().applyStreamEvent({ sessionId: 'A', turnId: 'tA', round: 0, event });
+    apply({ type: 'text-delta', text: ' and more' });
+    expect(answerText(requireTurn('A'))).toBe('So far and more');
+
+    apply({ type: 'done', content: 'So far and more.' });
+    apply({ type: 'settled', status: 'done' });
+    await flush();
+    expect(turnOf('A')).toBeUndefined();
+  });
+
+  it('lands on the generating session when this window has nothing selected', async () => {
+    const h = createStreamMock();
+    withActiveTurns(h, vi.fn().mockResolvedValue([snapshot('A', 'tA', '', 1), snapshot('B', 'tB', '', 2)]));
+    const ss = mockedSessionState();
+    ss.activeSessionId = null;
+
+    await useChatStore.getState().rehydrateTurns();
+
+    expect(ss.switchSession).toHaveBeenCalledWith('B');
+  });
+
+  it('keeps the current selection when one exists', async () => {
+    const h = createStreamMock();
+    withActiveTurns(h, vi.fn().mockResolvedValue([snapshot('A', 'tA', '')]));
+    const ss = mockedSessionState();
+    ss.activeSessionId = 'other';
+
+    await useChatStore.getState().rehydrateTurns();
+
+    expect(ss.switchSession).not.toHaveBeenCalled();
+  });
+
+  it('never replaces a turn this window already has', async () => {
+    const h = createStreamMock();
+    await useChatStore.getState().sendMessage('Hello');
+    const own = requireTurn('test-session');
+    withActiveTurns(h, vi.fn().mockResolvedValue([snapshot('test-session', 'other', 'x')]));
+
+    await useChatStore.getState().rehydrateTurns();
+
+    expect(requireTurn('test-session').turnId).toBe(own.turnId);
+    h.fireDone('test-session', 'ok');
+    await flush();
+  });
+
+  it('is a no-op when the snapshot call fails or is unavailable', async () => {
+    const h = createStreamMock();
+    await expect(useChatStore.getState().rehydrateTurns()).resolves.toBeUndefined();
+    withActiveTurns(h, vi.fn().mockRejectedValue(new Error('boom')));
+    await expect(useChatStore.getState().rehydrateTurns()).resolves.toBeUndefined();
+    expect(useChatStore.getState().turns.size).toBe(0);
+  });
+});
+
 describe('Chat Store — revertToMessage', () => {
   /** The renderer's cached list — what the displayed rows come from. */
   const seedCache = (msgs: Message[]): void => {

@@ -1,3 +1,4 @@
+import { defineEvents } from '@lrd-chat/shared/ipc';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { applyStreamEvent, createTurn, withPreparedTools, type PreparedTool, type TurnState } from '@lrd-chat/shared/turn';
 import { runStreamTurn, abortAllTurns, type StreamTurnParams } from '../ai/ai.js';
@@ -15,12 +16,16 @@ export interface RunTurnParams extends StreamTurnParams {
 /** Turns still executing or settling — what `settleAllTurns` waits on. */
 const inFlight = new Set<Promise<void>>();
 
+/** The live reduced state of each session's running turn — what a (re)opened window rehydrates from. */
+const running = new Map<string, { turnId: string; current: () => TurnState }>();
+
 const executeTurn = async (params: RunTurnParams, send: (envelope: StreamEnvelope) => void): Promise<void> => {
   const { sessionId, turnId, preparedTools } = params;
   // The main process reduces the same envelopes it forwards, with the same
   // pure reducer the renderer uses — so what it persists is exactly what the
   // user watched stream in.
   let turn: TurnState = withPreparedTools(createTurn(sessionId, turnId), preparedTools ?? []);
+  running.set(sessionId, { turnId, current: () => turn });
   const tap = (envelope: StreamEnvelope): void => {
     turn = applyStreamEvent(turn, envelope);
     send(envelope);
@@ -49,6 +54,8 @@ const executeTurn = async (params: RunTurnParams, send: (envelope: StreamEnvelop
   // aborted (Stop, quit, supersede) — that is the whole definition of aborted.
   const status = turn.status === 'done' || turn.status === 'error' ? turn.status : 'aborted';
   turn = { ...turn, status };
+  // No longer running: from here the outcome is persisted state, not a live turn.
+  if (running.get(sessionId)?.turnId === turnId) running.delete(sessionId);
 
   persistSettledTurn(turn);
   // After persistence committed: the renderer may now prime its cache and
@@ -84,3 +91,15 @@ export const settleAllTurns = async (): Promise<void> => {
   abortAllTurns();
   await Promise.allSettled([...inFlight]);
 };
+
+/** Snapshots of every turn still in flight (not yet done/errored/aborted), oldest first. */
+export const getActiveTurns = (): TurnState[] =>
+  [...running.values()]
+    .map((r) => r.current())
+    .filter((t) => t.status !== 'done' && t.status !== 'error' && t.status !== 'aborted')
+    .sort((a, b) => a.startedAt - b.startedAt);
+
+/** This module's own IPC channel/handler list, registered by `ipc/ipc.registry.ts`. */
+export const TURN_EVENTS = defineEvents([
+  { channel: 'turns:getActive', handler: getActiveTurns, errorContext: 'get active turns' },
+]);

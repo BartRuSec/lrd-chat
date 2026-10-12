@@ -5,12 +5,13 @@ import { useStreamEvents } from './useStreamEvents';
 import { setEventsChannel } from '../test/eventsChannel';
 
 const applySpy = vi.hoisted(() => vi.fn());
+const rehydrateSpy = vi.hoisted(() => vi.fn());
 
 // The coalescer only reads `applyStreamEvent` off the store — mock the module
 // so we can assert exactly which envelopes reach it (and in what order),
 // without the real store's settle/finalize side effects.
 vi.mock('../stores/chatStore', () => ({
-  useChatStore: { getState: () => ({ applyStreamEvent: applySpy }) },
+  useChatStore: { getState: () => ({ applyStreamEvent: applySpy, rehydrateTurns: rehydrateSpy }) },
 }));
 
 let streamCallbacks: Array<(e: StreamEnvelope) => void> = [];
@@ -32,6 +33,7 @@ const delta = (text: string): StreamEnvelope => ({ sessionId: 's1', turnId: 't1'
 describe('useStreamEvents text-delta coalescing (F1.2)', () => {
   beforeEach(() => {
     applySpy.mockClear();
+    rehydrateSpy.mockClear();
     streamCallbacks = [];
     rafCbs = [];
     // The coalescer reaches the backend only through eventsChannel(); install
@@ -50,6 +52,12 @@ describe('useStreamEvents text-delta coalescing (F1.2)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('picks up generations already running in the main process once subscribed (window opened mid-turn)', () => {
+    render(<Probe />);
+    expect(streamCallbacks).toHaveLength(1);
+    expect(rehydrateSpy).toHaveBeenCalledTimes(1);
   });
 
   it('coalesces a burst of text deltas into one store update per frame', () => {

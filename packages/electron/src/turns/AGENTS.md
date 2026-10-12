@@ -18,6 +18,7 @@ go through `messages/` and `sessions/`).
 - `settleAllTurns()` — the quit path: `abortAllTurns()` then waits for every in-flight turn to
   persist its partial answer + stop marker. `main.ts` bounds the wait (`TURN_SETTLE_TIMEOUT_MS`)
   and runs it strictly before `closeDb()`.
+- `getActiveTurns()` / `TURN_EVENTS` (`turns:getActive`) — snapshots (the reduced `TurnState`) of the turns still in flight, oldest first. A window opened or reopened mid-turn rehydrates from this: `chatStore.rehydrateTurns` (called by `useStreamEvents` right after it subscribes) installs them as open turns, lands on the generating session when nothing is selected, and the rest of the turn arrives as ordinary events. Events between the snapshot read and its installation can be missed in the live view; the final `done.content` / the persisted row are authoritative.
 - `RunTurnParams` type.
 
 ## Settlement
@@ -55,7 +56,8 @@ user set while the AI call ran; broadcasts `sessions` after the rename. Never th
 
 ## Invariants / business rules
 - A turn belongs to the main process, not to the window that started it: a destroyed sender is not
-  an abort (the `ai:stream` handler only drops the envelopes).
+  an abort. The `ai:stream` handler sends every envelope to the initiating window AND every other
+  open window (deduplicated, destroyed ones skipped), so a window opened mid-turn follows along.
 - `ai/` persists nothing and must not import this module or `sessions/`/`messages/` (F4.2d);
   `turns/` imports `ai/`, `sessions/`, `messages/`, `classification/`, `settings/`, `notify/`.
 - Business modules must not import `ipc/`; `turns/` is registered by `ipc/ipc.registry.ts`'s

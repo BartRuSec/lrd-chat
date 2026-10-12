@@ -13,7 +13,7 @@ import { CATEGORY_EVENTS } from '../categories/categories.js';
 import { CLASSIFICATION_CATEGORY_EVENTS, centroidRebuildScheduler } from '../classification/classification.js';
 import { EMBEDDINGS_EVENTS, requestDownload } from '../embeddings/embeddings.js';
 import { AI_EVENTS, abortTurn } from '../ai/ai.js';
-import { runTurn } from '../turns/turns.js';
+import { runTurn, TURN_EVENTS } from '../turns/turns.js';
 import { LOG_EVENTS, createLogger } from '../logging/logging.js';
 
 /** The F3.6 module logger — `wrapIpc` failures log through it. */
@@ -232,10 +232,16 @@ function registerAIHandlers(): void {
 
     // The turn belongs to the main process, not to the window that started
     // it: a closed/hidden window destroys the sender mid-stream, and the turn
-    // keeps generating and persists its outcome anyway — events are simply
-    // dropped. (`runTurn` never rejects; it owns the error backstop.)
+    // keeps generating and persists its outcome anyway. Every OPEN window gets
+    // the events — the initiating one, plus a window opened (or reopened)
+    // mid-turn, which rehydrates from `turns:getActive` and follows along.
+    // Destroyed windows are skipped. (`runTurn` never rejects; it owns the
+    // error backstop.)
     await runTurn(params, (envelope) => {
-      if (!event.sender.isDestroyed()) event.sender.send(STREAM_EVENT_CHANNEL, envelope);
+      const targets = new Set([event.sender, ...BrowserWindow.getAllWindows().map((w) => w.webContents)]);
+      for (const wc of targets) {
+        if (!wc.isDestroyed()) wc.send(STREAM_EVENT_CHANNEL, envelope);
+      }
     });
   });
 
@@ -245,7 +251,7 @@ function registerAIHandlers(): void {
     abortTurn(sessionId);
   });
 
-  registerEvents([...AI_EVENTS, ...SESSION_AI_EVENTS]);
+  registerEvents([...AI_EVENTS, ...SESSION_AI_EVENTS, ...TURN_EVENTS]);
 }
 
 /** Every channel whose module needs nothing beyond the generic loop above — no `event.sender`, no extra wiring. */

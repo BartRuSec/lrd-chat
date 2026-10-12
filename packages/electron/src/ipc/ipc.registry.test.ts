@@ -558,6 +558,28 @@ describe('AI IPC Handlers', () => {
     expect(answerText(persisted)).toBe('Hi world');
   });
 
+  it('ai:stream also streams to every other open window — one opened mid-turn follows along; destroyed ones are skipped', async () => {
+    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+    const handler = getStreamHandler();
+    const event = fakeEvent();
+    const otherSend = vi.fn();
+    const destroyedSend = vi.fn();
+    mockGetAllWindows.mockReturnValue([
+      { webContents: { send: otherSend, isDestroyed: () => false } },
+      { webContents: { send: destroyedSend, isDestroyed: () => true } },
+      { webContents: event.sender }, // the initiating window listed too — must not get duplicates
+    ] as never);
+
+    mockSettings.selectedModel = 'gpt-4';
+    await handler(event, { sessionId: 's-multi', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
+    mockGetAllWindows.mockReturnValue([]);
+
+    expect(destroyedSend).not.toHaveBeenCalled();
+    expect(emittedEvents(otherSend).map((e) => e.type)).toEqual(emittedEvents(event.sender.send).map((e) => e.type));
+    expect(eventsOfType(otherSend, 'settled')).toEqual([{ type: 'settled', status: 'done' }]);
+    expect(eventsOfType(event.sender.send, 'settled')).toHaveLength(1);
+  });
+
   it('ai:stream persists the outcome BEFORE it announces `settled` — the last event of the turn', async () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
     const handler = getStreamHandler();
