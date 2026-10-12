@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mcpToolCallLimitMessage } from '@lrd-chat/shared/constants';
+import { answerText, type TurnState } from '@lrd-chat/shared/turn';
 import type { StreamEnvelope, StreamEvent } from '@lrd-chat/shared/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
@@ -116,6 +117,18 @@ vi.mock('../sessions/sessions.js', () => ({
   generateSessionTitle: mockGenerateSessionTitle,
   SESSION_EVENTS: [],
   SESSION_AI_EVENTS: [{ channel: 'ai:generateTitle', handler: mockGenerateSessionTitle }],
+}));
+
+// Settlement persistence + post-turn work are unit-tested in `turns/*.test.ts`;
+// here only the wiring matters: the handler runs them for every turn, and
+// `settled` goes out strictly after persistence.
+const mockPersistSettledTurn = vi.fn();
+vi.mock('../turns/turns.persist.js', () => ({
+  persistSettledTurn: (turn: unknown) => mockPersistSettledTurn(turn),
+}));
+const mockRunPostTurnWork = vi.fn().mockResolvedValue(undefined);
+vi.mock('../turns/turns.post.js', () => ({
+  runPostTurnWork: (...args: unknown[]) => mockRunPostTurnWork(...args),
 }));
 
 // Mocked away so the categories describe block below can control the
@@ -516,11 +529,11 @@ describe('AI IPC Handlers', () => {
     expect(mockLogError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
   });
 
-  it('ai:stream aborts the turn (in-flight request cancelled) when the sender is destroyed mid-stream', async () => {
+  it('ai:stream keeps the turn running when the sender is destroyed mid-stream — events are dropped, the outcome is still persisted', async () => {
     currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), ...textDelta(' world'), finish()])]);
     const handler = getStreamHandler();
     // The sender goes away after the first event lands — a genuine mid-stream
-    // close, not a destroyed-from-the-start one.
+    // close (the window was closed), not a destroyed-from-the-start one.
     let sendCount = 0;
     const event = {
       sender: {
@@ -534,15 +547,60 @@ describe('AI IPC Handlers', () => {
     mockSettings.selectedModel = 'gpt-4';
     await handler(event, { sessionId: 's-destroyed', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
 
-    // Exactly one event reached the sender before it was destroyed...
+    // Only the first event reached the sender; nothing is pushed afterwards...
     expect(event.sender.send).toHaveBeenCalledTimes(1);
-    expect(eventsOfType(event.sender.send, 'text-delta').map((e) => e.text)).toEqual(['Hi']);
-    // ...no `done` — the turn was aborted, not completed...
-    expect(eventsOfType(event.sender.send, 'done')).toHaveLength(0);
-    // ...and the in-flight request was actually cancelled (the abort signal
-    // fired), not merely the pushes skipped — the interim safe choice until
-    // the streaming-model work (05) lands.
-    expect(streamTextSpy.mock.calls[0][0].abortSignal.aborted).toBe(true);
+    // ...but the turn was NOT aborted: it ran to completion and persisted its
+    // full answer, so reopening the window shows it.
+    expect(streamTextSpy.mock.calls[0][0].abortSignal.aborted).toBe(false);
+    expect(mockPersistSettledTurn).toHaveBeenCalledTimes(1);
+    const persisted = mockPersistSettledTurn.mock.calls[0][0] as TurnState;
+    expect(persisted).toMatchObject({ sessionId: 's-destroyed', status: 'done' });
+    expect(answerText(persisted)).toBe('Hi world');
+  });
+
+  it('ai:stream persists the outcome BEFORE it announces `settled` — the last event of the turn', async () => {
+    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+    const handler = getStreamHandler();
+    const event = fakeEvent();
+    const order: string[] = [];
+    mockPersistSettledTurn.mockImplementationOnce(() => { order.push('persist'); });
+    event.sender.send.mockImplementation((_channel: string, envelope: StreamEnvelope) => {
+      if (envelope.event.type === 'settled') order.push('settled');
+    });
+
+    mockSettings.selectedModel = 'gpt-4';
+    await handler(event, { sessionId: 's-order', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
+
+    expect(order).toEqual(['persist', 'settled']);
+    const events = emittedEvents(event.sender.send);
+    expect(events[events.length - 1]).toEqual({ type: 'settled', status: 'done' });
+    expect(mockRunPostTurnWork).toHaveBeenCalledWith('s-order', expect.any(Function));
+  });
+
+  it('ai:stream settles a Stop as `aborted` (no done/error was reduced) and still persists it', async () => {
+    currentOpenAIModel = new MockLanguageModelV4({
+      doStream: (() => Promise.resolve({
+        stream: new ReadableStream<V4Part>({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+          },
+        }),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      })) as any,
+    });
+    const handler = getStreamHandler();
+    const event = fakeEvent();
+    mockSettings.selectedModel = 'gpt-4';
+
+    const running = handler(event, { sessionId: 's-stop', turnId: 't1', messages: [{ role: 'user', content: 'Hello' }] });
+    await vi.waitFor(() => expect(streamTextSpy).toHaveBeenCalled());
+    abortAllTurns();
+    await running;
+
+    expect(mockPersistSettledTurn.mock.calls[0][0]).toMatchObject({ sessionId: 's-stop', status: 'aborted' });
+    expect(eventsOfType(event.sender.send, 'settled')).toEqual([{ type: 'settled', status: 'aborted' }]);
+    // A stopped turn is never titled or classified.
+    expect(mockRunPostTurnWork).not.toHaveBeenCalled();
   });
 
   it('a second ai:stream for the same session aborts the previous turn (one turn per session)', async () => {

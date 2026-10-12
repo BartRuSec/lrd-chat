@@ -27,6 +27,10 @@
       "types": "./src/mcpValidation.ts",
       "default": "./src/mcpValidation.ts"
     },
+    "./turn": {
+      "types": "./src/turn.ts",
+      "default": "./src/turn.ts"
+    },
     "./types": {
       "types": "./src/types.ts",
       "default": "./src/types.ts"

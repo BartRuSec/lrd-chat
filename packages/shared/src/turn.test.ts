@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { StreamEnvelope, StreamEvent } from '@lrd-chat/shared/stream';
+import type { StreamEnvelope, StreamEvent } from './stream.js';
 import {
   answerText,
   applyStreamEvent,
@@ -9,7 +9,7 @@ import {
   toolBlocks,
   withPreparedTools,
   type TurnState,
-} from './turnReducer';
+} from './turn.js';
 
 const SESSION = 's1';
 const TURN = 't1';

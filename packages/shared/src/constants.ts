@@ -313,3 +313,16 @@ export interface DataChangedPayload {
   domain: DataChangedDomain;
   sessionId?: string;
 }
+
+/** History marker (a persisted `system` row) for a generation the user stopped. */
+export const STOPPED_MARKER = '⏹ Generation stopped';
+/** History marker (a persisted `system` row) for a generation that failed. */
+export const FAILED_MARKER = '⚠ Generation failed';
+
+/**
+ * True for sessions eligible for AI/heuristic auto-naming: the deferred
+ * 'New Chat' session and numbered "+" chats. Doubles as the "this is still
+ * the first exchange" gate for post-turn titling and classification.
+ */
+export const isNewChatName = (name: string): boolean =>
+  name === 'New Chat' || /^New Chat #\d+$/.test(name);

@@ -74,6 +74,9 @@ const ELECTRON_INTERNAL_FILES = [
   '**/sessions/sessions.titling.js',
   // settings/ (entry: settings.ts, types: settings.types.ts)
   '**/settings/settings.data.js',
+  // turns/ (entry: turns.ts)
+  '**/turns/turns.persist.js',
+  '**/turns/turns.post.js',
 ].map((group) => ({
   group: [group],
   message: `${group.replace('**/', '')} is internal to its module — from outside, import the module entry (<m>.ts) or a *.types.ts file instead (F4.1 module boundary).`,
@@ -155,6 +158,7 @@ export default tseslint.config(
       'packages/electron/src/notify/**/*.{ts,tsx}',
       'packages/electron/src/sessions/**/*.{ts,tsx}',
       'packages/electron/src/settings/**/*.{ts,tsx}',
+      'packages/electron/src/turns/**/*.{ts,tsx}',
     ],
     rules: {
       'no-restricted-imports': ['warn', {

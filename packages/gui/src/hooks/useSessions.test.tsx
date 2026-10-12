@@ -7,7 +7,7 @@ import { useDataChangedInvalidation } from './useDataChangedInvalidation';
 import { useSessionStore } from '../stores/sessionStore';
 import { setEventsChannel, emitDataChanged } from '../test/eventsChannel';
 import type { Session, PendingResponseEntry } from '../types';
-import { createTurn } from '../utils/turnReducer';
+import { createTurn } from '@lrd-chat/shared/turn';
 
 const makeSession = (id: string, name: string, categoryId: string | null = null): Session => ({
   id, name, model: 'model1', systemPrompt: '', categoryId, createdAt: 0, updatedAt: 0,

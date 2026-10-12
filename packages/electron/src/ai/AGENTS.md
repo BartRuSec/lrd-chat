@@ -119,19 +119,21 @@ for the ones it does NOT — the two cannot overlap, hence no double-emit.
   turn unabortable (its `ai:abortStream` could never find it). The older turn's own cleanup (the
   `turnId === turnId` guard in its `finally`) no-ops once the newer entry replaces it, so the new
   turn's handle survives.
-- **A destroyed sender aborts its turn (interim).** The `ai:stream` handler
-  (`ipc/ipc.registry.ts`) checks `event.sender.isDestroyed()` on every emitted envelope: once the
-  sender is gone (a closed/hidden window mid-stream) it calls `abortTurn(envelope.sessionId)` and
-  pushes no further events — cancelling the in-flight request rather than generating into the
-  void. This is the interim safe choice; the plan couples the final behavior to the
-  streaming-model work (05), so until then the turn is aborted, not merely its pushes skipped.
+- **A destroyed sender does NOT abort its turn.** The turn belongs to the main process, not to the
+  window that started it. The `ai:stream` handler (`ipc/ipc.registry.ts`) only drops envelopes for
+  a destroyed sender (a closed/hidden window mid-stream); the turn keeps generating and `turns/`
+  persists its outcome, so the answer is in SQLite when a window next opens.
+- **`runStreamTurn` is wrapped by `turns/`.** `ai:stream` calls `turns/turns.ts`'s `runTurn`, which
+  reduces the envelopes `runStreamTurn` emits, treats "returned without `done`/`error`" as an
+  abort, persists the outcome and announces `settled`. `ai/` itself persists nothing and knows
+  nothing about sessions/messages (F4.2d) — an abort stays silent here by design.
 
 ## Known gotchas
 - **The round-stamping trap**: `round` (bumped on each `start-step`) and the `emit` closure that
   reads it to stamp every envelope both live inside `runStreamTurn` itself — including the
   tool-call/tool-result events `ai.mcp.tools.ts`'s `execute` emits through the SAME `emit` closure
   it's handed. If a future refactor ever separates where `round` is tracked from where `emit` is
-  built, every envelope freezes at round 0, silently breaking the GUI's `turnReducer` (which scopes
+  built, every envelope freezes at round 0, silently breaking the shared `turnReducer` (`@lrd-chat/shared/turn`) (which scopes
   preamble retraction by round). A regression test in `ipc/ipc.registry.test.ts`
   ("stamps every envelope with the round it was emitted in...") guards this specific failure mode —
   don't remove it when touching `runStreamTurn`.

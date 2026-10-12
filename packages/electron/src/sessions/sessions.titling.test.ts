@@ -60,7 +60,7 @@ const modelWithGeneratedText = (text: string): MockLanguageModelV4 =>
     }),
   });
 
-const { generateSessionTitle } = await import('./sessions.titling.js');
+const { generateSessionTitle, generateHeuristicTitle } = await import('./sessions.titling.js');
 
 describe('generateSessionTitle', () => {
   beforeEach(() => {
@@ -131,5 +131,41 @@ describe('generateSessionTitle', () => {
       generateSessionTitle({ userMessage: 'hi', aiResponse: '' }),
     ).rejects.toThrow('backend exploded');
     expect(mockLogError).toHaveBeenCalledWith('Title generation failed:', expect.any(Error));
+  });
+});
+
+describe('generateHeuristicTitle (language-agnostic heuristic on the user message)', () => {
+  it('keeps the first words of a question', () => {
+    const title = generateHeuristicTitle('How do I configure nginx server?');
+    expect(title).not.toBe('New Chat');
+    expect(title.toLowerCase()).toContain('nginx');
+  });
+
+  it('keeps the first words of an imperative command', () => {
+    const title = generateHeuristicTitle('Write a bash script for backups');
+    expect(title).not.toBe('New Chat');
+    expect(title.toLowerCase()).toContain('bash');
+  });
+
+  it('falls back to the first meaningful phrase of a general message', () => {
+    const title = generateHeuristicTitle('Best way to cook pasta');
+    expect(title).not.toBe('New Chat');
+    expect(title.toLowerCase()).toContain('pasta');
+  });
+
+  it('returns "New Chat" when nothing is extractable', () => {
+    expect(generateHeuristicTitle('hi')).toBe('New Chat');
+    expect(generateHeuristicTitle('Tell me about it')).not.toBe('');
+  });
+
+  it('returns "New Chat" for generic labels', () => {
+    for (const generic of ['help', 'hello', 'hey', 'chat']) {
+      expect(generateHeuristicTitle(generic)).toBe('New Chat');
+    }
+  });
+
+  it('truncates long titles to 45 characters', () => {
+    const title = generateHeuristicTitle('Configuration management automation orchestration infrastructure deployment');
+    expect(title.length).toBeLessThanOrEqual(45);
   });
 });

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState, RendererLogEntry } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types.js';
+import type { PreparedTool } from '@lrd-chat/shared/turn';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { STREAM_EVENT_CHANNEL } from '@lrd-chat/shared/stream';
 import { EMBED_DOWNLOAD_PROGRESS_CHANNEL, CENTROID_REBUILD_STATUS_CHANNEL, DATA_CHANGED_CHANNEL, type DataChangedPayload } from '@lrd-chat/shared/constants';
@@ -110,8 +111,13 @@ const lrdChatApi = {
     invoke('messages:deleteFrom', sessionId, anchorMessageId),
   // Connection/generation settings are main-process-owned — the stream call
   // carries only the turn identity and the pre-built context window.
-  streamMessage: (sessionId: string, turnId: string, messages: ChatMessage[], reasoningEnabled?: boolean): void =>
-    send('ai:stream', { sessionId, turnId, messages, reasoningEnabled }),
+  streamMessage: (
+    sessionId: string,
+    turnId: string,
+    messages: ChatMessage[],
+    reasoningEnabled?: boolean,
+    preparedTools?: PreparedTool[],
+  ): void => send('ai:stream', { sessionId, turnId, messages, reasoningEnabled, preparedTools }),
   /**
    * The ONE streaming subscription. Every kind of progress report — text,
    * thinking, tool calls, artifacts, completion, failure — arrives here as a

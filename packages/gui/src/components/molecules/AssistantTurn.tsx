@@ -4,7 +4,7 @@ import MarkdownRenderer from './MarkdownRenderer';
 import ToolCallList from './ToolCallList';
 import ArtifactList from './ArtifactList';
 import { useSettings } from '../../hooks/useSettings';
-import { answerText, toolBlocks, type TurnState } from '../../utils/turnReducer';
+import { answerText, toolBlocks, type TurnState } from '@lrd-chat/shared/turn';
 
 interface AssistantTurnProps {
   turn: TurnState;

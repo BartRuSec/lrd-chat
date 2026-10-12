@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ToolCallList from './ToolCallList';
-import type { ToolCallDisplay } from '../../utils/turnReducer';
+import type { ToolCallDisplay } from '@lrd-chat/shared/turn';
 
 const calls = (list: Array<Omit<ToolCallDisplay, 'kind' | 'round'>>): ToolCallDisplay[] => list;
 

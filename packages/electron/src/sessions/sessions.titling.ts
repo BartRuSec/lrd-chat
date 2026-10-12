@@ -85,3 +85,35 @@ export const generateSessionTitle = async (params: {
     throw error;
   }
 };
+
+const GENERIC_TITLES = ['new chat', 'chat', 'conversation', 'help', 'hello', 'hi', 'hey'];
+
+/**
+ * Heuristic session title from the first user message alone. Used only when
+ * AI generation is unavailable or unhelpful, so it must be language-agnostic:
+ * the general pattern (first meaningful phrase) works in any language, while
+ * the question/imperative patterns only help for English input. Returns
+ * 'New Chat' when nothing meaningful can be derived.
+ */
+export const generateHeuristicTitle = (userMessage: string): string => {
+  const trimmedUser = userMessage.trim();
+  let title = '';
+
+  const questionPattern = /^(what|how|why|when|where|who|can|should|is|are|do|does)\b/i;
+  const imperativePattern = /^(write|create|explain|summarize|translate|convert|fix|debug|list|generate|describe|compare)/i;
+
+  if (questionPattern.test(trimmedUser)) {
+    const words = trimmedUser.split(/\s+/).slice(0, 5).join(' ');
+    title = words.replace(/[?].*$/, '').trim();
+  } else if (imperativePattern.test(trimmedUser)) {
+    const words = trimmedUser.split(/\s+/).slice(0, 6).join(' ');
+    title = words.replace(/[:;,.].*$/, '').trim();
+  } else {
+    const match = trimmedUser.match(/^(\S+(?:\s+\S+){0,5})(?:[.?!,;]|$)/);
+    title = match ? match[1].trim() : trimmedUser.slice(0, 40);
+  }
+
+  if (title.length < 4 || GENERIC_TITLES.includes(title.toLowerCase().trim())) return 'New Chat';
+  if (title.length > 45) title = title.slice(0, 42) + '...';
+  return title.length < 2 ? 'New Chat' : title;
+};

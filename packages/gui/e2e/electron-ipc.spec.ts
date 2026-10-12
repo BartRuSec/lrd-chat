@@ -659,21 +659,13 @@ test.describe('Electron IPC Bridge — Full User Flow (mock)', () => {
   // ── Per-request model (stream-done payload → DB row → rendered header) ────
 
   test('per-request model: stream-done carries the served model, header shows it', async ({ page }) => {
-    // Scoped to THIS test only: wrap onStreamEvent so `done` events carry a
-    // per-request model (mirrors the main-process ai:stream-done payload).
-    // The shared mock omits it by default.
+    // Scoped to THIS test only: pin the model the mock main process reports
+    // as served on `done`.
     await page.addInitScript({
       content: `
-        const _mock = window.electron;
-        const _origOnStreamEvent = _mock.onStreamEvent;
-        _mock.onStreamEvent = (cb) =>
-          _origOnStreamEvent.call(_mock, (envelope) =>
-            cb(
-              envelope.event.type === 'done'
-                ? { ...envelope, event: { ...envelope.event, model: 'mock-model' } }
-                : envelope,
-            ),
-          );
+        // The mock main process reports this as the served model on done,
+        // persists it on the assistant row, and the header renders it.
+        window.electron.__doneModel = 'mock-model';
       `,
     });
 

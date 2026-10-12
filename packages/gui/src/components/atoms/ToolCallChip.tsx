@@ -4,7 +4,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import ErrorIcon from '@mui/icons-material/Error';
 import BlockIcon from '@mui/icons-material/Block';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
-import type { ToolCallDisplay } from '../../utils/turnReducer';
+import type { ToolCallDisplay } from '@lrd-chat/shared/turn';
 
 /** Result previews longer than this are truncated until "show more" is clicked. */
 const RESULT_VISIBLE_CHARS = 500;

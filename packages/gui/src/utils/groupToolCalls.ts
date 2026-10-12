@@ -1,4 +1,4 @@
-import type { ToolCallDisplay } from './turnReducer';
+import type { ToolCallDisplay } from '@lrd-chat/shared/turn';
 
 /** One server's calls, in the chronological order they happened. */
 export interface ServerCallGroup {

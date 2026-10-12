@@ -8,7 +8,7 @@ Local desktop AI chat client (Electron + React + MUI) that talks to an OpenAI- o
 
 | Path | Package | Purpose |
 |---|---|---|
-| `packages/electron/` | `@lrd-chat/electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), `src/logging/` (winston module loggers — F3.6), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
+| `packages/electron/` | `@lrd-chat/electron` | Main process: `src/main.ts`, `src/preload.ts` (fixed Vite build entry — a shim over `src/ipc/ipc.preload.ts`, which holds the renderer-exposed `window.electron` API), `src/ipc/*` (thin channel registration/glue only, plus the preload API), `src/db/*` (pure infra: connection + migrations — business queries live in the domain modules), `src/logging/` (winston module loggers — F3.6), and one folder per business domain — `sessions/`, `categories/`, `messages/`, `mcp/`, `classification/`, `embeddings/`, `files/`, `ai/`, `settings/`, `turns/` — each with its own `AGENTS.md`; shared types `src/types.ts` |
 | `packages/gui/` | `@lrd-chat/gui` | React renderer: `src/components/` (Atomic-Design tiers — catalog in `packages/gui/COMPONENTS.md`), zustand `src/stores/`, `src/hooks/`, `src/utils/`, plus `e2e/` Playwright specs |
 | `packages/shared/` | — | `src/constants.ts` (default endpoint, model, timeouts, caps); imported via the `@lrd-chat/shared` alias |
 
@@ -39,7 +39,7 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
   - `COMMANDS.md` — command reference, debugging, troubleshooting
   - `USER-GUIDE.md` — user-facing behaviour · `BUILD-AND-RELEASE.md` — packaging and release
 - `packages/gui/COMPONENTS.md` — GUI component catalog. **Consult it before adding or hunting for a component**; it exists so you can open one file instead of the whole `src/components/` tree.
-- `packages/electron/src/<module>/AGENTS.md` — Per-module spec for sessions/, categories/, messages/, mcp/, classification/, embeddings/, files/, ai/, settings/ — read before exploring that module's code; update in the same commit as any change to its public API/invariants.
+- `packages/electron/src/<module>/AGENTS.md` — Per-module spec for sessions/, categories/, messages/, mcp/, classification/, embeddings/, files/, ai/, settings/, turns/ — read before exploring that module's code; update in the same commit as any change to its public API/invariants.
 - `ctx/` — working orchestrator context for the **current** feature: read `ctx/plan.md` and `ctx/progress.md` before starting work. **Gitignored (local only).**
 - `ctx/arch/` — finished features, archived per-feature (history reference).
 - `.opencode/agents/` — agent definitions for the orchestrator workflow (planner → coder → critic → documentation); `small-feature` is the fast path for small changes (≤2 layers, no DB migration / new IPC) that skips `ctx/` entirely; the coder is the only agent that modifies source.
@@ -51,9 +51,9 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 - Documentation is **English-only**.
 - When starting a feature: read `ctx/plan.md` + `ctx/progress.md` first, then only the source files the plan names and their direct dependencies. If `ctx/` is missing (fresh clone / not checked out), skip it and start from `AGENTS.md` + `docs/` instead.
 - When a feature completes: update the affected `docs/` pages — only the sections that changed.
-- SQLite is the source of truth for session/message history; the GUI reads history from the DB at send time.
+- SQLite is the source of truth for session/message history; the GUI reads history from the DB at send time. The main process owns a generation turn's outcome: `turns/` persists the assistant row + stop/fail marker and runs titling/classification, so a closed window never loses an answer.
 - When starting work inside a business module under `packages/electron/src/` (sessions/, categories/,
-  messages/, mcp/, classification/, embeddings/, files/, ai/, settings/): read ONLY that module's `AGENTS.md`
+  messages/, mcp/, classification/, embeddings/, files/, ai/, settings/, turns/): read ONLY that module's `AGENTS.md`
   first — do not explore the rest of `packages/electron/src/` or re-read `docs/ARCHITECTURE.md`'s
   backend sections up front. Only read the `.types.ts`/`.data.ts`/`.ts` source for the specific
   function you're about to touch, and only look outside the module (a sibling AGENTS.md,
@@ -83,7 +83,7 @@ Full set in `docs/CONVENTIONS.md`. The ones that change your first action:
 - **All streaming progress rides one channel**, `ai:stream-event`, as a discriminated `StreamEvent`. Adding a kind of progress report means adding a union variant, never a channel.
 - **User-facing messages go to `uiStore.showToast`** — one queue, one `ToastHost`. Do not add a component-local `Snackbar` or drill an `onError` callback.
 - **Prefer reusing an existing IPC channel or store over adding one.**
-- Cross-process types are declared ONCE in `packages/shared/src/types.ts` (settings shape in `shared/src/settings.ts`, stream protocol in `shared/src/stream.ts`) and imported through `@lrd-chat/shared/*`; `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` re-export them so existing imports keep working and declare only process-local types (electron: `EmbeddingsConfig`, `AgenticMessage`, `LlmTool`, …; GUI: `Toast`, `Theme`, …). Add a type used by both processes to `shared/src/types.ts`, not to both files. The one remaining cross-package import is the type-only `LRDChatAPI` (`typeof lrdChatApi` in `packages/electron/src/ipc/ipc.preload.ts`) via the `@lrd-chat/electron/preload` alias — lint-enforced type-only. It stays `typeof lrdChatApi` (constrained by the `IpcInvokeMap`-typed `invoke`) — a hand-written interface would re-duplicate the preload, and the method names/arg packing differ from the channels.
+- Cross-process types are declared ONCE in `packages/shared/src/types.ts` (settings shape in `shared/src/settings.ts`, stream protocol in `shared/src/stream.ts`, the turn reducer in `shared/src/turn.ts`) and imported through `@lrd-chat/shared/*`; `packages/electron/src/types.ts` and `packages/gui/src/types/index.ts` re-export them so existing imports keep working and declare only process-local types (electron: `EmbeddingsConfig`, `AgenticMessage`, `LlmTool`, …; GUI: `Toast`, `Theme`, …). Add a type used by both processes to `shared/src/types.ts`, not to both files. The one remaining cross-package import is the type-only `LRDChatAPI` (`typeof lrdChatApi` in `packages/electron/src/ipc/ipc.preload.ts`) via the `@lrd-chat/electron/preload` alias — lint-enforced type-only. It stays `typeof lrdChatApi` (constrained by the `IpcInvokeMap`-typed `invoke`) — a hand-written interface would re-duplicate the preload, and the method names/arg packing differ from the channels.
 - **DB schema changes touch both `baseSchema.ts` and a new migration file** — base schema is kept always current for fresh installs, not frozen; see `docs/CONVENTIONS.md` → Schema Migrations.
 
 ## Testing

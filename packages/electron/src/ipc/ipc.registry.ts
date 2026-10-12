@@ -12,10 +12,11 @@ import { SETTINGS_EVENTS } from '../settings/settings.js';
 import { CATEGORY_EVENTS } from '../categories/categories.js';
 import { CLASSIFICATION_CATEGORY_EVENTS, centroidRebuildScheduler } from '../classification/classification.js';
 import { EMBEDDINGS_EVENTS, requestDownload } from '../embeddings/embeddings.js';
-import { AI_EVENTS, runStreamTurn, abortTurn } from '../ai/ai.js';
+import { AI_EVENTS, abortTurn } from '../ai/ai.js';
+import { runTurn } from '../turns/turns.js';
 import { LOG_EVENTS, createLogger } from '../logging/logging.js';
 
-/** The F3.6 module logger — the `ai:stream` handler's backstop logs through it. */
+/** The F3.6 module logger — `wrapIpc` failures log through it. */
 const log = createLogger('ipc');
 
 /**
@@ -74,7 +75,7 @@ const isTrustedSenderFrame = (event: unknown): boolean => {
 };
 
 /**
- * Validates the `ai:stream` payload before handing it to `runStreamTurn`.
+ * Validates the `ai:stream` payload before handing it to `runTurn`.
  * Returns an error message if the shape is wrong, `null` if valid.
  */
 const validateStreamParams = (params: unknown): string | null => {
@@ -102,6 +103,9 @@ const validateStreamParams = (params: unknown): string | null => {
   }
   if (p.reasoningEnabled !== undefined && typeof p.reasoningEnabled !== 'boolean') {
     return 'reasoningEnabled must be a boolean';
+  }
+  if (p.preparedTools !== undefined && !Array.isArray(p.preparedTools)) {
+    return 'preparedTools must be an array';
   }
   return null;
 };
@@ -204,6 +208,8 @@ function registerAIHandlers(): void {
 
     const validationError = validateStreamParams(params);
     if (validationError) {
+      // A malformed payload never starts a turn, so nothing is persisted —
+      // the error plus `settled` is all the renderer needs to drop its bubble.
       const p = params as Record<string, unknown> | null | undefined;
       const sessionId = typeof p?.sessionId === 'string' ? p.sessionId : '';
       const turnId = typeof p?.turnId === 'string' ? p.turnId : '';
@@ -214,40 +220,23 @@ function registerAIHandlers(): void {
           round: 0,
           event: { type: 'error', kind: 'other', raw: validationError },
         } satisfies StreamEnvelope);
+        event.sender.send(STREAM_EVENT_CHANNEL, {
+          sessionId,
+          turnId,
+          round: 0,
+          event: { type: 'settled', status: 'error' },
+        } satisfies StreamEnvelope);
       }
       return;
     }
 
-    try {
-      await runStreamTurn(params, (envelope) => {
-        // A closed/hidden window destroys the sender mid-stream. Rather than
-        // keep generating into the void, abort the turn outright — the interim
-        // safe choice (the decision is coupled to the streaming-model work in
-        // 05; until then, abort) — and push no further events.
-        if (event.sender.isDestroyed()) {
-          abortTurn(envelope.sessionId);
-          return;
-        }
-        event.sender.send(STREAM_EVENT_CHANNEL, envelope);
-      });
-    } catch (err) {
-      // Backstop: an error that escaped `runStreamTurn`'s OWN try/catch (e.g.
-      // the settings read at the top of the turn) must still settle the turn
-      // with a single error event — the GUI must never sit on "Generating…".
-      // `runStreamTurn` already logs and emits for the failures it catches
-      // itself, so this fires only for the ones it does NOT — the two cannot
-      // overlap, hence no double-emit.
-      const raw = err instanceof Error ? err.message : String(err);
-      log.error('AI stream handler error:', raw);
-      if (!event.sender.isDestroyed()) {
-        event.sender.send(STREAM_EVENT_CHANNEL, {
-          sessionId: params.sessionId,
-          turnId: params.turnId,
-          round: 0,
-          event: { type: 'error', kind: 'other', raw },
-        } satisfies StreamEnvelope);
-      }
-    }
+    // The turn belongs to the main process, not to the window that started
+    // it: a closed/hidden window destroys the sender mid-stream, and the turn
+    // keeps generating and persists its outcome anyway — events are simply
+    // dropped. (`runTurn` never rejects; it owns the error backstop.)
+    await runTurn(params, (envelope) => {
+      if (!event.sender.isDestroyed()) event.sender.send(STREAM_EVENT_CHANNEL, envelope);
+    });
   });
 
   // Abort stream event handler — GUI fires this when user clicks Stop.

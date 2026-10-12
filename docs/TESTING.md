@@ -30,11 +30,11 @@ These four are non-obvious and cause tests that pass while the production path i
 
 ### Streaming: test the reducer, not the store
 
-The streaming state machine is a pure function — `utils/turnReducer.ts` (`applyStreamEvent`, `answerText`, `toolBlocks`). It takes a `TurnState` and a `StreamEnvelope` and returns the next `TurnState`, with no store, no IPC and no React involved.
+The streaming state machine is a pure function — `packages/shared/src/turn.ts` (`@lrd-chat/shared/turn`: `applyStreamEvent`, `answerText`, `toolBlocks`). It takes a `TurnState` and a `StreamEnvelope` and returns the next `TurnState`, with no store, no IPC and no React involved.
 
-- **Rules about streaming behaviour belong in `turnReducer.test.ts`**, written as a table of (events in) → (blocks out). That covers delta accumulation, preamble retraction on a round's first `tool-call`, tool-result matching, artifact de-duplication and terminal transitions — no mocks at all.
-- **`chatStore.test.ts` covers what the store adds on top**: routing an envelope to the right session's turn, dropping events from a session with no turn or from a superseded `turnId`, and the settlement policy in `stores/chat/finalizeTurn.ts` (which rows are written, which toast is raised).
-- **`sendMessage` is fire-and-forget.** Awaiting it means "the request was dispatched", not "the turn finished". Drive completion by emitting a `done` / `error` envelope and then flushing the microtask queue; there is no completion promise to await and no `Promise.race` to unblock.
+- **Rules about streaming behaviour belong in `packages/shared/src/turn.test.ts`**, written as a table of (events in) → (blocks out). That covers delta accumulation, preamble retraction on a round's first `tool-call`, tool-result matching, artifact de-duplication and terminal transitions — no mocks at all.
+- **`chatStore.test.ts` covers what the store adds on top**: routing an envelope to the right session's turn, dropping events from a session with no turn or from a superseded `turnId`, and the renderer's reactions to `settled` in `stores/chat/settleTurn.ts` (the toast, the order the bubble drops in, the background dot, pending-session promotion). **What gets persisted is a main-process test**: the policy table is `turns/turns.persist.test.ts`, titling/classification is `turns/turns.post.test.ts`, settlement/quit is `turns/turns.test.ts`.
+- **`sendMessage` is fire-and-forget.** Awaiting it means "the request was dispatched", not "the turn finished". Drive completion by emitting a `done` / `error` envelope followed by `settled` (as the main process does, after persisting) and then flushing the microtask queue; there is no completion promise to await and no `Promise.race` to unblock.
 - Emit envelopes with the `turnId` the store handed to `streamMessage` — `chatStore.test.ts`'s `createStreamMock` reads it back from the mock's call args.
 
 ### MUI Autocomplete in jsdom

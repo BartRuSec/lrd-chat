@@ -1,6 +1,6 @@
 import { eventsChannel } from '../../utils/eventsChannel';
 import { buildContentParts, buildStoredContentParts, type PreparedAttachment } from '../../utils/contentParts';
-import type { ToolBlock } from '../../utils/turnReducer';
+import type { PreparedTool } from '@lrd-chat/shared/turn';
 import type { AttachmentMeta, ChatMessage, FileData, Message } from '../../types';
 
 /** A file staged for this turn, paired with the row it was persisted as. */
@@ -13,7 +13,7 @@ export interface PairedAttachment {
 export interface TurnContext {
   history: ChatMessage[];
   /** Tool blocks for MCP extraction that ran before the stream opened. */
-  preparedTools: Array<Omit<ToolBlock, 'kind' | 'round'>>;
+  preparedTools: PreparedTool[];
 }
 
 /**

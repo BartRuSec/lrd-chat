@@ -58,7 +58,21 @@ export type StreamEvent =
    * `console.error` only and must never be shown (it can carry endpoint
    * internals and must never carry a credential).
    */
-  | { type: 'error'; kind: GenerationErrorKind; status?: number; raw: string };
+  | { type: 'error'; kind: GenerationErrorKind; status?: number; raw: string }
+  /**
+   * The turn is over AND the main process has persisted its outcome (the
+   * assistant row and stop/fail marker). Always the last event of a turn,
+   * sent after `done`/`error` — or on its own for a turn that was aborted.
+   * `status` is the authoritative outcome; the renderer reacts (toast, cache
+   * prime, dropping the live bubble) only on this event, never on `done`.
+   */
+  | { type: 'settled'; status: 'done' | 'error' | 'aborted' }
+  /**
+   * Post-turn classification assigned the session to a category. May arrive
+   * after `settled`, once the renderer has already dropped the turn — the
+   * renderer handles it independent of any open turn.
+   */
+  | { type: 'session-categorized'; categoryId: string };
 
 /** The wire envelope every `StreamEvent` travels in. */
 export interface StreamEnvelope {

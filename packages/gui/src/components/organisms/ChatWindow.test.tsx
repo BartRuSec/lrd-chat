@@ -4,7 +4,7 @@ import { renderSettled } from '../../test/renderSettled';
 import ChatWindow from './ChatWindow';
 import { DEFAULT_API_ENDPOINT } from '@lrd-chat/shared/constants';
 import { useChatStore } from '../../stores/chatStore';
-import { createTurn, type TurnState } from '../../utils/turnReducer';
+import { createTurn, type TurnState } from '@lrd-chat/shared/turn';
 import type { PendingResponseEntry } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, act } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import MessageList from './MessageList';
-import { createTurn, type TurnState } from '../../utils/turnReducer';
+import { createTurn, type TurnState } from '@lrd-chat/shared/turn';
 import type { Message } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 import { settingsSnapshot } from '../../test/settingsSnapshot';

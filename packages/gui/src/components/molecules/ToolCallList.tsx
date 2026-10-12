@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import ToolCallChip from '../atoms/ToolCallChip';
 import ToolGroupChip from '../atoms/ToolGroupChip';
-import type { ToolCallDisplay } from '../../utils/turnReducer';
+import type { ToolCallDisplay } from '@lrd-chat/shared/turn';
 import { groupCallsByServer, summarizeStatus } from '../../utils/groupToolCalls';
 
 interface ToolCallListProps {

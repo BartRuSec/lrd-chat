@@ -23,6 +23,7 @@ import type {
   SessionSearchHit,
 } from './types.js';
 import type { AppSettings, SettingsSnapshot } from './settings.js';
+import type { PreparedTool } from './turn.js';
 
 /**
  * The typed IPC channel map — the ONE place a request/response channel's name,
@@ -121,7 +122,14 @@ export interface IpcInvokeMap {
 /** Fire-and-forget renderer→main channels (`ipcRenderer.send` / `ipcMain.on`) — no reply. */
 export interface IpcSendMap {
   'ai:stream': {
-    args: [params: { sessionId: string; turnId: string; messages: ChatMessage[]; reasoningEnabled?: boolean }];
+    args: [params: {
+        sessionId: string;
+        turnId: string;
+        messages: ChatMessage[];
+        reasoningEnabled?: boolean;
+        /** Tool calls that ran before the stream opened (`files:prepare`) — persisted with the answer. */
+        preparedTools?: PreparedTool[];
+      }];
   };
   'ai:abortStream': { args: [params: { sessionId: string }] };
 }

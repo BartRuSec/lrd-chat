@@ -37,7 +37,7 @@ const log = createLogger('classification');
 
 /**
  * Classifies ONE session by embedding similarity against all active categories. Never
- * throws — this runs well after the triggering turn was already persisted (`finalizeTurn.ts`).
+ * throws — this runs well after the triggering turn was already persisted (`turns/`).
  */
 export const classifySession = async (
   params: { sessionId: string; userMsg: string; aiMsg: string },

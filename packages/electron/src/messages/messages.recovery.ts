@@ -1,16 +1,14 @@
+import { STOPPED_MARKER } from '@lrd-chat/shared/constants';
 import { addMessage, findInterruptedSessionIds } from './messages.data.js';
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
 
 const log = createLogger('messages');
 
-/**
- * The system marker recovery appends to a session that was left mid-
- * generation (its last persisted message is a `user` message) — the same
- * text `finalizeTurn.ts`'s `STOPPED_MARKER` writes for an in-app stop, so the
- * two paths are indistinguishable to the renderer.
- */
-export const STOPPED_MARKER = '⏹ Generation stopped';
+// Re-exported for the messages entry point; the text is shared with the turn
+// settlement path (`turns/`), which writes the same marker for an in-app stop,
+// so the two are indistinguishable to the renderer.
+export { STOPPED_MARKER };
 
 /**
  * Startup recovery: marks every session whose last persisted message is a

@@ -12,7 +12,7 @@ import { useSettings } from '../../hooks/useSettings';
 import { forkToNewChat } from '../../hooks/useSessions';
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
-import { isTurnActive } from '../../utils/turnReducer';
+import { isTurnActive } from '@lrd-chat/shared/turn';
 
 interface MessageBubbleProps {
   message: Message;

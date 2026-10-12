@@ -7,7 +7,7 @@ import { settingsSnapshot } from '../../test/settingsSnapshot';
 
 import { useChatStore } from '../../stores/chatStore';
 import { useUiStore } from '../../stores/uiStore';
-import { createTurn } from '../../utils/turnReducer';
+import { createTurn } from '@lrd-chat/shared/turn';
 import type { Message } from '../../types';
 
 const createMessage = (overrides: Partial<Message> = {}): Message => ({

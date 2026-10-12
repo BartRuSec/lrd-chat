@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { groupCallsByServer, summarizeStatus } from './groupToolCalls';
-import type { ToolCallDisplay } from './turnReducer';
+import type { ToolCallDisplay } from '@lrd-chat/shared/turn';
 
 const call = (over: Partial<ToolCallDisplay> & Pick<ToolCallDisplay, 'callId' | 'toolName' | 'serverName'>): ToolCallDisplay => ({
   status: 'done',

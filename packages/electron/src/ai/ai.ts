@@ -59,8 +59,9 @@ export interface StreamTurnParams {
 
 /**
  * Executes one agentic streaming turn, sending every envelope through
- * `send` — the IPC layer's job is only to guard against a destroyed sender
- * and forward the envelope onto the wire channel; `round` (bumped on each
+ * `send` — `turns/`' job is to reduce/persist the turn, the IPC layer's only
+ * to forward the envelope onto the wire channel (and drop it for a destroyed
+ * sender — the turn itself keeps running); `round` (bumped on each
  * `start-step`) lives entirely in this function's closure, same as the
  * `emit` that stamps it, so there is no cross-file handoff for either to
  * drift out of sync.
@@ -190,7 +191,8 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
           break;
         case 'abort':
           // A user Stop (or the inline timeout) tore the call down — the
-          // GUI already settled the turn locally, so nothing more is sent.
+          // `turns/` settles an abort itself (persists the partial answer and
+          // announces `settled`), so nothing more is sent from here.
           return;
         case 'error':
           throw part.error;
@@ -199,7 +201,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
       }
     }
 
-    // If aborted, don't send done — GUI already cleared state.
+    // If aborted, don't send done — `turns/` settles it as aborted.
     if (fetchAbortController.signal.aborted) return;
 
     const finalStep = await result.finalStep;
@@ -208,8 +210,8 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     emit({ type: 'done', content: finalText, model: responseModel });
   } catch (error) {
     const streamError = toStreamError(error);
-    // An abort is a user action, not a failure: the GUI already settled the
-    // turn, so nothing is reported for it.
+    // An abort is a user action, not a failure: `turns/` settles it as
+    // aborted, so nothing is reported for it here.
     if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
     log.error('AI stream failed:', streamError.raw);
     emit({ type: 'error', ...streamError });

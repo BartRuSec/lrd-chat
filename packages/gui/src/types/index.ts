@@ -68,7 +68,7 @@ export type ThemeSkin = 'dark' | 'midnight' | 'graphite' | 'ocean' | 'forest' | 
 
 /**
  * In-flight generations are tracked as `TurnState` records
- * (`utils/turnReducer.ts`), keyed by session in `chatStore.turns`.
+ * (`@lrd-chat/shared/turn`), keyed by session in `chatStore.turns`.
  */
 
 /** A completed background response awaiting user attention. */

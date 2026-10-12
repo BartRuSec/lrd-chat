@@ -4,7 +4,7 @@ import { render, cleanup, act, screen } from '@testing-library/react';
 import { useChat, useActiveTurn } from './useChat';
 import { useChatStore } from '../stores/chatStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { createTurn } from '../utils/turnReducer';
+import { createTurn } from '@lrd-chat/shared/turn';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 
 /** Reads only the stable derived booleans + actions — the composer's slice. */

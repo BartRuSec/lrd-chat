@@ -1,5 +1,5 @@
-import type { GenerationErrorKind, StreamEnvelope } from '@lrd-chat/shared/stream';
-import type { ArtifactEvent } from '../types';
+import type { GenerationErrorKind, StreamEnvelope } from './stream.js';
+import type { ArtifactEvent } from './types.js';
 
 /**
  * One assistant turn, modelled as an ordered list of blocks.
@@ -27,6 +27,13 @@ export type TurnBlock =
 
 /** A `TurnBlock` of kind 'tool' — what the chips render. */
 export type ToolBlock = Extract<TurnBlock, { kind: 'tool' }>;
+
+/**
+ * A tool call that ran OUTSIDE the stream (`files:prepare` MCP extraction) —
+ * the renderer seeds it into the turn up front and hands it to the main
+ * process with the stream request, so it is persisted with the answer.
+ */
+export type PreparedTool = Omit<ToolBlock, 'kind' | 'round'>;
 
 /**
  * What the tool-call chip components actually need — `ToolBlock` minus its
@@ -60,7 +67,7 @@ export interface TurnState {
   error?: { kind: GenerationErrorKind; status?: number };
 }
 
-/** Terminal statuses — the turn is over and `finalizeTurn` has work to do. */
+/** Terminal statuses — the turn is over and the settle path has work to do. */
 const SETTLED: ReadonlySet<TurnStatus> = new Set<TurnStatus>(['done', 'error', 'aborted']);
 
 export const isTurnSettled = (turn: TurnState | undefined): boolean =>
@@ -227,7 +234,7 @@ export const toolBlocks = (turn: TurnState): ToolBlock[] =>
  */
 export const withPreparedTools = (
   turn: TurnState,
-  prepared: Array<Omit<ToolBlock, 'kind' | 'round'>>,
+  prepared: PreparedTool[],
 ): TurnState =>
   prepared.length === 0
     ? turn

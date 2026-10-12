@@ -7,7 +7,8 @@ const __dirname = path.dirname(__filename);
 
 import { registerAllHandlers } from './ipc/ipc.registry.js';
 import { createBrowserWindowNotifier, registerConcreteNotifier } from './notify/notify.js';
-import { abortAllTurns, refreshConnectionState } from './ai/ai.js';
+import { refreshConnectionState } from './ai/ai.js';
+import { settleAllTurns } from './turns/turns.js';
 import { onConnectionSettingsChanged } from './settings/settings.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
@@ -350,6 +351,21 @@ const disconnectAllWithTimeout = async (): Promise<boolean> => {
   return disconnected;
 };
 
+/** How long quit waits for aborted turns to persist their partial answers. */
+export const TURN_SETTLE_TIMEOUT_MS = 3000;
+
+const settleAllTurnsWithTimeout = async (): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      log.error(`Turns did not settle within ${TURN_SETTLE_TIMEOUT_MS}ms — proceeding with quit`);
+      resolve();
+    }, TURN_SETTLE_TIMEOUT_MS);
+  });
+  await Promise.race([settleAllTurns(), bound]);
+  if (timer) clearTimeout(timer);
+};
+
 let quitting = false;
 
 app.on('before-quit', (event) => {
@@ -361,9 +377,10 @@ app.on('before-quit', (event) => {
   quitting = true;
   void (async () => {
     try {
-      // 1. Stop every in-flight generation — an aborted turn stops pushing
-      //    IPC events and writing to the DB while teardown runs.
-      abortAllTurns();
+      // 1. Stop every in-flight generation and let each persist its partial
+      //    answer + stop marker — bounded, and strictly before `closeDb()`,
+      //    so nothing writes to the DB while teardown runs.
+      await settleAllTurnsWithTimeout();
       // 2. Kill stdio server child processes and close transports — bounded,
       //    so a wedged child cannot hold quit hostage.
       if (!(await disconnectAllWithTimeout())) {

@@ -4,7 +4,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import MessageBubble from '../molecules/MessageBubble';
 import AssistantTurn from '../molecules/AssistantTurn';
 import type { Message } from '../../types';
-import type { TurnState } from '../../utils/turnReducer';
+import type { TurnState } from '@lrd-chat/shared/turn';
 
 interface MessageListProps {
   messages: Message[];

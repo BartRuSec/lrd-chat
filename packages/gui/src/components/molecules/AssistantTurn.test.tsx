@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderSettled } from '../../test/renderSettled';
 import AssistantTurn from './AssistantTurn';
-import { createTurn, withPreparedTools, type TurnState } from '../../utils/turnReducer';
+import { createTurn, withPreparedTools, type TurnState } from '@lrd-chat/shared/turn';
 import { setEventsChannel } from '../../test/eventsChannel';
 import { settingsSnapshot } from '../../test/settingsSnapshot';
 

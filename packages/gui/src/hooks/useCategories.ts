@@ -88,7 +88,7 @@ const classifyAll = async (limit?: number): Promise<ClassifyAllResult> => {
 
 /**
  * Expands a category if it's currently collapsed — fired when a turn's auto-
- * classification (chatStore's finalizeTurn) moves a session into it, so the
+ * classification (the main process's post-turn classification) moves a session into it, so the
  * sidebar reveals where the session landed (and a background session's
  * pending-response dot stays visible) without forcing the current view.
  * No-op if already expanded or the id is unknown. Called from a non-React

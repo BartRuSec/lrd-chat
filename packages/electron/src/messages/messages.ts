@@ -56,7 +56,7 @@ const getMessagesChannel = (sessionId: string): Message[] => {
 /**
  * `messages:add`'s channel handler — `addMessage` itself is a pure persistence primitive, no
  * categorization policy here. Embedding classification is triggered from the renderer's
- * `finalizeTurn.ts` (`categor:classifySession`), at the same "turn done" moment as session
+ * `turns/turns.post.ts` (after a successful turn), at the same "turn done" moment as session
  * titling, not from this per-message boundary — it needs the whole first exchange (first user
  * message + first assistant reply), not one message at a time, and the embedding call itself is
  * too slow to run inline here.

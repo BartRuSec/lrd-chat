@@ -16,14 +16,17 @@ import {
   applyStreamEvent as reduceTurn,
   createTurn,
   isTurnActive,
-  isTurnSettled,
   withPreparedTools,
   type TurnState,
-} from '../utils/turnReducer';
-import { finalizeTurn } from './chat/finalizeTurn';
+} from '@lrd-chat/shared/turn';
+import { settleTurn } from './chat/settleTurn';
 import { buildTurnContext, persistAttachments } from './chat/turnContext';
 import { nextNewChatNumber } from '../utils/naming';
 import { useUiStore } from './uiStore';
+import { STOPPED_MARKER } from '@lrd-chat/shared/constants';
+
+/** Longest `sendMessage` waits for the previous turn's `settled` before dropping it. */
+const SETTLE_WAIT_MS = 5000;
 
 /** Pending-response and toast entries auto-resolve after this TTL. */
 const INDICATOR_TTL_MS = 5 * 60 * 1000;
@@ -122,6 +125,33 @@ interface ChatState {
 }
 
 export const useChatStore = create<ChatState>((set, get) => {
+  /**
+   * Resolves once the session has no turn in the map — i.e. the main process
+   * settled the previous one and `settleTurn` dropped it. Bounded, so a lost
+   * `settled` can never wedge the composer: after the bound the stale turn is
+   * dropped here.
+   */
+  const settledTurnCleared = (sessionId: string): Promise<void> => {
+    const stuck = get().turns.get(sessionId);
+    if (!stuck || isTurnActive(stuck)) return Promise.resolve();
+    return new Promise((resolve) => {
+      let unsubscribe = (): void => {};
+      const finish = (): void => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        if (get().turns.get(sessionId)?.turnId === stuck.turnId) putTurn(sessionId, null);
+        finish();
+      }, SETTLE_WAIT_MS);
+      unsubscribe = useChatStore.subscribe((state) => {
+        if (!state.turns.has(sessionId)) finish();
+      });
+      if (!get().turns.has(sessionId)) finish();
+    });
+  };
+
   /** Replaces one session's turn; `null` removes it. */
   const putTurn = (sessionId: string, turn: TurnState | null): void => {
     set((state) => {
@@ -132,8 +162,15 @@ export const useChatStore = create<ChatState>((set, get) => {
     });
   };
 
-  /** Everything `finalizeTurn` is allowed to touch in this store. */
-  const finalizeContext = {
+  /**
+   * Turns whose stream request actually reached the main process. Only those
+   * will ever receive a `settled` event; a turn stopped while still preparing
+   * its context never did, and is settled locally by `abortSession`.
+   */
+  const dispatchedTurnIds = new Set<string>();
+
+  /** Everything `settleTurn` is allowed to touch in this store. */
+  const settleContext = {
     clearTurn: (sessionId: string) => putTurn(sessionId, null),
     // Primes the session's `messages` query cache BEFORE the settled turn
     // is dropped — so the persisted assistant row is what the list renders
@@ -155,8 +192,6 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
     setPendingResponse: (sessionId: string, entry: PendingResponseEntry) =>
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
-    expandCategoryIfCollapsed: (categoryId: string) =>
-      expandCategoryIfCollapsed(categoryId),
   };
 
   return {
@@ -167,7 +202,7 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     /**
      * Starts a turn and returns. Fire-and-forget by design: the turn settles
-     * through `applyStreamEvent` → `finalizeTurn`, so nothing here has to
+     * through `applyStreamEvent` → `settleTurn`, so nothing here has to
      * await a completion race, and the stream subscription lives once at the
      * app level instead of being wired and torn down per send.
      */
@@ -197,6 +232,12 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       const trimmed = content.trim();
       if ((!trimmed && !attachments?.length) || !activeSessionId) return;
+
+      // A turn that was Stopped (or just finished) is still waiting for the
+      // main process to persist its outcome. Writing the next user row before
+      // that lands would put the partial answer + stop marker AFTER it in
+      // history — so wait for the previous turn to be fully settled.
+      await settledTurnCleared(activeSessionId);
 
       // The main process owns the settings — read them fresh at send time.
       const settings = await fetchSettings();
@@ -264,37 +305,66 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       // Connection/generation settings are main-process-owned — the stream
       // call carries only the turn identity, the pre-built context window,
-      // and the per-turn reasoning override.
+      // the per-turn reasoning override, and the tool calls that already ran
+      // while preparing attachments (the main process persists them with the
+      // answer). From here the main process owns the turn's outcome.
+      dispatchedTurnIds.add(turnId);
       eventsChannel().streamMessage(
         sessionId,
         turnId,
         contextWindow,
         reasoningEnabled,
+        preparedTools.length > 0 ? preparedTools : undefined,
       );
     },
 
     /**
-     * The whole stream state machine: look the turn up, reduce, and settle it
-     * on a terminal event. Events for a session with no open turn, or from a
-     * superseded turn, are dropped — that is what makes concurrent
-     * generations in different sessions safe without per-send filtering.
+     * The whole stream state machine: look the turn up and reduce it. A turn
+     * is settled by the main process's `settled` event — sent after it has
+     * persisted the outcome — never by `done`/`error` alone. Events for a
+     * session with no open turn, or from a superseded turn, are dropped —
+     * that is what makes concurrent generations in different sessions safe
+     * without per-send filtering.
      */
     applyStreamEvent: (envelope) => {
+      const { event } = envelope;
+      // Post-turn classification can land after the turn is gone, so it is
+      // handled before the open-turn lookup.
+      if (event.type === 'session-categorized') {
+        expandCategoryIfCollapsed(event.categoryId);
+        return;
+      }
+
       const turn = get().turns.get(envelope.sessionId);
       if (!turn || turn.turnId !== envelope.turnId) return;
 
-      const next = reduceTurn(turn, envelope);
-      if (next === turn) return;
-      putTurn(envelope.sessionId, next);
+      // A Stopped turn is frozen until the main process settles it: text
+      // already in the IPC pipe (or the rAF buffer) must not flip it back to
+      // 'streaming' — that would re-activate the Stop button and lock the
+      // composer until `settled`. `settled` carries the authoritative outcome,
+      // so even a late `done`/`error` can be ignored.
+      if (turn.status === 'aborted' && event.type !== 'settled') return;
 
-      if (isTurnSettled(next)) {
-        void finalizeTurn(next, finalizeContext);
+      if (event.type === 'settled') {
+        dispatchedTurnIds.delete(turn.turnId);
+        // `done`/`error` already moved the status; an abort (Stop, quit,
+        // supersede) leaves none — `settled` is the authoritative outcome.
+        const settled: TurnState = turn.status === event.status ? turn : { ...turn, status: event.status };
+        if (settled !== turn) putTurn(envelope.sessionId, settled);
+        void settleTurn(settled, settleContext);
+        return;
       }
+
+      const next = reduceTurn(turn, envelope);
+      if (next !== turn) putTurn(envelope.sessionId, next);
     },
 
     /**
-     * Aborts a SPECIFIC session's turn (IPC + local settlement). No-op for
-     * sessions with nothing in flight; other sessions are unaffected.
+     * Aborts a SPECIFIC session's turn. No-op for sessions with nothing in
+     * flight; other sessions are unaffected. The main process persists the
+     * partial answer + stop marker and answers with `settled`, which is what
+     * drops the bubble; a turn that never reached the main process (stopped
+     * while still preparing its context) is settled here.
      */
     abortSession: (sessionId: string) => {
       const turn = get().turns.get(sessionId);
@@ -302,9 +372,17 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       eventsChannel().abortStream(sessionId);
 
-      const aborted: TurnState = { ...turn, status: 'aborted' };
-      putTurn(sessionId, aborted);
-      void finalizeTurn(aborted, finalizeContext);
+      if (dispatchedTurnIds.has(turn.turnId)) {
+        putTurn(sessionId, { ...turn, status: 'aborted' });
+        return;
+      }
+      putTurn(sessionId, null);
+      void (async () => {
+        if ((await eventsChannel().getSession(sessionId).catch(() => null)) === null) return;
+        await eventsChannel()
+          .addMessage({ id: crypto.randomUUID(), sessionId, role: 'system', content: STOPPED_MARKER })
+          .catch((e) => console.error('Failed to persist turn marker:', e));
+      })();
     },
 
     // Stop the active session's generation (stop-button context), or an
@@ -324,7 +402,9 @@ export const useChatStore = create<ChatState>((set, get) => {
     clearPendingFiles: () => set({ pendingFiles: [] }),
 
     revertToMessage: async (message: Message) => {
-      if (isTurnActive(get().turns.get(message.sessionId))) return;
+      // Any turn (even a stopped one still waiting for `settled`) means rows
+      // are still being written to this session.
+      if (get().turns.has(message.sessionId)) return;
       try {
         await eventsChannel().deleteMessagesFrom(message.sessionId, message.id);
         // The deleted rows leave the displayed list via the main process's

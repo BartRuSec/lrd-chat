@@ -1,6 +1,6 @@
 import { useChatStore } from '../stores/chatStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { isTurnActive, type TurnState } from '../utils/turnReducer';
+import { isTurnActive, type TurnState } from '@lrd-chat/shared/turn';
 
 /**
  * The active session's open turn — the ONE volatile value in the chat surface.
@@ -44,7 +44,7 @@ export const useChat = () => {
   });
   // Any non-active session holding an open turn drives the background badge.
   // The map only ever holds unsettled turns (settled ones are dropped by
-  // finalizeTurn), so membership alone is the signal — same as before, just a
+  // settleTurn), so membership alone is the signal — same as before, just a
   // stable boolean instead of the whole Map.
   const hasBackgroundGenerating = useChatStore((s) => {
     for (const id of s.turns.keys()) {

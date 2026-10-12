@@ -12,7 +12,7 @@ import { useChatStore } from './chatStore';
  * being viewed (`activeSessionId`, `null` = none selected) and which
  * never-renamed "New Chat" is awaiting its first successful turn
  * (`pendingSessionId` — the deferred first-message session; see
- * chatStore.sendMessage and finalizeTurn's promoteAndTitle).
+ * chatStore.sendMessage and settleTurn's promotePending).
  */
 
 interface SessionState {

@@ -131,7 +131,13 @@ window.electron = {
   // clobber a model switched in the previous load).
   _settingsRestored: false,
   _streamIntervals: {},
-  _abortedSessionIds: new Set(),
+  // Turn ids a Stop has aborted — per TURN, not per session, so a re-send in
+  // the same session streams normally (mirrors the main process, where an
+  // abort ends one turn only).
+  _abortedTurnIds: new Set(),
+  // Per-session accumulator the mock "main process" persists from on settle
+  // (answer text, tool chips, the done event) — see __settleTurn.
+  _turnAcc: {},
   _inFlightSessions: new Set(),
   __maxConcurrentStreams: 0,
 
@@ -149,6 +155,8 @@ window.electron = {
   __timeOffset: 0,
   // Non-empty → canned response for subsequent streams (per-scene control).
   __mockAiResponse: '',
+  // Non-empty → the served model every done event reports (per-request model scenes).
+  __doneModel: '',
   // Endpoints that fail like a dead backend (ECONNREFUSED stream error).
   __deadEndpoints: ['http://localhost:19999/v1'],
   // Model list served by the connection state / testConnection (override per spec).
@@ -389,7 +397,7 @@ window.electron = {
   // No embeddings provider is configured in the e2e mock scenes, so
   // classification is always a no-op — mirrors the real skip path
   // (categor:classifySession with apiType !== 'openai' or no
-  // embeddingsModel). finalizeTurn.ts calls this fire-and-forget after
+  // embeddingsModel). the mock's __postTurn calls this fire-and-forget after
   // every completed turn; a missing mock here would throw on every scene.
   classifySession(_params) {
     return Promise.resolve({ outcome: 'skipped', categoryId: null });
@@ -567,26 +575,96 @@ window.electron = {
   // ── streaming (deterministic canned response) ──
   /** Emits one StreamEvent for a session's current turn. */
   _emit(sessionId, event, round) {
-    const envelope = { sessionId, turnId: this._turnIds[sessionId] || 'turn-0', round: round || 0, event };
+    const acc = this._turnAcc[sessionId];
+    if (acc) {
+      if (event.type === 'text-delta') acc.text += event.text;
+      else if (event.type === 'tool-call') acc.tools.push({ callId: event.callId, toolName: event.toolName, serverName: event.serverName, status: 'calling' });
+      else if (event.type === 'tool-result') {
+        const tool = acc.tools.find((t) => t.callId === event.callId);
+        if (tool) { tool.status = event.status; tool.result = event.result; tool.error = event.error; }
+      } else if (event.type === 'done') acc.done = event;
+    }
+    this._emitEnvelope({ sessionId, turnId: this._turnIds[sessionId] || 'turn-0', round: round || 0, event });
+  },
+  _emitEnvelope(envelope) {
     this._streamEventCallbacks.forEach((cb) => cb(envelope));
   },
 
-  // 4-arg (turn identity + context window + per-turn reasoning override) —
-  // the endpoint/model live in _settings, mirroring the main process.
-  streamMessage(sessionId, turnId, messages, reasoningEnabled) {
+  /**
+   * The mock "main process" settling a turn (mirrors packages/electron/src/
+   * turns/): persist the assistant row + stop/fail marker, announce settled,
+   * then (on success) title the session. Idempotent per turn.
+   */
+  __settleTurn(sessionId, turnId, status) {
+    const acc = this._turnAcc[sessionId];
+    if (!acc || acc.turnId !== turnId || acc.settled) return;
+    acc.settled = true;
+    const exists = this._sessions.some((s) => s.id === sessionId);
+    if (exists) {
+      const text = status === 'done' && acc.done && acc.done.content ? acc.done.content : acc.text;
+      const tools = [...acc.prepared, ...acc.tools].map((t) => ({
+        ...t,
+        status: t.status === 'calling' ? 'error' : t.status,
+        error: t.status === 'calling' ? (t.error || 'Interrupted before completion') : t.error,
+      }));
+      if (!this._messages[sessionId]) this._messages[sessionId] = [];
+      if (text || tools.length > 0) {
+        const model = status === 'done' ? (acc.done && acc.done.model) : (acc.done && acc.done.model) || this._settings.selectedModel || undefined;
+        const row = { id: crypto.randomUUID(), sessionId, role: 'assistant', content: text, createdAt: Date.now() };
+        if (model) row.model = model;
+        if (tools.length > 0) row.toolCalls = tools;
+        this._messages[sessionId].push(row);
+      }
+      const marker = status === 'aborted' ? '\u23F9 Generation stopped' : status === 'error' ? '\u26A0 Generation failed' : null;
+      if (marker) {
+        this._messages[sessionId].push({ id: crypto.randomUUID(), sessionId, role: 'system', content: marker, createdAt: Date.now() });
+      }
+      __saveMockState();
+      this.__emitDataChanged({ domain: 'messages', sessionId });
+    }
+    this._emitEnvelope({ sessionId, turnId, round: 0, event: { type: 'settled', status } });
+    if (status === 'done') void this.__postTurn(sessionId);
+  },
+
+  /** Mock of turns.post: title a still-"New Chat" session (classification is always a no-op here). */
+  async __postTurn(sessionId) {
+    const session = this._sessions.find((s) => s.id === sessionId);
+    if (!session || !/^New Chat( #[0-9]+)?$/.test(session.name)) return;
+    const msgs = this._messages[sessionId] || [];
+    const userMsg = [...msgs].reverse().find((m) => m.role === 'user');
+    const aiMsg = [...msgs].reverse().find((m) => m.role === 'assistant');
+    if (!userMsg) return;
+    await this.classifySession({ sessionId, userMsg: userMsg.content, aiMsg: aiMsg ? aiMsg.content : '' });
+    const title = await this.generateTitle({ userMessage: userMsg.content, aiResponse: aiMsg ? aiMsg.content : '' });
+    if (title && title !== 'New Chat') await this.renameSession(sessionId, title);
+  },
+
+  // 5-arg (turn identity + context window + per-turn reasoning override +
+  // tool calls that ran while preparing attachments) — the endpoint/model
+  // live in _settings, mirroring the main process.
+  streamMessage(sessionId, turnId, messages, reasoningEnabled, preparedTools) {
     const apiEndpoint = this._settings.apiEndpoint;
     const model = this._settings.selectedModel || '';
     this._turnIds[sessionId] = turnId;
+    this._turnAcc[sessionId] = {
+      turnId,
+      text: '',
+      tools: [],
+      prepared: Array.isArray(preparedTools) ? preparedTools.map((t) => ({ ...t })) : [],
+      done: null,
+      settled: false,
+    };
+    const aborted = () => this._abortedTurnIds.has(turnId);
     // Record the payload BEFORE any guard (context-window regression tests).
     if (Array.isArray(messages)) {
       this.__streamCalls.push({ sessionId, messages: messages.map((m) => ({ ...m })) });
     }
-    if (this._abortedSessionIds.has(sessionId)) return;
 
     // Empty messages → ai:stream-error (mirrors packages/electron/src/ai/ai.ts).
     if (!Array.isArray(messages) || messages.length === 0) {
       setTimeout(() => {
         this._emit(sessionId, { type: 'error', kind: 'empty-messages', raw: 'Empty messages array' });
+        this.__settleTurn(sessionId, turnId, 'error');
       }, 50);
       return;
     }
@@ -595,6 +673,7 @@ window.electron = {
     if (apiEndpoint && this.__deadEndpoints.includes(apiEndpoint)) {
       setTimeout(() => {
         this._emit(sessionId, { type: 'error', kind: 'unreachable', raw: 'connect ECONNREFUSED 127.0.0.1:19999' });
+        this.__settleTurn(sessionId, turnId, 'error');
       }, 100);
       return;
     }
@@ -615,10 +694,10 @@ window.electron = {
 
     const startStreaming = (delay) => {
       setTimeout(() => {
-        if (this._abortedSessionIds.has(sessionId)) return;
+        if (aborted()) return;
         this._emit(sessionId, { type: 'thinking-end' });
         this._streamIntervals[sessionId] = setInterval(() => {
-          if (this._abortedSessionIds.has(sessionId)) {
+          if (aborted()) {
             clearInterval(this._streamIntervals[sessionId]);
             delete this._streamIntervals[sessionId];
             return;
@@ -632,9 +711,11 @@ window.electron = {
             this._inFlightSessions.delete(sessionId);
             const done = { type: 'done', content: response };
             // Echo the requested model (mirrors the real backend's SSE model
-            // field; specs may wrap onStreamEvent to override it).
-            if (typeof model === 'string' && model.length > 0) done.model = model;
+            // field); a spec may pin the served model via __doneModel.
+            if (this.__doneModel) done.model = this.__doneModel;
+            else if (typeof model === 'string' && model.length > 0) done.model = model;
             this._emit(sessionId, done);
+            this.__settleTurn(sessionId, turnId, 'done');
           }
         }, 20);
       }, delay);
@@ -642,7 +723,7 @@ window.electron = {
 
     // Thinking phase.
     setTimeout(() => {
-      if (this._abortedSessionIds.has(sessionId)) return;
+      if (aborted()) return;
       this._emit(sessionId, { type: 'thinking-start' });
     }, 100);
 
@@ -671,11 +752,11 @@ window.electron = {
       for (let r = 1; r <= rounds; r++) {
         const callId = 'call-mock-' + r;
         setTimeout(() => {
-          if (this._abortedSessionIds.has(sessionId)) return;
+          if (aborted()) return;
           this._emit(sessionId, { type: 'tool-call', callId, toolName, serverName });
         }, 200 * r);
         setTimeout(() => {
-          if (this._abortedSessionIds.has(sessionId)) return;
+          if (aborted()) return;
           this._emit(sessionId, { type: 'tool-result', callId, toolName, serverName, status: 'done', result: 'MCP-E2E-HELLO' });
         }, 400 * r);
       }
@@ -686,14 +767,17 @@ window.electron = {
   },
 
   abortStream(sessionId) {
-    // Mirrors the main process: clears only this session's stream and emits
-    // NO stream-done / stream-error for it.
-    this._abortedSessionIds.add(sessionId);
+    // Mirrors the main process: stops only this session's stream, emits NO
+    // done / error for it, then persists the partial answer + stop marker and
+    // answers with settled: aborted (a no-op if the turn already settled).
+    const turnId = this._turnIds[sessionId];
+    if (turnId) this._abortedTurnIds.add(turnId);
     if (this._streamIntervals[sessionId]) {
       clearInterval(this._streamIntervals[sessionId]);
       delete this._streamIntervals[sessionId];
     }
     this._inFlightSessions.delete(sessionId);
+    if (turnId) setTimeout(() => this.__settleTurn(sessionId, turnId, 'aborted'), 0);
   },
 
   // ── event subscriptions (all return an unsubscribe fn) ──

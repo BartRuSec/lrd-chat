@@ -2,7 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 
 /**
  * The app's single QueryClient. It lives here (not in `main.tsx`) because
- * non-React code — `chatStore`'s send orchestration and `finalizeTurn`'s
+ * non-React code — `chatStore`'s send orchestration and `settleTurn`'s
  * settle read — must reach the same cache the hooks read from: one client,
  * one cache.
  */

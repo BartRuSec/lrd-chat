@@ -14,7 +14,7 @@ import {
 } from './sessions.data.js';
 import { moveSessionToCategory } from './sessions.category.js';
 import { notifier } from '../notify/notify.js';
-import { generateSessionTitle } from './sessions.titling.js';
+import { generateSessionTitle, generateHeuristicTitle } from './sessions.titling.js';
 import { deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyAttachmentsForMessage } from '../messages/messages.js';
 
 /**
@@ -89,7 +89,7 @@ export const forkSession = (params: ForkSessionParams): Session => {
 
 export { createSession, renameSession, getSession, getAllSessions, reorderSessions, getSessionIdsByCategory } from './sessions.data.js';
 export { moveSessionToCategory };
-export { generateSessionTitle };
+export { generateSessionTitle, generateHeuristicTitle };
 
 /** `ai:generateTitle`'s real implementer is this module, not `ai/ai.ts` — see `ipc/ipc.registry.ts`. */
 export const SESSION_AI_EVENTS = defineEvents([
