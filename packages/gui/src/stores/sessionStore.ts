@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import { useChatStore } from './chatStore';
 
 /**
@@ -13,6 +14,12 @@ import { useChatStore } from './chatStore';
  * never-renamed "New Chat" is awaiting its first successful turn
  * (`pendingSessionId` — the deferred first-message session; see
  * chatStore.sendMessage and settleTurn's promotePending).
+ *
+ * `activeSessionId` is persisted (localStorage, like the layout in `uiStore`)
+ * so reopening the window — or restarting — returns to the session being
+ * viewed instead of an empty chat. A persisted id whose session no longer
+ * exists is cleared by `App` (confirmed with a fresh read). `pendingSessionId`
+ * stays transient.
  */
 
 interface SessionState {
@@ -24,7 +31,7 @@ interface SessionState {
   promotePendingToActive: () => void;
 }
 
-export const useSessionStore = create<SessionState>((set) => ({
+export const useSessionStore = create<SessionState>()(persist((set) => ({
   activeSessionId: null,
   pendingSessionId: null,
 
@@ -58,4 +65,7 @@ export const useSessionStore = create<SessionState>((set) => ({
       pendingSessionId: null,
     }));
   },
+}), {
+  name: 'lrd-chat-session-nav',
+  partialize: (state) => ({ activeSessionId: state.activeSessionId }),
 }));

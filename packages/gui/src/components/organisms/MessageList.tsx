@@ -5,6 +5,7 @@ import MessageBubble from '../molecules/MessageBubble';
 import AssistantTurn from '../molecules/AssistantTurn';
 import type { Message } from '../../types';
 import type { TurnState } from '@lrd-chat/shared/turn';
+import { getScrollPosition, setScrollPosition } from '../../utils/scrollMemory';
 
 interface MessageListProps {
   messages: Message[];
@@ -15,6 +16,8 @@ interface MessageListProps {
 
 /** Distance (px) from the bottom within which a scroll re-latches to "follow". */
 const RELATCH_THRESHOLD_PX = 8;
+/** Scroll position is saved this long after the last scroll event. */
+const SAVE_SCROLL_DEBOUNCE_MS = 150;
 
 /**
  * The scrollable message area: empty state, persisted message bubbles and —
@@ -63,6 +66,51 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
   // A `'smooth'` scroll, by contrast, animates over real time, so its own
   // tail of scroll events legitimately needs to be waited out.
   const pendingScrollRef = useRef<{ target: number; animated: boolean } | null>(null);
+
+  // Remember where the user was reading, per session, so reopening the window
+  // (or restarting) returns there. Debounced; only USER scrolling reaches it
+  // (handleScroll ignores our own programmatic scrolls). `null` = at bottom.
+  // The session whose saved position has been applied (or found absent). Until
+  // then scroll events belong to the switch itself (content swapping under the
+  // viewport), not to the user — saving them would clobber the position.
+  const restoredForRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSessionIdRef = useRef(activeSessionId);
+  useLayoutEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+  const saveScroll = useCallback((scrollTop: number | null) => {
+    const sessionId = activeSessionIdRef.current;
+    if (!sessionId || restoredForRef.current !== sessionId) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => setScrollPosition(sessionId, scrollTop), SAVE_SCROLL_DEBOUNCE_MS);
+  }, []);
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    },
+    [],
+  );
+
+  // Restore the saved position once, when a session's messages first render.
+  // `messages[0].sessionId` guards against a switch still showing the previous
+  // session's rows. The auto-follow effect below must not undo it.
+  const skipAutoFollowRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!activeSessionId) {
+      restoredForRef.current = null;
+      return;
+    }
+    if (restoredForRef.current === activeSessionId) return;
+    if (messages.length === 0 || messages[0].sessionId !== activeSessionId) return;
+    restoredForRef.current = activeSessionId;
+    const saved = getScrollPosition(activeSessionId);
+    const el = messagesContainerRef.current;
+    if (saved === null || !el) return;
+    skipAutoFollowRef.current = true;
+    setStickToBottom(false);
+    el.scrollTop = saved;
+  }, [activeSessionId, messages]);
   const scrollToBottom = useCallback((behavior: ScrollBehavior) => {
     const el = messagesContainerRef.current;
     if (!el) return;
@@ -93,8 +141,10 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
       }
       pendingScrollRef.current = null; // arrived, and no new content since — safe to evaluate
     }
-    setStickToBottom(el.scrollHeight - el.scrollTop - el.clientHeight < RELATCH_THRESHOLD_PX);
-  }, []);
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < RELATCH_THRESHOLD_PX;
+    setStickToBottom(atBottom);
+    saveScroll(atBottom ? null : el.scrollTop);
+  }, [saveScroll]);
 
   // Any user-initiated upward scroll intent unsticks IMMEDIATELY — no
   // distance threshold to outrun while stream chunks keep re-snapping the
@@ -146,6 +196,10 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
   // a new outgoing user message) — a completed generation must not yank a
   // user who scrolled up to read history.
   useEffect(() => {
+    if (skipAutoFollowRef.current) {
+      skipAutoFollowRef.current = false;
+      return; // a restored reading position — leave it alone this once
+    }
     if (stickToBottom) scrollToBottom('smooth');
   }, [messages, stickToBottom, scrollToBottom]);
 

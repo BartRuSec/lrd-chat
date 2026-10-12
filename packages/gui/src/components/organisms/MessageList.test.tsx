@@ -6,6 +6,7 @@ import { createTurn, type TurnState } from '@lrd-chat/shared/turn';
 import type { Message } from '../../types';
 import { setEventsChannel } from '../../test/eventsChannel';
 import { settingsSnapshot } from '../../test/settingsSnapshot';
+import { getScrollPosition, setScrollPosition } from '../../utils/scrollMemory';
 
 const mockMessages: Message[] = [
   { id: 'm1', sessionId: 's1', role: 'user', content: 'Hello', createdAt: 1 },
@@ -31,6 +32,7 @@ let scrollTopValue = 0;
 let scrollHeightValue = 1000;
 let clientHeightValue = 500;
 beforeEach(async () => {
+  localStorage.clear();
   setEventsChannel({ getSettings: vi.fn().mockResolvedValue(settingsSnapshot()) });
   scrollTopValue = 0;
   scrollHeightValue = 1000;
@@ -192,3 +194,49 @@ describe('MessageList', () => {
     expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
   });
 });
+
+describe('MessageList — reading position memory', () => {
+  it('reopens a session where the user was reading (not at the bottom)', async () => {
+    setScrollPosition('s1', 120);
+    await renderList();
+
+    expect(scrollTopValue).toBe(120);
+    // Not following the bottom → the jump button is offered.
+    expect(screen.getByLabelText('Jump to latest message')).toBeInTheDocument();
+  });
+
+  it('opens at the bottom when nothing was saved', async () => {
+    await renderList();
+    expect(screen.queryByLabelText('Jump to latest message')).not.toBeInTheDocument();
+  });
+
+  it('saves the position after the user scrolls up, and clears it when they return to the bottom', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderList();
+      const container = screen.getByTestId('messages-container');
+
+      fireEvent.wheel(container, { deltaY: -50 }); // the user takes over from our own scrolling
+      scrollTopValue = 200;
+      fireEvent.scroll(container);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(getScrollPosition('s1')).toBe(200);
+
+      scrollTopValue = 500; // bottom
+      fireEvent.scroll(container);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(getScrollPosition('s1')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not restore from (or apply to) another session\'s rows while a switch is still loading', async () => {
+    setScrollPosition('s2', 300);
+    const { rerender } = await renderList();
+    // Switched to s2 but its rows have not arrived yet: s1's rows must not trigger s2's restore.
+    rerender(<MessageList messages={mockMessages} activeSessionId="s2" />);
+    expect(scrollTopValue).not.toBe(300);
+  });
+});
+
