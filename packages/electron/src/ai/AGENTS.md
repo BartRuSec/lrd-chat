@@ -121,7 +121,7 @@ for the ones it does NOT — the two cannot overlap, hence no double-emit.
 - **A destroyed sender does NOT abort its turn.** The turn belongs to the main process, not to the
   window that started it. The `ai:stream` handler (`ipc/ipc.registry.ts`) only drops envelopes for
   a destroyed sender (a closed/hidden window mid-stream); the turn keeps generating and `turns/`
-  persists its outcome, so the answer is in SQLite when a window next opens. Envelopes go to every open window, not just the initiating one (a reopened window rehydrates from `turns:getActive`).
+  persists its outcome, so the answer is in SQLite when a window next opens.
 - **`runStreamTurn` is wrapped by `turns/`.** `ai:stream` calls `turns/turns.ts`'s `runTurn`, which
   reduces the envelopes `runStreamTurn` emits, treats "returned without `done`/`error`" as an
   abort, persists the outcome and announces `settled`. `ai/` itself persists nothing and knows

@@ -964,11 +964,6 @@ window.electron = {
   // The main process's OWNED connection state — served from the
   // __models/__modelsReject flags (a rejecting backend reads as
   // disconnected with no models).
-  // Turns still running in the mock "main process" — none survive a page reload.
-  getActiveTurns() {
-    return Promise.resolve([]);
-  },
-
   getConnectionState() {
     const status = this.__modelsReject ? 'disconnected' : 'connected';
     return Promise.resolve({

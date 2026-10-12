@@ -33,7 +33,6 @@ const mockSessionState = {
 const mockChatState = {
   turns: new Map(),
   applyStreamEvent: vi.fn(),
-  rehydrateTurns: vi.fn(),
 };
 
 vi.mock('./stores/uiStore', () => ({

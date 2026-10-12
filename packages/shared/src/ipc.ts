@@ -22,7 +22,7 @@ import type {
   SessionSearchHit,
 } from './types.js';
 import type { AppSettings, SettingsSnapshot } from './settings.js';
-import type { PreparedTool, TurnState } from './turn.js';
+import type { PreparedTool } from './turn.js';
 
 /**
  * The typed IPC channel map — the ONE place a request/response channel's name,
@@ -92,9 +92,6 @@ export interface IpcInvokeMap {
   'settings:get': { args: []; result: SettingsSnapshot };
   'settings:update': { args: [partial: Partial<AppSettings>]; result: SettingsSnapshot };
   'settings:reset': { args: []; result: SettingsSnapshot };
-  // turns
-  /** Snapshots of the generations still running in the main process — a (re)opened window rehydrates from these. */
-  'turns:getActive': { args: []; result: TurnState[] };
   // ai
   'ai:testConnection': {
     args: [params: { apiEndpoint: string; apiKey?: string; apiType?: ApiType }];

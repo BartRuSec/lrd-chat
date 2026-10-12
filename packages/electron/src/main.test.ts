@@ -66,6 +66,12 @@ class MockBrowserWindow {
   on = vi.fn();
   once = vi.fn();
   show = vi.fn();
+  hide = vi.fn();
+  focus = vi.fn();
+  restore = vi.fn();
+  isMinimized = vi.fn(() => false);
+  isFullScreen = vi.fn(() => false);
+  setFullScreen = vi.fn();
   loadFile = vi.fn();
   loadURL = vi.fn();
   constructor(_options?: unknown) {
@@ -509,6 +515,130 @@ describe('window load failure (F3.6b)', () => {
     listener({}, -108, 'ERR_FAILED', packagedUrl, true, 1, 2);
 
     expect(mockLogError).toHaveBeenCalledWith('Failed to load:', { url: packagedUrl, errorDescription: 'ERR_FAILED' });
+  });
+});
+
+/**
+ * Window lifecycle: on macOS the close button HIDES the window and `activate`
+ * shows the same one again (no destroyed-and-rebuilt renderer); a real quit,
+ * and every other platform, closes normally.
+ */
+describe('window lifecycle — hide on close (macOS)', () => {
+  const realPlatform = process.platform;
+  const setPlatform = (platform: string): void => {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  };
+
+  /** Boots `main.ts` fresh, lets the app become ready and returns the window it created. */
+  const bootWindow = async (): Promise<MockBrowserWindow> => {
+    vi.clearAllMocks();
+    whenReadyResolvers.length = 0;
+    MockBrowserWindow.instances.length = 0;
+    vi.resetModules();
+    await import('./main.js');
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
+    const win = MockBrowserWindow.instances[MockBrowserWindow.instances.length - 1];
+    if (!win) throw new Error('window was not created');
+    return win;
+  };
+
+  const closeHandler = (win: MockBrowserWindow): ((event: { preventDefault: () => void }) => void) => {
+    const registration = win.on.mock.calls.find((call) => call[0] === 'close');
+    if (!registration) throw new Error('close handler not registered');
+    return registration[1] as (event: { preventDefault: () => void }) => void;
+  };
+
+  afterEach(() => setPlatform(realPlatform));
+
+  it('darwin: the close button hides the window instead of destroying it', async () => {
+    setPlatform('darwin');
+    const win = await bootWindow();
+    const event = { preventDefault: vi.fn() };
+
+    closeHandler(win)(event);
+
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('darwin: a full-screen window leaves full-screen first, then hides (no black Space left behind)', async () => {
+    setPlatform('darwin');
+    const win = await bootWindow();
+    win.isFullScreen.mockReturnValue(true);
+    const event = { preventDefault: vi.fn() };
+
+    closeHandler(win)(event);
+
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(win.setFullScreen).toHaveBeenCalledWith(false);
+    expect(win.hide).not.toHaveBeenCalled();
+    const left = win.once.mock.calls.find((call) => call[0] === 'leave-full-screen');
+    if (!left) throw new Error('leave-full-screen listener not registered');
+    (left[1] as () => void)();
+    expect(win.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it('darwin: once a quit is under way the window closes for real', async () => {
+    setPlatform('darwin');
+    const win = await bootWindow();
+    getBeforeQuitHandler()({ preventDefault: vi.fn() }); // sets `quitting`
+    await flush();
+    const event = { preventDefault: vi.fn() };
+
+    closeHandler(win)(event);
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(win.hide).not.toHaveBeenCalled();
+  });
+
+  it('other platforms: closing the window is untouched (the last window quits the app)', async () => {
+    setPlatform('win32');
+    const win = await bootWindow();
+    const event = { preventDefault: vi.fn() };
+
+    closeHandler(win)(event);
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(win.hide).not.toHaveBeenCalled();
+  });
+
+  it('activate shows and focuses the existing (hidden) window — no second window is created', async () => {
+    const win = await bootWindow();
+    MockBrowserWindow.getAllWindows.mockReturnValue([win] as never);
+    const created = MockBrowserWindow.instances.length;
+
+    getAppHandler('activate')();
+
+    expect(win.show).toHaveBeenCalledTimes(1);
+    expect(win.focus).toHaveBeenCalledTimes(1);
+    expect(MockBrowserWindow.instances).toHaveLength(created);
+    MockBrowserWindow.getAllWindows.mockReturnValue([] as never);
+  });
+
+  it('activate restores a minimized window before showing it', async () => {
+    const win = await bootWindow();
+    win.isMinimized.mockReturnValue(true);
+    MockBrowserWindow.getAllWindows.mockReturnValue([win] as never);
+
+    getAppHandler('activate')();
+
+    expect(win.restore).toHaveBeenCalledTimes(1);
+    expect(win.show).toHaveBeenCalledTimes(1);
+    MockBrowserWindow.getAllWindows.mockReturnValue([] as never);
+  });
+
+  it('activate creates a window only when none exists', async () => {
+    const win = await bootWindow();
+    MockBrowserWindow.getAllWindows.mockReturnValue([] as never);
+    const created = MockBrowserWindow.instances.length;
+
+    getAppHandler('activate')();
+
+    expect(MockBrowserWindow.instances).toHaveLength(created + 1);
+    expect(win.show).not.toHaveBeenCalled();
   });
 });
 

@@ -111,14 +111,6 @@ interface ChatState {
   sendMessage: (content: string, attachments?: FileData[], reasoningEnabled?: boolean) => Promise<void>;
   /** Applies one main-process stream event. The ONLY stream entry point. */
   applyStreamEvent: (envelope: StreamEnvelope) => void;
-  /**
-   * Picks up generations the main process is still running — this window was
-   * (re)opened mid-turn. Installs each as an open turn so the bubble, the
-   * sidebar badge and the locked composer show it; the rest of the turn then
-   * arrives as ordinary stream events, and `settled` primes the persisted
-   * answer. Never replaces a turn this window already has.
-   */
-  rehydrateTurns: () => Promise<void>;
   stopGeneration: (sessionId?: string) => void;
   abortSession: (sessionId: string) => void;
   /**
@@ -365,23 +357,6 @@ export const useChatStore = create<ChatState>((set, get) => {
 
       const next = reduceTurn(turn, envelope);
       if (next !== turn) putTurn(envelope.sessionId, next);
-    },
-
-    rehydrateTurns: async () => {
-      const channel = eventsChannel();
-      if (typeof channel.getActiveTurns !== 'function') return;
-      const snapshots = await channel.getActiveTurns().catch(() => []);
-      let adopted: TurnState | null = null;
-      for (const snapshot of snapshots) {
-        if (get().turns.has(snapshot.sessionId)) continue;
-        dispatchedTurnIds.add(snapshot.turnId);
-        putTurn(snapshot.sessionId, snapshot);
-        adopted = snapshot;
-      }
-      // A window opened from scratch has nothing selected — land on the
-      // generation in progress rather than an empty chat area.
-      const nav = useSessionStore.getState();
-      if (adopted && !nav.activeSessionId) nav.switchSession(adopted.sessionId);
     },
 
     /**

@@ -165,6 +165,9 @@ const installAppSecurity = (): void => {
 
 let mainWindow: BrowserWindow | null = null;
 
+/** Set once a quit is under way (`before-quit`) — from then on closing a window really closes it. */
+let quitting = false;
+
 function getGuiURL(): string {
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'gui', 'dist', 'index.html');
@@ -230,6 +233,25 @@ function createWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => {
     win.show();
+  });
+
+  // macOS convention: the close button HIDES the window and a Dock click shows
+  // the same one again (`activate`), instead of destroying the renderer and
+  // rebuilding it from scratch — so the live turn, scroll position, composer
+  // draft and open dialogs all survive a close. A real quit (Cmd-Q, update
+  // relaunch) sets `quitting` first and closes normally; Windows/Linux keep
+  // quit-on-close (`window-all-closed`).
+  win.on('close', (event) => {
+    if (process.platform !== 'darwin' || quitting) return;
+    event.preventDefault();
+    // A full-screen window must leave full-screen BEFORE hiding, or its
+    // Space is left behind as a black screen.
+    if (win.isFullScreen()) {
+      win.once('leave-full-screen', () => win.hide());
+      win.setFullScreen(false);
+    } else {
+      win.hide();
+    }
   });
 
   win.on('closed', () => {
@@ -307,9 +329,15 @@ app.whenReady().then(() => {
   mainWindow = createWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    const [existing] = BrowserWindow.getAllWindows();
+    if (!existing) {
       mainWindow = createWindow();
+      return;
     }
+    // The window was only hidden by the close button — bring the same one back.
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
   });
 });
 
@@ -365,8 +393,6 @@ const settleAllTurnsWithTimeout = async (): Promise<void> => {
   await Promise.race([settleAllTurns(), bound]);
   if (timer) clearTimeout(timer);
 };
-
-let quitting = false;
 
 app.on('before-quit', (event) => {
   // `preventDefault` fires ONCE: while cleanup is in flight, Electron

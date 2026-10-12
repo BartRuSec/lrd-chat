@@ -17,7 +17,7 @@ vi.mock('../logging/logging.js', () => ({
   createLogger: vi.fn(() => ({ error: m.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
 }));
 
-import { runTurn, settleAllTurns, getActiveTurns, TURN_EVENTS } from './turns.js';
+import { runTurn, settleAllTurns } from './turns.js';
 
 type Script = (send: (envelope: StreamEnvelope) => void) => Promise<void> | void;
 
@@ -149,49 +149,5 @@ describe('settleAllTurns — the quit path', () => {
   it('resolves immediately when nothing is in flight', async () => {
     await expect(settleAllTurns()).resolves.toBeUndefined();
     expect(m.abortAllTurns).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('getActiveTurns — what a (re)opened window rehydrates from', () => {
-  it('snapshots a running turn with its reduced state so far, and drops it once settled', async () => {
-    let finish: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    m.runStreamTurn.mockImplementation(async (_p: unknown, send: (e: StreamEnvelope) => void) => {
-      send(env({ type: 'text-delta', text: 'So far' }));
-      await gate;
-      send(env({ type: 'done', content: 'So far, done' }));
-    });
-
-    const running = runTurn(params, () => {});
-    await vi.waitFor(() => expect(getActiveTurns()).toHaveLength(1));
-    expect(getActiveTurns()[0]).toMatchObject({ sessionId: 's1', turnId: 't1', status: 'streaming' });
-    expect(getActiveTurns()[0].blocks).toEqual([expect.objectContaining({ kind: 'text', text: 'So far' })]);
-
-    finish();
-    await running;
-    expect(getActiveTurns()).toEqual([]);
-  });
-
-  it('lists concurrent sessions oldest first', async () => {
-    const gates: Array<() => void> = [];
-    m.runStreamTurn.mockImplementation(
-      () => new Promise<void>((resolve) => {
-        gates.push(resolve);
-      }),
-    );
-    const a = runTurn({ ...params, sessionId: 'a', turnId: 'ta' }, () => {});
-    await new Promise((r) => setTimeout(r, 5));
-    const b = runTurn({ ...params, sessionId: 'b', turnId: 'tb' }, () => {});
-
-    expect(getActiveTurns().map((t) => t.sessionId)).toEqual(['a', 'b']);
-    gates.forEach((g) => g());
-    await Promise.all([a, b]);
-    expect(getActiveTurns()).toEqual([]);
-  });
-
-  it('is exposed on the turns:getActive channel', () => {
-    expect(TURN_EVENTS).toEqual([expect.objectContaining({ channel: 'turns:getActive', handler: getActiveTurns })]);
   });
 });

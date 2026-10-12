@@ -29,7 +29,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 `packages/electron/src/main.ts`
 
 - Creates `BrowserWindow` (1000x700, hidden initially)
-- Standard per-platform close behavior — closing the window hides it on macOS, quits elsewhere (see below)
+- Per-platform close behavior — closing the window hides it on macOS (the Dock click shows the same window), quits elsewhere (see below)
 - Dev mode: loads `http://localhost:5173` (Vite)
 - Production: loads `file://` from `out/renderer/`
 - Registers all IPC handlers on `app.whenReady()`
@@ -40,7 +40,7 @@ DevDependencies (electron, vite, vitest, playwright) are also in root.
 
 There is **no system tray** — LRD Chat is a normal desktop app, not a launcher.
 
-**Close behavior follows default Electron/OS convention**: there is no custom `win.on('close')` handler, so closing the window hides it on macOS (Dock icon stays, app keeps running) and actually closes it elsewhere. `window-all-closed` only calls `app.quit()` when `process.platform !== 'darwin'` — on macOS the app stays alive with no windows until the user quits via Cmd+Q / the app menu. `app.on('activate')` recreates the window when none exist (e.g. clicking the Dock icon). `before-quit` runs cleanup (disconnects MCP servers, sweeps the workspace, closes the DB) once, whichever path triggered the quit.
+**Close behavior is per platform.** On macOS the close button (and Cmd-W) **hides** the window instead of destroying it (`win.on('close')` in `main.ts` calls `preventDefault()` + `hide()`, leaving full-screen first if needed), and `app.on('activate')` (Dock click) shows and focuses the SAME window — so the live turn, scroll position, composer draft and open dialogs all survive a close, with nothing to rebuild. The app stays alive with no visible window until Cmd-Q. A real quit sets `quitting` in `before-quit` first, after which the window closes normally; `activate` creates a new window only when none exists. On Windows/Linux closing the last window quits (`window-all-closed` calls `app.quit()` when `process.platform !== 'darwin'`). `before-quit` runs cleanup once, whichever path triggered the quit: aborts every turn and waits (bounded) for each to persist its partial answer, disconnects MCP servers, sweeps the workspace, closes the DB. What a cold start still restores comes from persisted state, not from a surviving window: the active session (`sessionStore`), per-session reading position (`utils/scrollMemory.ts`) and the messages themselves (SQLite).
 
 The window title is the document title, which comes from the static `<title>LRD Chat</title>` in `packages/gui/index.html`. There is no `win.setTitle` / `document.title` handling in source.
 ### WebPreferences
@@ -203,7 +203,7 @@ Everything travels on one channel, `ai:stream-event`, inside a `StreamEnvelope`:
 interface StreamEnvelope { sessionId: string; turnId: string; round: number; event: StreamEvent }
 ```
 
-`StreamEvent` is a discriminated union: `thinking-start`, `thinking-end`, `text-delta`, `tool-call`, `tool-result`, `artifact`, `done`, `error`, `settled`, `session-categorized`. `settled` (`status: done|error|aborted`) is always the last event of a turn and is sent only **after** the main process persisted the outcome — it, not `done`/`error`, is what the renderer reacts to. Envelopes go to **every open window**, not only the one that started the turn: a window opened (or reopened on macOS) mid-turn calls `turns:getActive`, installs the returned `TurnState` snapshots as open turns (`chatStore.rehydrateTurns`, triggered by `useStreamEvents`), and follows the rest of the turn. `session-categorized` (`categoryId`) may arrive after `settled`, once post-turn classification assigned the session. Adding a kind of progress report means adding one variant — not a channel, a preload method, a subscription and two duplicated types.
+`StreamEvent` is a discriminated union: `thinking-start`, `thinking-end`, `text-delta`, `tool-call`, `tool-result`, `artifact`, `done`, `error`, `settled`, `session-categorized`. `settled` (`status: done|error|aborted`) is always the last event of a turn and is sent only **after** the main process persisted the outcome — it, not `done`/`error`, is what the renderer reacts to. `session-categorized` (`categoryId`) may arrive after `settled`, once post-turn classification assigned the session. Adding a kind of progress report means adding one variant — not a channel, a preload method, a subscription and two duplicated types.
 
 - **`error` is structured**, `{ kind, status?, raw }`. The main process owns the classification (`ai/ai.stream.error.ts`), where the HTTP status and the thrown error actually live; the renderer only formats a received `kind` into a sentence (`utils/generationErrors.ts`). Same ownership split as `ai:testConnection` → `EndpointErrorKind`. `raw` is for logging only (the main-process module logger, `packages/electron/src/logging/` — which redacts key-shaped patterns) and must never reach the UI or carry a credential.
 - **`round` makes the agentic round boundary a fact**, not something the renderer infers from event ordering.
