@@ -240,3 +240,40 @@ describe('MessageList — reading position memory', () => {
   });
 });
 
+describe('MessageList — opening a session', () => {
+  const smoothScrolls = () =>
+    vi.mocked(HTMLElement.prototype.scrollTo).mock.calls.filter((c) => (c[0] as ScrollToOptions | undefined)?.behavior === 'smooth');
+
+  it('jumps straight to the bottom instead of animating through the history', async () => {
+    vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
+    await renderList();
+
+    expect(scrollTopValue).toBe(500); // at the bottom
+    expect(smoothScrolls()).toHaveLength(0);
+  });
+
+  it('still animates for new content arriving in the session already on screen', async () => {
+    const { rerender } = await renderList();
+    vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
+
+    rerender(
+      <MessageList
+        messages={[...mockMessages, { id: 'm3', sessionId: 's1', role: 'assistant', content: 'More', createdAt: 3 }]}
+        activeSessionId="s1"
+      />,
+    );
+    expect(smoothScrolls().length).toBeGreaterThan(0);
+  });
+
+  it('jumps (no animation) when switching to another session, too', async () => {
+    const { rerender } = await renderList();
+    vi.mocked(HTMLElement.prototype.scrollTo).mockClear();
+
+    rerender(
+      <MessageList messages={[{ id: 'n1', sessionId: 's2', role: 'user', content: 'Other', createdAt: 1 }]} activeSessionId="s2" />,
+    );
+    expect(smoothScrolls()).toHaveLength(0);
+    expect(scrollTopValue).toBe(500);
+  });
+});
+

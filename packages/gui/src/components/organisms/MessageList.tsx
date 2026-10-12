@@ -96,6 +96,7 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
   // `messages[0].sessionId` guards against a switch still showing the previous
   // session's rows. The auto-follow effect below must not undo it.
   const skipAutoFollowRef = useRef(false);
+  const scrolledSessionRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!activeSessionId) {
       restoredForRef.current = null;
@@ -108,6 +109,7 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
     const el = messagesContainerRef.current;
     if (saved === null || !el) return;
     skipAutoFollowRef.current = true;
+    scrolledSessionRef.current = activeSessionId;
     setStickToBottom(false);
     el.scrollTop = saved;
   }, [activeSessionId, messages]);
@@ -200,7 +202,14 @@ const MessageList: React.FC<MessageListProps> = ({ messages, turn, activeSession
       skipAutoFollowRef.current = false;
       return; // a restored reading position — leave it alone this once
     }
-    if (stickToBottom) scrollToBottom('smooth');
+    if (!stickToBottom) return;
+    // Opening a session (first rows of a session we have not scrolled yet)
+    // JUMPS to the bottom — animating from the top through the whole history
+    // is pointless. Smooth scrolling is only for new content arriving in the
+    // session already on screen.
+    const opening = messages.length > 0 && messages[0].sessionId !== scrolledSessionRef.current;
+    if (opening) scrolledSessionRef.current = messages[0].sessionId;
+    scrollToBottom(opening ? 'auto' : 'smooth');
   }, [messages, stickToBottom, scrollToBottom]);
 
   const handleJumpToBottom = useCallback(() => {

@@ -140,8 +140,21 @@ describe('ChatWindow', () => {
     expect(screen.getByText('Hi there!')).toBeInTheDocument();
   });
 
-  it('auto-scrolls to bottom (smooth) when messages arrive', async () => {
+  it('jumps straight to the bottom when the session opens (no smooth animation through the history)', async () => {
     await renderSettled(<ChatWindow />);
+
+    expect(scrollToSpy).not.toHaveBeenCalled();
+  });
+
+  it('smooth-scrolls to new content arriving in the session already on screen', async () => {
+    const { rerender } = await renderSettled(<ChatWindow />);
+    mockUseMessagesState.messages = [
+      ...mockMessages,
+      { id: 'm3', sessionId: 's1', role: 'assistant' as const, content: 'More', createdAt: Date.now() },
+    ];
+    await act(async () => {
+      rerender(<ChatWindow />);
+    });
 
     expect(scrollToSpy).toHaveBeenCalledWith(
       expect.objectContaining({ top: expect.any(Number), behavior: 'smooth' }),
@@ -150,8 +163,8 @@ describe('ChatWindow', () => {
 
   it('does not re-scroll when the user scrolls up to read history', async () => {
     const { container } = await renderSettled(<ChatWindow />);
-    // The mount-time structural scroll happened exactly once.
-    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    // Opening the session was an instant jump, not a smooth scroll.
+    expect(scrollToSpy).not.toHaveBeenCalled();
 
     const scrollEl = container.querySelector<HTMLElement>('[data-testid="messages-container"]');
     expect(scrollEl).toBeInTheDocument();
@@ -163,13 +176,12 @@ describe('ChatWindow', () => {
     fireEvent.scroll(scrollEl);
 
     // Flipping stickToBottom must NOT schedule a smooth scroll back down.
-    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).not.toHaveBeenCalled();
   });
 
   it('scrolls to the bottom when a new user message arrives while reading history', async () => {
     const { container, rerender } = await renderSettled(<ChatWindow />);
-    expect(scrollToSpy).toHaveBeenCalledTimes(1);
-    scrollToSpy.mockClear();
+    expect(scrollToSpy).not.toHaveBeenCalled();
 
     // Scroll up to read history (stickToBottom flips to false).
     const scrollEl = container.querySelector<HTMLElement>('[data-testid="messages-container"]');
@@ -198,9 +210,9 @@ describe('ChatWindow', () => {
     mockUseChatState.turn = activeTurn({ blocks: [{ kind: 'text', round: 0, text: 'streaming…' }] });
     await renderSettled(<ChatWindow />);
 
-    // Exactly one smooth scroll (the mount-time structural one). Per-chunk
-    // following is an instant scrollTop write, never another smooth scroll.
-    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    // Opening is an instant jump and per-chunk following is an instant
+    // scrollTop write — a smooth scroll never happens while streaming.
+    expect(scrollToSpy).not.toHaveBeenCalled();
   });
 
   it('shows streaming indicator', async () => {
