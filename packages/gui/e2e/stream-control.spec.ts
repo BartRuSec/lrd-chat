@@ -131,7 +131,7 @@ test.describe('Stream Control E2E', () => {
     await page.waitForTimeout(5000);
 
     const content = await page.evaluate(() => document.body.innerText);
-    // The session should have been renamed by the mock generateTitle
+    // The session should have been renamed by the mock main process (turns.post)
     expect(content).not.toContain('New Chat');
   });
 

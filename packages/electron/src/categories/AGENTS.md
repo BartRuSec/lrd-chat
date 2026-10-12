@@ -50,7 +50,7 @@ business logic, only wiring, plus one piece of genuinely IPC-only plumbing it st
 bridging `classification/`'s centroid-rebuild scheduler to a renderer broadcast channel (see
 `classification/AGENTS.md`). `ipc/ipc.registry.ts` registers this module's own `CATEGORY_EVENTS`
 (`categor:*` — note the truncated prefix, pre-existing) plus `classification/classification.ts`'s
-`CLASSIFICATION_CATEGORY_EVENTS` (`categor:classifySession`, `categor:classifyAll`,
+`CLASSIFICATION_CATEGORY_EVENTS` (`categor:classifyAll`,
 `categor:refreshCentroids`, `categor:checkCalibrationEligibility`, `categor:calibrateMatching` —
 those call into `classification/`, not this module; they're grouped under this channel prefix
 because it groups by feature area, not by owning module).

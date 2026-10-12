@@ -399,7 +399,7 @@ window.electron = {
   // (categor:classifySession with apiType !== 'openai' or no
   // embeddingsModel). the mock's __postTurn calls this fire-and-forget after
   // every completed turn; a missing mock here would throw on every scene.
-  classifySession(_params) {
+  __classifySession(_params) {
     return Promise.resolve({ outcome: 'skipped', categoryId: null });
   },
 
@@ -634,8 +634,8 @@ window.electron = {
     const userMsg = [...msgs].reverse().find((m) => m.role === 'user');
     const aiMsg = [...msgs].reverse().find((m) => m.role === 'assistant');
     if (!userMsg) return;
-    await this.classifySession({ sessionId, userMsg: userMsg.content, aiMsg: aiMsg ? aiMsg.content : '' });
-    const title = await this.generateTitle({ userMessage: userMsg.content, aiResponse: aiMsg ? aiMsg.content : '' });
+    await this.__classifySession({ sessionId, userMsg: userMsg.content, aiMsg: aiMsg ? aiMsg.content : '' });
+    const title = await this.__generateTitle({ userMessage: userMsg.content, aiResponse: aiMsg ? aiMsg.content : '' });
     if (title && title !== 'New Chat') await this.renameSession(sessionId, title);
   },
 
@@ -984,7 +984,7 @@ window.electron = {
     this.__emitDataChanged({ domain: 'models' });
     return state;
   },
-  generateTitle(options) {
+  __generateTitle(options) {
     // Deterministic title for E2E assertions.
     return Promise.resolve('AI: ' + String(options.userMessage).slice(0, 24));
   },

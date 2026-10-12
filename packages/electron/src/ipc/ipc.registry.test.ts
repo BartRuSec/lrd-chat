@@ -12,7 +12,7 @@ import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
  * `ipc/ipc.registry.ts`'s whole production surface boils down to one call —
  * `registerAllHandlers()` — so this is the one test file for it. Three
  * concerns, one per top-level `describe` group below:
- * - AI streaming/generateTitle (the bulk of this file — real integration
+ * - AI streaming (the bulk of this file — real integration
  *   tests driving `streamText`'s actual multi-step tool loop).
  * - The categories centroid-rebuild-broadcast wiring.
  * - The embeddings `embed:downloadModel` worker-bridge wiring.
@@ -46,7 +46,6 @@ const mockMcpManager = {
   getToolCallLimits: vi.fn(),
 };
 
-const mockGenerateSessionTitle = vi.fn();
 const mockOnStatusChange = vi.fn((_listener: (pendingCount: number) => void) => () => {});
 const mockGetAllWindows = vi.fn(() => [] as Array<{ webContents: { send: ReturnType<typeof vi.fn> } }>);
 
@@ -108,15 +107,11 @@ vi.mock('../mcp/mcp.js', async (importOriginal) => {
   return { ...actual, mcpManager: mockMcpManager };
 });
 
-// `generateSessionTitle`'s own behavior (title generation, extractTitle
-// cleanup) is unit-tested directly in `sessions/sessions.titling.test.ts` —
-// this file only verifies the IPC layer delegates to it. `SESSION_EVENTS` is
+// `SESSION_EVENTS` is
 // mocked to an empty array — `registerAllHandlers` always touches it (via
 // `registerSimpleHandlers`), but no test here exercises `session:*` channels.
 vi.mock('../sessions/sessions.js', () => ({
-  generateSessionTitle: mockGenerateSessionTitle,
   SESSION_EVENTS: [],
-  SESSION_AI_EVENTS: [{ channel: 'ai:generateTitle', handler: mockGenerateSessionTitle }],
 }));
 
 // Settlement persistence + post-turn work are unit-tested in `turns/*.test.ts`;
@@ -737,17 +732,6 @@ describe('AI IPC Handlers', () => {
     expect(eventsOfType(event.sender.send, 'error')).toHaveLength(1);
     expect(mockRefreshConnectionState).toHaveBeenCalledTimes(1);
     expect(mockLogError).toHaveBeenCalledWith('AI stream failed:', expect.anything());
-  });
-
-  it('ai:generateTitle delegates to sessions.generateSessionTitle', async () => {
-    mockGenerateSessionTitle.mockResolvedValue('My Title');
-    const handler = mockIpcMain.handle.mock.calls.find((call: unknown[]) => call[0] === 'ai:generateTitle')?.[1];
-    const params = { userMessage: 'hi', aiResponse: 'hello' };
-
-    const title = await handler(fakeEvent(), params);
-
-    expect(mockGenerateSessionTitle).toHaveBeenCalledWith(params);
-    expect(title).toBe('My Title');
   });
 });
 

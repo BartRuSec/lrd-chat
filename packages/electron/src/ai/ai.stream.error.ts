@@ -3,7 +3,7 @@ import type { GenerationErrorKind } from '@lrd-chat/shared/stream';
 
 /**
  * A non-OK HTTP response from the AI endpoint. Still used by the plain HTTP
- * paths (the models/connection probes and `ai:generateTitle`) — the
+ * paths (the models/connection probes and session titling) — the
  * streaming path's HTTP layer is now owned by `@ai-sdk/openai-compatible` /
  * `@ai-sdk/anthropic`, which throw `APICallError` instead (handled below).
  * Carrying the status on the error object is what lets `toStreamError`

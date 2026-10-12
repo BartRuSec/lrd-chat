@@ -6,7 +6,7 @@ import { CENTROID_REBUILD_STATUS_CHANNEL, EMBED_DOWNLOAD_PROGRESS_CHANNEL } from
 
 import { MESSAGE_EVENTS, MESSAGE_FILE_EVENTS, MESSAGE_SESSION_EVENTS } from '../messages/messages.js';
 import { FILE_EVENTS } from '../files/files.js';
-import { SESSION_EVENTS, SESSION_AI_EVENTS } from '../sessions/sessions.js';
+import { SESSION_EVENTS } from '../sessions/sessions.js';
 import { MCP_EVENTS } from '../mcp/mcp.js';
 import { SETTINGS_EVENTS } from '../settings/settings.js';
 import { CATEGORY_EVENTS } from '../categories/categories.js';
@@ -251,7 +251,7 @@ function registerAIHandlers(): void {
     abortTurn(sessionId);
   });
 
-  registerEvents([...AI_EVENTS, ...SESSION_AI_EVENTS, ...TURN_EVENTS]);
+  registerEvents([...AI_EVENTS, ...TURN_EVENTS]);
 }
 
 /** Every channel whose module needs nothing beyond the generic loop above — no `event.sender`, no extra wiring. */

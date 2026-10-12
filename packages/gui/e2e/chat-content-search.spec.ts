@@ -14,7 +14,7 @@ const SEARCH = 'Search chats';
  * match `snippet`), so every scenario validates the same semantics the main
  * process FTS query serves.
  *
- * Title note: the mock `generateTitle` renames a session to
+ * Title note: the mock main process renames a session to
  * `'AI: ' + userMessage.slice(0, 24)` — so a content-only phrase must start
  * AFTER character 24 of the user message, and a name+content union phrase
  * must start WITHIN the first 24 characters.

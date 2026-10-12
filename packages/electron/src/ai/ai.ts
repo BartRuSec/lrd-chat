@@ -23,8 +23,7 @@ const log = createLogger('ai');
  * building and the MCP tool-call bridge are genuinely separate concerns,
  * kept private and re-exported where another module needs them.
  * `AI_EVENTS` is this module's own `ai:*` IPC channel/handler list,
- * registered by `ipc/ipc.registry.ts` alongside `sessions/sessions.ts`'s
- * `SESSION_AI_EVENTS` (`ai:generateTitle` — real implementer is `sessions/`).
+ * registered by `ipc/ipc.registry.ts`.
  */
 
 // Streaming keeps a longer inline budget than the probe/listing budget so its

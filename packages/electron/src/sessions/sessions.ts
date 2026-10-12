@@ -91,11 +91,6 @@ export { createSession, renameSession, getSession, getAllSessions, reorderSessio
 export { moveSessionToCategory };
 export { generateSessionTitle, generateHeuristicTitle };
 
-/** `ai:generateTitle`'s real implementer is this module, not `ai/ai.ts` — see `ipc/ipc.registry.ts`. */
-export const SESSION_AI_EVENTS = defineEvents([
-  { channel: 'ai:generateTitle', handler: generateSessionTitle },
-]);
-
 /** `session:create`'s positional (name, model, systemPrompt) shape → `createSession`'s object input, with a generated id. */
 export const createSessionFromInput = (name: string, model: string, systemPrompt?: string): Session =>
   createSession({ id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt || '' });

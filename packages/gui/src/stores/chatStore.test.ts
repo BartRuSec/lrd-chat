@@ -196,7 +196,6 @@ const createStreamMock = () => {
     prepareAttachments: vi.fn(async (req: PrepareAttachmentsRequest) => req.ids.map((id) => ({ id }))),
     getPathForFile: vi.fn(() => '/Users/b/Downloads/from-picker'),
     abortStream: vi.fn(),
-    generateTitle: vi.fn().mockResolvedValue('AI Title'),
     onStreamEvent: (cb: (e: StreamEnvelope) => void) => {
       eventCbs.push(cb);
       return vi.fn();

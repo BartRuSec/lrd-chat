@@ -152,7 +152,7 @@ test.describe('LRD Chat GUI E2E', () => {
     await expect(page.getByText('simulated AI response').first()).toBeVisible({ timeout: 10000 });
     await page.waitForTimeout(1000); // Allow fire-and-forget title gen to resolve
 
-    // The deferred "New Chat" session should be promoted and renamed by the mock generateTitle
+    // The deferred "New Chat" session should be promoted and renamed by the mock main process (turns.post)
     const content = await page.evaluate(() => document.body.innerText);
     expect(content).not.toContain('New Chat');
     expect(content).toContain('AI: What is the capital');

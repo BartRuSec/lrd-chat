@@ -30,8 +30,7 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
   (`'create session'`, …) that `wrapIpc` turns into `Failed to <context>: <message>`; the private
   `<fn>Channel` handlers hold only what a channel adds (the post-commit `notifyChanged`), so a
   direct/internal caller (e.g. `forkSession` calling `getSession`) still sees the plain error.
-- `SESSION_AI_EVENTS` — `ai:generateTitle`'s channel/handler pair; real implementer is this
-  module, not `ai/ai.ts`, registered by `ipc/ipc.registry.ts` (see "IPC surface" below).
+- `generateSessionTitle(params)` / `generateHeuristicTitle(userMessage)` — AI and heuristic session titles. Called by `turns/turns.post.ts` after a successful turn; there is no IPC channel for them (`ai:generateTitle` was removed once titling moved to main).
 
 `sessions.ts` directly implements `deleteSession`/`forkSession` (this module's primary lifecycle
 operations — both need transaction + cross-module composition), the two `*FromInput` IPC adapters,
@@ -54,10 +53,7 @@ shape and `ForkSessionParams` are in `sessions.types.ts`.
 place: `ipc/ipc.registry.ts`'s `registerAllHandlers`. It registers this module's own
 `SESSION_EVENTS` (`session:*`, including `session:create`/`session:fork` via the `*FromInput`
 adapters) plus `messages/messages.ts`'s `MESSAGE_SESSION_EVENTS` (`session:search` — real
-implementer is `messages/`, just grouped under this channel prefix). `SESSION_AI_EVENTS` is the
-one exception on the other side: `registerAllHandlers` registers it alongside `ai/ai.ts`'s own
-`AI_EVENTS` (see `ai/AGENTS.md`'s IPC surface note) — the channel groups by feature area (title
-generation is user-visible as part of the AI flow), not by owning module.
+implementer is `messages/`, just grouped under this channel prefix).
 
 ## Invariants / business rules
 - `messages_fts` has no FK to `messages`/`sessions`, so `deleteSession` clears it explicitly, in
@@ -100,7 +96,6 @@ generation is user-visible as part of the AI flow), not by owning module.
   `unfoldSessionFromCategoryCentroid`, `centroidRebuildScheduler`, `sessionEmbeddingText`,
   `withE5Prefix` — the single classification entry point, not its private siblings), `ai/ai.ts`
   (`generateCompletion`, via `sessions.titling.ts`).
-- Called by: `ipc/ipc.registry.ts` (`SESSION_EVENTS`/`SESSION_AI_EVENTS` — every `session:*` channel
-   and `ai:generateTitle`).
+- Called by: `ipc/ipc.registry.ts` (`SESSION_EVENTS` — every `session:*` channel) and `turns/turns.post.ts` (`generateSessionTitle`/`generateHeuristicTitle`).
 - Exceptions to "logic-to-logic only": the one documented above (classification's
   `setSessionCategoryRow` write).

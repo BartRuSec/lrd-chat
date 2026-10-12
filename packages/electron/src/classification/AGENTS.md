@@ -35,9 +35,10 @@ from the user's own data. Table-less: no `classification.data.ts` (it owns no ta
 - `CLASSIFICATION_CATEGORY_EVENTS` — this module's `categor:*` IPC channel/handler list,
   registered by `ipc/ipc.registry.ts` (see "IPC surface" below). Failure contract per entry: `classifyAll`
   (`'classify sessions'`) and `calibrateMatching` (`'calibrate matching'`) declare an `errorContext`
-  and reject via `wrapIpc`; `classifySession`/`refreshCentroids` are background fire-and-forget
-  channels that never reject — they log the error and resolve (`skipped` / void), so they declare no
-  `errorContext`. (An embeddings timeout in `classifyAllSessions` is reported as the skipped batch
+  and reject via `wrapIpc`; `refreshCentroids` is a background fire-and-forget channel that never
+  rejects — it logs the error and resolves, so it declares no `errorContext`. `classifySession` has no
+  channel: `turns/turns.post.ts` calls it directly after a successful turn, and it never throws
+  (`skipped` on any failure). (An embeddings timeout in `classifyAllSessions` is reported as the skipped batch
   `{ checked, assigned: 0 }` instead of rejecting.)
 
 `classification.ts` directly implements `classifySession`/`classifyAllSessions`/
@@ -52,7 +53,7 @@ see the read/write exceptions below.
 `ipc/` is a dumb registration loop — it owns no business logic, only wiring. `ipc/ipc.registry.ts`
 registers this module's own `CLASSIFICATION_CATEGORY_EVENTS` under the `categor:*` prefix (not
 `classification:*` — the channel groups by feature area, not by owning module):
-`categor:classifySession`, `categor:classifyAll`, `categor:refreshCentroids`,
+`categor:classifyAll`, `categor:refreshCentroids`,
 `categor:checkCalibrationEligibility`, `categor:calibrateMatching`.
 
 ## Invariants / business rules

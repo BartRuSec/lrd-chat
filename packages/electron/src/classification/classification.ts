@@ -205,9 +205,9 @@ export { sessionEmbeddingText, withE5Prefix } from './classification.classifier.
 export { checkCalibrationEligibility, runCalibration };
 
 export const CLASSIFICATION_CATEGORY_EVENTS = defineEvents([
-  // Background channels that swallow-and-log (`classifySession`, `refreshCentroids`) take no
-  // `errorContext` — they never reject. The user-initiated ones reject with `Failed to <context>`.
-  { channel: 'categor:classifySession', handler: classifySession },
+  // Background channels that swallow-and-log (`refreshCentroids`) take no `errorContext` — they
+  // never reject. The user-initiated ones reject with `Failed to <context>`. Per-turn
+  // classification (`classifySession`) has no channel: `turns/` calls it directly.
   { channel: 'categor:classifyAll', handler: classifyAllSessions, errorContext: 'classify sessions' },
   { channel: 'categor:checkCalibrationEligibility', handler: checkCalibrationEligibility },
   { channel: 'categor:calibrateMatching', handler: calibrateMatching, errorContext: 'calibrate matching' },

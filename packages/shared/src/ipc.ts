@@ -7,7 +7,6 @@ import type {
   CategoryContentInput,
   ChatMessage,
   ClassifyAllResult,
-  ClassifySessionResult,
   ConnectionState,
   EndpointCheckResult,
   FileData,
@@ -45,7 +44,7 @@ import type { PreparedTool, TurnState } from './turn.js';
  * Error contract: an invoke handler REJECTS on failure (the renderer toasts)
  * with a user-facing `Failed to X: …` message owned by its module. The only
  * deliberate swallowers are background channels the GUI fires and forgets
- * (`categor:classifySession`): they log and resolve with a `skipped` result.
+ * (`categor:refreshCentroids`): they log and resolve.
  */
 export interface IpcInvokeMap {
   // sessions
@@ -69,10 +68,6 @@ export interface IpcInvokeMap {
   'categor:reorder': { args: [orderedIds: string[]]; result: void };
   'categor:setCollapsed': { args: [id: string, collapsed: boolean]; result: void };
   'categor:setContent': { args: [id: string, content: CategoryContentInput]; result: Category };
-  'categor:classifySession': {
-    args: [params: { sessionId: string; userMsg: string; aiMsg: string }];
-    result: ClassifySessionResult;
-  };
   'categor:classifyAll': { args: [limit?: number]; result: ClassifyAllResult };
   'categor:checkCalibrationEligibility': { args: []; result: CalibrationEligibility };
   'categor:calibrateMatching': { args: []; result: CalibrationOutcome };
@@ -101,7 +96,6 @@ export interface IpcInvokeMap {
   /** Snapshots of the generations still running in the main process — a (re)opened window rehydrates from these. */
   'turns:getActive': { args: []; result: TurnState[] };
   // ai
-  'ai:generateTitle': { args: [params: { userMessage: string; aiResponse: string }]; result: string };
   'ai:testConnection': {
     args: [params: { apiEndpoint: string; apiKey?: string; apiType?: ApiType }];
     result: EndpointCheckResult;

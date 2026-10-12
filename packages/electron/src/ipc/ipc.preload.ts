@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Session, Category, CategoryContentInput, ClassifyAllResult, ClassifySessionResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState, RendererLogEntry } from '../types.js';
+import type { Session, Category, CategoryContentInput, ClassifyAllResult, Message, EndpointCheckResult, ChatMessage, AttachmentMeta, ApiType, SessionSearchHit, LocalEmbeddingModelStatus, EmbedDownloadProgress, CalibrationEligibility, CalibrationOutcome, ConnectionState, RendererLogEntry } from '../types.js';
 import type { AppSettings, SettingsSnapshot } from '../settings/settings.types.js';
 import type { McpServerView, McpServerStatus, NewMcpServerInput } from '../types.js';
 import type { PreparedTool, TurnState } from '@lrd-chat/shared/turn';
@@ -57,10 +57,6 @@ const lrdChatApi = {
     invoke('categor:setCollapsed', id, collapsed),
   setCategoryContent: (id: string, content: CategoryContentInput): Promise<Category> =>
     invoke('categor:setContent', id, content),
-  classifySession: (
-    params: { sessionId: string; userMsg: string; aiMsg: string },
-  ): Promise<ClassifySessionResult> =>
-    invoke('categor:classifySession', params),
   classifyAll: (limit?: number): Promise<ClassifyAllResult> =>
     invoke('categor:classifyAll', limit),
   checkCalibrationEligibility: (): Promise<CalibrationEligibility> =>
@@ -159,11 +155,6 @@ const lrdChatApi = {
   // The main process reads its OWN apiEndpoint/apiKey/apiType from the
   // settings store (testConnection below is the one explicit-param call: it
   // probes unsaved draft values from the Settings panel).
-  generateTitle: (params: {
-    userMessage: string;
-    aiResponse: string;
-  }): Promise<string> =>
-    invoke('ai:generateTitle', params),
   getActiveTurns: (): Promise<TurnState[]> => invoke('turns:getActive'),
   testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>
     invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
