@@ -18,6 +18,7 @@ import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import type { ApiType, EndpointCheckResult } from '../../types';
 import { formatEndpointError } from '../../utils/endpoint';
 import SettingsSection from '../atoms/SettingsSection';
+import InfoTooltip from '../atoms/InfoTooltip';
 
 interface ConnectionSettingsSectionProps {
   localEndpoint: string;
@@ -29,6 +30,9 @@ interface ConnectionSettingsSectionProps {
   localApiKey: string;
   onApiKeyChange: (value: string) => void;
   onApiKeyBlur: () => void;
+  localFirstChunkTimeout: string;
+  onFirstChunkTimeoutChange: (value: string) => void;
+  onFirstChunkTimeoutBlur: () => void;
   isTesting: boolean;
   onTest: () => void;
   lastCheck: EndpointCheckResult | null;
@@ -49,6 +53,9 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   localApiKey,
   onApiKeyChange,
   onApiKeyBlur,
+  localFirstChunkTimeout,
+  onFirstChunkTimeoutChange,
+  onFirstChunkTimeoutBlur,
   isTesting,
   onTest,
   lastCheck,
@@ -59,20 +66,24 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
 
   return (
   <SettingsSection title="Connection">
-    <TextField
-      fullWidth
-      label="API Endpoint"
-      id="api-endpoint"
-      value={localEndpoint}
-      onChange={(e) => onEndpointChange(e.target.value)}
-      onBlur={() => onEndpointBlur()}
-      variant="outlined"
-      size="small"
-      sx={{ mb: 2 }}
-      aria-describedby="api-endpoint-help"
-      error={endpointError}
-      helperText={endpointError ? formatEndpointError('invalid-url') : 'e.g. http://localhost:8000/v1'}
-    />
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
+      <TextField
+        fullWidth
+        label="API Endpoint"
+        id="api-endpoint"
+        value={localEndpoint}
+        onChange={(e) => onEndpointChange(e.target.value)}
+        onBlur={() => onEndpointBlur()}
+        variant="outlined"
+        size="small"
+        aria-describedby="api-endpoint-help"
+        error={endpointError}
+        helperText={endpointError ? formatEndpointError('invalid-url') : undefined}
+      />
+      <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
+        <InfoTooltip title="Base URL of the OpenAI- or Anthropic-compatible backend, e.g. http://localhost:8000/v1" />
+      </Box>
+    </Box>
 
     <FormControl fullWidth size="small" sx={{ mb: 2 }}>
       <InputLabel id="api-type-label">API type</InputLabel>
@@ -88,38 +99,57 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
         <MenuItem value="anthropic">Anthropic</MenuItem>
       </Select>
     </FormControl>
-    <TextField
-      fullWidth
-      label="API Key"
-      id="api-key"
-      value={localApiKey}
-      onChange={(e) => onApiKeyChange(e.target.value)}
-      onBlur={() => onApiKeyBlur()}
-      variant="outlined"
-      size="small"
-      inputProps={{
-        type: showApiKey ? 'text' : 'password',
-        autoComplete: 'off',
-        spellCheck: false,
-      }}
-      InputProps={{
-        endAdornment: (
-          <InputAdornment position="end">
-            <IconButton
-              aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-              onClick={() => setShowApiKey((prev) => !prev)}
-              edge="end"
-              size="small"
-            >
-              {showApiKey ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-            </IconButton>
-          </InputAdornment>
-        ),
-      }}
-      sx={{ mb: 2 }}
-      aria-describedby="api-key-help"
-      helperText="Encrypted in your OS keychain; never shown or logged."
-    />
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
+      <TextField
+        fullWidth
+        label="API Key"
+        id="api-key"
+        value={localApiKey}
+        onChange={(e) => onApiKeyChange(e.target.value)}
+        onBlur={() => onApiKeyBlur()}
+        variant="outlined"
+        size="small"
+        inputProps={{
+          type: showApiKey ? 'text' : 'password',
+          autoComplete: 'off',
+          spellCheck: false,
+        }}
+        InputProps={{
+          endAdornment: (
+            <InputAdornment position="end">
+              <IconButton
+                aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+                onClick={() => setShowApiKey((prev) => !prev)}
+                edge="end"
+                size="small"
+              >
+                {showApiKey ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+              </IconButton>
+            </InputAdornment>
+          ),
+        }}
+        aria-describedby="api-key-help"
+      />
+      <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
+        <InfoTooltip title="Encrypted in your OS keychain; never shown or logged." />
+      </Box>
+    </Box>
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
+      <TextField
+        fullWidth
+        label="Response timeout (seconds)"
+        id="first-chunk-timeout"
+        value={localFirstChunkTimeout}
+        onChange={(e) => onFirstChunkTimeoutChange(e.target.value)}
+        onBlur={() => onFirstChunkTimeoutBlur()}
+        variant="outlined"
+        size="small"
+        inputProps={{ inputMode: 'numeric' }}
+      />
+      <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
+        <InfoTooltip title="How long to wait for the model to start answering before the turn fails. Local models read the whole conversation first, which can take minutes on long chats." />
+      </Box>
+    </Box>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
       <Button
         variant="outlined"

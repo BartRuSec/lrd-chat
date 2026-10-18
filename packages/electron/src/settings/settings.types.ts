@@ -1,6 +1,7 @@
 import {
   DEFAULT_API_ENDPOINT,
   DEFAULT_API_TYPE,
+  DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS,
   DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
   EMBEDDING_MATCH_FLOOR,
   EMBEDDING_MATCH_MARGIN,
@@ -29,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maxTokens: 4096,
   selectedModel: '',
   apiType: DEFAULT_API_TYPE,
+  firstChunkTimeoutSeconds: DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS,
   exposeAttachmentPaths: true,
   reasoningControlEnabled: false,
   reasoningEnabled: true,

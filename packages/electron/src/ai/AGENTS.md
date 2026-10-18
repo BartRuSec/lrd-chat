@@ -91,9 +91,13 @@ for the ones it does NOT — the two cannot overlap, hence no double-emit.
   model can retry. `ai.mcp.tools.ts`'s `execute`-time rejection is a safety net only, for calls a
   model batches in parallel within one step (which `prepareStep` cannot see coming until the next
   step).
-- `runStreamTurn`'s `timeout: { firstChunkMs }` bounds only how long it waits for the backend to
+- `runStreamTurn`'s `timeout: { firstChunkMs }` (from the `firstChunkTimeoutSeconds` setting, default
+  `DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS` = 300) bounds only how long it waits for the backend to
   start responding — never combine a whole-turn duration cap into `abortSignal`; that would silently
   kill any answer that takes longer than the budget to finish streaming, with no `done`/`error` sent.
+  The SDK reports the timeout as an `abort` stream part indistinguishable from a user Stop, so
+  `runStreamTurn` checks its OWN controller: not aborted → `FirstChunkTimeoutError` → `error` event
+  `kind: 'timeout'` (toast + `⚠ Generation failed`), never a silent `⏹ Generation stopped`.
 - Anthropic rejects a custom `temperature`/`top_p` once extended thinking is explicitly enabled —
   `runStreamTurn` forces `temperature: 1` whenever `apiType === 'anthropic' && reasoningEnabled === true`.
 - **The connection state is main-owned; the renderer is a read-only observer.** The state (and the

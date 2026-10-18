@@ -191,6 +191,20 @@ describe('settings (main-process owner)', () => {
     });
   });
 
+  describe('firstChunkTimeoutSeconds', () => {
+    it('rejects values that are not an integer in [1, 3600]', () => {
+      expect(() => updateSettings({ firstChunkTimeoutSeconds: 0 })).toThrow('Invalid firstChunkTimeoutSeconds');
+      expect(() => updateSettings({ firstChunkTimeoutSeconds: 1.5 })).toThrow('Invalid firstChunkTimeoutSeconds');
+      expect(() => updateSettings({ firstChunkTimeoutSeconds: 3601 })).toThrow('Invalid firstChunkTimeoutSeconds');
+    });
+
+    it('defaults to 300 and persists a valid write', () => {
+      expect(getSettings().firstChunkTimeoutSeconds).toBe(300);
+      updateSettings({ firstChunkTimeoutSeconds: 900 });
+      expect(getSettings().firstChunkTimeoutSeconds).toBe(900);
+    });
+  });
+
   describe('resetSettings', () => {
     it('restores defaults and clears the stored key', () => {
       fs.writeFileSync(apiKeyFile(), Buffer.from('enc:secret'));

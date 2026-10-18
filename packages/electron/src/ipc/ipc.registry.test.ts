@@ -191,6 +191,7 @@ const mockSettings = {
   selectedModel: 'test-model',
   apiKey: undefined as string | undefined,
   apiType: 'openai' as 'openai' | 'anthropic',
+  firstChunkTimeoutSeconds: undefined as number | undefined,
 };
 
 // `getSettings` can be made to throw — to exercise the `ai:stream` handler's
@@ -216,6 +217,7 @@ const resetMockSettings = () => {
   mockSettings.selectedModel = 'test-model';
   mockSettings.apiKey = undefined;
   mockSettings.apiType = 'openai';
+  mockSettings.firstChunkTimeoutSeconds = undefined;
 };
 
 vi.stubGlobal('fetch', vi.fn());
@@ -457,12 +459,22 @@ describe('AI IPC Handlers', () => {
 
     expect(streamTextSpy).toHaveBeenCalledTimes(1);
     const options = streamTextSpy.mock.calls[0][0];
-    expect(options.timeout).toEqual({ firstChunkMs: 60000 });
+    // Default response timeout is 300s (DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS).
+    expect(options.timeout).toEqual({ firstChunkMs: 300000 });
     expect(options.abortSignal).toBeInstanceOf(AbortSignal);
     // Never pre-aborted by construction (e.g. an already-expired combined
     // timeout signal) — the existing "abort mid-round"/"abort during a tool
     // call" tests separately cover that a user Stop DOES abort this signal.
     expect(options.abortSignal.aborted).toBe(false);
+  });
+
+  it('takes the firstChunkMs timeout from the firstChunkTimeoutSeconds setting', async () => {
+    mockSettings.firstChunkTimeoutSeconds = 90;
+    currentOpenAIModel = modelWithRounds([round([...textDelta('Hi'), finish()])]);
+    const handler = getStreamHandler();
+    await handler(fakeEvent(), { sessionId: 's-timeout', turnId: 't1', messages: [{ role: 'user', content: 'Hi' }] });
+
+    expect(streamTextSpy.mock.calls[0][0].timeout).toEqual({ firstChunkMs: 90000 });
   });
 
   it('separates reasoning from content (thinking-start/end around the reasoning phase)', async () => {

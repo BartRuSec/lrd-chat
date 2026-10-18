@@ -1,5 +1,14 @@
 export const DEFAULT_API_ENDPOINT = 'http://localhost:8000/v1';
 export const FETCH_TIMEOUT = 15000;
+/**
+ * Default time (seconds) a streaming turn waits for the backend's first
+ * content chunk of each step. Generous because a local backend processes the
+ * whole prompt before it emits anything, which takes minutes on a long
+ * conversation. User-editable (`AppSettings.firstChunkTimeoutSeconds`).
+ */
+export const DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS = 300;
+/** Upper bound accepted for `firstChunkTimeoutSeconds` (one hour). */
+export const MAX_FIRST_CHUNK_TIMEOUT_SECONDS = 3600;
 
 /** Default API type — OpenAI-compatible is fully backward compatible. */
 export const DEFAULT_API_TYPE = 'openai' as const;

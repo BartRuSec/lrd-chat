@@ -22,6 +22,8 @@ const KIND_MESSAGES: Record<GenerationErrorKind, string> = {
   'rate-limited': 'Rate limit exceeded. Please wait and try again.',
   unreachable: 'AI server is not running. Start it and check the endpoint.',
   'no-response': 'The server returned no response.',
+  timeout:
+    'The AI server did not start responding in time. Raise the response timeout in Settings → Connection, or shorten the conversation.',
   'empty-messages': 'There are no messages to send.',
   'no-model': 'No model selected. Choose a model and try again.',
   aborted: 'Generation stopped.',

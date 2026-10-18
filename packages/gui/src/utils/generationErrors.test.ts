@@ -12,6 +12,10 @@ describe('formatGenerationError', () => {
     expect(formatGenerationError('empty-messages')).toBe('There are no messages to send.');
   });
 
+  it('explains a response timeout and points to the setting', () => {
+    expect(formatGenerationError('timeout')).toContain('Settings → Connection');
+  });
+
   it('falls back to the generic message for an unknown kind', () => {
     // The kind crosses IPC, so a newer main process could send one this
     // build does not know about.

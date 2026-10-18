@@ -149,7 +149,7 @@ When you switch sessions during AI generation:
 
 Click the **gear icon** (⚙) in the top navigation bar — next to the model selector — to open the Settings dialog. Close it with the **X** button, the **Escape** key, or by clicking outside.
 
-The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Attachments**, **Connection** (API endpoint, API type, API key, Test connection), **Generation** (system prompt, temperature, max tokens, context window), and **Appearance** (color skin). Each field carries its own label inside its card.
+The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Attachments**, **Connection** (API endpoint, API type, API key, response timeout, Test connection), **Generation** (system prompt, temperature, max tokens, context window), and **Appearance** (color skin). Each field carries its own label inside its card.
 
 ### Configuration Options
 
@@ -162,6 +162,7 @@ The Settings dialog is organized into bordered **section cards**: **MCP Servers*
 | System Prompt | Instructions for the AI | "You are a helpful assistant. Respond in the same language as the user." |
 | Temperature | Randomness (0.0–1.0) | 0.7 |
 | Max Tokens | Maximum response length | 4096 |
+| Response timeout | Seconds to wait for the model to start answering before the turn fails with a timeout error. Local models read the whole conversation first, which can take minutes on long chats | 300 |
 | Context Window | How many tokens your model can hold. Backends do not report this, so set it to match your model — leaving it at the default wastes most of a large-context model's capacity | 8192 |
 
 ### Attachments

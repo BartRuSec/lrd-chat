@@ -29,6 +29,19 @@ export class NoResponseBodyError extends Error {
   }
 }
 
+/**
+ * Raised when the backend produced no content chunk within the configured
+ * response timeout. The SDK tears the call down with an abort that looks the
+ * same as a user Stop, so `runStreamTurn` tells them apart by whether OUR
+ * controller was aborted.
+ */
+export class FirstChunkTimeoutError extends Error {
+  constructor(seconds: number) {
+    super(`No response from the AI endpoint within ${seconds}s`);
+    this.name = 'FirstChunkTimeoutError';
+  }
+}
+
 /** Raised when there is nothing to send. */
 export class EmptyMessagesError extends Error {
   constructor() {
@@ -78,6 +91,7 @@ export const toStreamError = (error: unknown): { kind: GenerationErrorKind; stat
     const kind = error.statusCode !== undefined ? (STATUS_KINDS[error.statusCode] ?? 'other') : 'other';
     return { kind, status: error.statusCode, raw };
   }
+  if (error instanceof FirstChunkTimeoutError) return { kind: 'timeout', raw };
   if (error instanceof NoResponseBodyError) return { kind: 'no-response', raw };
   if (error instanceof EmptyMessagesError) return { kind: 'empty-messages', raw };
   if (error instanceof NoModelSelectedError) return { kind: 'no-model', raw };

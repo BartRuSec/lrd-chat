@@ -2,10 +2,10 @@ import { defineEvents } from '@lrd-chat/shared/ipc';
 import { streamText, stepCountIs, isLoopFinished } from 'ai';
 import type { ChatMessage, ApiType } from '../types.js';
 import type { StreamEnvelope } from '@lrd-chat/shared/stream';
-import { DEFAULT_API_TYPE } from '@lrd-chat/shared/constants';
+import { DEFAULT_API_TYPE, DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS } from '@lrd-chat/shared/constants';
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './ai.mcp.tools.js';
-import { EmptyMessagesError, toStreamError } from './ai.stream.error.js';
+import { EmptyMessagesError, FirstChunkTimeoutError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
@@ -25,10 +25,6 @@ const log = createLogger('ai');
  * `AI_EVENTS` is this module's own `ai:*` IPC channel/handler list,
  * registered by `ipc/ipc.registry.ts`.
  */
-
-// Streaming keeps a longer inline budget than the probe/listing budget so its
-// behavior is unchanged by introducing FETCH_TIMEOUT (15s) for the latter.
-const STREAM_FETCH_TIMEOUT = 60000;
 
 const activeTurns: Map<string, ActiveTurn> = new Map();
 
@@ -69,7 +65,8 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
   const { sessionId, turnId, messages, reasoningEnabled } = params;
   // Connection/generation settings are main-process-owned — read them from
   // the settings store here, not per-call from the renderer.
-  const { apiEndpoint, temperature, maxTokens, selectedModel: model, apiKey, apiType } = getSettings();
+  const { apiEndpoint, temperature, maxTokens, selectedModel: model, apiKey, apiType, firstChunkTimeoutSeconds } = getSettings();
+  const firstChunkSeconds = firstChunkTimeoutSeconds ?? DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS;
   // Type guard: a missing/legacy value defaults to openai (backward compat).
   const type: ApiType = apiType || DEFAULT_API_TYPE;
   // Round = step index, bumped on the stream's `start-step` part — same
@@ -160,8 +157,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
       maxOutputTokens: maxTokens ?? 4096,
       providerOptions: buildReasoningProviderOptions(type, reasoningEnabled, maxTokens ?? 4096),
       abortSignal: fetchAbortController.signal,
-      // `firstChunkMs` is the correct analogue of the old
-      // `fetchWithTimeout(..., STREAM_FETCH_TIMEOUT)`: it only bounds how
+      // `firstChunkMs` (the user-editable response timeout) only bounds how
       // long we wait for the backend to start responding at all. A bare
       // `AbortSignal.timeout(...)` combined into `abortSignal` (tried
       // first) is WRONG here — it caps the WHOLE multi-round turn's total
@@ -170,7 +166,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
       // spins on "Generating..." forever). `totalMs`/`stepMs`/`chunkMs` are
       // deliberately left unset — nothing should cap an in-progress stream
       // that is still receiving tokens.
-      timeout: { firstChunkMs: STREAM_FETCH_TIMEOUT },
+      timeout: { firstChunkMs: firstChunkSeconds * 1000 },
     });
 
     for await (const part of result.fullStream) {
@@ -189,9 +185,11 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
           emit({ type: 'text-delta', text: part.text });
           break;
         case 'abort':
-          // A user Stop (or the inline timeout) tore the call down — the
-          // `turns/` settles an abort itself (persists the partial answer and
-          // announces `settled`), so nothing more is sent from here.
+          // A user Stop tore the call down — `turns/` settles an abort itself
+          // (persists the partial answer and announces `settled`), so nothing
+          // more is sent from here. Without our own controller being aborted
+          // it was the response timeout: report it as a failure, not a Stop.
+          if (!fetchAbortController.signal.aborted) throw new FirstChunkTimeoutError(firstChunkSeconds);
           return;
         case 'error':
           throw part.error;

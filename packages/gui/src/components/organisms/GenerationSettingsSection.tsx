@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Button, TextField, Typography, Slider } from '@mui/material';
+import { Box, Button, TextField, Typography, Slider } from '@mui/material';
 import SettingsSection from '../atoms/SettingsSection';
+import InfoTooltip from '../atoms/InfoTooltip';
 import SystemPromptDialog from './SystemPromptDialog';
 
 interface GenerationSettingsSectionProps {
@@ -81,19 +82,22 @@ const GenerationSettingsSection: React.FC<GenerationSettingsSectionProps> = ({
         helperText={maxTokensError ? 'Enter a whole number of 1 or more' : undefined}
       />
 
-      <TextField
-        fullWidth
-        label="Context Window (tokens)"
-        id="context-tokens"
-        value={localContextTokens}
-        onChange={(e) => onContextTokensChange(e.target.value)}
-        onBlur={() => onBlur()}
-        variant="outlined"
-        size="small"
-        inputProps={{ inputMode: 'numeric' }}
-        sx={{ mb: 2 }}
-        helperText="The model's context size. The backend does not report it, so set it here to avoid wasting context."
-      />
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
+        <TextField
+          fullWidth
+          label="Context Window (tokens)"
+          id="context-tokens"
+          value={localContextTokens}
+          onChange={(e) => onContextTokensChange(e.target.value)}
+          onBlur={() => onBlur()}
+          variant="outlined"
+          size="small"
+          inputProps={{ inputMode: 'numeric' }}
+        />
+        <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
+          <InfoTooltip title="The model's context size. The backend does not report it, so set it here to avoid wasting context." />
+        </Box>
+      </Box>
     </SettingsSection>
   );
 };

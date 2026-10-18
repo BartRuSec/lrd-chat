@@ -13,6 +13,9 @@ const makeProps = () => ({
   localApiKey: 'key',
   onApiKeyChange: vi.fn(),
   onApiKeyBlur: vi.fn(),
+  localFirstChunkTimeout: '300',
+  onFirstChunkTimeoutChange: vi.fn(),
+  onFirstChunkTimeoutBlur: vi.fn(),
   isTesting: false,
   onTest: vi.fn(),
   lastCheck: null as EndpointCheckResult | null,
@@ -40,6 +43,17 @@ describe('ConnectionSettingsSection', () => {
     expect(props.onApiKeyBlur).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     expect(props.onTest).toHaveBeenCalled();
+  });
+
+  it('edits the response timeout and saves on blur', () => {
+    const props = makeProps();
+    render(<ConnectionSettingsSection {...props} />);
+    const field = screen.getByLabelText('Response timeout (seconds)');
+    expect(field).toHaveValue('300');
+    fireEvent.change(field, { target: { value: '600' } });
+    expect(props.onFirstChunkTimeoutChange).toHaveBeenCalledWith('600');
+    fireEvent.blur(field);
+    expect(props.onFirstChunkTimeoutBlur).toHaveBeenCalled();
   });
 
   it('toggles the API key field between masked and plain text', () => {

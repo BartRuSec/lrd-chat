@@ -12,7 +12,14 @@ import type { EndpointCheckResult, ApiType, EmbeddingsProvider, SettingsSnapshot
 import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
-import { DEFAULT_API_ENDPOINT, DEFAULT_LOCAL_EMBEDDING_MODEL_ID, EMBEDDING_MATCH_FLOOR, EMBEDDING_MATCH_MARGIN } from '@lrd-chat/shared/constants';
+import {
+  DEFAULT_API_ENDPOINT,
+  DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS,
+  DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
+  EMBEDDING_MATCH_FLOOR,
+  EMBEDDING_MATCH_MARGIN,
+  MAX_FIRST_CHUNK_TIMEOUT_SECONDS,
+} from '@lrd-chat/shared/constants';
 import { DEFAULT_CONTEXT_TOKENS } from '../../utils/messageWindow';
 import McpServersSection from './McpServersSection';
 import AdvancedSettingsSection from './AdvancedSettingsSection';
@@ -71,6 +78,7 @@ const SettingsPanelBody: React.FC<{
     temperature,
     maxTokens,
     contextTokens,
+    firstChunkTimeoutSeconds,
     apiType,
     embeddingsProvider,
     localEmbeddingsModelId,
@@ -112,6 +120,9 @@ const SettingsPanelBody: React.FC<{
   // (a numeric state would snap an emptied field back to 0).
   const [localMaxTokens, setLocalMaxTokens] = useState(String(maxTokens));
   const [localContextTokens, setLocalContextTokens] = useState(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
+  const [localFirstChunkTimeout, setLocalFirstChunkTimeout] = useState(
+    String(firstChunkTimeoutSeconds ?? DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS),
+  );
   const [isTesting, setIsTesting] = useState(false);
   const [lastCheck, setLastCheck] = useState<EndpointCheckResult | null>(null);
   // `EmbeddingsSettingsSection` buffers its threshold/margin fields as local text (so a mid-edit
@@ -225,6 +236,13 @@ const SettingsPanelBody: React.FC<{
     } else {
       setLocalContextTokens(String(contextTokens ?? DEFAULT_CONTEXT_TOKENS));
     }
+    // Same snap-back rule as contextTokens for the response timeout.
+    const timeoutSeconds = Number(localFirstChunkTimeout);
+    if (Number.isInteger(timeoutSeconds) && timeoutSeconds >= 1 && timeoutSeconds <= MAX_FIRST_CHUNK_TIMEOUT_SECONDS) {
+      await updateSetting('firstChunkTimeoutSeconds', timeoutSeconds);
+    } else {
+      setLocalFirstChunkTimeout(String(firstChunkTimeoutSeconds ?? DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS));
+    }
     // selectedModel is already persisted through the store — no action needed.
     return true;
   };
@@ -262,6 +280,7 @@ const SettingsPanelBody: React.FC<{
     setLocalSystemPrompt(DEFAULT_SYSTEM_PROMPT);
     setLocalMaxTokens('4096');
     setLocalContextTokens(String(DEFAULT_CONTEXT_TOKENS));
+    setLocalFirstChunkTimeout(String(DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS));
     setLastCheck(null);
     setFieldErrors({ endpoint: false, maxTokens: false });
     setEmbeddingsSectionKey((k) => k + 1);
@@ -295,6 +314,9 @@ const SettingsPanelBody: React.FC<{
         localApiKey={localApiKey}
         onApiKeyChange={setLocalApiKey}
         onApiKeyBlur={handleSaveOnBlur}
+        localFirstChunkTimeout={localFirstChunkTimeout}
+        onFirstChunkTimeoutChange={(v) => setLocalFirstChunkTimeout(toDigits(v))}
+        onFirstChunkTimeoutBlur={handleSaveOnBlur}
         isTesting={isTesting}
         onTest={() => void handleTest()}
         lastCheck={lastCheck}

@@ -1,4 +1,5 @@
 import { defineEvents } from '@lrd-chat/shared/ipc';
+import { MAX_FIRST_CHUNK_TIMEOUT_SECONDS } from '@lrd-chat/shared/constants';
 import { safeStorage } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -113,6 +114,7 @@ const SETTING_KEYS: ReadonlyArray<keyof AppSettings> = [
   'selectedModel',
   'apiType',
   'contextTokens',
+  'firstChunkTimeoutSeconds',
   'exposeAttachmentPaths',
   'reasoningControlEnabled',
   'reasoningEnabled',
@@ -172,6 +174,18 @@ const validateSettingsWrite = (partial: Partial<AppSettings>): void => {
       case 'contextTokens':
         if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
           throw new Error('Invalid contextTokens: must be an integer >= 1');
+        }
+        break;
+      case 'firstChunkTimeoutSeconds':
+        if (
+          typeof value !== 'number' ||
+          !Number.isInteger(value) ||
+          value < 1 ||
+          value > MAX_FIRST_CHUNK_TIMEOUT_SECONDS
+        ) {
+          throw new Error(
+            `Invalid firstChunkTimeoutSeconds: must be an integer in [1, ${MAX_FIRST_CHUNK_TIMEOUT_SECONDS}]`,
+          );
         }
         break;
       case 'embeddingsMatchThreshold':

@@ -104,6 +104,7 @@ no-op, so nothing touches `ai/` until `main.ts` wires it (F4.2c).
 - `updateSettings` validates type + range of every whitelisted field before
   writing (F3.4): temperature ∈ [0,2], maxTokens integer ∈ [1,1 000 000],
   apiEndpoint valid http(s) URL, contextTokens integer ≥ 1,
+  firstChunkTimeoutSeconds integer ∈ [1,3600] (default 300 — the response timeout `ai/` applies),
   embeddingsMatchThreshold/Margin ∈ [0,1], apiType ∈ {openai,anthropic},
   embeddingsProvider ∈ {local,api}, booleans are booleans, strings are
   strings. A violation throws before any write (neither `settings.json` nor

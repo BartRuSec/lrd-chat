@@ -24,6 +24,11 @@ export interface AppSettings {
    * silently wastes most of a large-context model. Unset → DEFAULT_CONTEXT_TOKENS.
    */
   contextTokens?: number;
+  /**
+   * Seconds a turn waits for the backend's first content chunk (per step)
+   * before it fails with a timeout error. Unset → DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS.
+   */
+  firstChunkTimeoutSeconds?: number;
   /** Tell the model where an attached file is on disk. */
   exposeAttachmentPaths?: boolean;
   /** Whether the composer shows a per-message reasoning on/off toggle. No model-capability detection — sent regardless and ignored by models that don't reason. */

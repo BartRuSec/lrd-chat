@@ -27,6 +27,7 @@ export type GenerationErrorKind =
   | 'rate-limited'
   | 'unreachable'
   | 'no-response'
+  | 'timeout'
   | 'empty-messages'
   | 'no-model'
   | 'aborted'
