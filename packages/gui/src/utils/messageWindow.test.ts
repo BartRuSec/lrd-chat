@@ -9,6 +9,7 @@ import {
   fitMessageToBudget,
   DEFAULT_CONTEXT_TOKENS,
   MIN_INPUT_BUDGET,
+  SAFETY_BUFFER_TOKENS,
 } from './messageWindow';
 import { IMAGE_TOKEN_ESTIMATE } from './contentParts';
 import type { ChatMessage } from '../types';
@@ -55,9 +56,9 @@ describe('estimateContentTokens', () => {
 });
 
 describe('computeInputBudget', () => {
-  it('subtracts min(maxOutput, ctx/2) from ctx', () => {
-    expect(computeInputBudget(8192, 4096)).toBe(4096);
-    expect(computeInputBudget(8192, 2048)).toBe(6144);
+  it('subtracts min(maxOutput, ctx/2) and the safety buffer from ctx', () => {
+    expect(computeInputBudget(8192, 4096)).toBe(4096 - SAFETY_BUFFER_TOKENS);
+    expect(computeInputBudget(8192, 2048)).toBe(6144 - SAFETY_BUFFER_TOKENS);
   });
   it('floors at min(MIN_INPUT_BUDGET, ctx)', () => {
     expect(computeInputBudget(1000, 99999)).toBe(Math.max(1000 - Math.min(99999, 500), Math.min(1024, 1000)));
@@ -113,11 +114,11 @@ describe('buildContextWindow', () => {
       { role: 'assistant', content: longMsg },
       { role: 'user', content: 'new' },          // newest
     ];
-    // ctx=8192, maxOutput=4096 → budget=4096
-    const { window, trimmedCount } = buildContextWindow(undefined, history, 8192, 4096);
+    // ctx=9000, maxOutput=4096 → budget=9000-4096-512=4392
+    const { window, trimmedCount } = buildContextWindow(undefined, history, 9000, 4096);
     // 'new' = 2+4=6 tokens, longMsg = 1004 tokens
     // From newest: 'new'(6) + longMsg(1004) = 1010 ≤ 4096 → include
-    // Next longMsg: 1010+1004=2014 ≤ 4096 → include
+    // Next longMsg: 1010+1004=2014 ≤ 4392 → include
     // All 3 fit
     expect(window.length).toBe(3);
     expect(trimmedCount).toBe(0);
@@ -130,14 +131,14 @@ describe('buildContextWindow', () => {
       { role: 'assistant', content: longMsg },
       { role: 'user', content: 'hi' },
     ];
-    // ctx=8192, maxOutput=4096 → budget=4096
-    const { window, trimmedCount } = buildContextWindow(undefined, history, 8192, 4096);
+    // ctx=9000, maxOutput=4096 → budget=9000-4096-512=4392
+    const { window, trimmedCount } = buildContextWindow(undefined, history, 9000, 4096);
     // 'hi' = 1+4=5, longMsg = 4004
-    // From newest: 'hi'(5) + longMsg(4004) = 4009 > 4096? No, 4009 ≤ 4096
+    // From newest: 'hi'(5) + longMsg(4004) = 4009 > 4392? No, 4009 ≤ 4392
     // Actually let me recalculate: 'hi' = ceil(2/4)=1, +4 = 5
     // longMsg = ceil(16000/4)=4000, +4 = 4004
-    // 5 + 4004 = 4009 ≤ 4096 → include both
-    // Next longMsg: 4009 + 4004 = 8013 > 4096 → trim
+    // 5 + 4004 = 4009 ≤ 4392 → include both
+    // Next longMsg: 4009 + 4004 = 8013 > 4392 → trim
     expect(window.length).toBe(2);
     expect(trimmedCount).toBe(1);
   });

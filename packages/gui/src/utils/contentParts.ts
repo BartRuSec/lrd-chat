@@ -1,4 +1,3 @@
-import { ATTACHMENT_TEXT_CHAR_CAP } from '@lrd-chat/shared/constants';
 import type { ChatContentPart, FileData } from '../types';
 
 /**
@@ -62,11 +61,19 @@ export function toDataUrl(file: FileData): string {
   return `data:${file.mimeType};base64,${uint8ToBase64(file.data)}`;
 }
 
-/** Truncates with a visible marker so the model knows content was cut. */
-export const truncateForModel = (text: string, cap: number = ATTACHMENT_TEXT_CHAR_CAP): string =>
-  text.length <= cap
-    ? text
-    : `${text.slice(0, cap)}\n…[truncated ${text.length - cap} of ${text.length} chars]`;
+const ON_DISK_MARKER = '\nOn disk at: ';
+
+/**
+ * Truncates with a visible marker so the model knows content was cut. When the
+ * kept head carries an `On disk at:` line (see `fileToContentParts`), the
+ * marker says the file on disk is complete.
+ */
+export const truncateForModel = (text: string, cap: number): string => {
+  if (text.length <= cap) return text;
+  const head = text.slice(0, cap);
+  const onDisk = head.includes(ON_DISK_MARKER) ? '; the file on disk is complete' : '';
+  return `${head}\n…[truncated ${text.length - cap} of ${text.length} chars${onDisk}]`;
+};
 
 /**
  * The line that tells the model where a file is. Facts only — no verbs and no
@@ -94,7 +101,7 @@ export function fileToContentParts(
     if (prepared?.extractedText) {
       parts.push({
         type: 'text',
-        text: `[Image: ${file.name} — text extracted via ${prepared.extractedBy ?? 'a tool'}]\n${truncateForModel(prepared.extractedText)}`,
+        text: `[Image: ${file.name} — text extracted via ${prepared.extractedBy ?? 'a tool'}]\n${prepared.extractedText}`,
       });
     }
     return parts;
@@ -102,15 +109,10 @@ export function fileToContentParts(
 
   if (isTextLikeMime(file.mimeType)) {
     const decoded = new TextDecoder().decode(file.data);
-    const body = truncateForModel(decoded);
-    const truncated =
-      body.length !== decoded.length && prepared?.localPath
-        ? ' (inline copy truncated; the file on disk is complete)'
-        : '';
     return [
       {
         type: 'text',
-        text: `[File: ${file.name} — ${file.mimeType}, ${size}]\n${body}${pathLine(prepared)}${truncated}`,
+        text: `[File: ${file.name} — ${file.mimeType}, ${size}]${pathLine(prepared)}\n${decoded}`,
       },
     ];
   }
@@ -119,7 +121,7 @@ export function fileToContentParts(
     return [
       {
         type: 'text',
-        text: `[File: ${file.name} — ${file.mimeType}, ${size}. Text extracted via ${prepared.extractedBy ?? 'a tool'}]\n${truncateForModel(prepared.extractedText)}`,
+        text: `[File: ${file.name} — ${file.mimeType}, ${size}. Text extracted via ${prepared.extractedBy ?? 'a tool'}]${pathLine(prepared)}\n${prepared.extractedText}`,
       },
     ];
   }

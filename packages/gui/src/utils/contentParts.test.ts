@@ -139,17 +139,23 @@ describe('fileToContentParts', () => {
     }
   });
 
-  it('flags a truncated inline copy when the whole file is on disk', () => {
+  it('passes a long text file through whole; the context window does the fitting', () => {
     const big: FileData = { name: 'huge.log', mimeType: 'text/plain', data: enc('x'.repeat(20000)) };
     const text = (fileToContentParts(big, { id: 'a1', localPath: '/tmp/huge.log' })[0] as { text: string }).text;
-    expect(text).toContain('truncated');
-    expect(text).toContain('the file on disk is complete');
+    expect(text).not.toContain('truncated');
+    expect(text).toContain('x'.repeat(20000));
   });
 });
 
 describe('truncateForModel', () => {
   it('leaves short text alone', () => {
     expect(truncateForModel('short', 100)).toBe('short');
+  });
+
+  it('says the file on disk is complete when the kept head names its path', () => {
+    const text = `[File: a.txt — text/plain, 9 B]\nOn disk at: /tmp/a.txt\n${'x'.repeat(100)}`;
+    expect(truncateForModel(text, 60)).toContain('; the file on disk is complete]');
+    expect(truncateForModel('x'.repeat(100), 60)).not.toContain('on disk');
   });
 
   it('marks how much was cut', () => {

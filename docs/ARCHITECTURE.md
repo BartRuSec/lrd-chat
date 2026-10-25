@@ -391,8 +391,9 @@ the request, and the model answered "I received no attachment" — truthfully.
   plus a text part when an OCR tool produced one;
 - text-like files (`text/*`, `application/json`, `xml`, `yaml`, …) → an
   embedded `[File: name]` text part;
-- a file an MCP tool could read → that extracted text, capped at
-  `ATTACHMENT_TEXT_CHAR_CAP` with a visible truncation marker;
+- a file an MCP tool could read → that extracted text, in full — the
+  only limit is the context budget (`buildContextWindow`), which truncates
+  with a visible marker;
 - anything else → `[Attachment: name — mime, size. Content not included…]`.
 
 **Wire-format change:** a message with attachments now always produces a
