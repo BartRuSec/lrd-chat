@@ -9,6 +9,8 @@ import {
   deleteMcpServer,
   getMcpServer,
   setMcpServerEnabled,
+  setPinnedKey,
+  setTlsPinned,
 } from './mcp.data.js';
 import { mcpManager } from './mcp.manager.js';
 import { notifier } from '../notify/notify.js';
@@ -37,12 +39,6 @@ const log = createLogger('mcp');
 const validationErrorMessage = (errors: Record<string, string | undefined>): string =>
   Object.values(errors).filter((v): v is string => Boolean(v)).join('; ');
 
-/** Strips the API key and replaces it with a presence flag — the renderer never sees the key. */
-const toServerView = (server: McpServer): McpServerView => {
-  const { apiKey, ...rest } = server;
-  return { ...rest, hasApiKey: Boolean(apiKey) };
-};
-
 /**
  * Top-level shape guard before the field-level `validateMcpServerInput` —
  * a non-object (null, string, number, array) would otherwise reach the
@@ -54,7 +50,7 @@ const isServerInputObject = (input: unknown): input is NewMcpServerInput =>
   typeof input === 'object' && input !== null && !Array.isArray(input);
 
 export const listServers = (): McpServerView[] => {
-  return getAllMcpServers().map(toServerView);
+  return getAllMcpServers();
 };
 
 export const addServer = (input: NewMcpServerInput): McpServerView => {
@@ -75,7 +71,7 @@ export const addServer = (input: NewMcpServerInput): McpServerView => {
         log.error('Failed to connect MCP server:', error);
       });
     }
-    return toServerView(server);
+    return server;
   } catch (error) {
     throw new Error(`Failed to add MCP server: ${error}`);
   }
@@ -104,7 +100,7 @@ export const updateServer = async (id: string, input: NewMcpServerInput): Promis
         log.error('Failed to connect MCP server:', error);
       });
     }
-    return toServerView(updated);
+    return updated;
   } catch (error) {
     throw new Error(`Failed to update MCP server: ${error}`);
   }
@@ -145,6 +141,39 @@ export const connectServer = async (id: string): Promise<McpServerStatus> => {
   const server = getMcpServer(id);
   if (!server) throw new Error(`MCP server not found: ${id}`);
   return await mcpManager.connect(server);
+};
+
+/**
+ * Accepts the new key a pinned server presented. `fingerprint` is the key the
+ * user SAW in the warning — it must still equal the pending one, so a
+ * certificate that changed again between display and click is never accepted
+ * blind.
+ */
+export const acceptCert = async (id: string, fingerprint: string): Promise<McpServerStatus> => {
+  const server = getMcpServer(id);
+  if (!server) throw new Error(`MCP server not found: ${id}`);
+  const pending = mcpManager.getStatuses().find((s) => s.serverId === id)?.certChange;
+  if (!pending) throw new Error('There is no certificate change to accept');
+  if (pending.presented !== fingerprint) {
+    throw new Error('The certificate changed again — review the new key before accepting');
+  }
+  setPinnedKey(id, pending.presented);
+  notifier.notifyChanged('mcp');
+  return await mcpManager.connect({ ...server, pinnedKeySha256: pending.presented });
+};
+
+/** Rejects a changed certificate: keeps the old pin and disables the server so nothing keeps connecting to it. */
+export const rejectCert = async (id: string): Promise<void> => {
+  await setServerEnabled(id, false);
+};
+
+/** "Trust and pin": switches a server whose certificate is untrusted to pinned mode; the next successful connect pins its key. */
+export const trustCert = async (id: string): Promise<McpServerStatus> => {
+  const server = getMcpServer(id);
+  if (!server) throw new Error(`MCP server not found: ${id}`);
+  setTlsPinned(id);
+  notifier.notifyChanged('mcp');
+  return await mcpManager.connect({ ...server, tlsTrust: 'pinned', pinnedKeySha256: undefined });
 };
 
 /**
@@ -199,6 +228,8 @@ export const importServers = (contents: string): McpServerView[] => {
       allowAttachments: config.allowAttachments,
       maxToolCalls: config.maxToolCalls,
       timeout: config.timeout,
+      tlsTrust: config.tlsTrust,
+      pinnedKeySha256: config.pinnedKeySha256,
     };
     const validation = validateMcpServerInput(input);
     if (!validation.valid) {
@@ -217,7 +248,7 @@ export const importServers = (contents: string): McpServerView[] => {
         log.error('Failed to connect MCP server:', error);
       });
     }
-    return imported.map(toServerView);
+    return imported;
   } catch (error) {
     // All-or-nothing: roll back every entry this import already persisted,
     // so a persistence failure mid-way imports nothing (and connects
@@ -249,6 +280,9 @@ export const MCP_EVENTS = defineEvents([
   { channel: 'mcp:setEnabled', handler: setServerEnabled, errorContext: 'set MCP server enabled' },
   { channel: 'mcp:status', handler: getServerStatuses, errorContext: 'get MCP server statuses' },
   { channel: 'mcp:connect', handler: connectServer, errorContext: 'connect MCP server' },
+  { channel: 'mcp:acceptCert', handler: acceptCert, errorContext: 'accept MCP server certificate' },
+  { channel: 'mcp:rejectCert', handler: rejectCert, errorContext: 'reject MCP server certificate' },
+  { channel: 'mcp:trustCert', handler: trustCert, errorContext: 'trust MCP server certificate' },
   { channel: 'mcp:export', handler: exportServersJson, errorContext: 'export MCP servers' },
 ]);
 

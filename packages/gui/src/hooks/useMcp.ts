@@ -71,6 +71,22 @@ const connectServer = async (id: string): Promise<void> => {
   }
 };
 
+/** Certificate actions resolve to whether they succeeded; failures raise a toast. */
+const runCertAction = async (action: () => Promise<unknown>): Promise<boolean> => {
+  try {
+    await action();
+    return true;
+  } catch (e) {
+    useUiStore.getState().showToast({ severity: 'error', message: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
+};
+
+const acceptCert = (id: string, fingerprint: string): Promise<boolean> =>
+  runCertAction(() => eventsChannel().mcpAcceptCert(id, fingerprint));
+const rejectCert = (id: string): Promise<boolean> => runCertAction(() => eventsChannel().mcpRejectCert(id));
+const trustCert = (id: string): Promise<boolean> => runCertAction(() => eventsChannel().mcpTrustCert(id));
+
 /** Imports servers from a JSON document. Throws — the caller toasts. */
 const importServers = async (contents: string): Promise<void> => {
   await eventsChannel().mcpImport(contents);
@@ -104,6 +120,9 @@ export const useMcp = () => {
     removeServer,
     setEnabled,
     connectServer,
+    acceptCert,
+    rejectCert,
+    trustCert,
     importServers,
   };
 };

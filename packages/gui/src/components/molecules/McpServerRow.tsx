@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Box, Chip, IconButton, Switch, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, Switch, Tooltip, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
@@ -21,6 +21,11 @@ interface McpServerRowProps {
   onRetry: (id: string) => void;
   onEdit: (server: McpServerView) => void;
   onDelete: (id: string) => void;
+  /** Accept the new key a pinned server presented (the key shown in the warning). */
+  onAcceptCert?: (id: string, fingerprint: string) => void;
+  onRejectCert?: (id: string) => void;
+  /** Switch an untrusted-certificate server to pinned trust. */
+  onTrustCert?: (id: string) => void;
 }
 
 const ELLIPSIS = '\u2026';
@@ -108,7 +113,12 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
   onRetry,
   onEdit,
   onDelete,
-}) => (
+  onAcceptCert,
+  onRejectCert,
+  onTrustCert,
+}) => {
+  const { certChange } = status;
+  return (
   <Box
     sx={{
       display: 'flex',
@@ -203,7 +213,37 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
         {status.error}
       </Typography>
     )}
+    {certChange && (
+      <Box data-testid="mcp-cert-change" sx={{ flexBasis: '100%', pl: 3.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+        <Typography variant="caption" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+          Pinned: {certChange.pinned}
+          <br />
+          Presented: {certChange.presented}
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="warning"
+            onClick={() => onAcceptCert?.(server.id, certChange.presented)}
+          >
+            Accept new certificate
+          </Button>
+          <Button size="small" onClick={() => onRejectCert?.(server.id)}>
+            Reject (disable server)
+          </Button>
+        </Box>
+      </Box>
+    )}
+    {status.tlsUntrusted && (
+      <Box sx={{ flexBasis: '100%', pl: 3.5 }}>
+        <Button size="small" variant="outlined" onClick={() => onTrustCert?.(server.id)}>
+          Trust and pin this certificate
+        </Button>
+      </Box>
+    )}
   </Box>
-);
+  );
+};
 
 export default McpServerRow;

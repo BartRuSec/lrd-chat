@@ -11,6 +11,28 @@ import { MCP_TOOL_RESULT_CAP } from '@lrd-chat/shared/constants';
  * one consumer rather than a generic "utils".
  */
 
+/** Node TLS error codes meaning "the certificate is not trusted by the system CAs". */
+const UNTRUSTED_CERT_CODES = new Set([
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'CERT_UNTRUSTED',
+]);
+
+/** The TLS error code in an error's `cause` chain (undici wraps it in `TypeError: fetch failed`), if any. */
+const untrustedCertCode = (error: unknown): string | undefined => {
+  for (let current: unknown = error, depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (code && UNTRUSTED_CERT_CODES.has(code)) return code;
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return undefined;
+};
+
+/** True when a connect failed because the server's certificate is not trusted (self-signed, unknown issuer). */
+export const isUntrustedCertError = (error: unknown): boolean => untrustedCertCode(error) !== undefined;
+
 /**
  * Turns a raw connect failure into user-facing text. `ENOENT` (the #1 stdio
  * failure — the command is not on the PATH of the Electron process) and
@@ -27,6 +49,9 @@ export const describeMcpConnectError = (error: unknown, config: McpServer): stri
   }
   if (code === 'EACCES' || /spawn\s+\S+\s+EACCES/.test(message)) {
     return `Permission denied for command: ${executable}.`;
+  }
+  if (untrustedCertCode(error)) {
+    return 'The server\'s certificate is not trusted (self-signed or unknown issuer). Use "Trust and pin this certificate", or set Certificate trust to "Pin server key" in the server settings.';
   }
   return message;
 };

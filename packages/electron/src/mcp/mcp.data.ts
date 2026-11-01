@@ -36,6 +36,26 @@ const toStored = (input: NewMcpServerInput, id: string, createdAt: number, updat
   updatedAt,
 });
 
+const originOf = (url: string | undefined): string | null => {
+  try {
+    return new URL(url ?? '').origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The pin an update keeps. The form shows the stored pin and sends it back
+ * (blank after "Reset pin"), so the input is authoritative — except that a
+ * server which is no longer pinned, or whose URL origin changed (a different
+ * host is a different trust decision), never keeps one.
+ */
+const carriedPin = (stored: McpServer, input: NewMcpServerInput): Pick<NewMcpServerInput, 'pinnedKeySha256'> => {
+  if (input.tlsTrust !== 'pinned') return { pinnedKeySha256: undefined };
+  const sameOrigin = originOf(stored.url) === originOf(input.url);
+  return { pinnedKeySha256: sameOrigin ? input.pinnedKeySha256 : undefined };
+};
+
 export const addMcpServer = (input: NewMcpServerInput): McpServer => {
   const now = Date.now();
   const server = toStored(input, crypto.randomUUID(), now, now);
@@ -46,16 +66,19 @@ export const addMcpServer = (input: NewMcpServerInput): McpServer => {
 /**
  * Updates every mutable field of an MCP server (full-record replace — covers
  * type switches stdio↔http because the dialog sends the complete config).
- * API key resolution: `undefined` → keep existing, `''` → clear, non-empty →
- * set. Returns the refreshed record, or `null` for unknown ids (so the IPC
+ * The API key is replaced like every other field (blank → cleared). Returns the refreshed record, or `null` for unknown ids (so the IPC
  * handler can surface a clean "not found" error).
  */
 export const updateMcpServer = (id: string, input: NewMcpServerInput): McpServer | null => {
   const current = readStoredMcpServers();
   const index = current.findIndex((s) => s.id === id);
   if (index === -1) return null;
-  const resolvedApiKey = input.apiKey === undefined ? current[index].apiKey : input.apiKey || undefined;
-  const updated = toStored({ ...input, apiKey: resolvedApiKey }, id, current[index].createdAt, Date.now());
+  const updated = toStored(
+    { ...input, apiKey: input.apiKey || undefined, ...carriedPin(current[index], input) },
+    id,
+    current[index].createdAt,
+    Date.now(),
+  );
   // A FRESH array — never mutate the one read() handed back (it may be the
   // store's live reference).
   writeStoredMcpServers(current.map((s, i) => (i === index ? updated : s)));
@@ -79,4 +102,25 @@ export const setMcpServerEnabled = (id: string, enabled: boolean): void => {
   // A FRESH array — never mutate the one read() handed back (it may be the
   // store's live reference).
   writeStoredMcpServers(current.map((s, i) => (i === index ? { ...s, enabled, updatedAt: Date.now() } : s)));
+};
+
+/**
+ * Writes (or clears) ONLY the pinned key — a targeted field update, so a
+ * connect-time pin can never clobber a concurrent form save.
+ */
+export const setPinnedKey = (id: string, pinnedKeySha256: string | undefined): void => {
+  const current = readStoredMcpServers();
+  const index = current.findIndex((s) => s.id === id);
+  if (index === -1) return;
+  writeStoredMcpServers(current.map((s, i) => (i === index ? { ...s, pinnedKeySha256 } : s)));
+};
+
+/** Switches a server to pinned trust with no pin yet (the next successful connect pins). */
+export const setTlsPinned = (id: string): void => {
+  const current = readStoredMcpServers();
+  const index = current.findIndex((s) => s.id === id);
+  if (index === -1) return;
+  writeStoredMcpServers(
+    current.map((s, i) => (i === index ? { ...s, tlsTrust: 'pinned', pinnedKeySha256: undefined, updatedAt: Date.now() } : s)),
+  );
 };

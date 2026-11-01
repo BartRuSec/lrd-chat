@@ -29,7 +29,7 @@ const DISCONNECTED_FALLBACK = (serverId: string): McpServerStatus => ({ serverId
  * `AddMcpDialog` wrapper around the `McpServerForm` organism.
  */
 const McpServersSection: React.FC = () => {
-  const { servers, statuses, isLoading, setEnabled, connectServer, removeServer, importServers } = useMcp();
+  const { servers, statuses, isLoading, setEnabled, connectServer, acceptCert, rejectCert, trustCert, removeServer, importServers } = useMcp();
   const showToast = useUiStore((s) => s.showToast);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -103,6 +103,9 @@ const McpServersSection: React.FC = () => {
               status={status}
               onToggleEnabled={(id, enabled) => void setEnabled(id, enabled)}
               onRetry={(id) => void connectServer(id)}
+              onAcceptCert={(id, fingerprint) => void acceptCert(id, fingerprint)}
+              onRejectCert={(id) => void rejectCert(id)}
+              onTrustCert={(id) => void trustCert(id)}
               onEdit={setEditing}
               onDelete={(id) => void removeServer(id)}
             />

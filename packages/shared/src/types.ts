@@ -264,6 +264,9 @@ export interface PreparedAttachment {
 /** MCP transport type. */
 export type McpTransportType = 'stdio' | 'http';
 
+/** How an http MCP server's TLS certificate is trusted — see `McpServer.tlsTrust`. */
+export type McpTlsTrust = 'system' | 'pinned';
+
 /** A configured MCP server — persisted in the settings store's `mcpServers` field (`<userData>/settings.json`). */
 export interface McpServer {
   id: string;
@@ -296,12 +299,21 @@ export interface McpServer {
   maxToolCalls?: number;
   /** Per-server connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
   timeout?: number;
+  /**
+   * http: how the server's TLS certificate is trusted. Absent / `'system'` =
+   * validated against the system CAs. `'pinned'` = CA validation is skipped
+   * and the server's public key is pinned instead (trust on first use) — for
+   * self-signed servers such as the Obsidian Local REST API.
+   */
+  tlsTrust?: McpTlsTrust;
+  /** http, `tlsTrust === 'pinned'`: SHA-256 (hex) of the server certificate's public key (SPKI), stored after the first successful connect. */
+  pinnedKeySha256?: string;
   createdAt: number;
   updatedAt: number;
 }
 
-/** What the renderer receives for an MCP server — `apiKey` is never crossed over IPC. */
-export type McpServerView = Omit<McpServer, 'apiKey'> & { hasApiKey: boolean };
+/** What the renderer receives for an MCP server — the full record, `apiKey` included (it is editable like every other field). */
+export type McpServerView = McpServer;
 
 /** Input for creating an MCP server (no id/timestamps — assigned by the DB layer). */
 export type NewMcpServerInput = Omit<McpServer, 'id' | 'createdAt' | 'updatedAt'>;
@@ -312,6 +324,10 @@ export interface McpServerStatus {
   status: 'connected' | 'disconnected' | 'connecting' | 'error';
   error?: string;
   tools?: McpToolInfo[];
+  /** Set when a pinned server presented a different public key than the stored pin — the user must accept or reject. */
+  certChange?: { pinned: string; presented: string };
+  /** Set when a `system`-trust connect failed on an untrusted certificate (e.g. self-signed) — the UI offers "Trust and pin". */
+  tlsUntrusted?: boolean;
 }
 
 /** A tool exposed by an MCP server. */

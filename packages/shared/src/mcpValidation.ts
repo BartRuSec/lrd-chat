@@ -11,12 +11,14 @@ export interface NewMcpServerInputLike {
   url?: string;
   maxToolCalls?: number;
   timeout?: number;
+  tlsTrust?: string;
+  pinnedKeySha256?: string;
 }
 
 /** Validation outcome for the Add MCP Server dialog (and the IPC handlers). */
 export interface McpValidationResult {
   valid: boolean;
-  errors: { name?: string; command?: string; url?: string; maxToolCalls?: string; timeout?: string };
+  errors: { name?: string; command?: string; url?: string; maxToolCalls?: string; timeout?: string; tlsTrust?: string; pinnedKeySha256?: string };
 }
 
 /**
@@ -49,6 +51,8 @@ const isValidUrlFormat = (raw: string): boolean => {
  * - `type === 'http'`: `url` required, valid URL format
  * - `maxToolCalls`: optional; when present, 0 (unlimited) or a positive integer
  * - `timeout`: optional; when present, a positive integer (0 has no meaning for a duration)
+ * - `tlsTrust` (http only): optional; `'system'` or `'pinned'`
+ * - `pinnedKeySha256` (http only): optional; when present, 64 hex characters
  */
 export const validateMcpServerInput = (input: NewMcpServerInputLike): McpValidationResult => {
   const errors: McpValidationResult['errors'] = {};
@@ -84,6 +88,15 @@ export const validateMcpServerInput = (input: NewMcpServerInputLike): McpValidat
 
   if (input.timeout !== undefined && (!Number.isInteger(input.timeout) || input.timeout <= 0)) {
     errors.timeout = 'Timeout must be a positive integer (milliseconds)';
+  }
+
+  if (input.type === 'http') {
+    if (input.tlsTrust !== undefined && input.tlsTrust !== 'system' && input.tlsTrust !== 'pinned') {
+      errors.tlsTrust = 'Certificate trust must be "system" or "pinned"';
+    }
+    if (input.pinnedKeySha256 !== undefined && !/^[0-9a-f]{64}$/i.test(input.pinnedKeySha256)) {
+      errors.pinnedKeySha256 = 'Pinned key must be a SHA-256 hash (64 hex characters)';
+    }
   }
 
   return { valid: Object.keys(errors).length === 0, errors };

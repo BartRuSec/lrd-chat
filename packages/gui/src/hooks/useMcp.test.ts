@@ -12,6 +12,9 @@ const mockMcpUpdate = vi.fn();
 const mockMcpDelete = vi.fn();
 const mockMcpSetEnabled = vi.fn();
 const mockMcpConnect = vi.fn();
+const mockMcpAcceptCert = vi.fn();
+const mockMcpRejectCert = vi.fn();
+const mockMcpTrustCert = vi.fn();
 const mockMcpImport = vi.fn();
 
 const server: McpServerView = {
@@ -20,7 +23,6 @@ const server: McpServerView = {
   type: 'stdio',
   command: 'node echo.js',
   enabled: true,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -71,6 +73,9 @@ describe('useMcp (mcp fetch hook)', () => {
       mcpDelete: mockMcpDelete,
       mcpSetEnabled: mockMcpSetEnabled,
       mcpConnect: mockMcpConnect,
+      mcpAcceptCert: mockMcpAcceptCert,
+      mcpRejectCert: mockMcpRejectCert,
+      mcpTrustCert: mockMcpTrustCert,
       mcpImport: mockMcpImport,
     });
   });
@@ -266,6 +271,30 @@ describe('useMcp (mcp fetch hook)', () => {
 
     await emitMcp([server], [connectedStatus]);
     expect(result.current.statuses?.get('s1')).toEqual(connectedStatus);
+  });
+
+  it('cert actions call their channel and resolve to whether they succeeded', async () => {
+    const { result } = await renderMcp([], []);
+    mockMcpAcceptCert.mockResolvedValue(connectedStatus);
+    mockMcpRejectCert.mockResolvedValue(undefined);
+    mockMcpTrustCert.mockResolvedValue(connectedStatus);
+    await act(async () => {
+      expect(await result.current.acceptCert('s1', 'f'.repeat(64))).toBe(true);
+      expect(await result.current.rejectCert('s1')).toBe(true);
+      expect(await result.current.trustCert('s1')).toBe(true);
+    });
+    expect(mockMcpAcceptCert).toHaveBeenCalledWith('s1', 'f'.repeat(64));
+    expect(mockMcpRejectCert).toHaveBeenCalledWith('s1');
+    expect(mockMcpTrustCert).toHaveBeenCalledWith('s1');
+  });
+
+  it('a failing cert action toasts the error and resolves false', async () => {
+    const { result } = await renderMcp([], []);
+    mockMcpAcceptCert.mockRejectedValue(new Error('changed again'));
+    await act(async () => {
+      expect(await result.current.acceptCert('s1', 'x')).toBe(false);
+    });
+    expect(useUiStore.getState().toasts[useUiStore.getState().toasts.length - 1]).toMatchObject({ severity: 'error', message: 'changed again' });
   });
 
   it('connectServer surfaces a rejection as console.error, not a throw', async () => {

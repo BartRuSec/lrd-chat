@@ -29,7 +29,6 @@ const editServer: McpServerView = {
   args: ['--port', '9000'],
   enabled: true,
   allowAttachments: true,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -42,7 +41,6 @@ const httpServer: McpServerView = {
   headers: { Authorization: 'Bearer x' },
   enabled: true,
   allowAttachments: true,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -573,7 +571,7 @@ describe('McpServerForm', () => {
 
     const httpWithKey: McpServerView = {
       ...httpServer,
-      hasApiKey: true,
+      apiKey: 'sk-stored',
     };
 
     it('prefills env rows from the stdio server record', async () => {
@@ -595,23 +593,20 @@ describe('McpServerForm', () => {
       expect(input.env).toEqual({ HOST: '127.0.0.1', PORT: '8000' });
     });
 
-    it('leaves the API key field blank in edit mode (no prefill) and shows the keep/replace helper', async () => {
+    it('prefills the stored API key in edit mode', async () => {
       serverList.push(httpWithKey);
       await renderForm(httpWithKey);
-      // The key is never prefilled into the field.
-      expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
-      // The helper text tells the user a key is already set.
-      expect(screen.getByText(/A key is already set/)).toBeInTheDocument();
+      expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('sk-stored');
     });
 
-    it('saving with the API key field blank submits apiKey: undefined (keep existing)', async () => {
+    it('saving without touching the API key resubmits the stored value', async () => {
       serverList.push(httpWithKey);
       await renderForm(httpWithKey);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
       const [, input] = mockMcpUpdate.mock.calls[0] as [string, NewMcpServerInput];
-      expect(input.apiKey).toBeUndefined();
+      expect(input.apiKey).toBe('sk-stored');
       expect(input.headers).toEqual({ Authorization: 'Bearer x' }); // still preserved
     });
 
@@ -857,6 +852,50 @@ describe('McpServerForm', () => {
       const [, input] = mockMcpUpdate.mock.calls[0] as [string, NewMcpServerInput];
       // The row switch (live store), not the pasted JSON, still governs enabled.
       expect(input.enabled).toBe(false);
+    });
+  });
+
+  describe('certificate trust', () => {
+    const pin = 'c'.repeat(64);
+    const pinnedServer: McpServerView = { ...httpServer, tlsTrust: 'pinned', pinnedKeySha256: pin };
+
+    it('defaults to system trust and sends no tlsTrust', async () => {
+      await renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://beta/mcp' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      await waitFor(() => expect(mockMcpAdd).toHaveBeenCalledTimes(1));
+      expect(mockMcpAdd.mock.calls[0][0].tlsTrust).toBeUndefined();
+    });
+
+    it('choosing "Pin server key" submits tlsTrust: pinned without a pin', async () => {
+      await renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Obsidian' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://127.0.0.1:27124' } });
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: /Certificate trust/ }));
+      fireEvent.click(screen.getByRole('option', { name: 'Pin server key (self-signed)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      await waitFor(() => expect(mockMcpAdd).toHaveBeenCalledTimes(1));
+      expect(mockMcpAdd.mock.calls[0][0]).toMatchObject({ tlsTrust: 'pinned', pinnedKeySha256: undefined });
+    });
+
+    it('edit mode shows the stored pin and sends it back on save', async () => {
+      await renderForm(pinnedServer);
+      expect(screen.getByTestId('mcp-pinned-key')).toHaveTextContent(pin);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+      expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ tlsTrust: 'pinned', pinnedKeySha256: pin });
+    });
+
+    it('Reset pin clears it so the next connect re-pins', async () => {
+      await renderForm(pinnedServer);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset pin' }));
+      expect(screen.queryByTestId('mcp-pinned-key')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+      expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ tlsTrust: 'pinned', pinnedKeySha256: undefined });
     });
   });
 });

@@ -9,6 +9,8 @@ const mockDb = {
   deleteMcpServer: vi.fn(),
   getMcpServer: vi.fn(),
   setMcpServerEnabled: vi.fn(),
+  setPinnedKey: vi.fn(),
+  setTlsPinned: vi.fn(),
 };
 
 const mockMcpManager = {
@@ -50,11 +52,8 @@ const server = (over: Partial<McpServer> = {}): McpServer => ({
   ...over,
 });
 
-/** Converts a full server record to the view shape the IPC layer returns (no apiKey, has hasApiKey). */
-const view = (s: McpServer): McpServerView => {
-  const { apiKey, ...rest } = s;
-  return { ...rest, hasApiKey: Boolean(apiKey) };
-};
+/** The view shape the IPC layer returns — the full record. */
+const view = (s: McpServer): McpServerView => s;
 
 const status = (over: Partial<McpServerStatus> = {}): McpServerStatus => ({
   serverId: 'srv-1',
@@ -74,7 +73,7 @@ describe('mcp orchestration', () => {
   });
 
   describe('listServers', () => {
-    it('returns all servers from the DB as views (no apiKey, has hasApiKey)', () => {
+    it('returns all servers from the DB, apiKey included', () => {
       mockDb.getAllMcpServers.mockReturnValue([server(), server({ apiKey: 'sk-1' })]);
       expect(mcp.listServers()).toEqual([view(server()), view(server({ apiKey: 'sk-1' }))]);
     });
@@ -247,6 +246,52 @@ describe('mcp orchestration', () => {
     it('rejects for an unknown id (null guard)', async () => {
       mockDb.getMcpServer.mockReturnValue(null);
       await expect(mcp.connectServer('ghost')).rejects.toThrow('MCP server not found: ghost');
+    });
+  });
+
+  describe('certificate trust', () => {
+    const pinnedServer = server({ id: 'srv-1', type: 'http', url: 'https://127.0.0.1:27124', tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) });
+    const change = { pinned: 'a'.repeat(64), presented: 'b'.repeat(64) };
+
+    it('acceptCert pins the key the user saw and reconnects with it', async () => {
+      mockDb.getMcpServer.mockReturnValue(pinnedServer);
+      mockMcpManager.getStatuses.mockReturnValue([status({ status: 'error', certChange: change })]);
+      mockMcpManager.connect.mockResolvedValue(status());
+      await mcp.acceptCert('srv-1', change.presented);
+      expect(mockDb.setPinnedKey).toHaveBeenCalledWith('srv-1', change.presented);
+      expect(mockMcpManager.connect).toHaveBeenCalledWith({ ...pinnedServer, pinnedKeySha256: change.presented });
+    });
+
+    it('acceptCert refuses a fingerprint that is no longer the pending one', async () => {
+      mockDb.getMcpServer.mockReturnValue(pinnedServer);
+      mockMcpManager.getStatuses.mockReturnValue([status({ status: 'error', certChange: change })]);
+      await expect(mcp.acceptCert('srv-1', 'c'.repeat(64))).rejects.toThrow(/changed again/);
+      expect(mockDb.setPinnedKey).not.toHaveBeenCalled();
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
+    });
+
+    it('acceptCert refuses when there is no pending change', async () => {
+      mockDb.getMcpServer.mockReturnValue(pinnedServer);
+      mockMcpManager.getStatuses.mockReturnValue([status()]);
+      await expect(mcp.acceptCert('srv-1', change.presented)).rejects.toThrow(/no certificate change/);
+    });
+
+    it('rejectCert disables the server and keeps the old pin', async () => {
+      mockDb.getMcpServer.mockReturnValue(pinnedServer);
+      mockMcpManager.disconnect.mockResolvedValue(undefined);
+      await mcp.rejectCert('srv-1');
+      expect(mockDb.setMcpServerEnabled).toHaveBeenCalledWith('srv-1', false);
+      expect(mockDb.setPinnedKey).not.toHaveBeenCalled();
+      expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    });
+
+    it('trustCert switches to pinned trust and reconnects without a pin', async () => {
+      const http = server({ type: 'http', url: 'https://127.0.0.1:27124' });
+      mockDb.getMcpServer.mockReturnValue(http);
+      mockMcpManager.connect.mockResolvedValue(status());
+      await mcp.trustCert('srv-1');
+      expect(mockDb.setTlsPinned).toHaveBeenCalledWith('srv-1');
+      expect(mockMcpManager.connect).toHaveBeenCalledWith({ ...http, tlsTrust: 'pinned', pinnedKeySha256: undefined });
     });
   });
 

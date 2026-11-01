@@ -38,7 +38,6 @@ const serverA: McpServerView = {
   type: 'stdio',
   command: 'node a.js',
   enabled: true,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };
@@ -49,7 +48,6 @@ const serverB: McpServerView = {
   type: 'http',
   url: 'http://beta/mcp',
   enabled: false,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };

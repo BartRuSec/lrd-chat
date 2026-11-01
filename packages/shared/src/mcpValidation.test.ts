@@ -118,4 +118,18 @@ describe('validateMcpServerInput', () => {
   it('timeout: undefined → valid (the field is optional)', () => {
     expect(validateMcpServerInput({ ...stdioBase, timeout: undefined })).toEqual({ valid: true, errors: {} });
   });
+
+  describe('TLS trust (http only)', () => {
+    const httpBase = { name: 'S', type: 'http' as const, url: 'https://127.0.0.1:27124' };
+
+    it('accepts system and pinned', () => {
+      expect(validateMcpServerInput({ ...httpBase, tlsTrust: 'system' }).valid).toBe(true);
+      expect(validateMcpServerInput({ ...httpBase, tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) }).valid).toBe(true);
+    });
+
+    it('rejects an unknown trust mode and a malformed pin', () => {
+      expect(validateMcpServerInput({ ...httpBase, tlsTrust: 'off' }).errors.tlsTrust).toBeDefined();
+      expect(validateMcpServerInput({ ...httpBase, pinnedKeySha256: 'xyz' }).errors.pinnedKeySha256).toBeDefined();
+    });
+  });
 });

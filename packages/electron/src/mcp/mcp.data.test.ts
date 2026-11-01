@@ -158,10 +158,10 @@ describe('mcp.data CRUD (settings store `mcpServers` field)', () => {
     expect(mcpData.getMcpServer(created.id)?.env).toBeUndefined();
   });
 
-  it('updateMcpServer keeps existing apiKey when input apiKey is undefined', () => {
+  it('updateMcpServer clears apiKey when input apiKey is undefined (full replace)', () => {
     const created = mcpData.addMcpServer({ name: 'Web', type: 'http', url: 'https://x', apiKey: 'sk-1', enabled: true });
     mcpData.updateMcpServer(created.id, { name: 'Web', type: 'http', url: 'https://x', enabled: true });
-    expect(mcpData.getMcpServer(created.id)?.apiKey).toBe('sk-1');
+    expect(mcpData.getMcpServer(created.id)?.apiKey).toBeUndefined();
   });
 
   it('updateMcpServer clears apiKey when passed empty string', () => {
@@ -291,5 +291,50 @@ describe('mcp.data CRUD (settings store `mcpServers` field)', () => {
     const created = mcpData.addMcpServer(stdioInput({ name: 'A' }));
     mcpData.updateMcpServer(created.id, { ...stdioInput(), name: 'A2' });
     expect(mcpData.getAllMcpServers().map((srv) => srv.name)).toEqual(['A2']);
+  });
+});
+
+describe('mcp.data TLS pin handling', () => {
+  const pin = 'a'.repeat(64);
+  const httpInput = (over: Partial<NewMcpServerInput> = {}): NewMcpServerInput => ({
+    name: 'Obsidian',
+    type: 'http',
+    url: 'https://127.0.0.1:27124/mcp',
+    enabled: true,
+    tlsTrust: 'pinned',
+    pinnedKeySha256: pin,
+    ...over,
+  });
+
+  it('keeps the pin on an update that stays pinned on the same origin', () => {
+    const added = mcpData.addMcpServer(httpInput());
+    const updated = mcpData.updateMcpServer(added.id, httpInput({ url: 'https://127.0.0.1:27124/other' }));
+    expect(updated?.pinnedKeySha256).toBe(pin);
+  });
+
+  it('drops the pin when the URL origin changes', () => {
+    const added = mcpData.addMcpServer(httpInput());
+    const updated = mcpData.updateMcpServer(added.id, httpInput({ url: 'https://example.com/mcp' }));
+    expect(updated?.pinnedKeySha256).toBeUndefined();
+  });
+
+  it('drops the pin when trust goes back to system', () => {
+    const added = mcpData.addMcpServer(httpInput());
+    const updated = mcpData.updateMcpServer(added.id, httpInput({ tlsTrust: 'system' }));
+    expect(updated?.pinnedKeySha256).toBeUndefined();
+  });
+
+  it('setPinnedKey touches only that field', () => {
+    const added = mcpData.addMcpServer(httpInput({ pinnedKeySha256: undefined }));
+    mcpData.setPinnedKey(added.id, pin);
+    expect(mcpData.getMcpServer(added.id)).toEqual({ ...added, pinnedKeySha256: pin });
+  });
+
+  it('setTlsPinned switches to pinned and clears any pin', () => {
+    const added = mcpData.addMcpServer(httpInput({ tlsTrust: 'system', pinnedKeySha256: undefined }));
+    mcpData.setTlsPinned(added.id);
+    const after = mcpData.getMcpServer(added.id);
+    expect(after?.tlsTrust).toBe('pinned');
+    expect(after?.pinnedKeySha256).toBeUndefined();
   });
 });

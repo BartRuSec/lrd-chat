@@ -24,6 +24,10 @@ export interface ParsedMcpServerConfig {
   maxToolCalls?: number;
   /** Connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
   timeout?: number;
+  /** http: certificate trust mode. Absent → `'system'`. */
+  tlsTrust?: 'system' | 'pinned';
+  /** http, only meaningful with `tlsTrust: 'pinned'`: SHA-256 hex of the server's public key. */
+  pinnedKeySha256?: string;
 }
 
 export type McpConfigParseResult =
@@ -159,6 +163,19 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
   ) {
     return err('"timeout" must be a positive integer (milliseconds).');
   }
+  if (body.tlsTrust !== undefined && body.tlsTrust !== 'system' && body.tlsTrust !== 'pinned') {
+    return err('"tlsTrust" must be "system" or "pinned".');
+  }
+  if (
+    body.pinnedKeySha256 !== undefined &&
+    (typeof body.pinnedKeySha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(body.pinnedKeySha256))
+  ) {
+    return err('"pinnedKeySha256" must be a SHA-256 hash (64 hex characters).');
+  }
+  // A pin is only meaningful in pinned mode (and only for http) — dropped otherwise.
+  const tlsTrust = type === 'http' && body.tlsTrust === 'pinned' ? 'pinned' : undefined;
+  const pinnedKeySha256 =
+    tlsTrust === 'pinned' && typeof body.pinnedKeySha256 === 'string' ? body.pinnedKeySha256.toLowerCase() : undefined;
 
   const value: ParsedMcpServerConfig = {
     ...(name !== undefined ? { name } : {}),
@@ -172,6 +189,8 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
     ...(typeof body.allowAttachments === 'boolean' ? { allowAttachments: body.allowAttachments } : {}),
     ...(typeof body.maxToolCalls === 'number' ? { maxToolCalls: body.maxToolCalls } : {}),
     ...(typeof body.timeout === 'number' ? { timeout: body.timeout } : {}),
+    ...(tlsTrust ? { tlsTrust } : {}),
+    ...(pinnedKeySha256 ? { pinnedKeySha256 } : {}),
   };
   // Any `enabled` key on `body` is deliberately never read here.
   return { ok: true, value };
@@ -194,6 +213,10 @@ export const serializeMcpServerConfig = (server: ParsedMcpServerConfig): Record<
     if (server.url !== undefined) out.url = server.url;
     if (server.headers !== undefined && Object.keys(server.headers).length > 0) out.headers = server.headers;
     if (server.apiKey) out.apiKey = server.apiKey;
+    if (server.tlsTrust === 'pinned') {
+      out.tlsTrust = 'pinned';
+      if (server.pinnedKeySha256) out.pinnedKeySha256 = server.pinnedKeySha256;
+    }
   }
   if (server.allowAttachments === false) out.allowAttachments = false;
   if (server.maxToolCalls !== undefined && server.maxToolCalls !== MCP_DEFAULT_TOOL_CALLS_PER_TURN) {

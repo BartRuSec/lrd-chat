@@ -109,6 +109,9 @@ export interface IpcInvokeMap {
   'mcp:setEnabled': { args: [id: string, enabled: boolean]; result: void };
   'mcp:status': { args: []; result: McpServerStatus[] };
   'mcp:connect': { args: [id: string]; result: McpServerStatus };
+  'mcp:acceptCert': { args: [id: string, fingerprint: string]; result: McpServerStatus };
+  'mcp:rejectCert': { args: [id: string]; result: void };
+  'mcp:trustCert': { args: [id: string]; result: McpServerStatus };
   // logging
   'log:write': { args: [entry: RendererLogEntry]; result: void };
 }

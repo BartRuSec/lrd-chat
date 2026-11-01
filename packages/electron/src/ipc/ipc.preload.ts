@@ -185,6 +185,12 @@ const lrdChatApi = {
     invoke('mcp:status'),
   mcpConnect: (id: string): Promise<McpServerStatus> =>
     invoke('mcp:connect', id),
+  mcpAcceptCert: (id: string, fingerprint: string): Promise<McpServerStatus> =>
+    invoke('mcp:acceptCert', id, fingerprint),
+  mcpRejectCert: (id: string): Promise<void> =>
+    invoke('mcp:rejectCert', id),
+  mcpTrustCert: (id: string): Promise<McpServerStatus> =>
+    invoke('mcp:trustCert', id),
   saveArtifact: (filePath: string, suggestedName: string): Promise<boolean> =>
     invoke('files:saveArtifact', filePath, suggestedName),
   saveTextFile: (contents: string, suggestedName: string): Promise<boolean> =>

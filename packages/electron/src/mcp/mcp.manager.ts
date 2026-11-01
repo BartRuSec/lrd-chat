@@ -5,8 +5,13 @@ import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { getAugmentedPath } from './mcp.shell.js';
-import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
+import { describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 import { notifier } from '../notify/notify.js';
+import { createLogger } from '../logging/logging.js';
+import { createPinningFetch, type PinningFetch } from './mcp.tls.js';
+import { setPinnedKey } from './mcp.data.js';
+
+const log = createLogger('mcp');
 
 /**
  * The resolved value of a `callTool` that the caller's `signal` aborted — a
@@ -30,6 +35,8 @@ interface McpServerEntry {
   config: McpServer;
   client: Client | null;
   status: McpServerStatus;
+  /** Live key-pinning fetch for a `tlsTrust: 'pinned'` http server — closed with the client. */
+  tls?: PinningFetch;
 }
 
 /** Lowercases a server name and replaces non-alphanumerics with `_`. */
@@ -187,6 +194,8 @@ export class McpManager {
     this.servers.set(id, entry);
 
     const client = new Client({ name: 'lrd-chat', version: '1.0.0' });
+    const tls =
+      config.type === 'http' && config.tlsTrust === 'pinned' ? createPinningFetch(config.pinnedKeySha256) : undefined;
     // A transport that dies mid-session (e.g. a stdio process crash) marks
     // the entry as error so the tool bundle excludes it.
     client.onclose = () => {
@@ -212,6 +221,7 @@ export class McpManager {
                   })
                 : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
                     requestInit: { headers: buildHttpHeaders(config) },
+                    ...(tls ? { fetch: tls.fetch } : {}),
                   });
             await client.connect(transport);
             return client.listTools();
@@ -223,7 +233,16 @@ export class McpManager {
           // Close the previous client before swapping — a reconnect must
           // never orphan the old stdio child.
           await this.closeClient(entry.client);
+          await entry.tls?.close().catch(() => undefined);
           entry.client = client;
+          entry.tls = tls;
+          // Trust on first use: pin only after the handshake succeeded, so a
+          // failed first connect never pins anything.
+          const firstKey = tls?.presented();
+          if (tls && !config.pinnedKeySha256 && firstKey) {
+            setPinnedKey(id, firstKey);
+            entry.config = { ...entry.config, pinnedKeySha256: firstKey };
+          }
           this.setStatus(entry, {
             serverId: id,
             status: 'connected',
@@ -238,18 +257,29 @@ export class McpManager {
           // out from under. Discard the result and close the client this
           // attempt produced; the entry belongs to a newer generation.
           await this.closeClient(client);
+          await tls?.close().catch(() => undefined);
         }
       } catch (error) {
         await this.closeClient(client);
+        await tls?.close().catch(() => undefined);
         if (generation === this.currentGeneration(id) && this.servers.get(id) === entry) {
           // A failed reconnect drops the previous client too — keeping it
           // would leave an orphaned stdio child behind.
           await this.closeClient(entry.client);
+          await entry.tls?.close().catch(() => undefined);
           entry.client = null;
+          entry.tls = undefined;
+          const certChange = tls?.change();
+          // Name + message only — never the config (it carries the API key).
+          log.warn(`MCP server "${config.name}" failed to connect: ${error instanceof Error ? error.message : String(error)}`);
           this.setStatus(entry, {
             serverId: id,
             status: 'error',
-            error: describeMcpConnectError(error, config),
+            error: certChange
+              ? 'The server certificate key changed since it was pinned. Review the new key and accept or reject it.'
+              : describeMcpConnectError(error, config),
+            ...(certChange ? { certChange } : {}),
+            ...(!certChange && isUntrustedCertError(error) ? { tlsUntrusted: true } : {}),
           });
         }
       }
@@ -278,7 +308,9 @@ export class McpManager {
     if (!entry) return;
     this.nextGeneration(serverId);
     await this.closeClient(entry.client);
+    await entry.tls?.close().catch(() => undefined);
     entry.client = null;
+    entry.tls = undefined;
     this.setStatus(entry, { serverId, status: 'disconnected' });
   }
 
@@ -293,7 +325,9 @@ export class McpManager {
     if (!entry) return;
     this.nextGeneration(serverId);
     await this.closeClient(entry.client);
+    await entry.tls?.close().catch(() => undefined);
     entry.client = null;
+    entry.tls = undefined;
     this.servers.delete(serverId);
   }
 

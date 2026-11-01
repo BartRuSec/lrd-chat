@@ -13,7 +13,6 @@ const editServer: McpServerView = {
   command: 'node seeded.js',
   enabled: true,
   allowAttachments: true,
-  hasApiKey: false,
   createdAt: 1,
   updatedAt: 1,
 };

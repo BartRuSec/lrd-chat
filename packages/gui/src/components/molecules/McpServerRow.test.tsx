@@ -9,7 +9,6 @@ const makeServer = (over: Partial<McpServerView> = {}): McpServerView => ({
   type: 'stdio',
   command: 'node',
   enabled: true,
-  hasApiKey: false,
   createdAt: 1700000000000,
   updatedAt: 1700000000000,
   ...over,
@@ -124,5 +123,56 @@ describe('McpServerRow', () => {
 
     utils.unmount();
     vi.unstubAllGlobals();
+  });
+
+  describe('certificate trust actions', () => {
+    const pinned = 'a'.repeat(64);
+    const presented = 'b'.repeat(64);
+
+    it('a cert change shows both keys; Accept sends the key that was displayed', () => {
+      const onAcceptCert = vi.fn();
+      const onRejectCert = vi.fn();
+      render(
+        <McpServerRow
+          server={makeServer({ type: 'http' })}
+          status={{ serverId: 'srv1', status: 'error', error: 'changed', certChange: { pinned, presented } }}
+          onToggleEnabled={vi.fn()}
+          onRetry={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onAcceptCert={onAcceptCert}
+          onRejectCert={onRejectCert}
+        />,
+      );
+      expect(screen.getByTestId('mcp-cert-change')).toHaveTextContent(pinned);
+      expect(screen.getByTestId('mcp-cert-change')).toHaveTextContent(presented);
+      fireEvent.click(screen.getByRole('button', { name: 'Accept new certificate' }));
+      expect(onAcceptCert).toHaveBeenCalledWith('srv1', presented);
+      fireEvent.click(screen.getByRole('button', { name: 'Reject (disable server)' }));
+      expect(onRejectCert).toHaveBeenCalledWith('srv1');
+    });
+
+    it('an untrusted certificate offers "Trust and pin"', () => {
+      const onTrustCert = vi.fn();
+      render(
+        <McpServerRow
+          server={makeServer({ type: 'http' })}
+          status={{ serverId: 'srv1', status: 'error', error: 'not trusted', tlsUntrusted: true }}
+          onToggleEnabled={vi.fn()}
+          onRetry={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onTrustCert={onTrustCert}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Trust and pin this certificate' }));
+      expect(onTrustCert).toHaveBeenCalledWith('srv1');
+    });
+
+    it('shows neither action on a healthy row', () => {
+      renderRow();
+      expect(screen.queryByTestId('mcp-cert-change')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Trust and pin this certificate' })).toBeNull();
+    });
   });
 });

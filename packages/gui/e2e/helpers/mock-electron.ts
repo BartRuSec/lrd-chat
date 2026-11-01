@@ -943,6 +943,13 @@ window.electron = {
     if (!s) return Promise.reject(new Error('MCP server not found: ' + id));
     return this.__mcpApplyConnect(s, 500);
   },
+  mcpAcceptCert(id) { return this.mcpConnect(id); },
+  mcpRejectCert(id) { return this.mcpSetEnabled(id, false); },
+  mcpTrustCert(id) {
+    const s = this.__mcpServers.find((x) => x.id === id);
+    if (s) s.tlsTrust = 'pinned';
+    return this.mcpConnect(id);
+  },
 
   // ── model list / connection probe ──
   testConnection(apiEndpoint, apiKey, apiType) {

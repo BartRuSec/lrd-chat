@@ -7,13 +7,14 @@ import {
   DialogContent,
   DialogTitle,
   TextField,
+  MenuItem,
   FormControlLabel,
   Switch,
   Typography,
   ToggleButton,
   ToggleButtonGroup,
 } from '@mui/material';
-import type { McpServerView, McpTransportType, NewMcpServerInput } from '../../types';
+import type { McpServerView, McpTlsTrust, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
@@ -66,13 +67,16 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const [url, setUrl] = useState(server?.url ?? '');
   const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.env));
   const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.headers));
-  const [apiKey, setApiKey] = useState('');
+  const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
   const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
   // Per-server per-turn tool-call limit (0 = unlimited). String state; an
   // absent server value (add mode, or a pre-v8 row) prefills the default 8.
   const [maxToolCalls, setMaxToolCalls] = useState(String(server?.maxToolCalls ?? 8));
   // Connection timeout override, ms. Empty = unset (falls back to the global default).
   const [timeoutInput, setTimeoutInput] = useState(server?.timeout !== undefined ? String(server.timeout) : '');
+  const [tlsTrust, setTlsTrust] = useState<McpTlsTrust>(server?.tlsTrust ?? 'system');
+  // The stored pin is shown read-only and sent back on save; "Reset pin" blanks it (re-learned on the next connect).
+  const [pinnedKey, setPinnedKey] = useState<string | undefined>(server?.pinnedKeySha256);
   const [errors, setErrors] = useState<{
     name?: string;
     command?: string;
@@ -95,10 +99,12 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setUrl(server?.url ?? '');
     setEnvRows(rowsFromRecord(server?.env));
     setHeaderRows(rowsFromRecord(server?.headers));
-    setApiKey('');
+    setApiKey(server?.apiKey ?? '');
     setAllowAttachments(server?.allowAttachments !== false);
     setMaxToolCalls(String(server?.maxToolCalls ?? 8));
     setTimeoutInput(server?.timeout !== undefined ? String(server.timeout) : '');
+    setTlsTrust(server?.tlsTrust ?? 'system');
+    setPinnedKey(server?.pinnedKeySha256);
     setErrors({});
   };
 
@@ -153,6 +159,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       allowAttachments,
       maxToolCalls: maxToolCallsValue,
       timeout: timeoutValue,
+      ...(tlsTrust === 'pinned' ? { tlsTrust, ...(pinnedKey ? { pinnedKeySha256: pinnedKey } : {}) } : {}),
     };
   };
 
@@ -171,6 +178,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       setEnvRows([]);
       setApiKey(value.apiKey ?? '');
       setHeaderRows(rowsFromRecord(value.headers));
+      setTlsTrust(value.tlsTrust ?? 'system');
+      setPinnedKey(value.pinnedKeySha256);
     }
     setAllowAttachments(value.allowAttachments !== false);
     setMaxToolCalls(value.maxToolCalls !== undefined ? String(value.maxToolCalls) : '8');
@@ -237,6 +246,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         allowAttachments: parsed.value.allowAttachments,
         maxToolCalls: parsed.value.maxToolCalls,
         timeout: parsed.value.timeout,
+        tlsTrust: parsed.value.type === 'http' ? parsed.value.tlsTrust : undefined,
+        pinnedKeySha256: parsed.value.type === 'http' ? parsed.value.pinnedKeySha256 : undefined,
       };
       const result = validateMcpServerInput(input);
       if (!result.valid) {
@@ -326,6 +337,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         allowAttachments,
         maxToolCalls: limitValue,
         timeout: timeoutValue,
+        tlsTrust: type === 'http' && tlsTrust === 'pinned' ? 'pinned' : undefined,
+        pinnedKeySha256: type === 'http' && tlsTrust === 'pinned' ? pinnedKey : undefined,
       };
       const result = validateMcpServerInput(input);
       if (!result.valid || envError || headersError || limitError || timeoutError) {
@@ -416,11 +429,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
                     autoComplete="off"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    helperText={
-                      server?.hasApiKey
-                        ? 'A key is already set. Leave blank to keep it, or enter a new key to replace it. Sent as Authorization: Bearer <key> on every request.'
-                        : 'Sent as Authorization: Bearer <key> on every request.'
-                    }
+                    helperText='Sent as Authorization: Bearer <key> on every request.'
                   />
                   <KeyValueRows
                     rows={headerRows}
@@ -436,6 +445,34 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
                     onRemoveRow={removeHeaderRow}
                     onAddRow={() => setHeaderRows((rows) => [...rows, { key: '', value: '' }])}
                   />
+                  <TextField
+                    select
+                    label="Certificate trust"
+                    value={tlsTrust}
+                    onChange={(e) => setTlsTrust(e.target.value as McpTlsTrust)}
+                    helperText={
+                      tlsTrust === 'pinned'
+                        ? "Self-signed allowed. The server's public key is pinned on the first successful connection and you'll be warned if it changes."
+                        : 'The server certificate must be trusted by the system certificate authorities.'
+                    }
+                  >
+                    <MenuItem value="system">System certificate authorities</MenuItem>
+                    <MenuItem value="pinned">Pin server key (self-signed)</MenuItem>
+                  </TextField>
+                  {tlsTrust === 'pinned' && pinnedKey && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <Typography
+                        variant="caption"
+                        data-testid="mcp-pinned-key"
+                        sx={{ fontFamily: 'monospace', wordBreak: 'break-all', flex: 1 }}
+                      >
+                        Pinned key (SHA-256): {pinnedKey}
+                      </Typography>
+                      <Button size="small" onClick={() => setPinnedKey(undefined)}>
+                        Reset pin
+                      </Button>
+                    </Box>
+                  )}
                 </>
               )}
 

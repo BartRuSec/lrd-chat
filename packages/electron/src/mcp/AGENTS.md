@@ -34,9 +34,8 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   `addServer`/`updateServer` additionally guard against a non-object top-level input
   (`isServerInputObject` — F3.4) before the field-level `validateMcpServerInput` runs.
   Server-returning handlers (`listServers`/`addServer`/`updateServer`/`importServers`) return
-  `McpServerView` (apiKey stripped, `hasApiKey` boolean added) — the key never crosses IPC.
-  `exportServersJson()` runs `serializeAllServersJson` in the main process so the export
-  file includes keys without ever sending them to the renderer.
+  `McpServerView` (= the full `McpServer`, `apiKey` included — it is edited like any other field).
+  `exportServersJson()` runs `serializeAllServersJson` in the main process.
 - `MCP_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`.
 
 `mcp.ts` now holds this real orchestration content directly (it was a pure re-export manifest
@@ -89,11 +88,10 @@ business logic, only wiring, registered from one place: `ipc/ipc.registry.ts`'s
 sub-file directly.
 
 ## Invariants / business rules
-- **API keys never cross IPC.** Server-returning handlers return `McpServerView` (apiKey
-  stripped, replaced by `hasApiKey: boolean`). The renderer shows "A key is already set"
-  in the form but never the key itself. Export runs in the main process (`mcp:export`) so
-  the serialized JSON (which includes keys) goes straight to the save dialog without
-  passing through renderer state.
+- **The API key is a normal, editable field.** Server-returning handlers return the full
+  record (`McpServerView` = `McpServer`); the form prefills the key and `updateMcpServer`
+  replaces it like every other field (blank → cleared). Keys are stored in plaintext in
+  `settings.json`.
 - **Stdio env is a minimal allowlist, not a process.env copy.** The spawn environment
   passes only: `HOME`, `LANG`, all `LC_*`-prefixed keys, `HTTP_PROXY`, `HTTPS_PROXY`,
   `NO_PROXY`, `no_proxy`, plus the augmented `PATH`. Per-server `config.env` is merged
@@ -158,3 +156,21 @@ sub-file directly.
   `mcpManager`, `sweepWorkspace`, `sweepStaleWorkspaces`) — all through `mcp.ts`/`mcp.data.ts`,
   never a private sub-file directly.
 - Exceptions to "logic-to-logic only": none.
+
+## TLS trust & key pinning (http servers)
+
+- `McpServer.tlsTrust` is `'system'` (default, CA validation) or `'pinned'` (self-signed servers, e.g. the
+  Obsidian Local REST API). Pinned mode passes a custom `fetch` from `mcp.tls.ts` (undici `Agent` with
+  `rejectUnauthorized: false`) to `StreamableHTTPClientTransport`; `pinnedKeySha256` is the SHA-256 of the
+  leaf certificate's SPKI.
+- The pin is checked in a custom undici **connector** after the TLS handshake — NOT in
+  `checkServerIdentity`: Node skips that callback once chain validation has failed, which is always the
+  case for a self-signed cert (`mcp.tls.test.ts` covers this against a real local TLS server).
+- Trust on first use: the first key is recorded by the pinning fetch but persisted (`setPinnedKey`) by the
+  manager only after the MCP handshake succeeded. A different key fails the connect with
+  `status.certChange`; `mcp:acceptCert` (must echo the displayed key) re-pins, `mcp:rejectCert` disables the
+  server. A `system`-trust failure on an untrusted cert sets `status.tlsUntrusted`, which the UI turns into
+  "Trust and pin" (`mcp:trustCert`).
+- `updateMcpServer` keeps the pin the form sends back only while the server stays pinned on the same URL
+  origin; otherwise it is dropped. Export/import carry `tlsTrust` and the pin only for pinned servers.
+

@@ -15,8 +15,8 @@ let store: Store<SettingsStoreShape> | undefined;
  *
  * `name: 'settings'` → `<userData>/settings.json`. Atomic writes and
  * merging with `defaults` come from electron-store itself — nothing to
- * hand-roll. The file never contains `apiKey`, so no `mode: 0o600` rigour
- * is needed (unlike `apikey.enc`).
+ * hand-roll. The file holds no app-level API key (that lives in `apikey.enc`),
+ * but `mcpServers` entries may carry their own plaintext per-server `apiKey`.
  *
  * Private to this file on purpose: the file also carries one field owned by
  * ANOTHER module — `mcpServers` (MCP server config; owned by `mcp/`, see

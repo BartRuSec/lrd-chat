@@ -38,6 +38,7 @@ export type {
   ArtifactEvent,
   PreparedAttachment,
   McpTransportType,
+  McpTlsTrust,
   McpServer,
   McpServerView,
   NewMcpServerInput,

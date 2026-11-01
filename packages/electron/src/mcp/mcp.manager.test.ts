@@ -53,6 +53,24 @@ vi.mock('@modelcontextprotocol/sdk/client', () => {
   return { Client: MockClient };
 });
 
+const { mockTls, mockSetPinnedKey } = vi.hoisted(() => ({
+  mockTls: {
+    presented: undefined as string | undefined,
+    change: undefined as { pinned: string; presented: string } | undefined,
+  },
+  mockSetPinnedKey: vi.fn(),
+}));
+
+vi.mock('./mcp.tls.js', () => ({
+  createPinningFetch: vi.fn(() => ({
+    fetch: 'pinning-fetch',
+    presented: () => mockTls.presented,
+    change: () => mockTls.change,
+    close: vi.fn(async () => undefined),
+  })),
+}));
+vi.mock('./mcp.data.js', () => ({ setPinnedKey: mockSetPinnedKey }));
+
 vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
   StdioClientTransport: vi.fn(() => ({ kind: 'stdio' })),
 }));
@@ -231,6 +249,71 @@ describe('McpManager', () => {
         new URL('https://mcp.example.com/sse'),
         { requestInit: { headers: { Authorization: 'Bearer sk-new' } } },
       );
+    });
+
+    it('http: system trust passes no custom fetch', async () => {
+      await manager.connect(httpServer({ tlsTrust: 'system' }));
+      const options = (vi.mocked(StreamableHTTPClientTransport).mock.calls.slice(-1)[0]?.[1] as unknown as Record<string, unknown>);
+      expect(options.fetch).toBeUndefined();
+    });
+
+    describe('pinned trust', () => {
+      beforeEach(() => {
+        mockTls.presented = undefined;
+        mockTls.change = undefined;
+        mockSetPinnedKey.mockClear();
+      });
+
+      it('passes the pinning fetch to the transport', async () => {
+        await manager.connect(httpServer({ tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) }));
+        const options = (vi.mocked(StreamableHTTPClientTransport).mock.calls.slice(-1)[0]?.[1] as unknown as Record<string, unknown>);
+        expect(options.fetch).toBe('pinning-fetch');
+      });
+
+      it('pins the first key only after the handshake succeeded', async () => {
+        mockTls.presented = 'b'.repeat(64);
+        const status = await manager.connect(httpServer({ id: 'p1', tlsTrust: 'pinned' }));
+        expect(status.status).toBe('connected');
+        expect(mockSetPinnedKey).toHaveBeenCalledWith('p1', 'b'.repeat(64));
+      });
+
+      it('does not pin when the first connect fails', async () => {
+        mockTls.presented = 'b'.repeat(64);
+        mockState.connectImpl = async () => {
+          throw new Error('boom');
+        };
+        const status = await manager.connect(httpServer({ id: 'p2', tlsTrust: 'pinned' }));
+        expect(status.status).toBe('error');
+        expect(mockSetPinnedKey).not.toHaveBeenCalled();
+      });
+
+      it('does not re-pin when a pin already exists', async () => {
+        mockTls.presented = 'a'.repeat(64);
+        await manager.connect(httpServer({ id: 'p3', tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) }));
+        expect(mockSetPinnedKey).not.toHaveBeenCalled();
+      });
+
+      it('a changed key → error status carrying certChange', async () => {
+        mockTls.change = { pinned: 'a'.repeat(64), presented: 'b'.repeat(64) };
+        mockState.connectImpl = async () => {
+          throw new TypeError('fetch failed');
+        };
+        const status = await manager.connect(httpServer({ id: 'p4', tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) }));
+        expect(status.status).toBe('error');
+        expect(status.certChange).toEqual(mockTls.change);
+        expect(status.error).toMatch(/certificate key changed/);
+      });
+    });
+
+    it('an untrusted certificate error under system trust sets tlsUntrusted', async () => {
+      mockState.connectImpl = async () => {
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(new Error('self signed'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }),
+        });
+      };
+      const status = await manager.connect(httpServer({ id: 'u1' }));
+      expect(status.tlsUntrusted).toBe(true);
+      expect(status.error).toMatch(/not trusted/);
     });
 
     it('ENOENT → status error carries the friendly "Command not found" text', async () => {

@@ -321,3 +321,29 @@ describe('parseAllServersJson', () => {
     expect(message).toContain("'mcpServers.bad' must be an object");
   });
 });
+
+describe('tlsTrust / pinnedKeySha256', () => {
+  const pin = 'a'.repeat(64);
+  const parse = (body: object) => parseMcpServerConfigJson(JSON.stringify(body));
+
+  it('round-trips pinned trust with its pin', () => {
+    const parsed = parse({ type: 'http', url: 'https://x', tlsTrust: 'pinned', pinnedKeySha256: pin });
+    expect(parsed).toEqual({ ok: true, value: { type: 'http', url: 'https://x', tlsTrust: 'pinned', pinnedKeySha256: pin } });
+    if (!parsed.ok) throw new Error('unreachable');
+    expect(serializeMcpServerConfig(parsed.value)).toEqual({ type: 'http', url: 'https://x', tlsTrust: 'pinned', pinnedKeySha256: pin });
+  });
+
+  it('drops a pin that is not in pinned mode', () => {
+    const parsed = parse({ type: 'http', url: 'https://x', pinnedKeySha256: pin });
+    expect(parsed).toEqual({ ok: true, value: { type: 'http', url: 'https://x' } });
+    expect(serializeMcpServerConfig({ type: 'http', url: 'https://x', tlsTrust: 'system', pinnedKeySha256: pin })).toEqual({
+      type: 'http',
+      url: 'https://x',
+    });
+  });
+
+  it('rejects an invalid mode or malformed pin', () => {
+    expect(parse({ type: 'http', url: 'https://x', tlsTrust: 'nope' }).ok).toBe(false);
+    expect(parse({ type: 'http', url: 'https://x', tlsTrust: 'pinned', pinnedKeySha256: 'zz' }).ok).toBe(false);
+  });
+});

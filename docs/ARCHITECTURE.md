@@ -305,6 +305,9 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:setEnabled` | renderer→main | handle | Enable/disable — connects or disconnects the server |
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |
+| `mcp:acceptCert` | renderer→main | handle | Accept the new public key a pinned server presented (the caller sends the key it displayed; must equal the pending one) and reconnect |
+| `mcp:rejectCert` | renderer→main | handle | Reject a changed key: keep the old pin and disable the server |
+| `mcp:trustCert` | renderer→main | handle | Switch a server with an untrusted certificate to `tlsTrust: 'pinned'` and reconnect (first successful connect pins) |
 | `mcp:update` | renderer→main | handle | Update an MCP server's persisted config (`mcp:update`); disconnects any live connection then reconnects if enabled, returning the updated record
 | `categor:list` | renderer→main | handle | All categories (`Category[]`) |
 | `categor:create` | renderer→main | handle | Create a category (appends at the end — `sort_order = MAX + 1`) |
