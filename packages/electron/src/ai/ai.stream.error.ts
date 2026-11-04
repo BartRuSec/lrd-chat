@@ -102,3 +102,38 @@ export const toStreamError = (error: unknown): { kind: GenerationErrorKind; stat
 
   return { kind: 'other', raw };
 };
+
+/** Provider error bodies can be large; the head is what explains the failure. */
+const MAX_LOGGED_BODY = 2000;
+const MAX_CAUSE_DEPTH = 3;
+
+/**
+ * Structured, log-safe description of a thrown error: name, message, stack
+ * and — when present — the HTTP details an `APICallError` carries (status,
+ * URL, response body) plus the `cause` chain (undici's `fetch failed` hides
+ * the real reason, e.g. `ECONNRESET`, there). Winston drops a bare string
+ * passed as meta, so the stream-failure log passes this object instead.
+ * Redaction still runs over it in the logger.
+ */
+export const describeError = (error: unknown, depth = 0): Record<string, unknown> => {
+  if (!(error instanceof Error)) return { value: String(error) };
+  const described: Record<string, unknown> = {
+    name: error.name,
+    message: error.message,
+    stack: error.stack,
+  };
+  const code = (error as { code?: unknown }).code;
+  if (code !== undefined) described.code = code;
+  if (APICallError.isInstance(error)) {
+    described.statusCode = error.statusCode;
+    described.url = error.url;
+    if (typeof error.responseBody === 'string') {
+      described.responseBody = error.responseBody.slice(0, MAX_LOGGED_BODY);
+    }
+  }
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause !== undefined && depth < MAX_CAUSE_DEPTH) {
+    described.cause = describeError(cause, depth + 1);
+  }
+  return described;
+};

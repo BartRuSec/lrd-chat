@@ -5,7 +5,7 @@ import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { DEFAULT_API_TYPE, DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS } from '@lrd-chat/shared/constants';
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './ai.mcp.tools.js';
-import { EmptyMessagesError, FirstChunkTimeoutError, toStreamError } from './ai.stream.error.js';
+import { EmptyMessagesError, FirstChunkTimeoutError, describeError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
@@ -210,7 +210,16 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     // An abort is a user action, not a failure: `turns/` settles it as
     // aborted, so nothing is reported for it here.
     if (streamError.kind === 'aborted' || fetchAbortController.signal.aborted) return;
-    log.error('AI stream failed:', streamError.raw);
+    log.error('AI stream failed:', {
+      kind: streamError.kind,
+      status: streamError.status,
+      sessionId,
+      turnId,
+      round,
+      model,
+      apiType: type,
+      error: describeError(error),
+    });
     emit({ type: 'error', ...streamError });
     // The backend may have gone away mid-session — re-check connectivity
     // (fire-and-forget; it broadcasts `models` when the check settles).
