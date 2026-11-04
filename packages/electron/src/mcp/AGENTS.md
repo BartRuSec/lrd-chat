@@ -92,15 +92,19 @@ sub-file directly.
   record (`McpServerView` = `McpServer`); the form prefills the key and `updateMcpServer`
   replaces it like every other field (blank → cleared). Keys are stored in plaintext in
   `settings.json`.
-- **Stdio env is a minimal allowlist, not a process.env copy.** The spawn environment
-  passes only: `HOME`, `LANG`, all `LC_*`-prefixed keys, `HTTP_PROXY`, `HTTPS_PROXY`,
-  `NO_PROXY`, `no_proxy`, plus the augmented `PATH`. Per-server `config.env` is merged
-  last (server values win). This prevents tokens/secrets in the Electron process env
-  from leaking into MCP server child processes.
-- Stdio transports are spawned with an augmented `PATH` (`mcp.shell.ts`'s `getAugmentedPath`):
-  process `PATH` first, then the user's real login-shell `PATH` (cached, in-flight-deduped probe),
-  then static fallback dirs. This fixes a Dock/Spotlight-launched Electron having a minimal `PATH`
-  that can't find a bare command like `mcp-wrapper`.
+- **Stdio env = the process env minus secrets** (`mcp.env.ts`'s `buildStdioEnv`). `process.env`
+  already holds the user's login-shell environment (PATH, JAVA_HOME, PNPM_HOME, … — loaded once
+  at startup by `shellenv/shellenv.ts`, which is what fixes a Dock/Finder-launched Electron having
+  a minimal env), so toolchain variables reach the server as they do from a terminal. Withheld
+  (`isWithheldEnvKey`): keys matching `TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|API_KEY|ACCESS_KEY|_KEY$`,
+  the `AWS_`/`AZURE_`/`GH_`/`GITHUB_`/`GITLAB_`/`ELECTRON_` prefixes, `NODE_OPTIONS`, `SSH_AUTH_SOCK`.
+  Per-server `config.env` is merged last (server values win, so it is the way to pass a withheld key).
+- **`~` is expanded by us, not a shell** (stdio is spawned directly): `expandHome` handles a token
+  that is `~` or starts with `~/` (`~\`) in `command`, every `args[i]`, and each `path.delimiter`
+  segment of a `config.env` value. `~user` and an embedded `--x=~/y` are left alone.
+- Auto-connect at startup waits for `loadLoginShellEnv()` (`main.ts`) so stdio servers are spawned
+  with the real PATH; a login shell that fails or takes > 5 s is logged and startup proceeds with
+  the env it has.
 - `connect()` never throws — failures become `status: 'error'`, surfaced via `getStatuses()`.
 - Concurrent `connect()` calls for the same id never clobber each other: every connect (and
   every `disconnect`/`remove`) bumps a per-id generation counter, and a settling connect

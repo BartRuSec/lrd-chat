@@ -17,6 +17,7 @@ import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 import { shutdown as shutdownEmbeddingsWorker } from './embeddings/embeddings.js';
 import { createLogger, flushLoggers } from './logging/logging.js';
 import { installAppMenu } from './menu/menu.js';
+import { loadLoginShellEnv } from './shellenv/shellenv.js';
 
 const log = createLogger('main');
 
@@ -267,6 +268,12 @@ app.disableHardwareAcceleration();
 
 installCrashHandlers();
 
+// Pull the user's login-shell environment (PATH, JAVA_HOME, …) into
+// `process.env` — a Dock/Finder-launched app starts with a minimal one.
+// Started now, in parallel with Electron's own boot; only the MCP auto-connect
+// below waits for it, so the window never does. Never rejects.
+const loginShellEnvReady = loadLoginShellEnv();
+
 app.whenReady().then(() => {
   // `session.defaultSession` is unavailable before ready — and this must be in
   // place before the first window issues its first request.
@@ -306,14 +313,17 @@ app.whenReady().then(() => {
   void refreshConnectionState();
 
   // Auto-connect enabled MCP servers — fire-and-forget (a failing server
-  // must not block startup; its status is visible in the settings UI).
-  for (const server of getAllMcpServers()) {
-    if (server.enabled) {
-      mcpManager.connect(server).catch((error: unknown) => {
-        log.error('Failed to auto-connect MCP server:', error);
-      });
+  // must not block startup; its status is visible in the settings UI). Waits
+  // for the login-shell env so stdio servers are spawned with the real PATH.
+  void loginShellEnvReady.then(() => {
+    for (const server of getAllMcpServers()) {
+      if (server.enabled) {
+        mcpManager.connect(server).catch((error: unknown) => {
+          log.error('Failed to auto-connect MCP server:', error);
+        });
+      }
     }
-  }
+  });
 
   setupIPCBridge();
 

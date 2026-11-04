@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as os from 'os';
 import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT } from '@lrd-chat/shared/constants';
 import type { McpServer } from '../types.js';
 
@@ -79,12 +80,6 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
   StreamableHTTPClientTransport: vi.fn(() => ({ kind: 'http' })),
 }));
 
-// The PATH probe is not exercised here — the manager always gets the plain
-// process PATH so assertions can compare against `process.env.PATH`.
-vi.mock('./mcp.shell.js', () => ({
-  getAugmentedPath: vi.fn(async (): Promise<string> => process.env.PATH ?? ''),
-}));
-
 // setStatus broadcasts `data:changed` — with no open windows in the test
 // env the broadcast is a no-op.
 vi.mock('electron', () => ({
@@ -92,7 +87,6 @@ vi.mock('electron', () => ({
 }));
 
 const { McpManager, MCP_TOOL_CALL_ABORTED } = await import('./mcp.manager.js');
-const { getAugmentedPath } = await import('./mcp.shell.js');
 const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
 const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
@@ -153,7 +147,6 @@ describe('McpManager', () => {
     mockState.connectImpl = undefined;
     mockState.listToolsImpl = undefined;
     mockState.callToolImpl = undefined;
-    vi.mocked(getAugmentedPath).mockClear();
   });
 
   afterEach(() => {
@@ -193,42 +186,47 @@ describe('McpManager', () => {
       );
     });
 
-    it('http: builds StreamableHTTPClientTransport with URL + request headers (no PATH probe)', async () => {
+    it('http: builds StreamableHTTPClientTransport with URL + request headers', async () => {
       await manager.connect(httpServer());
       // Exact match still holds — the http branch is byte-identical (no env).
       expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
         new URL('https://mcp.example.com/sse'),
         { requestInit: { headers: { Authorization: 'Bearer token' } } },
       );
-      // The env augmentation is stdio-only — http servers never probe the shell.
-      expect(getAugmentedPath).not.toHaveBeenCalled();
     });
 
-    it('stdio: spawns with a minimal env allowlist (process secrets not leaked)', async () => {
-      // Sentinel keys to verify allowlist filtering.
-      process.env.LRD_TEST_SENTINEL_SECRET = 'should-not-leak';
-      process.env.LC_LRD_TEST = 'locale-should-pass';
+    it('stdio: passes the process env through minus secrets (toolchain vars reach the server)', async () => {
+      process.env.LRD_TEST_JAVA_HOME = '/jdk';
+      process.env.LRD_TEST_API_TOKEN = 'should-not-leak';
+      process.env.AWS_LRD_TEST = 'should-not-leak';
       try {
         mockState.listToolsImpl = twoToolList;
         const status = await manager.connect(stdioServer({ env: { FOO: 'bar' } }));
         const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
         const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };
-        // Server's own vars are present.
         expect(arg.env.FOO).toBe('bar');
-        // Augmented PATH is present.
         expect(arg.env.PATH).toBe(process.env.PATH ?? '');
-        // LC_* locale vars pass through the allowlist.
-        expect(arg.env.LC_LRD_TEST).toBe('locale-should-pass');
-        // Non-allowlisted process secrets do NOT leak.
-        expect(arg.env.LRD_TEST_SENTINEL_SECRET).toBeUndefined();
+        expect(arg.env.LRD_TEST_JAVA_HOME).toBe('/jdk');
+        expect(arg.env.LRD_TEST_API_TOKEN).toBeUndefined();
+        expect(arg.env.AWS_LRD_TEST).toBeUndefined();
         expect(status.status).toBe('connected');
       } finally {
-        delete process.env.LRD_TEST_SENTINEL_SECRET;
-        delete process.env.LC_LRD_TEST;
+        delete process.env.LRD_TEST_JAVA_HOME;
+        delete process.env.LRD_TEST_API_TOKEN;
+        delete process.env.AWS_LRD_TEST;
       }
     });
 
-    it('stdio: a server env PATH overrides the augmented PATH', async () => {
+    it('stdio: expands ~ in the command, args and env values', async () => {
+      await manager.connect(stdioServer({ command: '~/bin/tool', args: ['~/data', '--x=~'], env: { PATH: '~/bin:/usr/bin' } }));
+      const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
+      const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { command: string; args: string[]; env: Record<string, string> };
+      expect(arg.command).toBe(`${os.homedir()}/bin/tool`);
+      expect(arg.args).toEqual([`${os.homedir()}/data`, '--x=~']);
+      expect(arg.env.PATH).toBe(`${os.homedir()}/bin:/usr/bin`);
+    });
+
+    it('stdio: a server env PATH overrides the process PATH', async () => {
       await manager.connect(stdioServer({ env: { PATH: '/custom/bin' } }));
       const stdioCalls = vi.mocked(StdioClientTransport).mock.calls;
       const arg = stdioCalls[stdioCalls.length - 1]?.[0] as { env: Record<string, string> };

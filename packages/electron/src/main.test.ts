@@ -22,6 +22,8 @@ const mockSweepStaleWorkspaces = vi.fn();
 const mockShutdownEmbeddings = vi.fn();
 const mockDisconnectAll = vi.fn(async () => {});
 const mockMcpConnect = vi.fn(async () => {});
+const mockGetAllMcpServers = vi.fn((): unknown[] => []);
+const mockLoadLoginShellEnv = vi.fn(async () => {});
 const mockRefreshConnectionState = vi.fn();
 const mockOnConnectionSettingsChanged = vi.fn();
 const mockAppOn = vi.fn();
@@ -131,7 +133,8 @@ vi.mock('./settings/settings.js', () => ({
   onConnectionSettingsChanged: mockOnConnectionSettingsChanged,
 }));
 vi.mock('./db/db.js', () => ({ closeDb: mockCloseDb }));
-vi.mock('./mcp/mcp.data.js', () => ({ getAllMcpServers: vi.fn(() => []) }));
+vi.mock('./mcp/mcp.data.js', () => ({ getAllMcpServers: mockGetAllMcpServers }));
+vi.mock('./shellenv/shellenv.js', () => ({ loadLoginShellEnv: mockLoadLoginShellEnv }));
 vi.mock('./messages/messages.js', () => ({ recoverInterruptedGenerations: vi.fn() }));
 vi.mock('./mcp/mcp.js', () => ({
   mcpManager: { connect: mockMcpConnect, disconnectAll: mockDisconnectAll },
@@ -670,5 +673,35 @@ describe('settings re-probe wiring (F4.2c)', () => {
     const before = mockRefreshConnectionState.mock.calls.length;
     listener();
     expect(mockRefreshConnectionState.mock.calls.length).toBe(before + 1);
+  });
+});
+/**
+ * Login-shell env: kicked off at import (in parallel with Electron's boot), and
+ * only the MCP auto-connect waits for it — a Dock-launched app must not spawn
+ * a stdio server before it has the user's real PATH.
+ */
+describe('login-shell environment', () => {
+  it('starts MCP auto-connect only after the login-shell env has loaded', async () => {
+    vi.clearAllMocks();
+    whenReadyResolvers.length = 0;
+    vi.resetModules();
+    let finishEnv: () => void = () => {};
+    mockLoadLoginShellEnv.mockImplementationOnce(() => new Promise<void>((resolve) => { finishEnv = resolve; }));
+    mockGetAllMcpServers.mockReturnValueOnce([{ id: 'srv-1', enabled: true }, { id: 'srv-2', enabled: false }]);
+
+    await import('./main.js');
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
+
+    expect(mockLoadLoginShellEnv).toHaveBeenCalledTimes(1);
+    expect(mockMcpConnect).not.toHaveBeenCalled();
+
+    finishEnv();
+    await flush();
+
+    expect(mockMcpConnect).toHaveBeenCalledTimes(1);
+    expect(mockMcpConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'srv-1' }));
   });
 });

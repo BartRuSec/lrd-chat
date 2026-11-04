@@ -21,6 +21,7 @@
     "ai": "7.0.135",
     "better-sqlite3": "^12.11.1",
     "electron-store": "^10.1.0",
+    "shell-env": "4.0.3",
     "undici": "8.1.0",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0"

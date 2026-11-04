@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
 import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
-import { getAugmentedPath } from './mcp.shell.js';
+import { buildStdioEnv, expandHome } from './mcp.env.js';
 import { describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
@@ -50,50 +50,11 @@ const sanitizeServerName = (name: string): string => name.toLowerCase().replace(
 const buildStdioTransportConfig = (config: McpServer): { command: string; args: string[] } => {
   const command = config.command ?? '';
   const tokens = parseCommandLine(command);
-  const executable = tokens.length > 0 ? tokens[0] : command;
+  const executable = expandHome(tokens.length > 0 ? tokens[0] : command);
   // An explicit `args` list always wins over the parsed tail of the command.
-  if (config.args && config.args.length > 0) return { command: executable, args: config.args };
-  if (tokens.length > 1) return { command: tokens[0], args: tokens.slice(1) };
-  return { command, args: [] };
-};
-
-/**
- * Environment variable keys that are safe and useful to pass through to a
- * stdio MCP server. HOME lets tools find the user's home directory; LANG /
- * LC_* control locale and encoding; the proxy variables let outbound HTTP
- * work through a corporate proxy. Everything else (tokens, secrets, the
- * full process env) is intentionally excluded.
- */
-const STDIO_ENV_ALLOWLIST = new Set([
-  'HOME',
-  'LANG',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'no_proxy',
-]);
-
-/** Returns true for allowlisted keys and any `LC_*` locale variable. */
-const isAllowlistedEnvKey = (key: string): boolean =>
-  STDIO_ENV_ALLOWLIST.has(key) || key.startsWith('LC_');
-
-/**
- * Builds the spawn environment for stdio transports: a minimal set of
- * process env vars (HOME, locale, proxy) plus `PATH` replaced by the
- * augmented user PATH (login-shell probe + static fallbacks), so bare
- * commands resolve exactly as they do in the user's login shell without
- * leaking the full process environment. The server's own `config.env` is
- * then overlaid — server values **win**, including a custom `PATH`. The SDK
- * types `env` as `Record<string, string>`, so undefined values are dropped.
- */
-const buildStdioEnv = async (config: McpServer): Promise<Record<string, string>> => {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && isAllowlistedEnvKey(key)) env[key] = value;
-  }
-  env.PATH = await getAugmentedPath();
-  for (const [key, value] of Object.entries(config.env ?? {})) env[key] = value;
-  return env;
+  if (config.args && config.args.length > 0) return { command: executable, args: config.args.map(expandHome) };
+  if (tokens.length > 1) return { command: executable, args: tokens.slice(1).map(expandHome) };
+  return { command: executable, args: [] };
 };
 
 /**
@@ -217,7 +178,7 @@ export class McpManager {
               config.type === 'stdio'
                 ? new StdioClientTransport({
                     ...buildStdioTransportConfig(config),
-                    env: await buildStdioEnv(config),
+                    env: buildStdioEnv(config),
                   })
                 : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
                     requestInit: { headers: buildHttpHeaders(config) },
