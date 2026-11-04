@@ -16,6 +16,7 @@ import { recoverInterruptedGenerations } from './messages/messages.js';
 import { mcpManager, sweepWorkspace, sweepStaleWorkspaces } from './mcp/mcp.js';
 import { shutdown as shutdownEmbeddingsWorker } from './embeddings/embeddings.js';
 import { createLogger, flushLoggers } from './logging/logging.js';
+import { installAppMenu } from './menu/menu.js';
 
 const log = createLogger('main');
 
@@ -270,6 +271,7 @@ app.whenReady().then(() => {
   // `session.defaultSession` is unavailable before ready — and this must be in
   // place before the first window issues its first request.
   installAppSecurity();
+  installAppMenu();
 
   // Clear attachment copies a crashed run left behind. Age-gated, so a second
   // instance running right now keeps its own files.

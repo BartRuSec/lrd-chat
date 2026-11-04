@@ -117,6 +117,7 @@ vi.mock('electron', () => ({
   },
 }));
 
+vi.mock('./menu/menu.js', () => ({ installAppMenu: vi.fn() }));
 vi.mock('./ipc/ipc.registry.js', () => ({ registerAllHandlers: vi.fn() }));
 vi.mock('./ai/ai.js', () => ({
   refreshConnectionState: mockRefreshConnectionState,
