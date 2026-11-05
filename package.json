@@ -1,7 +1,7 @@
 {
   "name": "lrd-chat",
   "productName": "LRD Chat",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "main": "dist/main/main.js",
   "author": "BartRuSec",
