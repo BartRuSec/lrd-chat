@@ -3,6 +3,7 @@ import {
   DEFAULT_API_TYPE,
   DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS,
   DEFAULT_LOCAL_EMBEDDING_MODEL_ID,
+  DEFAULT_MCP_ENV_BLOCKLIST,
   EMBEDDING_MATCH_FLOOR,
   EMBEDDING_MATCH_MARGIN,
 } from '@lrd-chat/shared/constants';
@@ -40,4 +41,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   embeddingsMatchThreshold: EMBEDDING_MATCH_FLOOR,
   embeddingsMatchMargin: EMBEDDING_MATCH_MARGIN,
   autoClassifyEnabled: true,
+  mcpEnvBlocklist: DEFAULT_MCP_ENV_BLOCKLIST,
 };

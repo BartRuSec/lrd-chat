@@ -68,6 +68,13 @@ export interface AppSettings {
    * `SettingsSnapshot.autoClassifyActive`.
    */
   autoClassifyEnabled?: boolean;
+  /**
+   * Environment variables withheld from stdio MCP servers: comma-separated,
+   * case-insensitive names where `*` matches any characters (`AWS_*`). Empty →
+   * nothing is withheld. Unset → `DEFAULT_MCP_ENV_BLOCKLIST`. A server's own
+   * `env` always wins, so it can still pass a withheld variable explicitly.
+   */
+  mcpEnvBlocklist?: string;
 }
 
 /**

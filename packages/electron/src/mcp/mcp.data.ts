@@ -1,6 +1,6 @@
 import type { McpServer, NewMcpServerInput } from '../types.js';
-import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
-import { readStoredMcpServers, writeStoredMcpServers } from '../settings/settings.data.js';
+import { DEFAULT_MCP_ENV_BLOCKLIST, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
+import { readSettings, readStoredMcpServers, writeStoredMcpServers } from '../settings/settings.data.js';
 
 /**
  * Entry point — persistence for MCP server config, which lives in the
@@ -124,3 +124,6 @@ export const setTlsPinned = (id: string): void => {
     current.map((s, i) => (i === index ? { ...s, tlsTrust: 'pinned', pinnedKeySha256: undefined, updatedAt: Date.now() } : s)),
   );
 };
+
+/** The `mcpEnvBlocklist` app setting (read-only here; `settings/` owns writes). Unset → the built-in default. */
+export const getMcpEnvBlocklist = (): string => readSettings().mcpEnvBlocklist ?? DEFAULT_MCP_ENV_BLOCKLIST;

@@ -337,8 +337,6 @@ const SettingsPanelBody: React.FC<{
 
       <AppearanceSettingsSection themeSkin={themeSkin} onThemeSkinChange={setThemeSkin} />
 
-      <AdvancedSettingsSection />
-
       <EmbeddingsSettingsSection
         key={embeddingsSectionKey}
         embeddingsProvider={embeddingsProvider ?? 'local'}
@@ -356,6 +354,8 @@ const SettingsPanelBody: React.FC<{
         autoClassifyEnabled={autoClassifyEnabled ?? true}
         onAutoClassifyEnabledChange={(value) => updateSetting('autoClassifyEnabled', value)}
       />
+
+      <AdvancedSettingsSection />
 
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button variant="outlined" onClick={handleReset} sx={{ flexGrow: 1 }}>

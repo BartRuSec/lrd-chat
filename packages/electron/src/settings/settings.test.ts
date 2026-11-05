@@ -174,6 +174,7 @@ describe('settings (main-process owner)', () => {
     it('rejects non-string values for string settings', () => {
       expect(() => updateSettings({ systemPrompt: 42 as never })).toThrow('Invalid systemPrompt');
       expect(() => updateSettings({ selectedModel: true as never })).toThrow('Invalid selectedModel');
+      expect(() => updateSettings({ mcpEnvBlocklist: ['AWS_*'] as never })).toThrow('Invalid mcpEnvBlocklist');
     });
 
     it('rejects invalid apiType', () => {

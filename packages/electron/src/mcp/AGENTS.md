@@ -92,13 +92,17 @@ sub-file directly.
   record (`McpServerView` = `McpServer`); the form prefills the key and `updateMcpServer`
   replaces it like every other field (blank → cleared). Keys are stored in plaintext in
   `settings.json`.
-- **Stdio env = the process env minus secrets** (`mcp.env.ts`'s `buildStdioEnv`). `process.env`
-  already holds the user's login-shell environment (PATH, JAVA_HOME, PNPM_HOME, … — loaded once
-  at startup by `shellenv/shellenv.ts`, which is what fixes a Dock/Finder-launched Electron having
-  a minimal env), so toolchain variables reach the server as they do from a terminal. Withheld
-  (`isWithheldEnvKey`): keys matching `TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|API_KEY|ACCESS_KEY|_KEY$`,
-  the `AWS_`/`AZURE_`/`GH_`/`GITHUB_`/`GITLAB_`/`ELECTRON_` prefixes, `NODE_OPTIONS`, `SSH_AUTH_SOCK`.
-  Per-server `config.env` is merged last (server values win, so it is the way to pass a withheld key).
+- **Stdio env = the process env minus the user's blocklist** (`mcp.env.ts`'s `buildStdioEnv`).
+  `process.env` already holds the user's login-shell environment (PATH, JAVA_HOME, PNPM_HOME, … —
+  loaded once at startup by `shellenv/shellenv.ts`, which is what fixes a Dock/Finder-launched
+  Electron having a minimal env), so toolchain variables reach the server as they do from a
+  terminal. Withheld: keys matching the `mcpEnvBlocklist` app setting (Settings → Advanced) —
+  comma-separated, case-insensitive, `*` = any characters (`compileEnvBlocklist`); default
+  `DEFAULT_MCP_ENV_BLOCKLIST` in `shared/constants` (tokens/secrets/passwords/keys, `AWS_*`,
+  `AZURE_*`, `GH_*`/`GITHUB_*`/`GITLAB_*`, `ELECTRON_*`, `NODE_OPTIONS`, `SSH_AUTH_SOCK`); an empty
+  value withholds nothing. Read per connect via `mcp.data.ts`'s `getMcpEnvBlocklist`, so an edit
+  applies to the next connect, no restart. Per-server `config.env` is merged last (server values
+  win, so it is the way to pass a withheld key).
 - **`~` is expanded by us, not a shell** (stdio is spawned directly): `expandHome` handles a token
   that is `~` or starts with `~/` (`~\`) in `command`, every `args[i]`, and each `path.delimiter`
   segment of a `config.env` value. `~user` and an embedded `--x=~/y` are left alone.

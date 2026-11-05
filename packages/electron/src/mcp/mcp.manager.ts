@@ -9,7 +9,7 @@ import { describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolR
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
 import { createPinningFetch, type PinningFetch } from './mcp.tls.js';
-import { setPinnedKey } from './mcp.data.js';
+import { getMcpEnvBlocklist, setPinnedKey } from './mcp.data.js';
 
 const log = createLogger('mcp');
 
@@ -178,7 +178,7 @@ export class McpManager {
               config.type === 'stdio'
                 ? new StdioClientTransport({
                     ...buildStdioTransportConfig(config),
-                    env: buildStdioEnv(config),
+                    env: buildStdioEnv(config, getMcpEnvBlocklist()),
                   })
                 : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
                     requestInit: { headers: buildHttpHeaders(config) },

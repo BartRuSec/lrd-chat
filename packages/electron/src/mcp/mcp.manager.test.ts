@@ -70,7 +70,8 @@ vi.mock('./mcp.tls.js', () => ({
     close: vi.fn(async () => undefined),
   })),
 }));
-vi.mock('./mcp.data.js', () => ({ setPinnedKey: mockSetPinnedKey }));
+const mockEnvBlocklist = vi.hoisted(() => ({ value: 'LRD_TEST_API_TOKEN, AWS_*' }));
+vi.mock('./mcp.data.js', () => ({ setPinnedKey: mockSetPinnedKey, getMcpEnvBlocklist: () => mockEnvBlocklist.value }));
 
 vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
   StdioClientTransport: vi.fn(() => ({ kind: 'stdio' })),

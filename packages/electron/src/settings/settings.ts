@@ -125,6 +125,7 @@ const SETTING_KEYS: ReadonlyArray<keyof AppSettings> = [
   'embeddingsMatchThreshold',
   'embeddingsMatchMargin',
   'autoClassifyEnabled',
+  'mcpEnvBlocklist',
 ];
 
 const whitelist = (partial: Partial<AppSettings>): Partial<AppSettings> => {
@@ -220,6 +221,7 @@ const validateSettingsWrite = (partial: Partial<AppSettings>): void => {
       case 'selectedModel':
       case 'localEmbeddingsModelId':
       case 'embeddingsModel':
+      case 'mcpEnvBlocklist':
         if (typeof value !== 'string') {
           throw new Error(`Invalid ${key}: must be a string`);
         }

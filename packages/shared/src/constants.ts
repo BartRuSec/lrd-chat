@@ -7,6 +7,34 @@ export const FETCH_TIMEOUT = 15000;
  * conversation. User-editable (`AppSettings.firstChunkTimeoutSeconds`).
  */
 export const DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS = 300;
+
+/**
+ * Default `mcpEnvBlocklist`: process environment variables withheld from stdio
+ * MCP servers — credentials and the Electron runtime's own switches. A
+ * comma-separated list of case-insensitive names where `*` matches any run of
+ * characters.
+ */
+export const DEFAULT_MCP_ENV_BLOCKLIST = [
+  '*TOKEN*',
+  '*SECRET*',
+  '*PASSWORD*',
+  '*PASSWD*',
+  '*PASSPHRASE*',
+  '*CREDENTIAL*',
+  '*PRIVATE_KEY*',
+  '*API_KEY*',
+  '*APIKEY*',
+  '*ACCESS_KEY*',
+  '*_KEY',
+  'AWS_*',
+  'AZURE_*',
+  'GH_*',
+  'GITHUB_*',
+  'GITLAB_*',
+  'ELECTRON_*',
+  'NODE_OPTIONS',
+  'SSH_AUTH_SOCK',
+].join(', ');
 /** Upper bound accepted for `firstChunkTimeoutSeconds` (one hour). */
 export const MAX_FIRST_CHUNK_TIMEOUT_SECONDS = 3600;
 
