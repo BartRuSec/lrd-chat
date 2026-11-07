@@ -69,6 +69,18 @@ const setCategoryCollapsed = async (id: string, collapsed: boolean): Promise<voi
   await eventsChannel().setCategoryCollapsed(id, collapsed);
 };
 
+/** Sets every category whose collapse state differs. Throws on failure — the caller toasts. */
+const setAllCategoriesCollapsed = async (
+  categories: Category[],
+  collapsed: boolean,
+): Promise<void> => {
+  await Promise.all(
+    categories
+      .filter((c) => Boolean(c.collapsed) !== collapsed)
+      .map((c) => setCategoryCollapsed(c.id, collapsed)),
+  );
+};
+
 /** Replaces a category's name/description/auto-classify flag wholesale. Throws (incl. past the active-classify cap) — the caller toasts. */
 const setCategoryContent = async (id: string, content: CategoryContentInput): Promise<void> => {
   await eventsChannel().setCategoryContent(id, content);
@@ -143,6 +155,7 @@ export const useCategories = () => {
     deleteCategory,
     reorderCategories,
     setCategoryCollapsed,
+    setAllCategoriesCollapsed,
     setCategoryContent,
     classifyAll,
   };

@@ -95,6 +95,7 @@ const mockCategoryActions = {
   deleteCategory: vi.fn(() => Promise.resolve()),
   reorderCategories: vi.fn(() => Promise.resolve()),
   setCategoryCollapsed: vi.fn(() => Promise.resolve()),
+  setAllCategoriesCollapsed: vi.fn(() => Promise.resolve()),
   setCategoryContent: vi.fn(() => Promise.resolve()),
   classifyAll: vi.fn(() => Promise.resolve({ checked: 0, assigned: 0 })),
 };
@@ -1604,6 +1605,51 @@ describe('Sidebar — categories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand category Work' }));
     await waitFor(() =>
       expect(mockCategoryActions.setCategoryCollapsed).toHaveBeenCalledWith('c1', false),
+    );
+  });
+
+  it('hides the expand/collapse-all buttons when there are no categories', async () => {
+    mockCategories.list = [];
+    await renderSettled(<Sidebar />);
+    expect(screen.queryByTestId('expand-all-categories')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('collapse-all-categories')).not.toBeInTheDocument();
+  });
+
+  it('expand-all / collapse-all call setAllCategoriesCollapsed and respect disabled state', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work'), makeCategory('c2', 'Home', true)];
+    await renderSettled(<Sidebar />);
+    fireEvent.click(screen.getByTestId('collapse-all-categories'));
+    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(
+      mockCategories.list,
+      true,
+    );
+    fireEvent.click(screen.getByTestId('expand-all-categories'));
+    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(
+      mockCategories.list,
+      false,
+    );
+  });
+
+  it('disables expand-all when nothing is collapsed and collapse-all when everything is', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    const first = await renderSettled(<Sidebar />);
+    expect(screen.getByTestId('expand-all-categories')).toBeDisabled();
+    expect(screen.getByTestId('collapse-all-categories')).toBeEnabled();
+    first.unmount();
+
+    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    await renderSettled(<Sidebar />);
+    expect(screen.getByTestId('collapse-all-categories')).toBeDisabled();
+    expect(screen.getByTestId('expand-all-categories')).toBeEnabled();
+  });
+
+  it('a rejected expand/collapse-all toasts "Failed to update categories"', async () => {
+    mockCategories.list = [makeCategory('c1', 'Work')];
+    mockCategoryActions.setAllCategoriesCollapsed.mockRejectedValueOnce(new Error('boom'));
+    await renderSettled(<Sidebar />);
+    fireEvent.click(screen.getByTestId('collapse-all-categories'));
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to update categories' }),
     );
   });
 

@@ -23,6 +23,8 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import SelectAllIcon from '@mui/icons-material/SelectAll';
 import CategoryIcon from '@mui/icons-material/Category';
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
+import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { useSessions } from '../../hooks/useSessions';
 import { useCategories } from '../../hooks/useCategories';
@@ -123,6 +125,7 @@ const Sidebar: React.FC = () => {
     deleteCategory,
     reorderCategories,
     setCategoryCollapsed,
+    setAllCategoriesCollapsed,
     setCategoryContent,
     classifyAll,
   } = useCategories();
@@ -418,6 +421,12 @@ const Sidebar: React.FC = () => {
   const handleToggleCollapse = (category: Category, effectiveCollapsed: boolean) => {
     setCategoryCollapsed(category.id, !effectiveCollapsed).catch(() => {
       showToast({ severity: 'error', message: 'Failed to update category' });
+    });
+  };
+
+  const handleSetAllCollapsed = (collapsed: boolean) => {
+    setAllCategoriesCollapsed(categories, collapsed).catch(() => {
+      showToast({ severity: 'error', message: 'Failed to update categories' });
     });
   };
 
@@ -815,6 +824,29 @@ const Sidebar: React.FC = () => {
         >
           <CategoryIcon fontSize="small" />
         </IconButton>
+
+        {categories.length > 0 && (
+          <>
+            <IconButton
+              size="small"
+              onClick={() => handleSetAllCollapsed(false)}
+              disabled={!categories.some((c) => c.collapsed)}
+              aria-label="Expand all categories"
+              data-testid="expand-all-categories"
+            >
+              <UnfoldMoreIcon fontSize="small" />
+            </IconButton>
+            <IconButton
+              size="small"
+              onClick={() => handleSetAllCollapsed(true)}
+              disabled={categories.every((c) => c.collapsed)}
+              aria-label="Collapse all categories"
+              data-testid="collapse-all-categories"
+            >
+              <UnfoldLessIcon fontSize="small" />
+            </IconButton>
+          </>
+        )}
 
         {autoClassifyReady && categories.some((c) => c.autoClassifyActive) && (
           <IconButton

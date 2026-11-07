@@ -350,6 +350,28 @@ describe('useCategories (categories fetch hook)', () => {
     ).rejects.toThrow('db down');
   });
 
+  it('setAllCategoriesCollapsed only updates categories whose state differs; rejection propagates', async () => {
+    const work = makeCategory('c1', 'Work');
+    const home = { ...makeCategory('c2', 'Home'), collapsed: true };
+    const { result } = await renderCategories([work, home]);
+    mocks.setCategoryCollapsed.mockResolvedValue(undefined);
+
+    await act(async () => {
+      await result.current.setAllCategoriesCollapsed([work, home], true);
+    });
+    expect(mocks.setCategoryCollapsed).toHaveBeenCalledTimes(1);
+    expect(mocks.setCategoryCollapsed).toHaveBeenCalledWith('c1', true);
+
+    mocks.setCategoryCollapsed.mockClear();
+    mocks.setCategoryCollapsed.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      act(async () => {
+        await result.current.setAllCategoriesCollapsed([work, home], false);
+      })
+    ).rejects.toThrow('db down');
+    expect(mocks.setCategoryCollapsed).toHaveBeenCalledWith('c2', false);
+  });
+
   it('setCategoryContent calls IPC with the content; the broadcast re-read replaces the row; rejection propagates', async () => {
     const before = makeCategory('c1', 'Work');
     const { result } = await renderCategories([before]);
