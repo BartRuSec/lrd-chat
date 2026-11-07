@@ -15,14 +15,15 @@ import {
   Divider,
   InputAdornment,
   IconButton,
+  Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import SelectAllIcon from '@mui/icons-material/SelectAll';
-import CategoryIcon from '@mui/icons-material/Category';
+import ChecklistIcon from '@mui/icons-material/Checklist';
+import CreateNewFolderOutlinedIcon from '@mui/icons-material/CreateNewFolderOutlined';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
@@ -424,6 +425,8 @@ const Sidebar: React.FC = () => {
     });
   };
 
+  const allCategoriesCollapsed = categories.every((c) => c.collapsed);
+
   const handleSetAllCollapsed = (collapsed: boolean) => {
     setAllCategoriesCollapsed(categories, collapsed).catch(() => {
       showToast({ severity: 'error', message: 'Failed to update categories' });
@@ -797,71 +800,81 @@ const Sidebar: React.FC = () => {
           Chats
         </Typography>
         {selectMode && (
+          <Tooltip title="Delete selected chats">
+            <span>
+              <IconButton
+                size="small"
+                onClick={() => setDeleteDialogOpen(true)}
+                aria-label="Delete selected chats"
+                color="error"
+                disabled={selectedIds.length === 0}
+              >
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+        )}
+        <Tooltip title={selectMode ? 'Exit selection' : 'Select chats'}>
           <IconButton
             size="small"
-            onClick={() => setDeleteDialogOpen(true)}
-            aria-label="Delete selected chats"
-            color="error"
-            disabled={selectedIds.length === 0}
+            onClick={handleToggleSelectMode}
+            aria-label="Select chats"
+            color={selectMode ? 'primary' : 'default'}
           >
-            <DeleteIcon fontSize="small" />
+            <ChecklistIcon fontSize="small" />
           </IconButton>
-        )}
-        <IconButton
-          size="small"
-          onClick={handleToggleSelectMode}
-          aria-label="Select chats"
-          color={selectMode ? 'primary' : 'default'}
-        >
-          <SelectAllIcon fontSize="small" />
-        </IconButton>
+        </Tooltip>
 
-        <IconButton
-          size="small"
-          onClick={() => setCategoryDialog({ open: true, category: null })}
-          aria-label="Add category"
-          data-testid="add-category-button"
-        >
-          <CategoryIcon fontSize="small" />
-        </IconButton>
+        <Divider orientation="vertical" flexItem sx={{ mx: 0.5, my: 0.5 }} />
+
+        <Tooltip title="New category">
+          <IconButton
+            size="small"
+            onClick={() => setCategoryDialog({ open: true, category: null })}
+            aria-label="Add category"
+            data-testid="add-category-button"
+          >
+            <CreateNewFolderOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
 
         {categories.length > 0 && (
-          <>
+          <Tooltip title={allCategoriesCollapsed ? 'Expand all categories' : 'Collapse all categories'}>
             <IconButton
               size="small"
-              onClick={() => handleSetAllCollapsed(false)}
-              disabled={!categories.some((c) => c.collapsed)}
-              aria-label="Expand all categories"
-              data-testid="expand-all-categories"
+              onClick={() => handleSetAllCollapsed(!allCategoriesCollapsed)}
+              aria-label={allCategoriesCollapsed ? 'Expand all categories' : 'Collapse all categories'}
+              data-testid="toggle-all-categories"
             >
-              <UnfoldMoreIcon fontSize="small" />
+              {allCategoriesCollapsed ? (
+                <UnfoldMoreIcon fontSize="small" />
+              ) : (
+                <UnfoldLessIcon fontSize="small" />
+              )}
             </IconButton>
-            <IconButton
-              size="small"
-              onClick={() => handleSetAllCollapsed(true)}
-              disabled={categories.every((c) => c.collapsed)}
-              aria-label="Collapse all categories"
-              data-testid="collapse-all-categories"
-            >
-              <UnfoldLessIcon fontSize="small" />
-            </IconButton>
-          </>
+          </Tooltip>
         )}
 
         {autoClassifyReady && categories.some((c) => c.autoClassifyActive) && (
-          <IconButton
-            size="small"
-            onClick={handleAutoclassify}
-            aria-label="Autoclassify"
-            data-testid="autoclassify-button"
-          >
-            <AutoAwesomeIcon fontSize="small" />
-          </IconButton>
+          <Tooltip title="Autoclassify chats">
+            <IconButton
+              size="small"
+              onClick={handleAutoclassify}
+              aria-label="Autoclassify"
+              data-testid="autoclassify-button"
+            >
+              <AutoAwesomeIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
         )}
 
-        <IconButton size="small" onClick={toggleSidebar} aria-label="Collapse chats">
-          <ChevronLeftIcon fontSize="small" />
-        </IconButton>
+        <Divider orientation="vertical" flexItem sx={{ mx: 0.5, my: 0.5 }} />
+
+        <Tooltip title="Hide chat list">
+          <IconButton size="small" onClick={toggleSidebar} aria-label="Collapse chats">
+            <ChevronLeftIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
 
       <List sx={{ flexGrow: 1, overflow: 'auto', px: 0.5, pt: 0.5 }}>

@@ -1608,49 +1608,39 @@ describe('Sidebar — categories', () => {
     );
   });
 
-  it('hides the expand/collapse-all buttons when there are no categories', async () => {
+  it('hides the expand/collapse-all toggle when there are no categories', async () => {
     mockCategories.list = [];
     await renderSettled(<Sidebar />);
-    expect(screen.queryByTestId('expand-all-categories')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('collapse-all-categories')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('toggle-all-categories')).not.toBeInTheDocument();
   });
 
-  it('expand-all / collapse-all call setAllCategoriesCollapsed and respect disabled state', async () => {
+  it('the toggle collapses all while any category is expanded, and expands all once every one is collapsed', async () => {
     mockCategories.list = [makeCategory('c1', 'Work'), makeCategory('c2', 'Home', true)];
-    await renderSettled(<Sidebar />);
-    fireEvent.click(screen.getByTestId('collapse-all-categories'));
-    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(
-      mockCategories.list,
-      true,
-    );
-    fireEvent.click(screen.getByTestId('expand-all-categories'));
-    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(
-      mockCategories.list,
-      false,
-    );
-  });
-
-  it('disables expand-all when nothing is collapsed and collapse-all when everything is', async () => {
-    mockCategories.list = [makeCategory('c1', 'Work')];
     const first = await renderSettled(<Sidebar />);
-    expect(screen.getByTestId('expand-all-categories')).toBeDisabled();
-    expect(screen.getByTestId('collapse-all-categories')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all categories' }));
+    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(mockCategories.list, true);
     first.unmount();
 
-    mockCategories.list = [makeCategory('c1', 'Work', true)];
+    mockCategories.list = [makeCategory('c1', 'Work', true), makeCategory('c2', 'Home', true)];
     await renderSettled(<Sidebar />);
-    expect(screen.getByTestId('collapse-all-categories')).toBeDisabled();
-    expect(screen.getByTestId('expand-all-categories')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all categories' }));
+    expect(mockCategoryActions.setAllCategoriesCollapsed).toHaveBeenCalledWith(mockCategories.list, false);
   });
 
   it('a rejected expand/collapse-all toasts "Failed to update categories"', async () => {
     mockCategories.list = [makeCategory('c1', 'Work')];
     mockCategoryActions.setAllCategoriesCollapsed.mockRejectedValueOnce(new Error('boom'));
     await renderSettled(<Sidebar />);
-    fireEvent.click(screen.getByTestId('collapse-all-categories'));
+    fireEvent.click(screen.getByTestId('toggle-all-categories'));
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith({ severity: 'error', message: 'Failed to update categories' }),
     );
+  });
+
+  it('header icon buttons show a tooltip on hover', async () => {
+    await renderSettled(<Sidebar />);
+    fireEvent.mouseOver(screen.getByRole('button', { name: 'Add category' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('New category');
   });
 
   it('a rejected collapse toggle toasts "Failed to update category"', async () => {
