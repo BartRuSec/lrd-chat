@@ -71,8 +71,8 @@ const addHeaderRow = (key: string, value: string) => {
   fireEvent.change(screen.getByLabelText('Header 1 value'), { target: { value: value } });
 };
 
-const toggleToJson = () => fireEvent.click(screen.getByRole('button', { name: 'Edit (JSON) mode' }));
-const toggleToVisual = () => fireEvent.click(screen.getByRole('button', { name: 'Visual mode' }));
+const toggleToJson = () => fireEvent.click(screen.getByRole('tab', { name: 'Edit (JSON) mode' }));
+const toggleToVisual = () => fireEvent.click(screen.getByRole('tab', { name: 'Visual mode' }));
 // The JSON view is a CodeMirror editor (contenteditable), not a <textarea>.
 const jsonEditor = () => screen.getByRole('textbox', { name: 'Server config (JSON)' });
 const jsonEditorValue = () => jsonEditor().textContent ?? '';
@@ -906,25 +906,32 @@ describe('McpServerForm Tools tab', () => {
     status: 'connected' as const,
     tools: [{ name: 'echo', description: 'echoes' }, { name: 'greet' }],
   };
+  const mockListTools = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     serverList.length = 0;
     serverList.push(editServer);
     mockMcpUpdate.mockResolvedValue(editServer);
+    mockListTools.mockResolvedValue(connected);
+    setEventsChannel({ ...baselineChannel, mcpListTools: mockListTools });
   });
 
-  it('is not offered in add mode', async () => {
-    setEventsChannel(baselineChannel);
+  const openTools = async (server: McpServerView = editServer) => {
+    await renderForm(server);
+    fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
+  };
+
+  it('is a third tab beside Visual and Edit (JSON), not offered in add mode', async () => {
     await renderForm();
     expect(screen.queryByRole('tab', { name: 'Tools' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Visual', 'Edit (JSON)']);
   });
 
-  it('lists tools and saves only the disabled ones', async () => {
-    setEventsChannel({ ...baselineChannel, mcpStatus: async () => [connected] });
-    await renderForm(editServer);
-    fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
-    expect(screen.getByLabelText('Enable tool echo')).toBeChecked();
+  it('lists the tools (fetched on demand) and saves only the disabled ones', async () => {
+    await openTools();
+    expect(await screen.findByLabelText('Enable tool echo')).toBeChecked();
+    expect(mockListTools).toHaveBeenCalledWith('srv-edit');
     fireEvent.click(screen.getByLabelText('Enable tool echo'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
@@ -932,26 +939,44 @@ describe('McpServerForm Tools tab', () => {
   });
 
   it('saves no disabledTools when every tool is enabled', async () => {
-    setEventsChannel({ ...baselineChannel, mcpStatus: async () => [connected] });
     await renderForm(editServer);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
     expect(mockMcpUpdate.mock.calls[0][1].disabledTools).toBeUndefined();
   });
 
-  it('shows the connection error and keeps stored disabled tools untouched', async () => {
+  it('shows the error with Retry and keeps stored disabled tools untouched', async () => {
     const withDisabled = { ...editServer, disabledTools: ['echo'] };
+    mockListTools.mockResolvedValueOnce({ serverId: 'srv-edit', status: 'error', error: 'spawn ENOENT' });
+    await openTools(withDisabled);
+    expect(await screen.findByTestId('mcp-tools-error')).toHaveTextContent('spawn ENOENT');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText('Enable tool echo')).not.toBeChecked();
+    expect(mockListTools).toHaveBeenCalledTimes(2);
+  });
+
+  it('works for a disabled server (listing is requested regardless of enabled)', async () => {
+    const off = { ...editServer, enabled: false };
     serverList.length = 0;
-    serverList.push(withDisabled);
-    setEventsChannel({
-      ...baselineChannel,
-      mcpStatus: async () => [{ serverId: 'srv-edit', status: 'error' as const, error: 'spawn ENOENT' }],
-    });
-    await renderForm(withDisabled);
+    serverList.push(off);
+    await openTools(off);
+    expect(await screen.findByLabelText('Enable tool greet')).toBeInTheDocument();
+  });
+
+  it('keeps Tools toggles when switching to Edit (JSON)', async () => {
+    await openTools();
+    fireEvent.click(await screen.findByLabelText('Enable tool echo'));
+    toggleToJson();
+    expect(jsonEditorValue()).toContain('"disabledTools"');
+    expect(jsonEditorValue()).toContain('echo');
+  });
+
+  it('blocks leaving Edit (JSON) for Tools while the JSON is invalid', async () => {
+    await renderForm(editServer);
+    toggleToJson();
+    await setJsonValue('{ nope');
     fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
-    expect(screen.getByTestId('mcp-tools-error')).toHaveTextContent('spawn ENOENT');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
-    expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ disabledTools: ['echo'] });
+    expect(screen.queryByTestId('mcp-tools-loading')).not.toBeInTheDocument();
+    expect(mockListTools).not.toHaveBeenCalled();
   });
 });

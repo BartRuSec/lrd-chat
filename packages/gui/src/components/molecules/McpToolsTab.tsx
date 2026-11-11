@@ -3,12 +3,12 @@ import { Alert, Box, Button, CircularProgress, Switch, Typography } from '@mui/m
 import type { McpServerStatus } from '../../types';
 
 interface McpToolsTabProps {
-  /** Live connection status of the server, or `undefined` while statuses are still loading. */
+  /** Result of listing the server's tools, or `undefined` while the listing is loading. */
   status: McpServerStatus | undefined;
   /** Names of the tools the user switched off. */
   disabledTools: string[];
   onToggleTool: (name: string, enabled: boolean) => void;
-  /** Re-attempts the connection (and so the tool listing). */
+  /** Re-attempts the listing. */
   onRetry: () => void;
 }
 

@@ -185,6 +185,8 @@ const lrdChatApi = {
     invoke('mcp:status'),
   mcpConnect: (id: string): Promise<McpServerStatus> =>
     invoke('mcp:connect', id),
+  mcpListTools: (id: string): Promise<McpServerStatus> =>
+    invoke('mcp:listTools', id),
   mcpAcceptCert: (id: string, fingerprint: string): Promise<McpServerStatus> =>
     invoke('mcp:acceptCert', id, fingerprint),
   mcpRejectCert: (id: string): Promise<void> =>

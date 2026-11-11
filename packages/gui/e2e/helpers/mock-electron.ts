@@ -943,6 +943,7 @@ window.electron = {
     if (!s) return Promise.reject(new Error('MCP server not found: ' + id));
     return this.__mcpApplyConnect(s, 500);
   },
+  mcpListTools(id) { return this.mcpConnect(id); },
   mcpAcceptCert(id) { return this.mcpConnect(id); },
   mcpRejectCert(id) { return this.mcpSetEnabled(id, false); },
   mcpTrustCert(id) {

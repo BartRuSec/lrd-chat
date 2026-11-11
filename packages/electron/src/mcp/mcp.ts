@@ -144,6 +144,30 @@ export const connectServer = async (id: string): Promise<McpServerStatus> => {
 };
 
 /**
+ * Tool listing for the dialog's Tools tab. An enabled server that is already
+ * connected answers from its cached status; anything else is connected on
+ * demand. A DISABLED server is only probed — it is disconnected again right
+ * after, so listing its tools never leaves a disabled server running.
+ */
+export const listServerTools = async (id: string): Promise<McpServerStatus> => {
+  const server = getMcpServer(id);
+  if (!server) throw new Error(`MCP server not found: ${id}`);
+  if (server.enabled) {
+    const cached = mcpManager.getStatuses().find((s) => s.serverId === id);
+    if (cached?.status === 'connected') return cached;
+  }
+  try {
+    return await mcpManager.connect(server);
+  } finally {
+    if (!server.enabled) {
+      await mcpManager.disconnect(id).catch(() => {
+        // Ignore — the probe is best-effort cleanup.
+      });
+    }
+  }
+};
+
+/**
  * Accepts the new key a pinned server presented. `fingerprint` is the key the
  * user SAW in the warning — it must still equal the pending one, so a
  * certificate that changed again between display and click is never accepted
@@ -280,6 +304,7 @@ export const MCP_EVENTS = defineEvents([
   { channel: 'mcp:setEnabled', handler: setServerEnabled, errorContext: 'set MCP server enabled' },
   { channel: 'mcp:status', handler: getServerStatuses, errorContext: 'get MCP server statuses' },
   { channel: 'mcp:connect', handler: connectServer, errorContext: 'connect MCP server' },
+  { channel: 'mcp:listTools', handler: listServerTools, errorContext: 'list MCP tools' },
   { channel: 'mcp:acceptCert', handler: acceptCert, errorContext: 'accept MCP server certificate' },
   { channel: 'mcp:rejectCert', handler: rejectCert, errorContext: 'reject MCP server certificate' },
   { channel: 'mcp:trustCert', handler: trustCert, errorContext: 'trust MCP server certificate' },

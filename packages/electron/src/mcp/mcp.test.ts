@@ -249,6 +249,45 @@ describe('mcp orchestration', () => {
     });
   });
 
+  describe('listServerTools', () => {
+    it('answers an enabled, connected server from the cache without reconnecting', async () => {
+      mockDb.getMcpServer.mockReturnValue(server());
+      mockMcpManager.getStatuses.mockReturnValue([status()]);
+      await expect(mcp.listServerTools('srv-1')).resolves.toEqual(status());
+      expect(mockMcpManager.connect).not.toHaveBeenCalled();
+      expect(mockMcpManager.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('connects an enabled server that is not connected and leaves it connected', async () => {
+      mockDb.getMcpServer.mockReturnValue(server());
+      mockMcpManager.getStatuses.mockReturnValue([status({ status: 'disconnected' })]);
+      mockMcpManager.connect.mockResolvedValue(status());
+      await expect(mcp.listServerTools('srv-1')).resolves.toEqual(status());
+      expect(mockMcpManager.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('probes a disabled server and disconnects it afterwards', async () => {
+      mockDb.getMcpServer.mockReturnValue(server({ enabled: false }));
+      mockMcpManager.connect.mockResolvedValue(status());
+      mockMcpManager.disconnect.mockResolvedValue(undefined);
+      await expect(mcp.listServerTools('srv-1')).resolves.toEqual(status());
+      expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    });
+
+    it('still disconnects a disabled server when the connect throws', async () => {
+      mockDb.getMcpServer.mockReturnValue(server({ enabled: false }));
+      mockMcpManager.connect.mockRejectedValue(new Error('boom'));
+      mockMcpManager.disconnect.mockResolvedValue(undefined);
+      await expect(mcp.listServerTools('srv-1')).rejects.toThrow('boom');
+      expect(mockMcpManager.disconnect).toHaveBeenCalledWith('srv-1');
+    });
+
+    it('rejects for an unknown id', async () => {
+      mockDb.getMcpServer.mockReturnValue(null);
+      await expect(mcp.listServerTools('ghost')).rejects.toThrow('MCP server not found: ghost');
+    });
+  });
+
   describe('certificate trust', () => {
     const pinnedServer = server({ id: 'srv-1', type: 'http', url: 'https://127.0.0.1:27124', tlsTrust: 'pinned', pinnedKeySha256: 'a'.repeat(64) });
     const change = { pinned: 'a'.repeat(64), presented: 'b'.repeat(64) };

@@ -13,10 +13,8 @@ import {
   Tab,
   Tabs,
   Typography,
-  ToggleButton,
-  ToggleButtonGroup,
 } from '@mui/material';
-import type { McpServerView, McpTlsTrust, McpTransportType, NewMcpServerInput } from '../../types';
+import type { McpServerStatus, McpServerView, McpTlsTrust, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
@@ -39,8 +37,7 @@ interface McpServerFormProps {
   server: McpServerView | null;
 }
 
-type FormMode = 'visual' | 'json';
-type FormTab = 'settings' | 'tools';
+type FormMode = 'visual' | 'json' | 'tools';
 
 /**
  * The MCP server dialog form body (stdio command line or http URL). Field
@@ -59,14 +56,13 @@ type FormTab = 'settings' | 'tools';
  * on a Visual view of broken JSON.
  */
 const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
-  const { servers, statuses, addServer, updateServer, connectServer } = useMcp();
-
-  // The Tools tab only exists in edit mode (an unsaved server has no connection to list).
-  const [tab, setTab] = useState<FormTab>('settings');
+  const { servers, addServer, updateServer, listTools } = useMcp();
 
   const [mode, setMode] = useState<FormMode>('visual');
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState<string | undefined>();
+  // Result of the Tools tab's listing; `undefined` while it loads.
+  const [toolsStatus, setToolsStatus] = useState<McpServerStatus | undefined>();
 
   const [name, setName] = useState(server?.name ?? '');
   const [type, setType] = useState<McpTransportType>(server?.type ?? 'stdio');
@@ -115,7 +111,6 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setTlsTrust(server?.tlsTrust ?? 'system');
     setPinnedKey(server?.pinnedKeySha256);
     setDisabledTools(server?.disabledTools ?? []);
-    setTab('settings');
     setErrors({});
   };
 
@@ -201,24 +196,35 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     if (value.name !== undefined) setName(value.name);
   };
 
-  const handleModeChange = (_event: React.MouseEvent<HTMLElement>, newMode: FormMode | null) => {
-    if (newMode === null || newMode === mode) return;
+  /** (Re)loads the server's tools — the saved config is what gets connected, not unsaved edits. */
+  const loadTools = () => {
+    if (!server) return;
+    setToolsStatus(undefined);
+    void listTools(server.id).then(setToolsStatus);
+  };
+
+  const handleModeChange = (_event: React.SyntheticEvent, newMode: FormMode) => {
+    if (newMode === mode) return;
     if (newMode === 'json') {
       setJsonText(serializeSingleServerJson(buildParsedFromVisual()));
       setJsonError(undefined);
       setMode('json');
       return;
     }
-    // JSON → Visual: blocked with an inline error on invalid JSON — never
-    // land on a Visual view of broken JSON.
-    const result = parseMcpServerConfigJson(jsonText);
-    if (!result.ok) {
-      setJsonError(result.error);
-      return;
+    // JSON → Visual/Tools: blocked with an inline error on invalid JSON —
+    // never land on a Visual view of broken JSON. (Visual ↔ Tools share the
+    // same field state, so they switch freely.)
+    if (mode === 'json') {
+      const result = parseMcpServerConfigJson(jsonText);
+      if (!result.ok) {
+        setJsonError(result.error);
+        return;
+      }
+      applyParsedToVisual(result.value);
+      setJsonError(undefined);
     }
-    applyParsedToVisual(result.value);
-    setJsonError(undefined);
-    setMode('visual');
+    setMode(newMode);
+    if (newMode === 'tools') loadTools();
   };
 
   const handleClose = () => {
@@ -393,40 +399,32 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     <Dialog open onClose={handleClose} maxWidth="sm" fullWidth>
       <DialogTitle>{server ? 'Edit MCP Server' : 'Add MCP Server'}</DialogTitle>
       <DialogContent>
-        {server && (
-          <Tabs value={tab} onChange={(_e, value: FormTab) => setTab(value)} aria-label="MCP server sections">
-            <Tab value="settings" label="Settings" />
-            <Tab value="tools" label="Tools" />
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
+          <Tabs value={mode} onChange={handleModeChange} aria-label="Edit mode">
+            <Tab value="visual" label="Visual" aria-label="Visual mode" />
+            <Tab value="json" label="Edit (JSON)" aria-label="Edit (JSON) mode" />
+            {server && <Tab value="tools" label="Tools" aria-label="Tools" />}
           </Tabs>
-        )}
-        {server && tab === 'tools' && (
-          <Box sx={{ mt: 2 }}>
+
+          {mode !== 'tools' && (
+            <TextField
+              label="Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              error={Boolean(errors.name)}
+              helperText={errors.name}
+              placeholder="My MCP Server"
+            />
+          )}
+
+          {mode === 'tools' && (
             <McpToolsTab
-              status={statuses?.get(server.id)}
+              status={toolsStatus}
               disabledTools={disabledTools}
               onToggleTool={toggleTool}
-              onRetry={() => void connectServer(server.id)}
+              onRetry={loadTools}
             />
-          </Box>
-        )}
-        <Box sx={{ display: tab === 'tools' && server ? 'none' : 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
-          <ToggleButtonGroup value={mode} exclusive onChange={handleModeChange} size="small" aria-label="Edit mode">
-            <ToggleButton value="visual" aria-label="Visual mode">
-              Visual
-            </ToggleButton>
-            <ToggleButton value="json" aria-label="Edit (JSON) mode">
-              Edit (JSON)
-            </ToggleButton>
-          </ToggleButtonGroup>
-
-          <TextField
-            label="Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            error={Boolean(errors.name)}
-            helperText={errors.name}
-            placeholder="My MCP Server"
-          />
+          )}
 
           {mode === 'visual' ? (
             <>
@@ -551,7 +549,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
               </Typography>
             </>
           ) : (
-            <McpJsonEditor value={jsonText} onChange={setJsonText} error={jsonError} />
+            mode === 'json' && <McpJsonEditor value={jsonText} onChange={setJsonText} error={jsonError} />
           )}
         </Box>
       </DialogContent>

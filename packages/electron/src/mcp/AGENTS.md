@@ -134,7 +134,10 @@ sub-file directly.
   enabled; `toStored` dedups and drops an empty list). `getLlmToolsBundle`, `getToolCallLimits`
   and, through the bundle, `callTool`/`resolveQualifiedName` all filter via `exposedTools`, so a
   disabled tool is neither offered to the model nor callable. The GUI edits it in the dialog's
-  Tools tab (listing comes from the cached `status.tools`) and sends it back with `mcp:update`.
+  Tools tab and sends it back with `mcp:update`. The tab's listing comes from `mcp:listTools`
+  (`listServerTools`): a connected enabled server answers from cache; otherwise it connects, and a
+  DISABLED server is disconnected again right after (probe only — never left running). It uses the
+  SAVED config, not unsaved form edits.
 - A qualified tool name (`sanitizedServerName__toolName`) is re-derived per call via
   `resolveQualifiedName`, never cached — the server's display name is mutable, so a stored
   qualified name would silently stop resolving after a rename.

@@ -71,6 +71,20 @@ const connectServer = async (id: string): Promise<void> => {
   }
 };
 
+/**
+ * Lists a server's tools for the dialog's Tools tab (works for disabled
+ * servers too). A failed call resolves to an `error` status carrying the
+ * message, so the tab renders every failure the same way.
+ */
+const listTools = async (id: string): Promise<McpServerStatus> => {
+  try {
+    return await eventsChannel().mcpListTools(id);
+  } catch (e) {
+    console.error('Failed to list MCP tools:', e);
+    return { serverId: id, status: 'error', error: e instanceof Error ? e.message : String(e) };
+  }
+};
+
 /** Certificate actions resolve to whether they succeeded; failures raise a toast. */
 const runCertAction = async (action: () => Promise<unknown>): Promise<boolean> => {
   try {
@@ -120,6 +134,7 @@ export const useMcp = () => {
     removeServer,
     setEnabled,
     connectServer,
+    listTools,
     acceptCert,
     rejectCert,
     trustCert,
