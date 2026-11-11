@@ -922,10 +922,15 @@ describe('McpServerForm Tools tab', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
   };
 
-  it('is a third tab beside Visual and Edit (JSON), not offered in add mode', async () => {
+  it('is a tab between Visual and Edit (JSON), not offered in add mode', async () => {
     await renderForm();
     expect(screen.queryByRole('tab', { name: 'Tools' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Visual', 'Edit (JSON)']);
+  });
+
+  it('orders the tabs Visual, Tools, Edit (JSON) in edit mode', async () => {
+    await renderForm(editServer);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Visual', 'Tools', 'Edit (JSON)']);
   });
 
   it('lists the tools (fetched on demand) and saves only the disabled ones', async () => {

@@ -402,8 +402,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
           <Tabs value={mode} onChange={handleModeChange} aria-label="Edit mode">
             <Tab value="visual" label="Visual" aria-label="Visual mode" />
-            <Tab value="json" label="Edit (JSON)" aria-label="Edit (JSON) mode" />
             {server && <Tab value="tools" label="Tools" aria-label="Tools" />}
+            <Tab value="json" label="Edit (JSON)" aria-label="Edit (JSON) mode" />
           </Tabs>
 
           {mode !== 'tools' && (
