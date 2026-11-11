@@ -28,6 +28,8 @@ export interface ParsedMcpServerConfig {
   tlsTrust?: 'system' | 'pinned';
   /** http, only meaningful with `tlsTrust: 'pinned'`: SHA-256 hex of the server's public key. */
   pinnedKeySha256?: string;
+  /** Names of tools switched off for this server. Absent → all tools enabled. */
+  disabledTools?: string[];
 }
 
 export type McpConfigParseResult =
@@ -38,6 +40,9 @@ type JsonObject = Record<string, unknown>;
 
 const isPlainObject = (value: unknown): value is JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === 'string');
 
 const isStringRecord = (value: unknown): value is Record<string, string> =>
   isPlainObject(value) && Object.values(value).every((v) => typeof v === 'string');
@@ -172,6 +177,9 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
   ) {
     return err('"pinnedKeySha256" must be a SHA-256 hash (64 hex characters).');
   }
+  if (body.disabledTools !== undefined && !isStringArray(body.disabledTools)) {
+    return err('"disabledTools" must be an array of strings.');
+  }
   // A pin is only meaningful in pinned mode (and only for http) — dropped otherwise.
   const tlsTrust = type === 'http' && body.tlsTrust === 'pinned' ? 'pinned' : undefined;
   const pinnedKeySha256 =
@@ -191,6 +199,7 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
     ...(typeof body.timeout === 'number' ? { timeout: body.timeout } : {}),
     ...(tlsTrust ? { tlsTrust } : {}),
     ...(pinnedKeySha256 ? { pinnedKeySha256 } : {}),
+    ...(Array.isArray(body.disabledTools) && body.disabledTools.length > 0 ? { disabledTools: body.disabledTools as string[] } : {}),
   };
   // Any `enabled` key on `body` is deliberately never read here.
   return { ok: true, value };
@@ -223,6 +232,7 @@ export const serializeMcpServerConfig = (server: ParsedMcpServerConfig): Record<
     out.maxToolCalls = server.maxToolCalls;
   }
   if (server.timeout !== undefined) out.timeout = server.timeout;
+  if (server.disabledTools !== undefined && server.disabledTools.length > 0) out.disabledTools = server.disabledTools;
   return out;
 };
 

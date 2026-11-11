@@ -347,3 +347,19 @@ describe('tlsTrust / pinnedKeySha256', () => {
     expect(parse({ type: 'http', url: 'https://x', tlsTrust: 'pinned', pinnedKeySha256: 'zz' }).ok).toBe(false);
   });
 });
+
+describe('disabledTools', () => {
+  const parse = (body: object) => parseMcpServerConfigJson(JSON.stringify(body));
+
+  it('round-trips a non-empty list and omits an empty one', () => {
+    const parsed = parse({ type: 'stdio', command: 'node a.js', disabledTools: ['x'] });
+    expect(parsed).toEqual({ ok: true, value: { type: 'stdio', command: 'node a.js', disabledTools: ['x'] } });
+    if (!parsed.ok) throw new Error('unreachable');
+    expect(serializeMcpServerConfig(parsed.value)).toMatchObject({ disabledTools: ['x'] });
+    expect(serializeMcpServerConfig({ type: 'stdio', command: 'node a.js', disabledTools: [] })).not.toHaveProperty('disabledTools');
+  });
+
+  it('rejects a non-string-array value', () => {
+    expect(parse({ type: 'stdio', command: 'node a.js', disabledTools: [1] }).ok).toBe(false);
+  });
+});

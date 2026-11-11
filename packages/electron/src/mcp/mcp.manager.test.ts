@@ -453,6 +453,14 @@ describe('McpManager', () => {
       expect(bundle.toolToServer.size).toBe(0);
     });
 
+    it('omits disabled tools from the bundle and routing map', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ name: 'My Server', disabledTools: ['echo'] }));
+      const bundle = manager.getLlmToolsBundle();
+      expect(bundle.tools.map((t) => t.function.name)).toEqual(['my_server__greet']);
+      expect(bundle.toolToServer.has('my_server__echo')).toBe(false);
+    });
+
     it('qualifies tool names as sanitizedServerName__toolName', async () => {
       mockState.listToolsImpl = twoToolList;
       await manager.connect(stdioServer({ name: 'My Server' }));
@@ -536,6 +544,12 @@ describe('McpManager', () => {
   });
 
   describe('getToolCallLimits', () => {
+    it('excludes a server whose every tool is disabled (same set rule as getLlmToolsBundle)', async () => {
+      mockState.listToolsImpl = twoToolList;
+      await manager.connect(stdioServer({ disabledTools: ['echo', 'greet'] }));
+      expect(manager.getToolCallLimits()).toEqual(new Map());
+    });
+
     it('connected + enabled server with maxToolCalls: 0 → 0 in the map (falsy value, not the default)', async () => {
       mockState.listToolsImpl = twoToolList;
       await manager.connect(stdioServer({ maxToolCalls: 0 }));

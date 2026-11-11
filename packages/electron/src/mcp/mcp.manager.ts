@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_TURN } from '@lrd-chat/shared/constants';
-import type { LlmTool, McpServer, McpServerStatus } from '../types.js';
+import type { LlmTool, McpServer, McpServerStatus, McpToolInfo } from '../types.js';
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { buildStdioEnv, expandHome } from './mcp.env.js';
 import { describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
@@ -38,6 +38,12 @@ interface McpServerEntry {
   /** Live key-pinning fetch for a `tlsTrust: 'pinned'` http server — closed with the client. */
   tls?: PinningFetch;
 }
+
+/** The entry's tools minus those the user disabled — what the LLM may see and call. */
+const exposedTools = (entry: McpServerEntry): McpToolInfo[] => {
+  const disabled = new Set(entry.config.disabledTools ?? []);
+  return (entry.status.tools ?? []).filter((tool) => !disabled.has(tool.name));
+};
 
 /** Lowercases a server name and replaces non-alphanumerics with `_`. */
 const sanitizeServerName = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -331,7 +337,7 @@ export class McpManager {
     const toolToServer = new Map<string, ToolRoute>();
     for (const entry of eligible) {
       const qualifier = qualifierFor(entry);
-      for (const tool of entry.status.tools ?? []) {
+      for (const tool of exposedTools(entry)) {
         const qualified = `${qualifier}__${tool.name}`;
         tools.push({
           type: 'function',
@@ -368,7 +374,7 @@ export class McpManager {
     const limits = new Map<string, number>();
     for (const entry of this.servers.values()) {
       if (!entry.config.enabled || entry.status.status !== 'connected') continue;
-      if ((entry.status.tools ?? []).length === 0) continue; // same set rule as getLlmToolsBundle
+      if (exposedTools(entry).length === 0) continue; // same set rule as getLlmToolsBundle
       limits.set(entry.config.id, normalize(entry.config.maxToolCalls));
     }
     return limits;

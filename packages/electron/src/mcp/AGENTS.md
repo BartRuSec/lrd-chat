@@ -130,6 +130,11 @@ sub-file directly.
 - `mcp.manager.ts` has its **own**, deliberately separate `maxToolCalls` normalization guard — do
   not deduplicate it against `mcp.data.ts`'s `normalizeMaxToolCalls`. The two serve different
   layers (live runtime default vs. persisted-value shaping) and were kept apart on purpose.
+- `McpServer.disabledTools` holds ONLY the tool names the user switched off (absent/empty = all
+  enabled; `toStored` dedups and drops an empty list). `getLlmToolsBundle`, `getToolCallLimits`
+  and, through the bundle, `callTool`/`resolveQualifiedName` all filter via `exposedTools`, so a
+  disabled tool is neither offered to the model nor callable. The GUI edits it in the dialog's
+  Tools tab (listing comes from the cached `status.tools`) and sends it back with `mcp:update`.
 - A qualified tool name (`sanitizedServerName__toolName`) is re-derived per call via
   `resolveQualifiedName`, never cached — the server's display name is mutable, so a stored
   qualified name would silently stop resolving after a rename.

@@ -13,12 +13,13 @@ export interface NewMcpServerInputLike {
   timeout?: number;
   tlsTrust?: string;
   pinnedKeySha256?: string;
+  disabledTools?: string[];
 }
 
 /** Validation outcome for the Add MCP Server dialog (and the IPC handlers). */
 export interface McpValidationResult {
   valid: boolean;
-  errors: { name?: string; command?: string; url?: string; maxToolCalls?: string; timeout?: string; tlsTrust?: string; pinnedKeySha256?: string };
+  errors: { name?: string; command?: string; url?: string; maxToolCalls?: string; timeout?: string; tlsTrust?: string; pinnedKeySha256?: string; disabledTools?: string };
 }
 
 /**
@@ -53,6 +54,7 @@ const isValidUrlFormat = (raw: string): boolean => {
  * - `timeout`: optional; when present, a positive integer (0 has no meaning for a duration)
  * - `tlsTrust` (http only): optional; `'system'` or `'pinned'`
  * - `pinnedKeySha256` (http only): optional; when present, 64 hex characters
+ * - `disabledTools`: optional; when present, an array of strings
  */
 export const validateMcpServerInput = (input: NewMcpServerInputLike): McpValidationResult => {
   const errors: McpValidationResult['errors'] = {};
@@ -97,6 +99,10 @@ export const validateMcpServerInput = (input: NewMcpServerInputLike): McpValidat
     if (input.pinnedKeySha256 !== undefined && !/^[0-9a-f]{64}$/i.test(input.pinnedKeySha256)) {
       errors.pinnedKeySha256 = 'Pinned key must be a SHA-256 hash (64 hex characters)';
     }
+  }
+
+  if (input.disabledTools !== undefined && !(Array.isArray(input.disabledTools) && input.disabledTools.every((t) => typeof t === 'string'))) {
+    errors.disabledTools = 'Disabled tools must be a list of tool names';
   }
 
   return { valid: Object.keys(errors).length === 0, errors };

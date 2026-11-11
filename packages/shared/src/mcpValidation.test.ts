@@ -133,3 +133,12 @@ describe('validateMcpServerInput', () => {
     });
   });
 });
+
+describe('disabledTools', () => {
+  const base = { name: 'S', type: 'stdio' as const, command: 'node s.js' };
+
+  it('accepts a string list and rejects anything else', () => {
+    expect(validateMcpServerInput({ ...base, disabledTools: ['a'] }).valid).toBe(true);
+    expect(validateMcpServerInput({ ...base, disabledTools: [1 as unknown as string] }).errors.disabledTools).toBeDefined();
+  });
+});

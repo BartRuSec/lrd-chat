@@ -308,6 +308,11 @@ export interface McpServer {
   tlsTrust?: McpTlsTrust;
   /** http, `tlsTrust === 'pinned'`: SHA-256 (hex) of the server certificate's public key (SPKI), stored after the first successful connect. */
   pinnedKeySha256?: string;
+  /**
+   * Names of this server's tools the user switched off. Only disabled tools
+   * are stored — absent/empty means every tool is available.
+   */
+  disabledTools?: string[];
   createdAt: number;
   updatedAt: number;
 }

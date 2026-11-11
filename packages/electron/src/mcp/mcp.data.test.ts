@@ -338,3 +338,28 @@ describe('mcp.data TLS pin handling', () => {
     expect(after?.pinnedKeySha256).toBeUndefined();
   });
 });
+
+describe('mcp.data disabledTools', () => {
+  const input = (over: Partial<NewMcpServerInput> = {}): NewMcpServerInput => ({
+    name: 'S',
+    type: 'stdio',
+    command: 'node s.js',
+    enabled: true,
+    ...over,
+  });
+
+  it('stores a de-duplicated list of disabled tools', () => {
+    const added = mcpData.addMcpServer(input({ disabledTools: ['a', 'b', 'a'] }));
+    expect(added.disabledTools).toEqual(['a', 'b']);
+  });
+
+  it('omits the field when the list is empty or absent (all tools enabled)', () => {
+    expect(mcpData.addMcpServer(input({ disabledTools: [] })).disabledTools).toBeUndefined();
+    expect(mcpData.addMcpServer(input()).disabledTools).toBeUndefined();
+  });
+
+  it('clears the list on update when everything is re-enabled', () => {
+    const added = mcpData.addMcpServer(input({ disabledTools: ['a'] }));
+    expect(mcpData.updateMcpServer(added.id, input({ disabledTools: [] }))?.disabledTools).toBeUndefined();
+  });
+});

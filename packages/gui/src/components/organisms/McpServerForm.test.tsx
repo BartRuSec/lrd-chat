@@ -899,3 +899,59 @@ describe('McpServerForm', () => {
     });
   });
 });
+
+describe('McpServerForm Tools tab', () => {
+  const connected = {
+    serverId: 'srv-edit',
+    status: 'connected' as const,
+    tools: [{ name: 'echo', description: 'echoes' }, { name: 'greet' }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serverList.length = 0;
+    serverList.push(editServer);
+    mockMcpUpdate.mockResolvedValue(editServer);
+  });
+
+  it('is not offered in add mode', async () => {
+    setEventsChannel(baselineChannel);
+    await renderForm();
+    expect(screen.queryByRole('tab', { name: 'Tools' })).not.toBeInTheDocument();
+  });
+
+  it('lists tools and saves only the disabled ones', async () => {
+    setEventsChannel({ ...baselineChannel, mcpStatus: async () => [connected] });
+    await renderForm(editServer);
+    fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
+    expect(screen.getByLabelText('Enable tool echo')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Enable tool echo'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+    expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ disabledTools: ['echo'] });
+  });
+
+  it('saves no disabledTools when every tool is enabled', async () => {
+    setEventsChannel({ ...baselineChannel, mcpStatus: async () => [connected] });
+    await renderForm(editServer);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+    expect(mockMcpUpdate.mock.calls[0][1].disabledTools).toBeUndefined();
+  });
+
+  it('shows the connection error and keeps stored disabled tools untouched', async () => {
+    const withDisabled = { ...editServer, disabledTools: ['echo'] };
+    serverList.length = 0;
+    serverList.push(withDisabled);
+    setEventsChannel({
+      ...baselineChannel,
+      mcpStatus: async () => [{ serverId: 'srv-edit', status: 'error' as const, error: 'spawn ENOENT' }],
+    });
+    await renderForm(withDisabled);
+    fireEvent.click(screen.getByRole('tab', { name: 'Tools' }));
+    expect(screen.getByTestId('mcp-tools-error')).toHaveTextContent('spawn ENOENT');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockMcpUpdate).toHaveBeenCalledTimes(1));
+    expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ disabledTools: ['echo'] });
+  });
+});

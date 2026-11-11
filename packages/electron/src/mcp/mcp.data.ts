@@ -31,6 +31,8 @@ const toStored = (input: NewMcpServerInput, id: string, createdAt: number, updat
   // applied).
   allowAttachments: input.allowAttachments !== false,
   maxToolCalls: normalizeMaxToolCalls(input.maxToolCalls),
+  // Only DISABLED tools are stored: an empty list is dropped so absent = all enabled.
+  disabledTools: input.disabledTools?.length ? [...new Set(input.disabledTools)] : undefined,
   id,
   createdAt,
   updatedAt,

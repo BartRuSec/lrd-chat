@@ -10,6 +10,8 @@ import {
   MenuItem,
   FormControlLabel,
   Switch,
+  Tab,
+  Tabs,
   Typography,
   ToggleButton,
   ToggleButtonGroup,
@@ -20,6 +22,7 @@ import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
 import KeyValueRows from '../molecules/KeyValueRows';
 import McpConnectionFields from '../molecules/McpConnectionFields';
 import McpJsonEditor from '../molecules/McpJsonEditor';
+import McpToolsTab from '../molecules/McpToolsTab';
 import { parseCommandLine, formatCommandLine } from '@lrd-chat/shared/commandLine';
 import { parseMcpServerConfigJson, serializeSingleServerJson, type ParsedMcpServerConfig } from '@lrd-chat/shared/mcpConfigJson';
 
@@ -37,6 +40,7 @@ interface McpServerFormProps {
 }
 
 type FormMode = 'visual' | 'json';
+type FormTab = 'settings' | 'tools';
 
 /**
  * The MCP server dialog form body (stdio command line or http URL). Field
@@ -55,7 +59,10 @@ type FormMode = 'visual' | 'json';
  * on a Visual view of broken JSON.
  */
 const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
-  const { servers, addServer, updateServer } = useMcp();
+  const { servers, statuses, addServer, updateServer, connectServer } = useMcp();
+
+  // The Tools tab only exists in edit mode (an unsaved server has no connection to list).
+  const [tab, setTab] = useState<FormTab>('settings');
 
   const [mode, setMode] = useState<FormMode>('visual');
   const [jsonText, setJsonText] = useState('');
@@ -77,6 +84,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const [tlsTrust, setTlsTrust] = useState<McpTlsTrust>(server?.tlsTrust ?? 'system');
   // The stored pin is shown read-only and sent back on save; "Reset pin" blanks it (re-learned on the next connect).
   const [pinnedKey, setPinnedKey] = useState<string | undefined>(server?.pinnedKeySha256);
+  // Tools the user switched off — only these are persisted (absent = all enabled).
+  const [disabledTools, setDisabledTools] = useState<string[]>(server?.disabledTools ?? []);
   const [errors, setErrors] = useState<{
     name?: string;
     command?: string;
@@ -105,6 +114,8 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setTimeoutInput(server?.timeout !== undefined ? String(server.timeout) : '');
     setTlsTrust(server?.tlsTrust ?? 'system');
     setPinnedKey(server?.pinnedKeySha256);
+    setDisabledTools(server?.disabledTools ?? []);
+    setTab('settings');
     setErrors({});
   };
 
@@ -149,6 +160,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         allowAttachments,
         maxToolCalls: maxToolCallsValue,
         timeout: timeoutValue,
+        disabledTools: disabledTools.length > 0 ? disabledTools : undefined,
       };
     }
     return {
@@ -159,6 +171,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       allowAttachments,
       maxToolCalls: maxToolCallsValue,
       timeout: timeoutValue,
+      disabledTools: disabledTools.length > 0 ? disabledTools : undefined,
       ...(tlsTrust === 'pinned' ? { tlsTrust, ...(pinnedKey ? { pinnedKeySha256: pinnedKey } : {}) } : {}),
     };
   };
@@ -184,6 +197,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setAllowAttachments(value.allowAttachments !== false);
     setMaxToolCalls(value.maxToolCalls !== undefined ? String(value.maxToolCalls) : '8');
     setTimeoutInput(value.timeout !== undefined ? String(value.timeout) : '');
+    setDisabledTools(value.disabledTools ?? []);
     if (value.name !== undefined) setName(value.name);
   };
 
@@ -248,6 +262,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         timeout: parsed.value.timeout,
         tlsTrust: parsed.value.type === 'http' ? parsed.value.tlsTrust : undefined,
         pinnedKeySha256: parsed.value.type === 'http' ? parsed.value.pinnedKeySha256 : undefined,
+        disabledTools: parsed.value.disabledTools,
       };
       const result = validateMcpServerInput(input);
       if (!result.valid) {
@@ -339,6 +354,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         timeout: timeoutValue,
         tlsTrust: type === 'http' && tlsTrust === 'pinned' ? 'pinned' : undefined,
         pinnedKeySha256: type === 'http' && tlsTrust === 'pinned' ? pinnedKey : undefined,
+        disabledTools: disabledTools.length > 0 ? disabledTools : undefined,
       };
       const result = validateMcpServerInput(input);
       if (!result.valid || envError || headersError || limitError || timeoutError) {
@@ -367,11 +383,33 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     }
   };
 
+  const toggleTool = (toolName: string, enabled: boolean) => {
+    setDisabledTools((current) =>
+      enabled ? current.filter((t) => t !== toolName) : current.includes(toolName) ? current : [...current, toolName],
+    );
+  };
+
   return (
     <Dialog open onClose={handleClose} maxWidth="sm" fullWidth>
       <DialogTitle>{server ? 'Edit MCP Server' : 'Add MCP Server'}</DialogTitle>
       <DialogContent>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
+        {server && (
+          <Tabs value={tab} onChange={(_e, value: FormTab) => setTab(value)} aria-label="MCP server sections">
+            <Tab value="settings" label="Settings" />
+            <Tab value="tools" label="Tools" />
+          </Tabs>
+        )}
+        {server && tab === 'tools' && (
+          <Box sx={{ mt: 2 }}>
+            <McpToolsTab
+              status={statuses?.get(server.id)}
+              disabledTools={disabledTools}
+              onToggleTool={toggleTool}
+              onRetry={() => void connectServer(server.id)}
+            />
+          </Box>
+        )}
+        <Box sx={{ display: tab === 'tools' && server ? 'none' : 'flex', flexDirection: 'column', gap: 2, mt: 1 }}>
           <ToggleButtonGroup value={mode} exclusive onChange={handleModeChange} size="small" aria-label="Edit mode">
             <ToggleButton value="visual" aria-label="Visual mode">
               Visual
