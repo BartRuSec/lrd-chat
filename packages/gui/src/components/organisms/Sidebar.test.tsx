@@ -23,6 +23,7 @@ const createMockSessions = (sessions: { id: string; name: string; model: string;
   deleteSession: vi.fn(() => Promise.resolve()),
   deleteSessions: vi.fn(() => Promise.resolve()),
   renameSession: vi.fn(() => Promise.resolve()),
+  regenerateTitle: vi.fn(() => Promise.resolve('New title')),
   reorderSessions: vi.fn(() => Promise.resolve()),
   switchSession: vi.fn(),
 });
@@ -213,6 +214,20 @@ describe('Sidebar', () => {
 
     fireEvent.click(screen.getByRole('menuitem', { name: /rename/i }));
     expect(screen.getByText('Rename Chat')).toBeInTheDocument();
+  });
+
+  it('"Regenerate title" in the rename dialog closes it and regenerates the title', async () => {
+    const { container } = await renderSettled(<Sidebar />);
+
+    const menuButton = container.querySelectorAll('[data-testid="SessionMenuIcon"]')[0]?.closest('button');
+    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+    fireEvent.click(menuButton!);
+    fireEvent.click(screen.getByRole('menuitem', { name: /rename/i }));
+    fireEvent.click(screen.getByRole('button', { name: /regenerate title/i }));
+
+    expect(mockStore.regenerateTitle).toHaveBeenCalledWith('s1');
+    expect(mockStore.renameSession).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Rename Chat')).not.toBeInTheDocument());
   });
 
   it('clicking a session row selects it', async () => {

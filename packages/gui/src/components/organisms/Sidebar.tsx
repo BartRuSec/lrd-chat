@@ -236,7 +236,11 @@ const Sidebar: React.FC = () => {
     setEditingSession(null);
   };
 
-  const handleRegenerateTitle = async (id: string) => {
+  const handleRegenerateTitle = async () => {
+    const id = editingSession;
+    setRenameDialogOpen(false);
+    setEditingSession(null);
+    if (!id) return;
     showToast({ severity: 'info', message: 'Regenerating title…' });
     try {
       await regenerateTitle(id);
@@ -703,7 +707,6 @@ const Sidebar: React.FC = () => {
       hasPendingResponse={hasPendingResponse(session.id)}
       onSelect={handleSessionClick}
       onRename={handleRename}
-      onRegenerateTitle={handleRegenerateTitle}
       onDelete={handleDelete}
       selectMode={selectMode}
       selected={selectedIds.includes(session.id)}
@@ -964,6 +967,7 @@ const Sidebar: React.FC = () => {
           />
         </DialogContent>
         <DialogActions>
+          <Button onClick={handleRegenerateTitle} sx={{ mr: 'auto' }}>Regenerate title</Button>
           <Button onClick={() => setRenameDialogOpen(false)}>Cancel</Button>
           <Button onClick={handleRenameSubmit} variant="contained">Save</Button>
         </DialogActions>

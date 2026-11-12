@@ -17,7 +17,6 @@ const makeSession = (over: Partial<Session> = {}): Session => ({
 const renderRow = (over: Partial<Session> = {}, props: Record<string, unknown> = {}) => {
   const onSelect = vi.fn();
   const onRename = vi.fn();
-  const onRegenerateTitle = vi.fn();
   const onDelete = vi.fn();
   const utils = render(
     <SessionRow
@@ -28,12 +27,11 @@ const renderRow = (over: Partial<Session> = {}, props: Record<string, unknown> =
       hasPendingResponse={false}
       onSelect={onSelect}
       onRename={onRename}
-      onRegenerateTitle={onRegenerateTitle}
       onDelete={onDelete}
       {...props}
     />,
   );
-  return { utils, onSelect, onRename, onRegenerateTitle, onDelete };
+  return { utils, onSelect, onRename, onDelete };
 };
 
 describe('SessionRow', () => {
@@ -66,13 +64,6 @@ describe('SessionRow', () => {
     fireEvent.click(screen.getByLabelText('Menu for My session'));
     fireEvent.click(screen.getByText('Rename'));
     expect(onRename).toHaveBeenCalledWith('s1', 'My session');
-  });
-
-  it('calls onRegenerateTitle from the menu', () => {
-    const { onRegenerateTitle } = renderRow();
-    fireEvent.click(screen.getByLabelText('Menu for My session'));
-    fireEvent.click(screen.getByText('Regenerate title'));
-    expect(onRegenerateTitle).toHaveBeenCalledWith('s1');
   });
 
   it('calls onDelete from the menu', () => {
