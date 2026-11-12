@@ -242,6 +242,11 @@ window.electron = {
     return Promise.resolve();
   },
 
+  regenerateSessionTitle(id) {
+    const session = this._sessions.find((s) => s.id === id);
+    return Promise.resolve(session?.name ?? '');
+  },
+
   renameSession(id, name) {
     const session = this._sessions.find((s) => s.id === id);
     if (session) { session.name = name; session.updatedAt = Date.now(); }

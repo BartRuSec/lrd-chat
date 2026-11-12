@@ -15,7 +15,7 @@ import {
 import { moveSessionToCategory } from './sessions.category.js';
 import { notifier } from '../notify/notify.js';
 import { generateSessionTitle, generateHeuristicTitle } from './sessions.titling.js';
-import { deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyAttachmentsForMessage } from '../messages/messages.js';
+import { getMessages, deleteFtsForSession, getMessageIdsFromAnchor, copyMessageWithFts, copyAttachmentsForMessage } from '../messages/messages.js';
 
 /**
  * Entry point — the only file outside `sessions/` anything may import for
@@ -136,6 +136,16 @@ const renameSessionChannel = (id: string, name: string): void => {
   notifier.notifyChanged('sessions');
 };
 
+const regenerateTitleChannel = async (id: string): Promise<string> => {
+  const messages = getMessages(id);
+  if (!messages.some((m) => m.role === 'user')) throw new Error('Session has no messages to title');
+  const title = await generateSessionTitle({ messages, mode: 'full' });
+  if (title.length < 2 || title === 'New Chat') throw new Error('The model did not return a usable title');
+  renameSession(id, title);
+  notifier.notifyChanged('sessions');
+  return title;
+};
+
 const getSessionChannel = (id: string): Session | null => {
   return getSession(id);
 };
@@ -163,6 +173,7 @@ export const SESSION_EVENTS = defineEvents([
   { channel: 'session:fork', handler: forkSessionChannel, errorContext: 'fork session' },
   { channel: 'session:delete', handler: deleteSessionChannel, errorContext: 'delete session' },
   { channel: 'session:rename', handler: renameSessionChannel, errorContext: 'rename session' },
+  { channel: 'session:regenerateTitle', handler: regenerateTitleChannel, errorContext: 'regenerate session title' },
   { channel: 'session:get', handler: getSessionChannel, errorContext: 'get session' },
   { channel: 'session:getAll', handler: getAllSessionsChannel, errorContext: 'get all sessions' },
   { channel: 'session:reorder', handler: reorderSessionsChannel, errorContext: 'reorder sessions' },

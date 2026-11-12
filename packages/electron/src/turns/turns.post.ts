@@ -2,6 +2,7 @@ import { isNewChatName } from '@lrd-chat/shared/constants';
 import type { StreamEvent } from '@lrd-chat/shared/stream';
 import { classifySession } from '../classification/classification.js';
 import { getMessages } from '../messages/messages.js';
+import type { Message } from '../types.js';
 import { getSession, renameSession, generateSessionTitle, generateHeuristicTitle } from '../sessions/sessions.js';
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
@@ -9,12 +10,13 @@ import { createLogger } from '../logging/logging.js';
 const log = createLogger('turns');
 
 /**
- * AI title for the first exchange, or null when the model is unavailable or
- * unhelpful (too short to be a title) — the caller falls back to a heuristic.
+ * AI title from the opening exchange (including its tool calls), or null when
+ * the model is unavailable or unhelpful (too short to be a title) — the caller
+ * falls back to a heuristic.
  */
-const aiTitle = async (userMessage: string, aiResponse: string): Promise<string | null> => {
+const aiTitle = async (messages: Message[]): Promise<string | null> => {
   try {
-    const title = await generateSessionTitle({ userMessage, aiResponse });
+    const title = await generateSessionTitle({ messages, mode: 'initial' });
     return title && title.length >= 2 ? title : null;
   } catch {
     return null;
@@ -44,7 +46,9 @@ export const runPostTurnWork = async (sessionId: string, emit: (event: StreamEve
     if (!session || !isNewChatName(session.name)) return;
 
     const messages = getMessages(sessionId);
-    const aiMsg = [...messages].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+    // A tool-only turn persists an assistant row with empty text — skip those so
+    // classification still gets the latest real answer.
+    const aiMsg = [...messages].reverse().find((m) => m.role === 'assistant' && m.content.trim() !== '')?.content ?? '';
     const userMsg = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
     if (!userMsg) return;
 
@@ -60,7 +64,7 @@ export const runPostTurnWork = async (sessionId: string, emit: (event: StreamEve
     // AI is unavailable or unhelpful, fall back to a language-agnostic
     // heuristic on the user's own message — so a session with no assistant
     // reply still gets a sensible name.
-    const candidate = (await aiTitle(userMsg, aiMsg)) ?? generateHeuristicTitle(userMsg);
+    const candidate = (await aiTitle(messages)) ?? generateHeuristicTitle(userMsg);
     if (!candidate || candidate === 'New Chat') return;
     // The AI call takes a while — don't overwrite a name the user set meanwhile.
     const current = getSession(sessionId);

@@ -112,6 +112,7 @@ const Sidebar: React.FC = () => {
     deleteSession,
     deleteSessions,
     renameSession,
+    regenerateTitle,
     reorderSessions,
     setSessionCategory,
     switchSession,
@@ -233,6 +234,16 @@ const Sidebar: React.FC = () => {
     }
     setRenameDialogOpen(false);
     setEditingSession(null);
+  };
+
+  const handleRegenerateTitle = async (id: string) => {
+    showToast({ severity: 'info', message: 'Regenerating title…' });
+    try {
+      await regenerateTitle(id);
+      showToast({ severity: 'success', message: 'Title regenerated' });
+    } catch (e) {
+      showToast({ severity: 'error', message: e instanceof Error ? e.message : 'Failed to regenerate title' });
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -692,6 +703,7 @@ const Sidebar: React.FC = () => {
       hasPendingResponse={hasPendingResponse(session.id)}
       onSelect={handleSessionClick}
       onRename={handleRename}
+      onRegenerateTitle={handleRegenerateTitle}
       onDelete={handleDelete}
       selectMode={selectMode}
       selected={selectedIds.includes(session.id)}

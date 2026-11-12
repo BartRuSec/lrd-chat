@@ -2,14 +2,18 @@ import { ATTACHMENT_MAX_INLINE_IMAGES } from '@lrd-chat/shared/constants';
 import type { ChatContentPart, ChatMessage } from '../types';
 import { IMAGE_TOKEN_ESTIMATE, truncateForModel } from './contentParts';
 
-export const DEFAULT_CONTEXT_TOKENS = 8192;
+import {
+  DEFAULT_CONTEXT_TOKENS,
+  MIN_INPUT_BUDGET,
+  SAFETY_BUFFER_TOKENS,
+  estimateTokens,
+  computeInputBudget,
+} from '@lrd-chat/shared/tokenBudget';
+
+export { DEFAULT_CONTEXT_TOKENS, MIN_INPUT_BUDGET, SAFETY_BUFFER_TOKENS, estimateTokens, computeInputBudget };
+
 /** Head-room for the `…[truncated N of M chars]` marker appended past the cap. */
 const MARKER_RESERVE_CHARS = 128;
-export const MIN_INPUT_BUDGET = 1024;
-/** Slack for the chars/4 token estimate being off and for request framing. */
-export const SAFETY_BUFFER_TOKENS = 512;
-
-export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
 export const estimateContentTokens = (content: ChatMessage['content']): number => {
   if (typeof content === 'string') return estimateTokens(content);
@@ -21,14 +25,6 @@ export const estimateContentTokens = (content: ChatMessage['content']): number =
 
 export const estimateMessageTokens = (msg: ChatMessage): number =>
   estimateContentTokens(msg.content) + 4;
-
-export const computeInputBudget = (
-  ctx: number,
-  maxOutput: number,
-): number => {
-  const budget = ctx - Math.min(maxOutput, ctx / 2) - SAFETY_BUFFER_TOKENS;
-  return Math.max(budget, Math.min(MIN_INPUT_BUDGET, ctx));
-};
 
 /**
  * Shrinks one message to fit `budget` tokens **without ever emptying it**.

@@ -23,14 +23,14 @@ Purpose: owns chat sessions — persistence, forking/splitting, and manual categ
   backend is usable. Embeddings config is main-process-owned — read from the settings module,
   never passed in.
 - `generateSessionTitle(params)` — re-exported from the private `sessions.titling.ts`. Derives a
-  short session title from the first exchange via a non-streaming LLM call. `params` is just
-  `{ userMessage, aiResponse }` — endpoint/model/prompt/limits come from the settings module.
+  short session title from the first exchange via a non-streaming LLM call. `params` is
+  `{ messages, mode }` — endpoint/model/prompt/limits come from the settings module.
 - `SESSION_EVENTS` — this module's own `session:*` IPC channel/handler pairs, registered by
   `ipc/ipc.registry.ts` (see "IPC surface" below). Each entry declares a module-owned `errorContext`
   (`'create session'`, …) that `wrapIpc` turns into `Failed to <context>: <message>`; the private
   `<fn>Channel` handlers hold only what a channel adds (the post-commit `notifyChanged`), so a
   direct/internal caller (e.g. `forkSession` calling `getSession`) still sees the plain error.
-- `generateSessionTitle(params)` / `generateHeuristicTitle(userMessage)` — AI and heuristic session titles. Called by `turns/turns.post.ts` after a successful turn; there is no IPC channel for them (`ai:generateTitle` was removed once titling moved to main).
+- `generateSessionTitle(params)` / `generateHeuristicTitle(userMessage)` — AI and heuristic session titles. Called by `turns/turns.post.ts` after a successful turn (`mode: 'initial'`, capped transcript of the opening exchange incl. tool calls). The `session:regenerateTitle` channel (menu "Regenerate title") calls it with `mode: 'full'` — the whole chat trimmed to the context window (`@lrd-chat/shared/tokenBudget`).
 
 `sessions.ts` directly implements `deleteSession`/`forkSession` (this module's primary lifecycle
 operations — both need transaction + cross-module composition), the two `*FromInput` IPC adapters,

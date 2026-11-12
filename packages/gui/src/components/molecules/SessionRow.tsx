@@ -16,6 +16,7 @@ interface SessionRowProps {
   hasPendingResponse: boolean;
   onSelect: (id: string) => void;
   onRename: (id: string, name: string) => void;
+  onRegenerateTitle: (id: string) => void;
   onDelete: (id: string) => void;
   /** Multi-select mode: a checkbox leads the row; clicking the row toggles the selection. */
   selectMode?: boolean;
@@ -42,7 +43,7 @@ interface SessionRowProps {
 
 /**
  * One session `ListItemButton` + icon + MarqueeTitle + SessionBadges + the
- * per-row Menu (Rename/Delete). Owns its own hover + menu open/anchor state,
+ * per-row Menu (Rename/Regenerate title/Delete). Owns its own hover + menu open/anchor state,
  * so the parent list only handles selection and the rename/delete dialogs.
  *
  * In `selectMode` the leading icon is replaced by a checkbox, a row click
@@ -57,6 +58,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
   hasPendingResponse,
   onSelect,
   onRename,
+  onRegenerateTitle,
   onDelete,
   selectMode = false,
   selected = false,
@@ -259,6 +261,14 @@ const SessionRow: React.FC<SessionRowProps> = ({
             }}
           >
             Rename
+          </MenuItem>
+          <MenuItem
+            onClick={() => {
+              closeMenu();
+              onRegenerateTitle(session.id);
+            }}
+          >
+            Regenerate title
           </MenuItem>
           {moveToCategoryOptions && (
             <MenuItem onClick={openMoveMenu}>Move to category</MenuItem>

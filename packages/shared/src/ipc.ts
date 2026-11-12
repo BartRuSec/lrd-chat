@@ -51,6 +51,7 @@ export interface IpcInvokeMap {
   'session:create': { args: [name: string, model: string, systemPrompt?: string]; result: Session };
   'session:delete': { args: [id: string]; result: void };
   'session:rename': { args: [id: string, name: string]; result: void };
+  'session:regenerateTitle': { args: [id: string]; result: string };
   'session:get': { args: [id: string]; result: Session | null };
   'session:getAll': { args: []; result: Session[] };
   'session:fork': {

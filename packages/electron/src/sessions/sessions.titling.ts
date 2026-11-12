@@ -1,5 +1,6 @@
-import type { ChatMessage } from '../types.js';
-import { generateCompletion } from '../ai/ai.js';
+import { DEFAULT_CONTEXT_TOKENS, computeInputBudget, estimateTokens } from '@lrd-chat/shared/tokenBudget';
+import type { ChatMessage, Message } from '../types.js';
+import { generateCompletion, getModels } from '../ai/ai.js';
 import { getSettings } from '../settings/settings.js';
 import { createLogger } from '../logging/logging.js';
 
@@ -11,7 +12,91 @@ const log = createLogger('sessions');
  * Only `sessions.ts` imports this.
  */
 
-const TITLE_INSTRUCTION = 'Summarize this chat session as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
+const TITLE_INSTRUCTION = 'Summarize the chat session above as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
+
+/** Post-turn titling only needs the gist of the opening exchange — keep it cheap. */
+const INITIAL_TRANSCRIPT_TOKENS = 2000;
+/** Tool results can be huge (`MCP_TOOL_RESULT_CAP`); the title only needs a hint of what came back. */
+const TOOL_RESULT_PREVIEW_CHARS = 200;
+/** Tokens reserved for the transcript wrapper tags around the conversation. */
+const WRAPPER_TOKENS = 32;
+
+const preview = (text: string): string => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > TOOL_RESULT_PREVIEW_CHARS ? `${flat.slice(0, TOOL_RESULT_PREVIEW_CHARS)}…` : flat;
+};
+
+/**
+ * One message as transcript text. Tool calls and attachments are rendered
+ * too: a turn that opens with MCP tool calls often has NO final assistant
+ * text, so they are the only signal of what the session is about.
+ */
+const renderMessage = (message: Message): string => {
+  const lines: string[] = [];
+  const text = message.content.trim();
+  const label = message.role === 'user' ? 'User' : 'Assistant';
+  if (text) lines.push(`${label}: ${text}`);
+  for (const attachment of message.attachments ?? []) {
+    lines.push(`[attachment: ${attachment.filename}]`);
+  }
+  for (const call of message.toolCalls ?? []) {
+    const outcome = call.error ? `error: ${preview(call.error)}` : call.result ? `result: ${preview(call.result)}` : call.status;
+    lines.push(`[tool ${call.serverName}/${call.toolName} — ${outcome}]`);
+  }
+  return lines.join('\n');
+};
+
+const clip = (block: string, tokens: number): string =>
+  estimateTokens(block) <= tokens ? block : `${block.slice(0, Math.max(tokens, 1) * 4)}…`;
+
+/**
+ * Renders a chat as plain text for the title model. Without a budget every
+ * message is included. With one, the opening message is always kept (it states
+ * the intent) plus as many of the NEWEST messages as fit; the gap is marked.
+ * A single oversized message is clipped rather than dropped.
+ */
+export const buildTitleTranscript = (messages: Message[], budgetTokens?: number): string => {
+  const blocks = messages.filter((m) => m.role !== 'system').map(renderMessage).filter((b) => b !== '');
+  if (budgetTokens === undefined || blocks.length === 0) return blocks.join('\n\n');
+
+  const head = clip(blocks[0], Math.max(Math.floor(budgetTokens / 4), 1));
+  let remaining = budgetTokens - estimateTokens(head);
+  const tail: string[] = [];
+  let i = blocks.length - 1;
+  for (; i >= 1; i--) {
+    const cost = estimateTokens(blocks[i]);
+    if (cost > remaining) {
+      if (tail.length === 0 && remaining > 0) {
+        tail.unshift(clip(blocks[i], remaining));
+        i--;
+      }
+      break;
+    }
+    remaining -= cost;
+    tail.unshift(blocks[i]);
+  }
+  const omitted = i >= 1;
+  return [head, ...(omitted ? ['[…earlier messages omitted…]'] : []), ...tail].join('\n\n');
+};
+
+/**
+ * Token budget for the transcript of a full-chat title: the model's context
+ * window (user override first, then the backend's reported size) minus what
+ * the request already spends on the answer, system prompt and instruction.
+ */
+const fullTranscriptBudget = async (): Promise<number> => {
+  const { contextTokens, selectedModel, maxTokens, systemPrompt } = getSettings();
+  let ctx = contextTokens;
+  if (ctx === undefined) {
+    try {
+      ctx = (await getModels()).find((model) => model.id === selectedModel)?.maxContextTokens;
+    } catch {
+      // Backend unreachable for /models — the default window is a safe floor.
+    }
+  }
+  const fixed = estimateTokens(systemPrompt ?? '') + estimateTokens(TITLE_INSTRUCTION) + WRAPPER_TOKENS;
+  return Math.max(computeInputBudget(ctx ?? DEFAULT_CONTEXT_TOKENS, maxTokens) - fixed, 256);
+};
 
 /**
  * Derive a session title from raw AI content. Reasoning models often return
@@ -48,11 +133,16 @@ const extractTitle = (raw: string): string => {
  * answer itself.
  */
 export const generateSessionTitle = async (params: {
-  userMessage: string;
-  aiResponse: string;
+  messages: Message[];
+  /** `initial`: a capped look at the opening exchange (post-turn). `full`: the whole chat, trimmed to the context window (regenerate). */
+  mode: 'initial' | 'full';
 }): Promise<string> => {
   try {
-    const { userMessage, aiResponse } = params;
+    const { messages, mode } = params;
+    const transcript = buildTitleTranscript(
+      messages,
+      mode === 'full' ? await fullTranscriptBudget() : INITIAL_TRANSCRIPT_TOKENS,
+    );
     // Connection/model settings are main-process-owned — read them here.
     const { apiEndpoint, selectedModel: model, systemPrompt, temperature, maxTokens, apiKey, apiType } = getSettings();
 
@@ -60,13 +150,12 @@ export const generateSessionTitle = async (params: {
     if (systemPrompt) {
       titleMessages.push({ role: 'system', content: systemPrompt });
     }
-    titleMessages.push({ role: 'system', content: TITLE_INSTRUCTION });
-    if (userMessage) {
-      titleMessages.push({ role: 'user', content: userMessage });
-    }
-    if (aiResponse) {
-      titleMessages.push({ role: 'assistant', content: aiResponse });
-    }
+    // One user message, instruction LAST: with the conversation as separate
+    // user/assistant turns the model tends to continue it instead of titling it.
+    titleMessages.push({
+      role: 'user',
+      content: `<chat>\n${transcript}\n</chat>\n\n${TITLE_INSTRUCTION}`,
+    });
 
     const text = await generateCompletion({
       messages: titleMessages,

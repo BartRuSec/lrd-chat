@@ -39,6 +39,10 @@
       "types": "./src/settings.ts",
       "default": "./src/settings.ts"
     },
+    "./tokenBudget": {
+      "types": "./src/tokenBudget.ts",
+      "default": "./src/tokenBudget.ts"
+    },
     "./ipc": {
       "types": "./src/ipc.ts",
       "default": "./src/ipc.ts"

@@ -46,7 +46,7 @@ describe('runPostTurnWork — titling', () => {
   it('renames a "New Chat" session with the AI title and broadcasts sessions', async () => {
     await runPostTurnWork('s1', emit);
 
-    expect(m.generateSessionTitle).toHaveBeenCalledWith({ userMessage: 'How do I center a div?', aiResponse: 'Use flexbox.' });
+    expect(m.generateSessionTitle).toHaveBeenCalledWith({ messages: m.getMessages.mock.results[0].value, mode: 'initial' });
     expect(m.renameSession).toHaveBeenCalledWith('s1', 'Centering a div');
     expect(m.notifyChanged).toHaveBeenCalledWith('sessions');
   });
@@ -89,6 +89,16 @@ describe('runPostTurnWork — titling', () => {
     m.getSession.mockReturnValueOnce(session('New Chat')).mockReturnValue(session('Renamed by me'));
     await runPostTurnWork('s1', emit);
     expect(m.renameSession).not.toHaveBeenCalled();
+  });
+
+  it('still titles a tool-only turn (empty assistant text) and classifies from the last real answer', async () => {
+    const withTools = { ...msg('assistant', ''), toolCalls: [{ callId: 'c1', toolName: 'search', serverName: 'web', status: 'done' }] } as Message;
+    m.getMessages.mockReturnValue([msg('user', 'check this'), withTools]);
+    await runPostTurnWork('s1', emit);
+
+    expect(m.generateSessionTitle).toHaveBeenCalledWith({ messages: [expect.anything(), withTools], mode: 'initial' });
+    expect(m.classifySession).toHaveBeenCalledWith({ sessionId: 's1', userMsg: 'check this', aiMsg: '' });
+    expect(m.renameSession).toHaveBeenCalledWith('s1', 'Centering a div');
   });
 
   it('does nothing without a user message to title from', async () => {

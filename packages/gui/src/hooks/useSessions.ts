@@ -144,6 +144,10 @@ export const useSessions = () => {
     if (ss.pendingSessionId === id) ss.setPendingSessionId(null);
   }, []);
 
+  const regenerateTitle = useCallback(async (id: string): Promise<string> => {
+    return eventsChannel().regenerateSessionTitle(id); // throws on failure — the caller toasts
+  }, []);
+
   const reorderSessions = useCallback(async (orderedIds: string[]): Promise<void> => {
     await eventsChannel().reorderSessions(orderedIds); // throws on failure — the caller toasts
   }, []);
@@ -172,6 +176,7 @@ export const useSessions = () => {
     deleteSession,
     deleteSessions,
     renameSession,
+    regenerateTitle,
     reorderSessions,
     setSessionCategory,
     switchSession,

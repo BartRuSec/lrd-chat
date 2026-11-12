@@ -33,6 +33,8 @@ const lrdChatApi = {
     invoke('session:delete', id),
   renameSession: (id: string, name: string): Promise<void> =>
     invoke('session:rename', id, name),
+  regenerateSessionTitle: (id: string): Promise<string> =>
+    invoke('session:regenerateTitle', id),
   getSession: (id: string): Promise<Session | null> =>
     invoke('session:get', id),
   getAllSessions: (): Promise<Session[]> =>
