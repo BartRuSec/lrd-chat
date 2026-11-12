@@ -38,7 +38,7 @@ export const moveSessionToCategory = (
 ): Session => {
   const before = getSession(sessionId);
   const fromCategoryId = before?.categoryId ?? null;
-  const updated = setSessionCategoryRow(sessionId, categoryId);
+  const updated = setSessionCategoryRow(sessionId, categoryId, 'start');
 
   // Embeddings config is main-process-owned — read it here (it was always
   // passed in full by the renderer, so nothing changes semantically).

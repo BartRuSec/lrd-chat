@@ -118,9 +118,9 @@ export const reorderSessions = (orderedIds: string[]): void => {
  *
  * `position` (default `'end'`) controls where within the destination list —
  * top-level or the category — the session lands:
- * - `'end'`: the manual/menu "Move to category" path — appended after
- *   everything else, matching how it has always behaved.
- * - `'start'`: the embedding auto-classification path (classification's
+ * - `'end'` (default): appended after everything else.
+ * - `'start'`: the manual/menu "Move to category" path and the embedding
+ *   auto-classification path (classification's
  *   `commitAutoClassification`/`commitAutoClassifications`) — placed first,
  *   the same MIN - 1 convention `createSession` already uses for a
  *   brand-new session, so a session the user is newly seeing land in this

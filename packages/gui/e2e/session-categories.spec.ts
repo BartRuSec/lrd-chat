@@ -156,21 +156,20 @@ test.describe('Session Categories', () => {
     await expect(page.locator(`[data-testid="session-row-${sessionId}"]`)).toHaveCSS('padding-left', '32px');
   });
 
-  test('S1/S5 — sessions append at the end of the category in assignment order (insertion order)', async ({ page }) => {
+  test('S1/S5 — a session moved into a category lands at the start (latest move first)', async ({ page }) => {
     const olderId = await seedSession(page, 'older chat');
     const newerId = await seedSession(page, 'newer chat');
     const categoryId = await seedCategory(page, 'Work');
-    // Assign the OLDER session first — in-list order is the INSERTION order
-    // (v12 end-append), not recency.
+    // Assign the OLDER session first — each move lands at the START of the
+    // category, so the last-assigned session ends up on top.
     await assignSession(page, olderId, categoryId);
     await assignSession(page, newerId, categoryId);
     await page.reload({ waitUntil: 'networkidle' });
 
-    // The first-assigned session stays first.
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${categoryId}`,
-      `session-row-${olderId}`,
       `session-row-${newerId}`,
+      `session-row-${olderId}`,
     ]);
   });
 

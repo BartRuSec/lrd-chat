@@ -80,11 +80,11 @@ describe('moveSessionToCategory', () => {
     seedSession(null);
 
     const assigned = moveSessionToCategory('s1', 'cat-1');
-    expect(mockSessionsData.setSessionCategoryRow).toHaveBeenCalledWith('s1', 'cat-1');
+    expect(mockSessionsData.setSessionCategoryRow).toHaveBeenCalledWith('s1', 'cat-1', 'start');
     expect(assigned).toEqual(expect.objectContaining({ id: 's1', categoryId: 'cat-1' }));
 
     const unassigned = moveSessionToCategory('s1', null);
-    expect(mockSessionsData.setSessionCategoryRow).toHaveBeenCalledWith('s1', null);
+    expect(mockSessionsData.setSessionCategoryRow).toHaveBeenCalledWith('s1', null, 'start');
     expect(unassigned).toEqual(expect.objectContaining({ id: 's1', categoryId: null }));
   });
 
