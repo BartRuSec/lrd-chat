@@ -12,7 +12,7 @@ const log = createLogger('sessions');
  * Only `sessions.ts` imports this.
  */
 
-const TITLE_INSTRUCTION = 'Summarize the chat session above as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
+const TITLE_INSTRUCTION = 'Summarize the chat session above as a title. ALWAYS Return ONLY 5-6 words of plain text describing the main topic or the problem it solved. Write the title in the same language as the user messages in the chat (the main language of the chat), not in English unless the chat is in English. ALWAYS RETURN TITLE. Do NOT answer the question. Use no markdown, no quotes, no bullet points and no sentence punctuation — return just the title.';
 
 /** Post-turn titling only needs the gist of the opening exchange — keep it cheap. */
 const INITIAL_TRANSCRIPT_TOKENS = 2000;

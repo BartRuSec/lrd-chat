@@ -192,6 +192,12 @@ describe('generateSessionTitle — request shape and modes', () => {
     expect(text.indexOf('check this')).toBeLessThan(text.indexOf('Summarize the chat session above'));
   });
 
+  it('asks for the title in the chat\'s own language', async () => {
+    currentOpenAIModel = modelWithGeneratedText('Tytuł');
+    await generateSessionTitle(initial(msg('user', 'Jak skonfigurować nginx?')));
+    expect(promptText()).toContain('same language as the user');
+  });
+
   it('full mode trims the transcript to the context window', async () => {
     currentOpenAIModel = modelWithGeneratedText('A title');
     mockSettings.contextTokens = 2000;
