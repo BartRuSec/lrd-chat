@@ -79,6 +79,17 @@ const OLD_SCHEMA_SQL = `
     created_at INTEGER,
     updated_at INTEGER
   );
+
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    system_prompt TEXT,
+    category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+    sort_order INTEGER,
+    created_at INTEGER,
+    updated_at INTEGER
+  );
 `;
 
 const seedOldDb = (rows: Array<Record<string, unknown>>): void => {

@@ -111,6 +111,7 @@ Sessions can be organised into named **categories**, shown in the sidebar as a b
 - **Move a session between categories:** drag a session row into another category's block (or onto its header) — it lands at the end of that category. Drag rows within a category to reorder them.
 - **Move several at once:** in **select** mode, tick the chats you want, then drag one of them — all the selected ones move together (to a category, or out to the top level).
 - **Layout:** category headers line up with the top-level chats; the chats inside a category are indented under their header.
+- **Pin a chat:** `...` menu → **Pin**. A pinned chat leaves its category and sits at the very top of the list (above all categories); drag pinned chats to reorder them among themselves, **Unpin** returns it to the regular list. Moving a pinned chat into a category unpins it.
 - **Assign a session:** the `...` menu on a session row → **Move to category** → pick one (or **No category** to return it to the top level). A session belongs to exactly one category; choosing a new one replaces the previous.
 - **Delete a category:** the `...` menu on a header → **Delete**. An empty category asks for confirmation. A category that holds sessions offers three options: delete **only the category** (its sessions return to the top level) or delete the **category and its chats**, or **Cancel**.
 

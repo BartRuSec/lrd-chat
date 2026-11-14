@@ -61,6 +61,7 @@ export interface IpcInvokeMap {
   'session:reorder': { args: [orderedIds: string[]]; result: void };
   'session:search': { args: [query: string]; result: SessionSearchHit[] };
   'session:setCategory': { args: [sessionId: string, categoryId: string | null]; result: Session };
+  'session:setPinned': { args: [sessionId: string, pinned: boolean]; result: Session };
   // categories + classification
   'categor:list': { args: []; result: Category[] };
   'categor:create': { args: [name: string]; result: Category };

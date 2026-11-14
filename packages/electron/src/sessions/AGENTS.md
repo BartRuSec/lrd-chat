@@ -64,6 +64,7 @@ implementer is `messages/`, just grouped under this channel prefix).
   so a fork can't silently drift from whatever columns `addMessage` happens to write.
 - `setSessionCategoryRow`'s `position` parameter: `'end'` (default) for the manual/menu move path,
   `'start'` for auto-classification (a newly-matched session should surface first, not get buried).
+- Pinning (`sessions.pinned`, `setSessionPinnedRow`, channel `session:setPinned`): pin clears `category_id` and places the chat at `MIN(sort_order) - 1` (top of the pinned block); unpin keeps it at the top of the root list. `setSessionCategoryRow` with a non-null category resets `pinned` to 0. Pinned order = shared `sort_order`; the renderer (`buildSessionGroups`) splits pinned out, so `reorderSessions` needs no pinned awareness. The channel handler routes through `moveSessionToCategory(id, null)` first when the chat has a category, for the centroid unfold.
 - Transaction rule: `deleteSession` and `forkSession` are the only two functions here that open a
   transaction (via `db/transaction.ts`'s `withTransaction`); everything they call
   (`deleteSessionRow`, `deleteFtsForSession`, `copyMessageWithFts`, `copyAttachmentsForMessage`) is

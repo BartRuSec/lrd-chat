@@ -162,6 +162,10 @@ export const useSessions = () => {
     [],
   );
 
+  const setSessionPinned = useCallback(async (sessionId: string, pinned: boolean): Promise<void> => {
+    await eventsChannel().setSessionPinned(sessionId, pinned); // the broadcast refetches the list
+  }, []);
+
   return {
     sessions,
     isLoading,
@@ -179,6 +183,7 @@ export const useSessions = () => {
     regenerateTitle,
     reorderSessions,
     setSessionCategory,
+    setSessionPinned,
     switchSession,
   };
 };

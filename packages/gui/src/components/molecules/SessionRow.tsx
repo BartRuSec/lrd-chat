@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Box, Checkbox, IconButton, ListItem, ListItemButton, Menu, MenuItem, Tooltip, Typography } from '@mui/material';
 import ChatIcon from '@mui/icons-material/Chat';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import PushPinIcon from '@mui/icons-material/PushPin';
 import MarqueeTitle from '../atoms/MarqueeTitle';
 import SessionBadges from '../atoms/SessionBadges';
 import type { Session } from '../../types';
@@ -38,6 +39,8 @@ interface SessionRowProps {
   /** When provided, the menu offers "Move to category" (nested submenu). */
   moveToCategoryOptions?: Array<{ id: string | null; name: string }>;
   onMoveToCategory?: (sessionId: string, categoryId: string | null) => void;
+  /** When provided, the menu offers Pin / Unpin (by `session.pinned`). */
+  onTogglePin?: (sessionId: string, pinned: boolean) => void;
 }
 
 /**
@@ -71,6 +74,7 @@ const SessionRow: React.FC<SessionRowProps> = ({
   indented = false,
   moveToCategoryOptions,
   onMoveToCategory,
+  onTogglePin,
 }) => {
   const [hovered, setHovered] = useState(false);
   const [titleOverflowing, setTitleOverflowing] = useState(false);
@@ -192,7 +196,11 @@ const SessionRow: React.FC<SessionRowProps> = ({
                 }}
               />
             ) : (
-              <ChatIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE }} />
+              session.pinned ? (
+                <PushPinIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE }} />
+              ) : (
+                <ChatIcon sx={{ color: 'text.secondary', fontSize: LEADING_ICON_SIZE }} />
+              )
             )}
           </Box>
 
@@ -252,6 +260,16 @@ const SessionRow: React.FC<SessionRowProps> = ({
           onClose={closeMenu}
           slotProps={{ paper: { elevation: 3 } }}
         >
+          {onTogglePin && (
+            <MenuItem
+              onClick={() => {
+                closeMenu();
+                onTogglePin(session.id, !session.pinned);
+              }}
+            >
+              {session.pinned ? 'Unpin' : 'Pin'}
+            </MenuItem>
+          )}
           <MenuItem
             onClick={() => {
               closeMenu();

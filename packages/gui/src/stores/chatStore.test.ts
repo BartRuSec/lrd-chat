@@ -35,7 +35,7 @@ const mockDb = vi.hoisted(() => {
     createSession: vi.fn((name: string, model: string, systemPrompt?: string): Promise<Session> => {
       const created: Session = {
         id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt ?? '',
-        categoryId: null, createdAt: 1, updatedAt: 1,
+        categoryId: null, pinned: false, createdAt: 1, updatedAt: 1,
       };
       mockDb.sessions.push(created);
       return Promise.resolve(created);
@@ -43,7 +43,7 @@ const mockDb = vi.hoisted(() => {
     getSession: vi.fn((id: string): Promise<Session | null> =>
       Promise.resolve(
         mockDb.sessions.find((x) => x.id === id) ??
-          ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 }),
+          ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, pinned: false, createdAt: 1, updatedAt: 1 }),
       )),
     getMessages: vi.fn((sessionId: string): Promise<Message[]> => Promise.resolve([...(store.get(sessionId) || [])])),
     addMessage: vi.fn((msg: Omit<Message, 'createdAt'>): Promise<Message> => {
@@ -81,7 +81,7 @@ const mockDb = vi.hoisted(() => {
       mockDb.createSession.mockImplementation((name: string, model: string, systemPrompt?: string): Promise<Session> => {
         const created: Session = {
           id: crypto.randomUUID(), name, model, systemPrompt: systemPrompt ?? '',
-          categoryId: null, createdAt: 1, updatedAt: 1,
+          categoryId: null, pinned: false, createdAt: 1, updatedAt: 1,
         };
         mockDb.sessions.push(created);
         return Promise.resolve(created);
@@ -89,7 +89,7 @@ const mockDb = vi.hoisted(() => {
       mockDb.getSession.mockImplementation((id: string): Promise<Session | null> =>
         Promise.resolve(
           mockDb.sessions.find((x) => x.id === id) ??
-            ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, createdAt: 1, updatedAt: 1 }),
+            ({ id, name: 'Session', model: '', systemPrompt: '', categoryId: null, pinned: false, createdAt: 1, updatedAt: 1 }),
         ));
     },
   };
@@ -157,6 +157,7 @@ const makeSession = (id: string, name: string): Session => ({
   model: '',
   systemPrompt: '',
   categoryId: null,
+  pinned: false,
   createdAt: 1,
   updatedAt: 1,
 });

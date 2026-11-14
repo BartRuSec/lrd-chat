@@ -10,6 +10,7 @@ import {
   renameSession,
   getAllSessions,
   reorderSessions,
+  setSessionPinnedRow,
   getMessageRowIdInSession,
 } from './sessions.data.js';
 import { moveSessionToCategory } from './sessions.category.js';
@@ -168,6 +169,15 @@ const setSessionCategoryChannel = (
   return session;
 };
 
+const setSessionPinnedChannel = (sessionId: string, pinned: boolean): Session => {
+  // Pinning takes the chat out of its category: go through the category move first so the
+  // centroid fold/unfold bookkeeping runs.
+  if (pinned && getSession(sessionId)?.categoryId) moveSessionToCategory(sessionId, null);
+  const session = setSessionPinnedRow(sessionId, pinned);
+  notifier.notifyChanged('sessions');
+  return session;
+};
+
 export const SESSION_EVENTS = defineEvents([
   { channel: 'session:create', handler: createSessionChannel, errorContext: 'create session' },
   { channel: 'session:fork', handler: forkSessionChannel, errorContext: 'fork session' },
@@ -178,4 +188,5 @@ export const SESSION_EVENTS = defineEvents([
   { channel: 'session:getAll', handler: getAllSessionsChannel, errorContext: 'get all sessions' },
   { channel: 'session:reorder', handler: reorderSessionsChannel, errorContext: 'reorder sessions' },
   { channel: 'session:setCategory', handler: setSessionCategoryChannel, errorContext: 'set session category' },
+  { channel: 'session:setPinned', handler: setSessionPinnedChannel, errorContext: 'pin session' },
 ]);

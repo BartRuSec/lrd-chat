@@ -10,7 +10,7 @@ import type { Session, PendingResponseEntry } from '../types';
 import { createTurn } from '@lrd-chat/shared/turn';
 
 const makeSession = (id: string, name: string, categoryId: string | null = null): Session => ({
-  id, name, model: 'model1', systemPrompt: '', categoryId, createdAt: 0, updatedAt: 0,
+  id, name, model: 'model1', systemPrompt: '', categoryId, pinned: false, createdAt: 0, updatedAt: 0,
 });
 const pendingEntry = (): PendingResponseEntry => ({ messageId: 'm1', createdAt: 0 });
 

@@ -8,6 +8,7 @@ const makeSession = (id: string, over: Partial<Session> = {}): Session => ({
   model: 'gpt-4',
   systemPrompt: '',
   categoryId: null,
+  pinned: false,
   createdAt: 1,
   updatedAt: 1,
   ...over,
@@ -100,5 +101,16 @@ describe('buildSessionGroups', () => {
     buildSessionGroups(input, [work]);
 
     expect(input.map((s) => s.id)).toEqual(['older', 'newer']);
+  });
+
+  it('pinned sessions go to pinnedSessions only (never top level or a category), input order kept', () => {
+    const work = makeCategory('work', 'Work');
+    const a = makeSession('a', { pinned: true });
+    const b = makeSession('b');
+    const c = makeSession('c', { pinned: true, categoryId: 'work' });
+    const result = buildSessionGroups([a, b, c], [work]);
+    expect(result.pinnedSessions.map((s) => s.id)).toEqual(['a', 'c']);
+    expect(result.topLevelSessions.map((s) => s.id)).toEqual(['b']);
+    expect(result.groups[0].sessions).toEqual([]);
   });
 });

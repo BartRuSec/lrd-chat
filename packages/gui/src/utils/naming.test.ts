@@ -8,6 +8,7 @@ const makeSession = (name: string): Session => ({
   model: '',
   systemPrompt: '',
   categoryId: null,
+  pinned: false,
   createdAt: 1,
   updatedAt: 1,
 });

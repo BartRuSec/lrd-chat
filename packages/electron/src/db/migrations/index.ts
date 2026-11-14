@@ -5,6 +5,7 @@ import { migration0004 } from './0004-add-category-keyword-filter.js';
 import { migration0005 } from './0005-embedding-category-classification.js';
 import { migration0006 } from './0006-category-embedding-centroid.js';
 import { migration0007 } from './0007-drop-mcp-servers.js';
+import { migration0008 } from './0008-add-session-pinned.js';
 
 /**
  * Registered migrations, in ascending version order — one file per entry
@@ -21,4 +22,4 @@ import { migration0007 } from './0007-drop-mcp-servers.js';
  * current schema version is derived from this array (see `migrate.ts`), not
  * hand-maintained — bumping it is just adding to MIGRATIONS.
  */
-export const MIGRATIONS: Migration[] = [migration0002, migration0003, migration0004, migration0005, migration0006, migration0007];
+export const MIGRATIONS: Migration[] = [migration0002, migration0003, migration0004, migration0005, migration0006, migration0007, migration0008];

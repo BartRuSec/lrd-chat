@@ -15,11 +15,12 @@ const rowToSession = (row: SessionRow): Session => ({
   model: row.model,
   systemPrompt: row.system_prompt ?? '',
   categoryId: row.category_id ?? null,
+  pinned: row.pinned === 1,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
 
-export const createSession = (session: Omit<Session, 'createdAt' | 'updatedAt' | 'categoryId'>): Session => {
+export const createSession = (session: Omit<Session, 'createdAt' | 'updatedAt' | 'categoryId' | 'pinned'>): Session => {
   const now = Date.now();
   const db = getDb();
   // Top of the list: below the current minimum (0 for the first session).
@@ -42,7 +43,7 @@ export const createSession = (session: Omit<Session, 'createdAt' | 'updatedAt' |
   );
   // New sessions always start at the top level — assignment is menu-only
   // (`setSessionCategoryRow`), so the column is not part of the input.
-  return { ...session, categoryId: null, createdAt: now, updatedAt: now };
+  return { ...session, categoryId: null, pinned: false, createdAt: now, updatedAt: now };
 };
 
 /** Transaction-naive: just the `sessions` row. `sessions.ts`'s `deleteSession` wraps this together
@@ -146,9 +147,30 @@ export const setSessionCategoryRow = (
     position === 'start'
       ? (db.prepare('SELECT COALESCE(MIN(sort_order), 1) - 1 AS so FROM sessions').get() as { so: number })
       : (db.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS so FROM sessions').get() as { so: number });
-  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ? WHERE id = ?').run(categoryId, orderRow.so, sessionId);
+  // Placing a chat in a category takes it out of the pinned block (pinned lives at root).
+  db.prepare('UPDATE sessions SET category_id = ?, sort_order = ?, pinned = CASE WHEN ? IS NULL THEN pinned ELSE 0 END WHERE id = ?').run(categoryId, orderRow.so, categoryId, sessionId);
   const refreshed = getSession(sessionId);
   if (!refreshed) throw new Error(`setSessionCategoryRow: session '${sessionId}' vanished before refresh`);
+  return refreshed;
+};
+
+/**
+ * Pin / unpin. Pinning also clears the category (pinned chats live at root) and places the chat at
+ * the start of the order, so it lands at the top of the pinned block; unpinning leaves it at the
+ * top of the unpinned root list.
+ */
+export const setSessionPinnedRow = (sessionId: string, pinned: boolean): Session => {
+  const db = getDb();
+  const sessionRow = db.prepare('SELECT id FROM sessions WHERE id = ?').get(sessionId);
+  if (!sessionRow) throw new Error(`setSessionPinnedRow: unknown session id '${sessionId}'`);
+  const orderRow = db.prepare('SELECT COALESCE(MIN(sort_order), 1) - 1 AS so FROM sessions').get() as { so: number };
+  if (pinned) {
+    db.prepare('UPDATE sessions SET pinned = 1, category_id = NULL, sort_order = ? WHERE id = ?').run(orderRow.so, sessionId);
+  } else {
+    db.prepare('UPDATE sessions SET pinned = 0, sort_order = ? WHERE id = ?').run(orderRow.so, sessionId);
+  }
+  const refreshed = getSession(sessionId);
+  if (!refreshed) throw new Error(`setSessionPinnedRow: session '${sessionId}' vanished before refresh`);
   return refreshed;
 };
 

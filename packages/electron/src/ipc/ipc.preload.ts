@@ -101,6 +101,8 @@ const lrdChatApi = {
   },
   setSessionCategory: (sessionId: string, categoryId: string | null): Promise<Session> =>
     invoke('session:setCategory', sessionId, categoryId),
+  setSessionPinned: (sessionId: string, pinned: boolean): Promise<Session> =>
+    invoke('session:setPinned', sessionId, pinned),
   getMessages: (sessionId: string): Promise<Message[]> =>
     invoke('messages:get', sessionId),
   addMessage: (message: Omit<Message, 'createdAt'>): Promise<Message> =>

@@ -14,7 +14,7 @@
  * already current), and `docs/CONVENTIONS.md` → Schema Migrations for the
  * full rule.
  */
-export const BASE_VERSION = 7;
+export const BASE_VERSION = 8;
 
 export const BASE_SCHEMA_SQL = `
   CREATE TABLE categories (
@@ -38,6 +38,7 @@ export const BASE_SCHEMA_SQL = `
     system_prompt TEXT,
     category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
     sort_order INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER,
     updated_at INTEGER
   );

@@ -12,6 +12,7 @@ const makeSession = (over: Partial<Session> = {}): Session => ({
   updatedAt: 1700000000001,
   ...over,
   categoryId: over.categoryId ?? null,
+  pinned: over.pinned ?? false,
 });
 
 const renderRow = (over: Partial<Session> = {}, props: Record<string, unknown> = {}) => {
@@ -276,3 +277,27 @@ describe('SessionRow — category integration', () => {
   });
 });
 
+
+describe('SessionRow — pin', () => {
+  it('menu has no Pin item without onTogglePin', () => {
+    renderRow();
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    expect(screen.queryByText('Pin')).not.toBeInTheDocument();
+  });
+
+  it('Pin calls onTogglePin(id, true) for an unpinned session', () => {
+    const onTogglePin = vi.fn();
+    renderRow({}, { onTogglePin });
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    fireEvent.click(screen.getByText('Pin'));
+    expect(onTogglePin).toHaveBeenCalledWith('s1', true);
+  });
+
+  it('shows Unpin for a pinned session and calls onTogglePin(id, false)', () => {
+    const onTogglePin = vi.fn();
+    renderRow({ pinned: true }, { onTogglePin });
+    fireEvent.click(screen.getByLabelText('Menu for My session'));
+    fireEvent.click(screen.getByText('Unpin'));
+    expect(onTogglePin).toHaveBeenCalledWith('s1', false);
+  });
+});

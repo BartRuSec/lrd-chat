@@ -99,7 +99,7 @@ describe('useCategories (categories fetch hook)', () => {
   });
 
   const makeSession = (id: string, categoryId: string | null): Session => ({
-    id, name: id, model: '', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1,
+    id, name: id, model: '', systemPrompt: '', categoryId, pinned: false, createdAt: 1, updatedAt: 1,
   });
 
   /** Renders the hook with a seeded list and waits for the mount fetch to land. */

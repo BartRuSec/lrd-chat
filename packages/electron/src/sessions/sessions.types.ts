@@ -4,6 +4,7 @@ export interface SessionRow {
   model: string;
   system_prompt: string | null;
   category_id: string | null;
+  pinned: number;
   created_at: number;
   updated_at: number;
 }

@@ -96,7 +96,8 @@ const V6_MCP_SERVERS_SQL = `
 /** Seeds a v6 DB (v6 base schema + one mcp_servers row + one categories row) and stamps `user_version = 6`. */
 const seedV6Db = (): void => {
   const raw = new Database(dbFile);
-  raw.exec(BASE_SCHEMA_SQL);
+  // v6 predates `sessions.pinned` (0008) — strip it so the migration chain can add it.
+  raw.exec(BASE_SCHEMA_SQL.replace('pinned INTEGER NOT NULL DEFAULT 0,', ''));
   raw.exec(V6_MCP_SERVERS_SQL);
   raw.prepare('INSERT INTO mcp_servers (id, name, type, enabled, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     's1',
@@ -128,7 +129,7 @@ describe('migration0007 (drop mcp_servers)', () => {
     db.setDbPathForTests(dbFile);
 
     expect(tableColumns('mcp_servers')).toEqual([]);
-    expect(db.getDb().pragma('user_version', { simple: true })).toBe(7);
+    expect(db.getDb().pragma('user_version', { simple: true })).toBe(8);
 
     expect(tableColumns('categories')).toContain('embedding_count');
     const category = db.getDb().prepare('SELECT name FROM categories WHERE id = ?').get('c1') as { name: string };
@@ -137,11 +138,11 @@ describe('migration0007 (drop mcp_servers)', () => {
     expect(tableColumns('messages')).toContain('tool_calls');
   });
 
-  it('a fresh install reaches v7 straight from the base schema, without mcp_servers', () => {
+  it('a fresh install reaches the latest version straight from the base schema, without mcp_servers', () => {
     db.setDbPathForTests(dbFile);
 
     expect(tableColumns('mcp_servers')).toEqual([]);
-    expect(db.getDb().pragma('user_version', { simple: true })).toBe(7);
+    expect(db.getDb().pragma('user_version', { simple: true })).toBe(8);
     expect(tableColumns('categories')).toContain('id');
     expect(tableColumns('messages')).toContain('session_id');
   });

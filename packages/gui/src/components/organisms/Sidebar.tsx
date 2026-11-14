@@ -115,6 +115,7 @@ const Sidebar: React.FC = () => {
     regenerateTitle,
     reorderSessions,
     setSessionCategory,
+    setSessionPinned,
     switchSession,
     isSessionGenerating,
     isBackgroundGenerating,
@@ -413,6 +414,15 @@ const Sidebar: React.FC = () => {
     }
   };
 
+  const handleTogglePin = async (sessionId: string, pinned: boolean) => {
+    try {
+      await setSessionPinned(sessionId, pinned);
+      showToast({ severity: 'success', message: pinned ? 'Chat pinned' : 'Chat unpinned' });
+    } catch {
+      showToast({ severity: 'error', message: pinned ? 'Failed to pin chat' : 'Failed to unpin chat' });
+    }
+  };
+
   const handleMoveToCategory = async (sessionId: string, categoryId: string | null) => {
     try {
       await setSessionCategory(sessionId, categoryId);
@@ -456,8 +466,8 @@ const Sidebar: React.FC = () => {
     // selectedIds is irrelevant). Unselected row → just that row.
     let sourceIds = [id];
     if (selectMode && selectedIds.includes(id)) {
-      const { topLevelSessions: top, groups: catGroups } = buildSessionGroups(sessions, categories);
-      const byPos = new Map([...top, ...catGroups.flatMap((g) => g.sessions)].map((s, pos) => [s.id, pos]));
+      const { pinnedSessions: pinned, topLevelSessions: top, groups: catGroups } = buildSessionGroups(sessions, categories);
+      const byPos = new Map([...pinned, ...top, ...catGroups.flatMap((g) => g.sessions)].map((s, pos) => [s.id, pos]));
       sourceIds = [...selectedIds].sort((a, b) => (byPos.get(a) ?? 0) - (byPos.get(b) ?? 0));
     }
     setDrag({ kind: 'session', sourceIds, overId: id, edge: 'bottom' });
@@ -516,6 +526,9 @@ const Sidebar: React.FC = () => {
     const targetIndex = sessions.findIndex((s) => s.id === id);
     if (targetIndex === -1) return;
     const target = sessions[targetIndex];
+    // Pinned chats only reorder among themselves; they never mix with the rest.
+    const byPinned = new Map(sessions.map((s) => [s.id, s.pinned]));
+    if (sources.some((sid) => byPinned.get(sid) !== target.pinned)) return;
     // Insert position relative to the target AFTER the sources are
     // removed (shrink by the sources that preceded it in the flat list).
     const sourcesBeforeTarget = sources.filter(
@@ -649,7 +662,7 @@ const Sidebar: React.FC = () => {
 
   // Sidebar grouping — pure util over the (search-filtered) list. Search
   // filters within groups; every category header stays visible.
-  const { topLevelSessions, groups } = useMemo(
+  const { pinnedSessions, topLevelSessions, groups } = useMemo(
     () => buildSessionGroups(filteredSessions, categories),
     [filteredSessions, categories],
   );
@@ -679,12 +692,13 @@ const Sidebar: React.FC = () => {
   // visible search-matching ones while a query is active.
   const filteredIds = useMemo(
     () => [
+      ...pinnedSessions.map((s) => s.id),
       ...topLevelSessions.map((s) => s.id),
       ...groupsWithVisibility
         .filter((g) => !g.effectiveCollapsed)
         .flatMap((g) => g.sessions.map((s) => s.id)),
     ],
-    [topLevelSessions, groupsWithVisibility],
+    [pinnedSessions, topLevelSessions, groupsWithVisibility],
   );
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id));
   const someFilteredSelected = filteredIds.some((id) => selectedIds.includes(id));
@@ -716,6 +730,7 @@ const Sidebar: React.FC = () => {
       dragIndicator={drag && drag.kind === 'session' && drag.overId === session.id ? drag.edge : null}
       moveToCategoryOptions={moveToCategoryOptions}
       onMoveToCategory={handleMoveToCategory}
+      onTogglePin={handleTogglePin}
       indented={indented}
       onDragStartRow={handleRowDragStart}
       onDragOverRow={handleRowDragOver}
@@ -748,7 +763,7 @@ const Sidebar: React.FC = () => {
         </IconButton>
         <Divider orientation="vertical" sx={{ flexGrow: 1, height: 0 }} />
         <CollapsedSessionList
-          sessions={sessions}
+          sessions={[...sessions.filter((s) => s.pinned), ...sessions.filter((s) => !s.pinned)]}
           activeSessionId={activeSessionId}
           isGenerating={(id) => isSessionGenerating(id) || isBackgroundGenerating(id)}
           onSelect={handleSessionClick}
@@ -897,7 +912,7 @@ const Sidebar: React.FC = () => {
             category blocks. While categories exist, their headers stay
             visible even for a zero-match search, so "No chats found" must
             not render alongside live headers. */}
-        {topLevelSessions.length === 0 && groups.length === 0 && (
+        {pinnedSessions.length === 0 && topLevelSessions.length === 0 && groups.length === 0 && (
           <ListItem>
             <ListItemText
               primaryTypographyProps={{ color: 'text.secondary', variant: 'body2' }}
@@ -908,6 +923,7 @@ const Sidebar: React.FC = () => {
           </ListItem>
         )}
 
+        {pinnedSessions.map((session) => renderSessionRow(session, false))}
         {topLevelSessions.map((session) => renderSessionRow(session, false))}
 
         {/* Fallback drop target so a session can be dragged OUT of a category

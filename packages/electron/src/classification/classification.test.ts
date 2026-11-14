@@ -188,7 +188,7 @@ describe('classification', () => {
     });
 
     it('skips when the session is already categorized', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: 'already', name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: 'already', name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
 
       const result = await classification.classifySession(baseParams);
 
@@ -203,7 +203,7 @@ describe('classification', () => {
     });
 
     it('ensures category embeddings are fresh, embeds the session, and commits the best match', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
       mockCentroid.commitAutoClassification.mockReturnValue('cat-1');
@@ -224,7 +224,7 @@ describe('classification', () => {
     });
 
     it('does not broadcast when the commit lost the race (a manual move won)', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
       mockCentroid.commitAutoClassification.mockReturnValue(null);
@@ -236,7 +236,7 @@ describe('classification', () => {
     });
 
     it('Local mode resolves to embedTextsLocal and the "local:<id>:<dtype>" key', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.8 });
       mockCentroid.commitAutoClassification.mockReturnValue('cat-1');
@@ -250,7 +250,7 @@ describe('classification', () => {
     });
 
     it('forwards matchThreshold to pickBestCategory', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue(null);
 
@@ -261,7 +261,7 @@ describe('classification', () => {
     });
 
     it('no category clears the floor+margin bar → outcome "no-match"', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue(null);
 
@@ -272,7 +272,7 @@ describe('classification', () => {
     });
 
     it('a match that loses the race (commit returns null) reports "skipped", not "classified"', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockPickBestCategory.mockReturnValue({ categoryId: 'cat-1', score: 0.9 });
       mockCentroid.commitAutoClassification.mockReturnValue(null);
@@ -284,7 +284,7 @@ describe('classification', () => {
     });
 
     it('never throws — a bad/unreachable embeddings backend is caught and reported as skipped', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockEmbedTextsApi.mockRejectedValueOnce(new Error('network down'));
 
@@ -293,7 +293,7 @@ describe('classification', () => {
     });
 
     it('surfaces a timed-out (hung) embeddings worker as skipped — the recognisable timeout error is caught like any other embeddings failure', async () => {
-      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', createdAt: 1, updatedAt: 1 });
+      mockDb.getSession.mockReturnValue({ id: 's1', categoryId: null, name: 'S', model: 'gpt-4', systemPrompt: '', pinned: false, createdAt: 1, updatedAt: 1 });
       mockCentroid.getActiveClassifiableCategories.mockReturnValue([{ id: 'cat-1', embedding: new Float32Array([1, 0, 0]) }]);
       mockEmbedTextsApi.mockRejectedValueOnce(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
 

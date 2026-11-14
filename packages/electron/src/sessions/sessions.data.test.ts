@@ -68,7 +68,7 @@ vi.mock('electron', () => ({ app: { getPath: vi.fn(() => '/mock/userData') } }))
 
 import * as db from '../db/db.js';
 import * as sessions from './sessions.js';
-import { setSessionCategoryRow, getSessionCountInCategory, getSessionCategoryId } from './sessions.data.js';
+import { setSessionCategoryRow, setSessionPinnedRow, getSessionCountInCategory, getSessionCategoryId } from './sessions.data.js';
 import * as messages from '../messages/messages.data.js';
 import * as categories from '../categories/categories.js';
 
@@ -517,5 +517,37 @@ describe('getSessionCategoryId (classification guard read)', () => {
 
   it('returns null for an absent session (indistinguishable from uncategorized)', () => {
     expect(getSessionCategoryId('ghost')).toBeNull();
+  });
+});
+
+describe('setSessionPinnedRow', () => {
+  it('pins to the top of the order and clears the category', () => {
+    const cat = categories.createCategory('Work');
+    const s1 = sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionCategoryRow(s1.id, cat.id);
+    const pinned = setSessionPinnedRow(s1.id, true);
+    expect(pinned.pinned).toBe(true);
+    expect(pinned.categoryId).toBeNull();
+    expect(sessions.getAllSessions().map((s) => s.id)).toEqual(['s1', 's2']);
+  });
+
+  it('a newer pin lands above earlier pins; unpin keeps the chat at root', () => {
+    sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    sessions.createSession({ id: 's2', name: 'S2', model: 'gpt-4', systemPrompt: '' });
+    setSessionPinnedRow('s1', true);
+    setSessionPinnedRow('s2', true);
+    const all = sessions.getAllSessions();
+    expect(all.map((s) => s.id)).toEqual(['s2', 's1']);
+    expect(all.every((s) => s.pinned)).toBe(true);
+    expect(setSessionPinnedRow('s2', false).pinned).toBe(false);
+  });
+
+  it('assigning a category unpins; unknown id throws', () => {
+    const cat = categories.createCategory('Work');
+    sessions.createSession({ id: 's1', name: 'S1', model: 'gpt-4', systemPrompt: '' });
+    setSessionPinnedRow('s1', true);
+    expect(setSessionCategoryRow('s1', cat.id).pinned).toBe(false);
+    expect(() => setSessionPinnedRow('nope', true)).toThrow();
   });
 });

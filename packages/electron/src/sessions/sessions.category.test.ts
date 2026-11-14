@@ -60,7 +60,7 @@ const { moveSessionToCategory } = await import('./sessions.category.js');
 describe('moveSessionToCategory', () => {
   const seedSession = (categoryId: string | null) => {
     mockSessions.length = 0;
-    const session: Session = { id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '', categoryId, createdAt: 1, updatedAt: 1 };
+    const session: Session = { id: 's1', name: 'S', model: 'gpt-4', systemPrompt: '', categoryId, pinned: false, createdAt: 1, updatedAt: 1 };
     mockSessions.push(session);
     mockSessionsData.getSession.mockReturnValue(session);
   };

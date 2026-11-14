@@ -14,6 +14,8 @@ export interface Session {
   systemPrompt: string;
   /** Owning category; `null` = top level ("No category"). Exactly one category per session; names need not be unique. */
   categoryId: string | null;
+  /** Pinned chats sit at the top of the list (root level), ordered among themselves by the shared sort order. */
+  pinned: boolean;
   createdAt: number;
   updatedAt: number;
 }

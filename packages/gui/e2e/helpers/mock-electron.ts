@@ -218,6 +218,7 @@ window.electron = {
       createdAt: Date.now(), updatedAt: Date.now(),
       // Top level (mirrors the v11 DB NULL column); assignment is menu-only.
       categoryId: null,
+      pinned: false,
     };
     // Top of the list — mirrors the v10 DB (sort_order = MIN - 1).
     this._sessions.unshift(session);
@@ -479,6 +480,18 @@ window.electron = {
     }
     if (insertAt > others.length) insertAt = others.length;
     this._sessions = [...others.slice(0, insertAt), session, ...others.slice(insertAt)];
+    __saveMockState();
+    this.__emitDataChanged({ domain: 'sessions' });
+    return Promise.resolve({ ...session });
+  },
+
+  setSessionPinned(sessionId, pinned) {
+    const session = this._sessions.find((s) => s.id === sessionId);
+    if (!session) return Promise.reject(new Error('Session not found: ' + sessionId));
+    // Mirrors setSessionPinnedRow: pinning clears the category; either way the chat moves to the front.
+    session.pinned = pinned;
+    if (pinned) session.categoryId = null;
+    this._sessions = [session, ...this._sessions.filter((s) => s.id !== sessionId)];
     __saveMockState();
     this.__emitDataChanged({ domain: 'sessions' });
     return Promise.resolve({ ...session });
