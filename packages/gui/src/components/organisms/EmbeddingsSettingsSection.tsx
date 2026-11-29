@@ -98,7 +98,6 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
   const embeddingsReady = backendSettings?.embeddingsReady ?? false;
   // The switch shows the master setting (the prop reflects a just-toggled value at once) but never
   // reads "on" while no embeddings backend is usable.
-  const autoClassifyChecked = autoClassifyEnabled && embeddingsReady;
 
   const refreshModels = () => {
     eventsChannel().listLocalEmbeddingModels()
@@ -245,23 +244,20 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
 
   return (
     <SettingsSection title="Category auto-classification">
-      <Tooltip title={embeddingsReady ? '' : 'Set up an embeddings model below first.'}>
-        <span>
-          <FormControlLabel
-            sx={{ display: 'block', mb: 1.5 }}
-            control={
-              <Switch
-                checked={autoClassifyChecked}
-                disabled={!embeddingsReady}
-                onChange={(e) => onAutoClassifyEnabledChange(e.target.checked)}
-                inputProps={{ 'aria-label': 'Enable auto-classification' }}
-              />
-            }
-            label="Auto-classify chats into categories"
+      <FormControlLabel
+        sx={{ display: 'block', mb: autoClassifyEnabled ? 1.5 : 0 }}
+        control={
+          <Switch
+            checked={autoClassifyEnabled}
+            onChange={(e) => onAutoClassifyEnabledChange(e.target.checked)}
+            inputProps={{ 'aria-label': 'Enable auto-classification' }}
           />
-        </span>
-      </Tooltip>
+        }
+        label="Auto-classify chats into categories"
+      />
 
+      {autoClassifyEnabled && (
+      <>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 2 }}>
         <ToggleButtonGroup
           value={embeddingsProvider}
@@ -417,6 +413,8 @@ const EmbeddingsSettingsSection: React.FC<EmbeddingsSettingsSectionProps> = ({
         }}
         affectedSessionCount={activeCategorySessionCount}
       />
+      </>
+      )}
     </SettingsSection>
   );
 };

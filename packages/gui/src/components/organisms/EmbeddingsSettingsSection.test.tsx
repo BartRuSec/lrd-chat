@@ -215,23 +215,22 @@ describe('EmbeddingsSettingsSection', () => {
   });
 
   describe('master auto-classify switch', () => {
-    it('is disabled and unchecked when no embeddings backend is ready, even if the setting is on', async () => {
-      // beforeEach already defaults settings:get to localEmbeddingsModelReady: false.
+    it('is enabled and checked from the setting alone, even when no embeddings backend is ready', async () => {
       await renderSettled(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
       const toggle = screen.getByLabelText('Enable auto-classification');
-      expect(toggle).toBeDisabled();
-      expect(toggle).not.toBeChecked();
+      expect(toggle).not.toBeDisabled();
+      expect(toggle).toBeChecked();
     });
 
-    it('is enabled and reflects the setting once an embeddings backend is ready', async () => {
-      mockGetSettings.mockResolvedValue(settingsSnapshot(true));
-      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled />);
+    it('hides all related settings when switched off, leaving only the switch', async () => {
+      await renderSettled(<EmbeddingsSettingsSection {...makeProps()} autoClassifyEnabled={false} />);
       const toggle = screen.getByLabelText('Enable auto-classification');
-      await waitFor(() => expect(toggle).not.toBeDisabled());
-      expect(toggle).toBeChecked();
+      expect(toggle).not.toBeDisabled();
+      expect(toggle).not.toBeChecked();
+      expect(screen.queryByText('Local')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Match confidence threshold')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Auto-classify match margin')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('calibrate-match-button')).not.toBeInTheDocument();
     });
 
     it('clicking it forwards the new value to the parent', async () => {
@@ -239,7 +238,6 @@ describe('EmbeddingsSettingsSection', () => {
       const props = makeProps();
       await renderSettled(<EmbeddingsSettingsSection {...props} autoClassifyEnabled />);
       const toggle = screen.getByLabelText('Enable auto-classification');
-      await waitFor(() => expect(toggle).not.toBeDisabled());
       fireEvent.click(toggle);
       expect(props.onAutoClassifyEnabledChange).toHaveBeenCalledWith(false);
     });
