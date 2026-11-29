@@ -4,6 +4,9 @@ import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ProgressInfo } from '@huggingface/transformers';
 import type { WorkerRequest, WorkerResponse } from './embeddings.protocol.js';
+import { createLogger } from '../logging/logging.js';
+
+const log = createLogger('embeddings');
 
 /**
  * Private: local (on-device) embeddings backend — computes vectors via
@@ -96,6 +99,41 @@ let worker: ReturnType<typeof utilityProcess.fork> | null = null;
 let nextRequestId = 1;
 const pending = new Map<number, PendingRequest>();
 
+/** Last bytes of the worker's stderr — the only trace of a native crash (ONNX abort message etc.). */
+const STDERR_TAIL_BYTES = 2000;
+let stderrTail = '';
+
+/**
+ * Requests are serialized: embedding runs on the local CPU (native ONNX), so
+ * parallel batches only compete for the same cores/memory — and a burst of
+ * them (e.g. a centroid rebuild for every category after a model switch) was
+ * crashing the worker. At most ONE id-request is in flight at a time; the rest
+ * wait here in FIFO order. `busy` is true from the moment a request starts
+ * until it settles.
+ */
+interface QueuedRequest {
+  start: () => void;
+  reject: (error: Error) => void;
+}
+const queue: QueuedRequest[] = [];
+let busy = false;
+
+const startNext = (): void => {
+  const next = queue.shift();
+  if (!next) {
+    busy = false;
+    return;
+  }
+  next.start();
+};
+
+/** Rejects every in-flight request (snapshot first — `settle` may start the next queued one synchronously). */
+const rejectPending = (error: Error): void => {
+  const requests = [...pending.values()];
+  pending.clear();
+  for (const request of requests) request.reject(error);
+};
+
 /**
  * Lazily forks the embeddings worker on first use (mirrors the old lazy
  * pipeline load). `init` — the model cache dir, which a `utilityProcess`
@@ -105,9 +143,13 @@ const pending = new Map<number, PendingRequest>();
  */
 const getWorker = (): ReturnType<typeof utilityProcess.fork> => {
   if (worker) return worker;
-  const w = utilityProcess.fork(path.join(__dirname, 'embeddingsWorker.js'));
+  const w = utilityProcess.fork(path.join(__dirname, 'embeddingsWorker.js'), [], { stdio: 'pipe' });
+  stderrTail = '';
+  w.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString()).slice(-STDERR_TAIL_BYTES);
+  });
   w.on('message', (message: WorkerResponse) => handleWorkerMessage(message));
-  w.on('exit', () => handleWorkerExit(w));
+  w.on('exit', (code?: number) => handleWorkerExit(w, code));
   w.postMessage({ type: 'init', cacheDir: getModelsCacheDir() } satisfies WorkerRequest);
   worker = w;
   return w;
@@ -123,12 +165,15 @@ const getWorker = (): ReturnType<typeof utilityProcess.fork> => {
  * can land its `exit` AFTER a fresh worker was already forked, and it must
  * never reject a request already riding that fresh worker.
  */
-const handleWorkerExit = (exited: ReturnType<typeof utilityProcess.fork>): void => {
+const handleWorkerExit = (exited: ReturnType<typeof utilityProcess.fork>, code?: number): void => {
   if (worker !== exited) return;
   worker = null;
-  const error = new Error('Embeddings worker crashed — try again');
-  for (const request of pending.values()) request.reject(error);
-  pending.clear();
+  log.error(`Embeddings worker exited unexpectedly (exit code ${code ?? 'unknown'})`, {
+    inFlight: pending.size,
+    queued: queue.length,
+    stderrTail: stderrTail || undefined,
+  });
+  rejectPending(new Error('Embeddings worker crashed — try again'));
 };
 
 /**
@@ -145,9 +190,7 @@ const handleWorkerHung = (hung: ReturnType<typeof utilityProcess.fork>): void =>
     worker = null;
     hung.kill();
   }
-  const error = new EmbeddingsTimeoutError('Embeddings worker timed out — restarted');
-  for (const request of pending.values()) request.reject(error);
-  pending.clear();
+  rejectPending(new EmbeddingsTimeoutError('Embeddings worker timed out — restarted'));
 };
 
 const handleWorkerMessage = (message: WorkerResponse): void => {
@@ -173,30 +216,46 @@ const handleWorkerMessage = (message: WorkerResponse): void => {
   }
 };
 
-const sendRequest = <T>(request: IdRequest, onProgress?: (info: ProgressInfo) => void): Promise<T> => {
-  const w = getWorker();
-  return new Promise<T>((resolve, reject) => {
-    // Per-request liveness timer (see EMBEDDINGS_REQUEST_TIMEOUT_MS): any
-    // reply for this id re-arms it, silence past the bound means the worker
-    // is HUNG and gets reaped like a crash.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const renew = (): void => {
-      clearTimeout(timer);
-      timer = setTimeout(() => handleWorkerHung(w), EMBEDDINGS_REQUEST_TIMEOUT_MS);
+const sendRequest = <T>(request: IdRequest, onProgress?: (info: ProgressInfo) => void): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const run = (): void => {
+      let w: ReturnType<typeof utilityProcess.fork>;
+      try {
+        w = getWorker();
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        startNext();
+        return;
+      }
+      // Per-request liveness timer (see EMBEDDINGS_REQUEST_TIMEOUT_MS): any
+      // reply for this id re-arms it, silence past the bound means the worker
+      // is HUNG and gets reaped like a crash. Starts when the request starts
+      // running, not while it waits in the queue.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const renew = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(() => handleWorkerHung(w), EMBEDDINGS_REQUEST_TIMEOUT_MS);
+      };
+      const settleResolve = (value: unknown): void => {
+        clearTimeout(timer);
+        resolve(value as T);
+        startNext();
+      };
+      const settleReject = (error: Error): void => {
+        clearTimeout(timer);
+        reject(error);
+        startNext();
+      };
+      renew();
+      pending.set(request.id, { resolve: settleResolve, reject: settleReject, onProgress, renew });
+      w.postMessage(request);
     };
-    const settleResolve = (value: unknown): void => {
-      clearTimeout(timer);
-      resolve(value as T);
-    };
-    const settleReject = (error: Error): void => {
-      clearTimeout(timer);
-      reject(error);
-    };
-    renew();
-    pending.set(request.id, { resolve: settleResolve, reject: settleReject, onProgress, renew });
-    w.postMessage(request);
+    queue.push({ start: run, reject });
+    if (!busy) {
+      busy = true;
+      startNext();
+    }
   });
-};
 
 /**
  * Embeds a batch of texts in one call (mirrors `embeddings.api.ts`'s
@@ -243,7 +302,9 @@ export const shutdown = (): void => {
   const w = worker;
   worker = null;
   const error = new Error('Embeddings worker shut down');
-  for (const request of pending.values()) request.reject(error);
-  pending.clear();
+  // Queued requests never started — reject them first so settling the active
+  // one doesn't start them (and fork a worker) during quit.
+  for (const queued of queue.splice(0)) queued.reject(error);
+  rejectPending(error);
   w.kill();
 };

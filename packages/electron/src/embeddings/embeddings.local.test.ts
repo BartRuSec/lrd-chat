@@ -47,6 +47,10 @@ vi.mock('electron', () => ({
   utilityProcess: { fork: mockFork },
 }));
 
+vi.mock('../logging/logging.js', () => ({
+  createLogger: vi.fn(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() })),
+}));
+
 const { isModelDownloaded, deleteModel } = await import('./embeddings.local.js');
 
 const MODEL_ID = 'Xenova/multilingual-e5-small';
@@ -145,17 +149,62 @@ describe('embeddings worker bridge', () => {
     await expect(resultPromise).resolves.toEqual([new Float32Array([1, 2, 3])]);
   });
 
-  it('correlates concurrent requests by id on one shared worker, replies arriving out of order', async () => {
+  it('serializes concurrent requests — one in flight at a time, FIFO, the next sent only after the previous settles', async () => {
+    const p1 = bridge.embedTextsLocal(['a'], MODEL_ID);
+    const p2 = bridge.embedTextsLocal(['b'], MODEL_ID);
+    const p3 = bridge.embedTextsLocal(['c'], MODEL_ID);
+    expect(mockFork).toHaveBeenCalledTimes(1);
+
+    const w = fakeWorkers[0];
+    const embedIds = (): unknown[] =>
+      w.postMessage.mock.calls.map((c) => c[0] as { id?: number; type: string }).filter((m) => m.type === 'embed').map((m) => m.id);
+    expect(embedIds()).toEqual([1]);
+
+    w.emit('message', { id: 1, type: 'result', vectors: [new Float32Array([8])] });
+    await expect(p1).resolves.toEqual([new Float32Array([8])]);
+    expect(embedIds()).toEqual([1, 2]);
+
+    w.emit('message', { id: 2, type: 'result', vectors: [new Float32Array([9])] });
+    await expect(p2).resolves.toEqual([new Float32Array([9])]);
+    expect(embedIds()).toEqual([1, 2, 3]);
+
+    w.emit('message', { id: 3, type: 'result', vectors: [new Float32Array([7])] });
+    await expect(p3).resolves.toEqual([new Float32Array([7])]);
+  });
+
+  it('a crash rejects only the in-flight request; queued ones run on a freshly forked worker', async () => {
     const p1 = bridge.embedTextsLocal(['a'], MODEL_ID);
     const p2 = bridge.embedTextsLocal(['b'], MODEL_ID);
     expect(mockFork).toHaveBeenCalledTimes(1);
 
-    const w = fakeWorkers[0];
-    w.emit('message', { id: 2, type: 'result', vectors: [new Float32Array([9])] });
-    w.emit('message', { id: 1, type: 'result', vectors: [new Float32Array([8])] });
+    fakeWorkers[0].emit('exit', 133);
+    await expect(p1).rejects.toThrow('Embeddings worker crashed — try again');
 
-    await expect(p1).resolves.toEqual([new Float32Array([8])]);
-    await expect(p2).resolves.toEqual([new Float32Array([9])]);
+    expect(mockFork).toHaveBeenCalledTimes(2);
+    expect(fakeWorkers[1].postMessage).toHaveBeenCalledWith({ id: 2, type: 'embed', texts: ['b'], modelId: MODEL_ID });
+    fakeWorkers[1].emit('message', { id: 2, type: 'result', vectors: [new Float32Array([1])] });
+    await expect(p2).resolves.toEqual([new Float32Array([1])]);
+  });
+
+  it('the liveness timer starts when a request starts running, not while it waits in the queue', async () => {
+    vi.useFakeTimers();
+    try {
+      const p1 = bridge.embedTextsLocal(['a'], MODEL_ID);
+      const p2 = bridge.embedTextsLocal(['b'], MODEL_ID);
+      const w = fakeWorkers[0];
+
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS - 1000);
+      w.emit('message', { id: 1, type: 'result', vectors: [new Float32Array([1])] });
+      await expect(p1).resolves.toBeDefined();
+
+      // p2 has now been alive ~the whole bound, but only just started running.
+      await vi.advanceTimersByTimeAsync(bridge.EMBEDDINGS_REQUEST_TIMEOUT_MS - 1000);
+      expect(w.kill).not.toHaveBeenCalled();
+      w.emit('message', { id: 2, type: 'result', vectors: [new Float32Array([2])] });
+      await expect(p2).resolves.toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects pending requests with a readable error when the worker exits, then respawns on the next call', async () => {
@@ -278,6 +327,15 @@ describe('embeddings worker bridge', () => {
 
     expect(w.kill).toHaveBeenCalledTimes(1);
     await expect(p).rejects.toThrow('Embeddings worker shut down');
+  });
+
+  it('shutdown rejects queued requests too, without forking another worker', async () => {
+    const p1 = bridge.embedTextsLocal(['a'], MODEL_ID);
+    const p2 = bridge.embedTextsLocal(['b'], MODEL_ID);
+    bridge.shutdown();
+    await expect(p1).rejects.toThrow('Embeddings worker shut down');
+    await expect(p2).rejects.toThrow('Embeddings worker shut down');
+    expect(mockFork).toHaveBeenCalledTimes(1);
   });
 
   it('shutdown is a no-op when the worker was never forked', () => {

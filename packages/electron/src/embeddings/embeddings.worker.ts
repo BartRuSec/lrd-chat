@@ -33,6 +33,9 @@ const getPipeline = (modelId: string, onProgress?: (info: ProgressInfo) => void)
     // a new one, so trying/switching between the curated models never lets
     // resident memory grow unbounded (worst case otherwise: all 3 bundled
     // models loaded at once, ~400MB combined).
+    for (const old of pipelines.values()) {
+      old.then((loaded) => loaded.dispose()).catch(() => {});
+    }
     pipelines.clear();
     // See the original file-header rationale this comment replaces: `dtype` must
     // be explicit, or `device: 'cpu'` silently loads ~4x larger full-precision
@@ -48,12 +51,26 @@ const getPipeline = (modelId: string, onProgress?: (info: ProgressInfo) => void)
   return p;
 };
 
+/**
+ * Max texts per single `extractor(...)` run. Callers send up to 50 texts (a
+ * centroid rebuild) — one `Run()` that large makes onnxruntime's memory arena
+ * grow by the whole padded batch and can abort the process (see the
+ * `BFCArena::Extend` note above). Chunking here bounds the allocation of any
+ * one run for EVERY caller; same value `runCalibration` already settled on.
+ */
+const MAX_TEXTS_PER_RUN = 8;
+
 const embedTexts = async (texts: string[], modelId: string): Promise<Float32Array[]> => {
   const extractor = await getPipeline(modelId);
-  const output = await extractor(texts, { pooling: 'mean', normalize: true });
-  const dim = output.dims[output.dims.length - 1];
-  const data = output.data as Float32Array;
-  return texts.map((_, i) => data.slice(i * dim, (i + 1) * dim));
+  const vectors: Float32Array[] = [];
+  for (let start = 0; start < texts.length; start += MAX_TEXTS_PER_RUN) {
+    const chunk = texts.slice(start, start + MAX_TEXTS_PER_RUN);
+    const output = await extractor(chunk, { pooling: 'mean', normalize: true });
+    const dim = output.dims[output.dims.length - 1];
+    const data = output.data as Float32Array;
+    chunk.forEach((_, i) => vectors.push(data.slice(i * dim, (i + 1) * dim)));
+  }
+  return vectors;
 };
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
