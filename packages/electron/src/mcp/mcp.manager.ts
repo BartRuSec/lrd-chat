@@ -299,6 +299,21 @@ export class McpManager {
     this.servers.delete(serverId);
   }
 
+  /**
+   * Re-sorts the entries to follow `orderedIds` (the stored order) so the tool
+   * list and summaries match the settings list. Ids not known to the manager
+   * are skipped; entries not named keep their relative order, after the named.
+   */
+  reorder(orderedIds: string[]): void {
+    const next = new Map<string, McpServerEntry>();
+    for (const id of orderedIds) {
+      const entry = this.servers.get(id);
+      if (entry) next.set(id, entry);
+    }
+    for (const [id, entry] of this.servers) if (!next.has(id)) next.set(id, entry);
+    this.servers = next;
+  }
+
   /** Disconnects every known server. */
   async disconnectAll(): Promise<void> {
     const ids = [...this.servers.keys()];

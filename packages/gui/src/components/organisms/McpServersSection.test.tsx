@@ -4,13 +4,14 @@ import McpServersSection from './McpServersSection';
 import type { McpServerView, McpServerStatus } from '../../types';
 import { setEventsChannel, emitDataChanged } from '../../test/eventsChannel';
 
-const { mockShowToast, mockMcpList, mockMcpStatus, mockMcpSetEnabled, mockMcpDelete, mockMcpConnect } = vi.hoisted(() => ({
+const { mockShowToast, mockMcpList, mockMcpStatus, mockMcpSetEnabled, mockMcpDelete, mockMcpConnect, mockMcpReorder } = vi.hoisted(() => ({
   mockShowToast: vi.fn(),
   mockMcpList: vi.fn().mockResolvedValue([]),
   mockMcpStatus: vi.fn().mockResolvedValue([]),
   mockMcpSetEnabled: vi.fn().mockResolvedValue(undefined),
   mockMcpDelete: vi.fn().mockResolvedValue(undefined),
   mockMcpConnect: vi.fn().mockResolvedValue(undefined),
+  mockMcpReorder: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../../stores/uiStore', () => ({
@@ -29,6 +30,7 @@ const baselineChannel = {
   mcpSetEnabled: mockMcpSetEnabled,
   mcpDelete: mockMcpDelete,
   mcpConnect: mockMcpConnect,
+  mcpReorder: mockMcpReorder,
 };
 setEventsChannel(baselineChannel);
 
@@ -330,6 +332,27 @@ describe('McpServersSection', () => {
         expect(screen.getByTestId('settings-section-mcp-servers')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Add Server' })).toBeInTheDocument();
       });
+    });
+  });
+  describe('drag reorder', () => {
+    // jsdom has no layout: every rect is 0x0 and clientY 0, so the drop edge is always 'bottom'.
+    const dt = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+
+    it('dropping a row on the bottom half of another calls mcpReorder with the new order', async () => {
+      seed({ servers: [serverA, serverB] });
+      await renderSection();
+      fireEvent.dragStart(screen.getByTestId('mcp-row-a'), { dataTransfer: dt });
+      fireEvent.dragOver(screen.getByTestId('mcp-row-b'), { dataTransfer: dt, clientY: 0 });
+      fireEvent.drop(screen.getByTestId('mcp-row-b'), { dataTransfer: dt, clientY: 0 });
+      expect(mockMcpReorder).toHaveBeenCalledWith(['b', 'a']);
+    });
+
+    it('dropping a row on itself does nothing', async () => {
+      seed({ servers: [serverA, serverB] });
+      await renderSection();
+      fireEvent.dragStart(screen.getByTestId('mcp-row-a'), { dataTransfer: dt });
+      fireEvent.drop(screen.getByTestId('mcp-row-a'), { dataTransfer: dt });
+      expect(mockMcpReorder).not.toHaveBeenCalled();
     });
   });
 });

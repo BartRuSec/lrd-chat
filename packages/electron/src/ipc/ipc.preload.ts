@@ -183,6 +183,8 @@ const lrdChatApi = {
     invoke('mcp:export'),
   mcpDelete: (id: string): Promise<void> =>
     invoke('mcp:delete', id),
+  mcpReorder: (orderedIds: string[]): Promise<void> =>
+    invoke('mcp:reorder', orderedIds),
   mcpSetEnabled: (id: string, enabled: boolean): Promise<void> =>
     invoke('mcp:setEnabled', id, enabled),
   mcpStatus: (): Promise<McpServerStatus[]> =>

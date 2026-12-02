@@ -108,6 +108,7 @@ export interface IpcInvokeMap {
   'mcp:update': { args: [id: string, input: NewMcpServerInput]; result: McpServerView };
   'mcp:export': { args: []; result: string };
   'mcp:delete': { args: [id: string]; result: void };
+  'mcp:reorder': { args: [orderedIds: string[]]; result: void };
   'mcp:setEnabled': { args: [id: string, enabled: boolean]; result: void };
   'mcp:status': { args: []; result: McpServerStatus[] };
   'mcp:connect': { args: [id: string]; result: McpServerStatus };

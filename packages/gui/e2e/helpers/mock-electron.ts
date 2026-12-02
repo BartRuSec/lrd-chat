@@ -939,6 +939,12 @@ window.electron = {
     this.__emitDataChanged({ domain: 'mcp' });
     return Promise.resolve({ ...s });
   },
+  mcpReorder(orderedIds) {
+    const byId = new Map(this.__mcpServers.map((s) => [s.id, s]));
+    this.__mcpServers = orderedIds.flatMap((id) => (byId.has(id) ? [byId.get(id)] : []));
+    this.__emitDataChanged({ domain: 'mcp' });
+    return Promise.resolve();
+  },
   mcpDelete(id) {
     this.__mcpServers = this.__mcpServers.filter((s) => s.id !== id);
     this.__mcpStatus = this.__mcpStatus.filter((s) => s.serverId !== id);

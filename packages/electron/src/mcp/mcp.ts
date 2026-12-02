@@ -7,6 +7,7 @@ import {
   addMcpServer,
   updateMcpServer,
   deleteMcpServer,
+  reorderMcpServers,
   getMcpServer,
   setMcpServerEnabled,
   setPinnedKey,
@@ -113,6 +114,12 @@ export const deleteServer = async (id: string): Promise<void> => {
     // Ignore — the server may not be connected.
   });
   deleteMcpServer(id);
+  notifier.notifyChanged('mcp');
+};
+
+export const reorderServers = (orderedIds: string[]): void => {
+  reorderMcpServers(orderedIds);
+  mcpManager.reorder(orderedIds);
   notifier.notifyChanged('mcp');
 };
 
@@ -301,6 +308,7 @@ export const MCP_EVENTS = defineEvents([
   { channel: 'mcp:import', handler: importServers },
   { channel: 'mcp:update', handler: updateServer },
   { channel: 'mcp:delete', handler: deleteServer, errorContext: 'delete MCP server' },
+  { channel: 'mcp:reorder', handler: reorderServers, errorContext: 'reorder MCP servers' },
   { channel: 'mcp:setEnabled', handler: setServerEnabled, errorContext: 'set MCP server enabled' },
   { channel: 'mcp:status', handler: getServerStatuses, errorContext: 'get MCP server statuses' },
   { channel: 'mcp:connect', handler: connectServer, errorContext: 'connect MCP server' },

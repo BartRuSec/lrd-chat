@@ -22,7 +22,7 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
 - `outputCandidates`, `snapshotCandidates`, `detectProducedArtifacts` — notice a file a tool call
   produced, from the arguments the model passed.
 - `listServers()`, `addServer(input)`, `importServers(contents)`, `updateServer(id, input)`,
-  `deleteServer(id)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
+  `deleteServer(id)`, `reorderServers(orderedIds)`, `setServerEnabled(id, enabled)`, `getServerStatuses()`,
   `connectServer(id)`, `exportServersJson()` — the `mcp:*` IPC orchestration, moved here from
   `ipc/`. Each combines
   `@lrd-chat/shared/mcpValidation`'s input validation, `mcp.data.ts`'s persistence, and `mcpManager`'s
@@ -55,7 +55,7 @@ re-exported from `files/files.ts`; do not add it back here.
 Owns the settings store's `mcpServers` field (`<userData>/settings.json` — the old SQLite
 `mcp_servers` table was dropped in migration 0007; there was no data migration, pre-release).
 CRUD lives in `mcp.data.ts` — the single data entry point (`addMcpServer`/`updateMcpServer`/
-`deleteMcpServer`/`getAllMcpServers`/`getMcpServer`/`setMcpServerEnabled`) — composed on top of
+`deleteMcpServer`/`reorderMcpServers`/`getAllMcpServers`/`getMcpServer`/`setMcpServerEnabled`) — composed on top of
 `settings.data.ts`'s two named field accessors `readStoredMcpServers`/`writeStoredMcpServers`;
 this module never sees the raw store (and `getStore` is private to `settings.data.ts` — any
 other module wanting a non-AppSettings field in that file has to get an explicit, named

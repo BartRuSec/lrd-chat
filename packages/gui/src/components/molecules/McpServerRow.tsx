@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, Button, Chip, IconButton, Switch, Tooltip, Typography } from '@mui/material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import DeleteIcon from '@mui/icons-material/Delete';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import EditIcon from '@mui/icons-material/Edit';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import type { McpServerView, McpServerStatus } from '../../types';
@@ -26,6 +27,15 @@ interface McpServerRowProps {
   onRejectCert?: (id: string) => void;
   /** Switch an untrusted-certificate server to pinned trust. */
   onTrustCert?: (id: string) => void;
+  /** True while this row is the active drag source (row dims). */
+  isDragSource?: boolean;
+  /** Insertion indicator edge while another row is dragged over this one. */
+  dragIndicator?: 'top' | 'bottom' | null;
+  /** Presentational drag pass-throughs — all DnD logic stays in the parent. */
+  onDragStartRow?: (id: string, e: React.DragEvent) => void;
+  onDragOverRow?: (id: string, e: React.DragEvent) => void;
+  onDropRow?: (id: string, e: React.DragEvent) => void;
+  onDragEndRow?: () => void;
 }
 
 const ELLIPSIS = '\u2026';
@@ -116,18 +126,49 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
   onAcceptCert,
   onRejectCert,
   onTrustCert,
+  isDragSource,
+  dragIndicator,
+  onDragStartRow,
+  onDragOverRow,
+  onDropRow,
+  onDragEndRow,
 }) => {
   const { certChange } = status;
   return (
   <Box
+    data-testid={`mcp-row-${server.id}`}
+    draggable={onDragStartRow ? true : undefined}
+    onDragStart={
+      onDragStartRow
+        ? (e) => {
+            e.dataTransfer.setData('text/plain', server.id);
+            e.dataTransfer.effectAllowed = 'move';
+            onDragStartRow(server.id, e);
+          }
+        : undefined
+    }
+    onDragOver={onDragOverRow ? (e) => onDragOverRow(server.id, e) : undefined}
+    onDrop={onDropRow ? (e) => onDropRow(server.id, e) : undefined}
+    onDragEnd={onDragEndRow ? () => onDragEndRow() : undefined}
     sx={{
       display: 'flex',
       alignItems: 'center',
       flexWrap: 'wrap',
       gap: 1,
       py: 0.5,
+      opacity: isDragSource ? 0.4 : 1,
+      ...(dragIndicator === 'top' && { borderTop: '2px solid', borderColor: 'primary.main' }),
+      ...(dragIndicator === 'bottom' && { borderBottom: '2px solid', borderColor: 'primary.main' }),
     }}
   >
+    {onDragStartRow && (
+      <DragIndicatorIcon
+        fontSize="small"
+        aria-hidden="true"
+        data-testid={`mcp-drag-handle-${server.id}`}
+        sx={{ color: 'text.disabled', cursor: 'grab', ml: -0.5 }}
+      />
+    )}
     <Box
       title={status.error ?? status.status}
       data-testid={`mcp-status-dot-${server.id}`}

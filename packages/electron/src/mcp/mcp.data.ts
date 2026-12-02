@@ -91,7 +91,21 @@ export const deleteMcpServer = (id: string): void => {
   writeStoredMcpServers(readStoredMcpServers().filter((s) => s.id !== id));
 };
 
-/** Insertion order = creation order (append-only writes), matching the old `ORDER BY created_at`. */
+/**
+ * Rewrites the stored array in `orderedIds` order. The ids must be exactly the
+ * stored set (no unknown, missing or duplicate ids) — a stale renderer list
+ * must not silently drop or resurrect a server.
+ */
+export const reorderMcpServers = (orderedIds: string[]): void => {
+  const current = readStoredMcpServers();
+  const byId = new Map(current.map((s) => [s.id, s]));
+  if (orderedIds.length !== current.length || new Set(orderedIds).size !== orderedIds.length || !orderedIds.every((id) => byId.has(id))) {
+    throw new Error('ordered ids do not match the stored MCP servers');
+  }
+  writeStoredMcpServers(orderedIds.map((id) => byId.get(id) as McpServer));
+};
+
+/** Stored order: creation order for new servers (append-only writes), changed only by `reorderMcpServers`. */
 export const getAllMcpServers = (): McpServer[] => readStoredMcpServers();
 
 export const getMcpServer = (id: string): McpServer | null =>

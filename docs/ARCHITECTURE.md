@@ -302,6 +302,7 @@ GUI (renderer)  ←contextBridge→  Preload  ←IPC→  Main Process
 | `mcp:add` | renderer→main | handle | Add + persist an MCP server (connects it if enabled) |
 | `mcp:import` | renderer→main | handle | Import servers from an exported JSON document (the Export button's file / `claude_desktop_config.json` shape) — parses + validates all entries (all-or-nothing), persists them ENABLED with name-collision suffixes, fire-and-forget connects |
 | `mcp:delete` | renderer→main | handle | Disconnect (best effort) + delete an MCP server |
+| `mcp:reorder` | renderer→main | handle | Persist a new MCP server order (`orderedIds` must be exactly the stored set) |
 | `mcp:setEnabled` | renderer→main | handle | Enable/disable — connects or disconnects the server |
 | `mcp:status` | renderer→main | handle | Connection statuses of all MCP servers |
 | `mcp:connect` | renderer→main | handle | Connect a single MCP server |

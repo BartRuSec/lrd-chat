@@ -363,3 +363,24 @@ describe('mcp.data disabledTools', () => {
     expect(mcpData.updateMcpServer(added.id, input({ disabledTools: [] }))?.disabledTools).toBeUndefined();
   });
 });
+
+describe('reorderMcpServers', () => {
+  it('rewrites the stored array in the given order', () => {
+    const a = mcpData.addMcpServer(stdioInput({ name: 'A' }));
+    const b = mcpData.addMcpServer(stdioInput({ name: 'B' }));
+    const c = mcpData.addMcpServer(stdioInput({ name: 'C' }));
+    mcpData.reorderMcpServers([c.id, a.id, b.id]);
+    expect(mcpData.getAllMcpServers().map((s) => s.name)).toEqual(['C', 'A', 'B']);
+  });
+
+  it('rejects unknown, missing or duplicate ids without writing', () => {
+    const a = mcpData.addMcpServer(stdioInput({ name: 'A' }));
+    const b = mcpData.addMcpServer(stdioInput({ name: 'B' }));
+    mockSettingsData.writeStoredMcpServers.mockClear();
+    expect(() => mcpData.reorderMcpServers([a.id])).toThrow();
+    expect(() => mcpData.reorderMcpServers([a.id, 'nope'])).toThrow();
+    expect(() => mcpData.reorderMcpServers([a.id, a.id])).toThrow();
+    expect(mockSettingsData.writeStoredMcpServers).not.toHaveBeenCalled();
+    expect(mcpData.getAllMcpServers().map((s) => s.id)).toEqual([a.id, b.id]);
+  });
+});

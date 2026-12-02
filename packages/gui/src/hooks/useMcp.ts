@@ -55,6 +55,15 @@ const removeServer = async (id: string): Promise<void> => {
   }
 };
 
+/** Persists a new server order; failures raise a toast (the broadcast re-syncs the list either way). */
+const reorderServers = async (orderedIds: string[]): Promise<void> => {
+  try {
+    await eventsChannel().mcpReorder(orderedIds);
+  } catch (e) {
+    useUiStore.getState().showToast({ severity: 'error', message: e instanceof Error ? e.message : String(e) });
+  }
+};
+
 const setEnabled = async (id: string, enabled: boolean): Promise<void> => {
   try {
     await eventsChannel().mcpSetEnabled(id, enabled);
@@ -132,6 +141,7 @@ export const useMcp = () => {
     addServer,
     updateServer,
     removeServer,
+    reorderServers,
     setEnabled,
     connectServer,
     listTools,

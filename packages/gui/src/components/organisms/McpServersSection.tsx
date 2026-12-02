@@ -29,11 +29,35 @@ const DISCONNECTED_FALLBACK = (serverId: string): McpServerStatus => ({ serverId
  * `AddMcpDialog` wrapper around the `McpServerForm` organism.
  */
 const McpServersSection: React.FC = () => {
-  const { servers, statuses, isLoading, setEnabled, connectServer, acceptCert, rejectCert, trustCert, removeServer, importServers } = useMcp();
+  const { servers, statuses, isLoading, setEnabled, connectServer, acceptCert, rejectCert, trustCert, removeServer, reorderServers, importServers } = useMcp();
   const showToast = useUiStore((s) => s.showToast);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<McpServerView | null>(null);
+  const [drag, setDrag] = useState<{ sourceId: string; overId: string | null; edge: 'top' | 'bottom' } | null>(null);
+
+  const handleDragOver = (id: string, e: React.DragEvent): void => {
+    if (!drag) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const edge = e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+    if (drag.overId !== id || drag.edge !== edge) setDrag({ ...drag, overId: id, edge });
+  };
+
+  const handleDrop = (id: string, e: React.DragEvent): void => {
+    e.preventDefault();
+    if (!drag) return;
+    const { sourceId, edge } = drag;
+    setDrag(null);
+    if (sourceId === id) return;
+    const ids = servers.map((s) => s.id).filter((sid) => sid !== sourceId);
+    const target = ids.indexOf(id);
+    if (target === -1) return;
+    ids.splice(edge === 'top' ? target : target + 1, 0, sourceId);
+    if (ids.every((sid, i) => sid === servers[i].id)) return;
+    void reorderServers(ids);
+  };
 
   const handleExport = async (): Promise<void> => {
     const json = await eventsChannel().mcpExport();
@@ -108,6 +132,12 @@ const McpServersSection: React.FC = () => {
               onTrustCert={(id) => void trustCert(id)}
               onEdit={setEditing}
               onDelete={(id) => void removeServer(id)}
+              isDragSource={drag?.sourceId === server.id}
+              dragIndicator={drag && drag.overId === server.id && drag.sourceId !== server.id ? drag.edge : null}
+              onDragStartRow={(id) => setDrag({ sourceId: id, overId: null, edge: 'top' })}
+              onDragOverRow={handleDragOver}
+              onDropRow={handleDrop}
+              onDragEndRow={() => setDrag(null)}
             />
           );
         })
