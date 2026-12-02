@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Box, TextField, IconButton, Paper } from '@mui/material';
+import { Box, TextField, IconButton, Paper, Tooltip } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
+import ReplayIcon from '@mui/icons-material/Replay';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
@@ -13,6 +14,9 @@ import { useSettings } from '../../hooks/useSettings';
 import type { FileData } from '../../types';
 import PendingAttachmentChips from './PendingAttachmentChips';
 import { eventsChannel } from '../../utils/eventsChannel';
+import { useSessionStore } from '../../stores/sessionStore';
+import { useMessages } from '../../hooks/useMessages';
+import { findRetryableTurn } from '../../utils/retry';
 
 interface ChatInputProps {
   isStreaming?: boolean;
@@ -37,6 +41,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
   const clearPendingFiles = useChatStore((s) => s.clearPendingFiles);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textFieldRef = useRef<HTMLTextAreaElement>(null);
+  // Retry is offered only when the session ends in a failed/stopped turn.
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const { messages } = useMessages(activeSessionId);
+  const retryLastTurn = useChatStore((s) => s.retryLastTurn);
+  const canRetry = !isStreaming && findRetryableTurn(messages) !== null;
 
   // `revertToMessage` (triggered from a message bubble, a sibling of this
   // component) hands its text back here through the store rather than a
@@ -284,6 +293,19 @@ const ChatInput: React.FC<ChatInputProps> = ({
           },
         }}
       />
+
+      {canRetry && (
+        <Tooltip title="Retry last response">
+          <IconButton
+            onClick={() => void retryLastTurn(reasoningEnabled)}
+            aria-label="Retry last response"
+            data-testid="retry-generation"
+            sx={{ minWidth: 34, height: 34, color: 'text.secondary' }}
+          >
+            <ReplayIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
 
       {/* Stop generating button (F3) */}
       {isStreaming ? (

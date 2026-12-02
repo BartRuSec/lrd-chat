@@ -53,7 +53,7 @@ The streaming state machine is a pure function — `packages/shared/src/turn.ts`
 
 ## E2E tests (Playwright, mock profile)
 
-A **single `mock` project**. Every spec injects a deterministic in-page `window.electron` via `page.addInitScript` and runs against the Vite dev server, which Playwright starts itself through the `webServer` config.
+A **single `mock` project**. Every spec injects a deterministic in-page `window.electron` via `page.addInitScript` and runs against the Vite dev server, which Playwright starts itself through the `webServer` config. It uses its own port (5183, `E2E_PORT` in `playwright.config.ts`), so it never latches onto a running `pnpm dev` Vite on 5173 — `reuseExistingServer` would otherwise pick that one up and a dozen specs fail for no code reason.
 
 | Property | Value |
 |---|---|
@@ -67,7 +67,7 @@ Specs live in `packages/gui/e2e/*.spec.ts` and cover app load and messaging, att
 
 ### The shared mock
 
-`packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, model-list / test-connection flags, and the category surface — `createCategory` / `setCategoryCollapsed` / `setSessionCategory` (which repositions to the end of the destination list's subsequence, mirroring the v12 DB append) plus the `collapsed` field on categories.
+`packages/gui/e2e/helpers/mock-electron.ts` is the single source of truth. It simulates the full IPC surface: session/message CRUD persisted to `localStorage`, deterministic streaming (`thinking` → chunks → done), every `on*` subscription, MCP connect rules, model-list / test-connection flags, and the category surface — `createCategory` / `setCategoryCollapsed` / `setSessionCategory` (which repositions to the START of the destination list's subsequence, mirroring the DB `start` placement) plus the `collapsed` field on categories.
 
 Message CRUD mirrors the main process's broadcast behaviour: `addMessage` / `deleteMessagesFrom` (and `addAttachment`, which persists metadata the `getMessages` read joins back) each emit the session-scoped `data:changed` (`messages` domain) event after persisting — that is what the renderer's `useMessages` refetch rides on. `getMessages` returns **fresh copies** on every call: the TanStack refetch compares the result against the cached array, and returning the live (mutated) array would short-circuit that comparison and leave the list stale.
 

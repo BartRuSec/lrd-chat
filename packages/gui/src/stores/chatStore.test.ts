@@ -1245,6 +1245,62 @@ describe('Chat Store — revertToMessage', () => {
   });
 });
 
+describe('Chat Store — retryLastTurn', () => {
+  const seed = async (rows: Array<Omit<Message, 'createdAt' | 'sessionId'>>): Promise<void> => {
+    for (const r of rows) await mockDb.addMessage({ sessionId: 'test-session', ...r });
+    vi.mocked(mockDb.addMessage).mockClear();
+  };
+
+  it('drops the partial answer + marker, adds NO user row, and gives the model the earlier tool results', async () => {
+    const h = createStreamMock();
+    await seed([
+      { id: 'u1', role: 'user', content: 'Check gowork' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Otwórzmy go.',
+        toolCalls: [{ callId: 'c1', toolName: 'search', serverName: 'SearxNG', status: 'done', result: 'RESULT-TEXT' }],
+      },
+      { id: 'm1', role: 'system', content: '⚠ Generation failed' },
+    ]);
+
+    await useChatStore.getState().retryLastTurn();
+
+    expect(vi.mocked(mockDb.deleteMessagesFrom)).toHaveBeenCalledWith('test-session', 'a1');
+    expect(vi.mocked(mockDb.addMessage)).not.toHaveBeenCalled();
+    expect(h.channel.streamMessage).toHaveBeenCalledTimes(1);
+    const context = h.channel.streamMessage.mock.calls[0][2] as Array<{ role: string; content: string }>;
+    const last = context[context.length - 1];
+    expect(last.role).toBe('user');
+    expect(last.content).toContain('Check gowork');
+    expect(last.content).toContain('RESULT-TEXT');
+    h.fireDone('test-session', 'ok');
+    await flush();
+  });
+
+  it('is a no-op when the session did not end in a failed/stopped turn', async () => {
+    const h = createStreamMock();
+    await seed([
+      { id: 'u1', role: 'user', content: 'q' },
+      { id: 'a1', role: 'assistant', content: 'done answer' },
+    ]);
+    await useChatStore.getState().retryLastTurn();
+    expect(vi.mocked(mockDb.deleteMessagesFrom)).not.toHaveBeenCalled();
+    expect(h.channel.streamMessage).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op while a turn is open', async () => {
+    const h = createStreamMock();
+    await seed([
+      { id: 'u1', role: 'user', content: 'q' },
+      { id: 'm1', role: 'system', content: '⏹ Generation stopped' },
+    ]);
+    useChatStore.setState({ turns: new Map([['test-session', createTurn('test-session', 't1', 'streaming', Date.now())]]) });
+    await useChatStore.getState().retryLastTurn();
+    expect(h.channel.streamMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe('Chat Store — settling a pending session', () => {
   it('promotes the pending session to active when the user is still on it when it finishes', async () => {
     const h = createStreamMock();

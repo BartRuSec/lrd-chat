@@ -28,6 +28,8 @@ export type GenerationErrorKind =
   | 'unreachable'
   | 'no-response'
   | 'timeout'
+  | 'empty-response'
+  | 'truncated'
   | 'empty-messages'
   | 'no-model'
   | 'aborted'

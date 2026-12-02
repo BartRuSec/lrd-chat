@@ -103,12 +103,12 @@ test.describe('Session Tree UX', () => {
 
   test('collapse hides a category\'s sessions; expanding restores them', async ({ page }) => {
     const categoryId = await seedCategory(page, 'Work');
-    // Seed order b → a: createSession unshifts, setSessionCategory appends —
-    // the resulting display order is [a, b].
+    // setSessionCategory places the chat at the START of the category, so the
+    // chat assigned last is on top: assigning b then a gives [a, b].
     const bId = await seedSession(page, 'chat b');
     const aId = await seedSession(page, 'chat a');
-    await assignSession(page, aId, categoryId);
     await assignSession(page, bId, categoryId);
+    await assignSession(page, aId, categoryId);
     await page.reload({ waitUntil: 'networkidle' });
     await expect.poll(() => listOrder(page)).toEqual([
       `category-row-${categoryId}`,
@@ -192,8 +192,9 @@ test.describe('Session Tree UX', () => {
     const aId = await seedSession(page, 'chat a');
     const bId = await seedSession(page, 'chat b');
     const cId = await seedSession(page, 'chat c');
-    await assignSession(page, aId, categoryId);
+    // Last assigned lands on top: b then a displays [a, b].
     await assignSession(page, bId, categoryId);
+    await assignSession(page, aId, categoryId);
     await page.reload({ waitUntil: 'networkidle' });
 
     // TOP half of B: C inserts between A and B (cross-list move).
@@ -339,9 +340,10 @@ test.describe('Session Tree UX', () => {
     const aId = await seedSession(page, 'chat a');
     const bId = await seedSession(page, 'chat b');
     const cId = await seedSession(page, 'chat c');
-    await assignSession(page, aId, cat1Id);
-    await assignSession(page, bId, cat1Id);
+    // Last assigned lands on top: c, b, a displays [a, b, c].
     await assignSession(page, cId, cat1Id);
+    await assignSession(page, bId, cat1Id);
+    await assignSession(page, aId, cat1Id);
     await page.reload({ waitUntil: 'networkidle' });
 
     await page.getByRole('button', { name: 'Select chats' }).click();

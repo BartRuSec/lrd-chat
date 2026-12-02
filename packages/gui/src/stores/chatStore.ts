@@ -20,7 +20,8 @@ import {
   type TurnState,
 } from '@lrd-chat/shared/turn';
 import { settleTurn } from './chat/settleTurn';
-import { buildTurnContext, persistAttachments } from './chat/turnContext';
+import { buildTurnContext, persistAttachments, type PairedAttachment } from './chat/turnContext';
+import { appendToLastUserMessage, buildRetrySuffix, findRetryableTurn } from '../utils/retry';
 import { nextNewChatNumber } from '../utils/naming';
 import { useUiStore } from './uiStore';
 import { STOPPED_MARKER } from '@lrd-chat/shared/constants';
@@ -109,6 +110,12 @@ interface ChatState {
 
   // ── Actions ──
   sendMessage: (content: string, attachments?: FileData[], reasoningEnabled?: boolean) => Promise<void>;
+  /**
+   * Re-runs the last user message after a failed/stopped turn: drops the
+   * partial answer + marker rows, adds NO user row, and hands the model the
+   * tool results the interrupted attempt already obtained (never stored).
+   */
+  retryLastTurn: (reasoningEnabled?: boolean) => Promise<void>;
   /** Applies one main-process stream event. The ONLY stream entry point. */
   applyStreamEvent: (envelope: StreamEnvelope) => void;
   stopGeneration: (sessionId?: string) => void;
@@ -194,6 +201,97 @@ export const useChatStore = create<ChatState>((set, get) => {
       set((state) => ({ pendingResponses: new Map(state.pendingResponses).set(sessionId, entry) })),
   };
 
+  /**
+   * Opens a turn and dispatches it to the main process: the shared tail of
+   * `sendMessage` (which first persists the user row) and `retryLastTurn`
+   * (which persists nothing). `userId` names the row whose content is
+   * replaced by `content`/`attachments` when the history is rebuilt — pass ''
+   * to rebuild every row as stored. `modelSuffix` is appended to the last
+   * user message for the model only and never persisted.
+   */
+  const loadSendContext = async () => {
+    // The main process owns the settings — read them fresh at send time.
+    const settings = await fetchSettings();
+    // The model list for the context-window lookup — the main process's
+    // CACHED connection state (a cheap read), never a fresh probe: a send
+    // must not pay the /models round trip.
+    const connectionState = await eventsChannel().getConnectionState().catch(() => null);
+    return { settings, models: connectionState?.models ?? [] };
+  };
+
+  const startTurn = async ({
+    sendContext,
+    sessionId,
+    userId,
+    content,
+    attachments,
+    paired,
+    reasoningEnabled,
+    modelSuffix,
+  }: {
+    sendContext: Awaited<ReturnType<typeof loadSendContext>>;
+    sessionId: string;
+    userId: string;
+    content: string;
+    attachments?: FileData[];
+    paired: PairedAttachment[];
+    reasoningEnabled?: boolean;
+    modelSuffix?: string;
+  }): Promise<void> => {
+    const { settings, models } = sendContext;
+
+    // (4) Open the turn. From here the answer bubble is on screen.
+    const turnId = crypto.randomUUID();
+    putTurn(sessionId, createTurn(sessionId, turnId, paired.length > 0 ? 'preparing' : 'pending'));
+
+    // (5) Build the context window from DB history. Prior turns' attachments
+    // are resent as multimodal content parts (the model is stateless).
+    // The fallback for a failed DB read is the last successful read — the
+    // query cache IS the renderer's copy of the list now.
+    const { history, preparedTools } = await buildTurnContext({
+      sessionId,
+      userId,
+      content,
+      attachments,
+      paired,
+      exposeLocalPaths: settings?.exposeAttachmentPaths ?? true,
+      fallbackMessages: queryClient.getQueryData<Message[]>(messagesQueryKey(sessionId)) ?? [],
+      onPreparingChange: (preparing) => {
+        const turn = get().turns.get(sessionId);
+        if (turn?.turnId === turnId) putTurn(sessionId, { ...turn, status: preparing ? 'preparing' : 'pending' });
+      },
+    });
+
+    // The user may have stopped or deleted the session while preparing.
+    const openTurn = get().turns.get(sessionId);
+    if (openTurn?.turnId !== turnId) return;
+    putTurn(sessionId, withPreparedTools(openTurn, preparedTools));
+
+    const modelHistory = modelSuffix ? appendToLastUserMessage(history, modelSuffix) : history;
+    const { window: contextWindow } = buildContextWindow(
+      settings?.systemPrompt ?? '',
+      modelHistory,
+      settings?.contextTokens ??
+        models.find((m) => m.id === settings?.selectedModel || m.name === settings?.selectedModel)
+          ?.maxContextTokens,
+      settings?.maxTokens ?? 0,
+    );
+
+    // Connection/generation settings are main-process-owned — the stream
+    // call carries only the turn identity, the pre-built context window,
+    // the per-turn reasoning override, and the tool calls that already ran
+    // while preparing attachments (the main process persists them with the
+    // answer). From here the main process owns the turn's outcome.
+    dispatchedTurnIds.add(turnId);
+    eventsChannel().streamMessage(
+      sessionId,
+      turnId,
+      contextWindow,
+      reasoningEnabled,
+      preparedTools.length > 0 ? preparedTools : undefined,
+    );
+  };
+
   return {
     turns: new Map(),
     pendingResponses: new Map(),
@@ -239,13 +337,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // history — so wait for the previous turn to be fully settled.
       await settledTurnCleared(activeSessionId);
 
-      // The main process owns the settings — read them fresh at send time.
-      const settings = await fetchSettings();
-      // The model list for the context-window lookup below — the main
-      // process's CACHED connection state (a cheap read), never a fresh
-      // probe: a send must not pay the /models round trip.
-      const connectionState = await eventsChannel().getConnectionState().catch(() => null);
-      const models = connectionState?.models ?? [];
+      const sendContext = await loadSendContext();
 
       // (2) Persist the user message BEFORE streaming — the session must never
       // end with a bare user question even if the process dies mid-generation.
@@ -266,56 +358,43 @@ export const useChatStore = create<ChatState>((set, get) => {
       const stillThere = await eventsChannel().getSession(activeSessionId).catch(() => null);
       if (!stillThere) return;
 
-      // (4) Open the turn. From here the answer bubble is on screen.
-      const turnId = crypto.randomUUID();
-      const sessionId = activeSessionId;
-      putTurn(sessionId, createTurn(sessionId, turnId, paired.length > 0 ? 'preparing' : 'pending'));
-
-      // (5) Build the context window from DB history. Prior turns' attachments
-      // are resent as multimodal content parts (the model is stateless).
-      // The fallback for a failed DB read is the last successful read — the
-      // query cache IS the renderer's copy of the list now.
-      const { history, preparedTools } = await buildTurnContext({
-        sessionId,
+      await startTurn({
+        sendContext,
+        sessionId: activeSessionId,
         userId,
         content: trimmed,
         attachments,
         paired,
-        exposeLocalPaths: settings?.exposeAttachmentPaths ?? true,
-        fallbackMessages: queryClient.getQueryData<Message[]>(messagesQueryKey(sessionId)) ?? [],
-        onPreparingChange: (preparing) => {
-          const turn = get().turns.get(sessionId);
-          if (turn?.turnId === turnId) putTurn(sessionId, { ...turn, status: preparing ? 'preparing' : 'pending' });
-        },
-      });
-
-      // The user may have stopped or deleted the session while preparing.
-      const openTurn = get().turns.get(sessionId);
-      if (openTurn?.turnId !== turnId) return;
-      putTurn(sessionId, withPreparedTools(openTurn, preparedTools));
-
-      const { window: contextWindow } = buildContextWindow(
-        settings?.systemPrompt ?? '',
-        history,
-        settings?.contextTokens ??
-          models.find((m) => m.id === settings?.selectedModel || m.name === settings?.selectedModel)
-            ?.maxContextTokens,
-        settings?.maxTokens ?? 0,
-      );
-
-      // Connection/generation settings are main-process-owned — the stream
-      // call carries only the turn identity, the pre-built context window,
-      // the per-turn reasoning override, and the tool calls that already ran
-      // while preparing attachments (the main process persists them with the
-      // answer). From here the main process owns the turn's outcome.
-      dispatchedTurnIds.add(turnId);
-      eventsChannel().streamMessage(
-        sessionId,
-        turnId,
-        contextWindow,
         reasoningEnabled,
-        preparedTools.length > 0 ? preparedTools : undefined,
-      );
+      });
+    },
+
+    retryLastTurn: async (reasoningEnabled) => {
+      const sessionId = useSessionStore.getState().activeSessionId;
+      if (!sessionId || get().turns.has(sessionId)) return;
+      // Fresh from SQLite — the markers and the partial row's tool results are
+      // only authoritative there.
+      const rows = await eventsChannel().getMessages(sessionId).catch(() => null);
+      const retryable = rows ? findRetryableTurn(rows) : null;
+      if (!retryable) return;
+      try {
+        await eventsChannel().deleteMessagesFrom(sessionId, retryable.deleteFromId);
+      } catch (e) {
+        console.error('Failed to retry:', e);
+        useUiStore.getState().showToast({ severity: 'error', message: 'Failed to retry' });
+        return;
+      }
+      // '' matches no row, so every row (the user's attachments included) is
+      // rebuilt exactly as stored.
+      await startTurn({
+        sendContext: await loadSendContext(),
+        sessionId,
+        userId: '',
+        content: '',
+        paired: [],
+        reasoningEnabled,
+        modelSuffix: buildRetrySuffix(retryable.partial),
+      });
     },
 
     /**

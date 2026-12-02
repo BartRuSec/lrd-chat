@@ -468,15 +468,15 @@ window.electron = {
     if (categoryId !== null && !this._categories.some((c) => c.id === categoryId)) {
       return Promise.reject(new Error('Category not found: ' + categoryId));
     }
-    // Assignment does NOT bump updatedAt. The session appends at the END of
-    // the destination list (mirrors the v12 DB sort_order end-append) —
-    // insertion order is the in-list order.
+    // Assignment does NOT bump updatedAt. The session lands at the START of
+    // the destination list (mirrors the DB start placement of
+    // setSessionCategoryRow) — insertion order is the in-list order.
     const originalIndex = this._sessions.findIndex((s) => s.id === sessionId);
     const others = this._sessions.filter((s) => s.id !== sessionId);
     session.categoryId = categoryId;
     let insertAt = originalIndex;
-    for (let i = others.length - 1; i >= 0; i--) {
-      if (others[i].categoryId === categoryId) { insertAt = i + 1; break; }
+    for (let i = 0; i < others.length; i++) {
+      if (others[i].categoryId === categoryId) { insertAt = i; break; }
     }
     if (insertAt > others.length) insertAt = others.length;
     this._sessions = [...others.slice(0, insertAt), session, ...others.slice(insertAt)];

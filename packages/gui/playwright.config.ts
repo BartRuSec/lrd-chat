@@ -5,6 +5,13 @@ import { defineConfig, devices } from '@playwright/test';
  * (no live backend, no Electron CDP, no SQLite). Parallel via the
  * `--workers` CLI flag (see package.json `e2e` script).
  */
+/**
+ * A port of its own, NOT the dev port 5173: `reuseExistingServer` would
+ * otherwise latch onto a running `pnpm dev` Vite (a different, Electron-
+ * oriented instance) and ~a dozen specs fail for reasons unrelated to the code.
+ */
+const E2E_PORT = 5183;
+
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
@@ -15,15 +22,15 @@ export default defineConfig({
   workers: 3,
   timeout: 120000,
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: `http://localhost:${E2E_PORT}`,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     actionTimeout: 10000,
     navigationTimeout: 15000,
   },
   webServer: {
-    command: 'npx vite --port 5173 --strictPort',
-    url: 'http://localhost:5173',
+    command: `npx vite --port ${E2E_PORT} --strictPort`,
+    url: `http://localhost:${E2E_PORT}`,
     reuseExistingServer: true,
     timeout: 60000,
     stdout: 'pipe',

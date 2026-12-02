@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { APICallError } from 'ai';
-import { FirstChunkTimeoutError, describeError, toStreamError } from './ai.stream.error.js';
+import { EmptyResponseError, FirstChunkTimeoutError, TruncatedResponseError, assertUsableFinalStep, describeError, toStreamError } from './ai.stream.error.js';
 
 describe('toStreamError', () => {
   it('classifies a first-chunk timeout as `timeout`, not `aborted`', () => {
@@ -36,5 +36,29 @@ describe('describeError', () => {
 
   it('describes a non-Error value', () => {
     expect(describeError('boom')).toEqual({ value: 'boom' });
+  });
+});
+
+describe('assertUsableFinalStep', () => {
+  it('passes a clean finish with answer text', () => {
+    expect(() => assertUsableFinalStep({ finishReason: 'stop', text: 'Hello' })).not.toThrow();
+  });
+
+  it('rejects an empty final step (e.g. after tool results)', () => {
+    expect(() => assertUsableFinalStep({ finishReason: 'stop', text: '  ' })).toThrow(EmptyResponseError);
+    expect(() => assertUsableFinalStep({ finishReason: 'other', text: '' })).toThrow(EmptyResponseError);
+  });
+
+  it('leaves the tool-call budget cut-off alone (deliberately a `done`)', () => {
+    expect(() => assertUsableFinalStep({ finishReason: 'tool-calls', text: '' })).not.toThrow();
+  });
+
+  it('rejects a length cut-off even when some text exists', () => {
+    expect(() => assertUsableFinalStep({ finishReason: 'length', text: 'partial' })).toThrow(TruncatedResponseError);
+  });
+
+  it('maps both to their own wire kinds', () => {
+    expect(toStreamError(new EmptyResponseError()).kind).toBe('empty-response');
+    expect(toStreamError(new TruncatedResponseError()).kind).toBe('truncated');
   });
 });

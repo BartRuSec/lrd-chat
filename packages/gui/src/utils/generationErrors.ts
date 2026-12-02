@@ -24,6 +24,8 @@ const KIND_MESSAGES: Record<GenerationErrorKind, string> = {
   'no-response': 'The server returned no response.',
   timeout:
     'The AI server did not start responding in time. Raise the response timeout in Settings → Connection, or shorten the conversation.',
+  'empty-response': 'The model stopped without giving an answer. Try again.',
+  truncated: 'The answer was cut off because the model hit its output limit. Raise the max tokens in Settings or try again.',
   'empty-messages': 'There are no messages to send.',
   'no-model': 'No model selected. Choose a model and try again.',
   aborted: 'Generation stopped.',

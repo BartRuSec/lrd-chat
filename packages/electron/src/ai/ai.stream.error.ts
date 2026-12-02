@@ -42,6 +42,41 @@ export class FirstChunkTimeoutError extends Error {
   }
 }
 
+/**
+ * Raised when the stream ended "successfully" but the final step carried no
+ * answer text — typically a model that announced a next step after its tool
+ * results and then returned nothing. Without this the turn settled as `done`
+ * and the chat just silently stopped.
+ */
+export class EmptyResponseError extends Error {
+  constructor() {
+    super('The model finished without producing an answer');
+    this.name = 'EmptyResponseError';
+  }
+}
+
+/** Raised when the backend cut the final step off at its output-token limit. */
+export class TruncatedResponseError extends Error {
+  constructor() {
+    super('The model hit its output limit before finishing');
+    this.name = 'TruncatedResponseError';
+  }
+}
+
+/**
+ * Guards a finished turn's last step: a clean finish with answer text passes;
+ * a length cut-off or a non-tool-call step with no text throws so
+ * the turn settles as a failure instead of a silent success. Provider-agnostic
+ * — it only looks at the SDK's normalized `finishReason` and text.
+ */
+export const assertUsableFinalStep = (step: { finishReason: string; text: string }): void => {
+  if (step.finishReason === 'length') throw new TruncatedResponseError();
+  // `tool-calls` here means the step-count backstop cut the loop while the
+  // model still wanted tools — a deliberate, pinned `done` (see the limit
+  // tests in `ipc.registry.test.ts`), not a model that silently gave up.
+  if (step.finishReason !== 'tool-calls' && step.text.trim() === '') throw new EmptyResponseError();
+};
+
 /** Raised when there is nothing to send. */
 export class EmptyMessagesError extends Error {
   constructor() {
@@ -93,6 +128,8 @@ export const toStreamError = (error: unknown): { kind: GenerationErrorKind; stat
   }
   if (error instanceof FirstChunkTimeoutError) return { kind: 'timeout', raw };
   if (error instanceof NoResponseBodyError) return { kind: 'no-response', raw };
+  if (error instanceof EmptyResponseError) return { kind: 'empty-response', raw };
+  if (error instanceof TruncatedResponseError) return { kind: 'truncated', raw };
   if (error instanceof EmptyMessagesError) return { kind: 'empty-messages', raw };
   if (error instanceof NoModelSelectedError) return { kind: 'no-model', raw };
 

@@ -5,7 +5,7 @@ import type { StreamEnvelope } from '@lrd-chat/shared/stream';
 import { DEFAULT_API_TYPE, DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS } from '@lrd-chat/shared/constants';
 import { mcpManager } from '../mcp/mcp.js';
 import { buildAiSdkTools } from './ai.mcp.tools.js';
-import { EmptyMessagesError, FirstChunkTimeoutError, describeError, toStreamError } from './ai.stream.error.js';
+import { EmptyMessagesError, FirstChunkTimeoutError, assertUsableFinalStep, describeError, toStreamError } from './ai.stream.error.js';
 import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
@@ -202,6 +202,28 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     if (fetchAbortController.signal.aborted) return;
 
     const finalStep = await result.finalStep;
+    assertUsableFinalStep(finalStep);
+    // Evidence for "the model announced a tool call and the turn just ended"
+    // (see `Continue` in the GUI): a turn that ran tools and then finished
+    // with a plain stop and NO tool-call part. The raw finish reason and the
+    // (empty) tool-call list tell a model that stopped by itself apart from a
+    // backend that dropped a call it could not parse.
+    const steps = await result.steps;
+    if (steps.length > 1 && finalStep.finishReason !== 'tool-calls') {
+      log.warn('Turn ended after tool results without a further tool call', {
+        sessionId,
+        turnId,
+        round,
+        model,
+        apiType: type,
+        finishReason: finalStep.finishReason,
+        rawFinishReason: finalStep.rawFinishReason,
+        textLength: finalStep.text.length,
+        reasoningLength: finalStep.reasoningText?.length ?? 0,
+        toolCallParts: finalStep.toolCalls.length,
+        endsWith: finalStep.text.slice(-80),
+      });
+    }
     const responseModel = finalStep.response?.modelId || model;
     const finalText = await result.text;
     emit({ type: 'done', content: finalText, model: responseModel });

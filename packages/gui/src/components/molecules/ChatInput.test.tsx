@@ -4,6 +4,8 @@ import ChatInput from './ChatInput';
 import { useChatStore } from '../../stores/chatStore';
 import { setEventsChannel } from '../../test/eventsChannel';
 import { create } from 'zustand';
+import { FAILED_MARKER } from '@lrd-chat/shared/constants';
+import type { Message } from '../../types';
 
 const mockSendMessage = vi.fn(() => Promise.resolve());
 const mockStopGeneration = vi.fn();
@@ -39,6 +41,11 @@ vi.mock('../../hooks/useChat', () => ({
   useChat: () => mockChat,
 }));
 
+let mockMessages: Message[] = [];
+vi.mock('../../hooks/useMessages', () => ({
+  useMessages: () => ({ messages: mockMessages, isLoading: false }),
+}));
+
 vi.mock('../../hooks/useSettings', () => ({
   useSettings: () => {
     const s = useMockSettings();
@@ -56,6 +63,7 @@ vi.mock('../../stores/sessionStore', () => ({
 describe('ChatInput', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockMessages = [];
     useMockSettings.setState({ reasoningControlEnabled: false, reasoningEnabled: true });
     // Real chatStore — a prior test's unsent pending files (the chip-removal
     // tests never click Send, so `clearPendingFiles` never fires) must not
@@ -511,4 +519,31 @@ describe('ChatInput', () => {
     expect((textarea as HTMLTextAreaElement).value).toBe('repeat');
   });
 
+
+  describe('Retry button', () => {
+    const row = (id: string, role: Message['role'], content: string): Message =>
+      ({ id, sessionId: 's', role, content }) as Message;
+
+    it('is hidden on a normal finished turn', () => {
+      mockMessages = [row('u', 'user', 'q'), row('a', 'assistant', 'answer')];
+      render(<ChatInput />);
+      expect(screen.queryByTestId('retry-generation')).not.toBeInTheDocument();
+    });
+
+    it('shows after a failed turn and retries without sending a message', () => {
+      mockMessages = [row('u', 'user', 'q'), row('m', 'system', FAILED_MARKER)];
+      const retryLastTurn = vi.fn();
+      useChatStore.setState({ retryLastTurn });
+      render(<ChatInput />);
+      fireEvent.click(screen.getByTestId('retry-generation'));
+      expect(retryLastTurn).toHaveBeenCalledTimes(1);
+      expect(mockChat.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('is hidden while streaming', () => {
+      mockMessages = [row('u', 'user', 'q'), row('m', 'system', FAILED_MARKER)];
+      render(<ChatInput isStreaming />);
+      expect(screen.queryByTestId('retry-generation')).not.toBeInTheDocument();
+    });
+  });
 });
