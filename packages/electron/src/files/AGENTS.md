@@ -45,8 +45,9 @@ implementer is `messages/`, just grouped under this channel prefix).
   before any tool detection — the bytes already are the text; (3) an auto-detected MCP tool only
   runs if (1) and (2) didn't already answer; (4) a bare local path is the last resort. Reordering
   this changes behavior (e.g. a text file would otherwise still trigger tool detection).
-- A successful tool extraction omits `localPath` deliberately — handing the model a path to a file
-  whose text it already has invites it to call the tool again, once per agentic round.
+- A successful tool extraction still carries `localPath` (when `exposeLocalPaths`) — without it the
+  model invents a path (e.g. `/home/user/x.pdf`) when it later calls a tool on the file, such as
+  after the extracted text was truncated.
 - `allowAttachments` is the only per-server opt-out; tool detection itself is automatic
   (`mcp/mcp.js`'s `detectTools`/`selectHandler`).
 - `saveArtifact`/`readArtifact` validate their path for input hygiene only — non-empty string,

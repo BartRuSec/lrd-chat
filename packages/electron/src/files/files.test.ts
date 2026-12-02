@@ -95,14 +95,13 @@ describe('prepareAttachments', () => {
     expect(result.extractedText).toBe('the extracted text');
   });
 
-  it('omits the path once text was extracted — the re-entrancy guard', async () => {
+  it('still exposes the path once text was extracted, so the model never has to guess one', async () => {
     vi.mocked(messages.getAttachmentForPrepare).mockReturnValue(pdfRow);
     vi.mocked(mcpManager.callTool).mockResolvedValue('extracted');
     connectTika();
 
-    // Handing the model a path to a file whose text it already has invites a
-    // 60 s tool call once per agentic round.
-    expect((await prepare()).localPath).toBeUndefined();
+    expect(typeof (await prepare()).localPath).toBe('string');
+    expect((await prepare({ exposeLocalPaths: false })).localPath).toBeUndefined();
   });
 
   it('passes the real file path through untouched when it exists', async () => {

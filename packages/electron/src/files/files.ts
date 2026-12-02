@@ -61,15 +61,16 @@ const prepareOne = async (
       const text = await mcpManager.callTool(qualified, { [handler.pathArg]: filePath });
       if (text.trim() !== '') {
         messages.setAttachmentExtraction(id, text, qualified);
-        // No localPath: handing the model a path to a file whose text it
-        // already has invites it to call the tool again, once per agentic
-        // round.
+        // The path is still given: without it the model invents one
+        // (e.g. /home/user/x.pdf) when it later calls a tool on this file,
+        // for instance after the extracted text was truncated.
         return {
           id,
           extractedText: text,
           extractedBy: qualified,
           serverName: handler.serverName,
           toolName: handler.toolName,
+          localPath: req.exposeLocalPaths ? pathOf() : undefined,
         };
       }
     } catch (error) {
