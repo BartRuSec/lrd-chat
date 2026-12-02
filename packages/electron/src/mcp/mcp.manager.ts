@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { Client } from '@modelcontextprotocol/sdk/client';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -160,7 +161,7 @@ export class McpManager {
     this.setStatus(entry, { serverId: id, status: 'connecting' });
     this.servers.set(id, entry);
 
-    const client = new Client({ name: 'lrd-chat', version: '1.0.0' });
+    const client = new Client({ name: 'lrd-chat', version: app.getVersion() });
     const tls =
       config.type === 'http' && config.tlsTrust === 'pinned' ? createPinningFetch(config.pinnedKeySha256) : undefined;
     // A transport that dies mid-session (e.g. a stdio process crash) marks

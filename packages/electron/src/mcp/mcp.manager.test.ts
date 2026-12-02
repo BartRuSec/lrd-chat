@@ -85,6 +85,7 @@ vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
 // env the broadcast is a no-op.
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
+  app: { getVersion: () => '1.2.3' },
 }));
 
 const { McpManager, MCP_TOOL_CALL_ABORTED } = await import('./mcp.manager.js');

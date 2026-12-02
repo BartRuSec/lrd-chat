@@ -78,15 +78,28 @@ export const buildMenuTemplate = (): MenuItemConstructorOptions[] => {
     ],
   };
 
+  // macOS already has "About" in the app menu; elsewhere it lives under Help.
+  const helpMenu: MenuItemConstructorOptions = {
+    role: 'help',
+    submenu: [{ role: 'about' }],
+  };
+
   return [
     ...(isMac ? ([{ role: 'appMenu' }] as MenuItemConstructorOptions[]) : []),
     fileMenu,
     { role: 'editMenu' },
     viewMenu,
     { role: 'windowMenu' },
+    ...(isMac ? [] : [helpMenu]),
   ];
 };
 
 export const installAppMenu = (): void => {
+  // Without this the dev About panel shows Electron's version, not the app's.
+  app.setAboutPanelOptions({
+    applicationName: app.getName(),
+    applicationVersion: app.getVersion(),
+    version: '',
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate()));
 };

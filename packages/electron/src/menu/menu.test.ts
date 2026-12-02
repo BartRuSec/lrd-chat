@@ -9,7 +9,7 @@ const m = vi.hoisted(() => ({
   resolveLogDir: vi.fn(),
   readdirSync: vi.fn(),
   statSync: vi.fn(),
-  app: { isPackaged: false },
+  app: { isPackaged: false, getName: () => 'LRD Chat', getVersion: () => '1.2.3', setAboutPanelOptions: vi.fn() },
 }));
 
 vi.mock('electron', () => ({
@@ -105,5 +105,12 @@ describe('installAppMenu', () => {
   it('sets the application menu', () => {
     installAppMenu();
     expect(m.setApplicationMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the app version in the About panel', () => {
+    installAppMenu();
+    expect(m.app.setAboutPanelOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ applicationVersion: '1.2.3' }),
+    );
   });
 });
