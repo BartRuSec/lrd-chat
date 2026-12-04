@@ -943,6 +943,42 @@ describe('McpServerForm Tools tab', () => {
     expect(mockMcpUpdate.mock.calls[0][1]).toMatchObject({ disabledTools: ['echo'] });
   });
 
+  it('shows an enabled counter and filters by tool name only', async () => {
+    await openTools();
+    expect(await screen.findByTestId('mcp-tools-count')).toHaveTextContent('2 of 2 enabled');
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'echo' } });
+    expect(screen.getByLabelText('Enable tool echo')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Enable tool greet')).not.toBeInTheDocument();
+    // 'echoes' only appears in echo's description, so it must not match.
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'echoes' } });
+    expect(screen.getByText(/No tools match/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'zzz' } });
+    expect(screen.getByText(/No tools match/)).toBeInTheDocument();
+  });
+
+  it('Disable all / Enable all act on the filtered set only', async () => {
+    await openTools();
+    await screen.findByLabelText('Enable tool echo');
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: 'echo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Disable all' }));
+    fireEvent.change(screen.getByLabelText('Search tools'), { target: { value: '' } });
+    expect(screen.getByLabelText('Enable tool echo')).not.toBeChecked();
+    expect(screen.getByLabelText('Enable tool greet')).toBeChecked();
+    expect(screen.getByTestId('mcp-tools-count')).toHaveTextContent('1 of 2 enabled');
+    fireEvent.click(screen.getByRole('button', { name: 'Enable all' }));
+    expect(screen.getByTestId('mcp-tools-count')).toHaveTextContent('2 of 2 enabled');
+  });
+
+  it('expands a tool row without toggling it', async () => {
+    await openTools();
+    await screen.findByLabelText('Enable tool echo');
+    const row = screen.getByText('echo').closest('[role="button"]') as HTMLElement;
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Enable tool echo')).toBeChecked();
+  });
+
   it('saves no disabledTools when every tool is enabled', async () => {
     await renderForm(editServer);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
