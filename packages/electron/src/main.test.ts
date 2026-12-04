@@ -24,6 +24,7 @@ const mockDisconnectAll = vi.fn(async () => {});
 const mockMcpConnect = vi.fn(async () => {});
 const mockGetAllMcpServers = vi.fn((): unknown[] => []);
 const mockLoadLoginShellEnv = vi.fn(async () => {});
+const mockLoadApiKey = vi.fn((): string | null => null);
 const mockRefreshConnectionState = vi.fn();
 const mockOnConnectionSettingsChanged = vi.fn();
 const mockAppOn = vi.fn();
@@ -130,6 +131,7 @@ vi.mock('./ai/ai.js', () => ({
 // calls `registerDebugSettingGetter` at module scope, which this suite's
 // `logging` mock does not provide).
 vi.mock('./settings/settings.js', () => ({
+  loadApiKey: mockLoadApiKey,
   onConnectionSettingsChanged: mockOnConnectionSettingsChanged,
 }));
 vi.mock('./db/db.js', () => ({ closeDb: mockCloseDb }));
@@ -676,9 +678,9 @@ describe('settings re-probe wiring (F4.2c)', () => {
   });
 });
 /**
- * Login-shell env: kicked off at import (in parallel with Electron's boot), and
- * only the MCP auto-connect waits for it — a Dock-launched app must not spawn
- * a stdio server before it has the user's real PATH.
+ * Login-shell env: kicked off once the app is ready and secure storage has
+ * been read, and only the MCP auto-connect waits for it — a Dock-launched app
+ * must not spawn a stdio server before it has the user's real PATH.
  */
 describe('login-shell environment', () => {
   it('starts MCP auto-connect only after the login-shell env has loaded', async () => {
@@ -703,5 +705,28 @@ describe('login-shell environment', () => {
 
     expect(mockMcpConnect).toHaveBeenCalledTimes(1);
     expect(mockMcpConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'srv-1' }));
+  });
+});
+
+/**
+ * The first `safeStorage` read can raise a blocking keychain dialog; the
+ * login-shell load has a 5 s timer, so it must start only after that read.
+ */
+describe('secure storage before the login-shell env', () => {
+  it('reads secure storage before it starts loading the login-shell env', async () => {
+    vi.clearAllMocks();
+    whenReadyResolvers.length = 0;
+    vi.resetModules();
+    const order: string[] = [];
+    mockLoadApiKey.mockImplementationOnce(() => { order.push('secure-storage'); return null; });
+    mockLoadLoginShellEnv.mockImplementationOnce(async () => { order.push('login-shell-env'); });
+
+    await import('./main.js');
+    const resolve = whenReadyResolvers[whenReadyResolvers.length - 1];
+    if (!resolve) throw new Error('app.whenReady was not called');
+    resolve();
+    await flush();
+
+    expect(order).toEqual(['secure-storage', 'login-shell-env']);
   });
 });

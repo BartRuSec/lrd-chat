@@ -9,7 +9,7 @@ import { registerAllHandlers } from './ipc/ipc.registry.js';
 import { createBrowserWindowNotifier, registerConcreteNotifier } from './notify/notify.js';
 import { refreshConnectionState } from './ai/ai.js';
 import { settleAllTurns } from './turns/turns.js';
-import { onConnectionSettingsChanged } from './settings/settings.js';
+import { loadApiKey, onConnectionSettingsChanged } from './settings/settings.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
@@ -268,13 +268,21 @@ app.disableHardwareAcceleration();
 
 installCrashHandlers();
 
-// Pull the user's login-shell environment (PATH, JAVA_HOME, …) into
-// `process.env` — a Dock/Finder-launched app starts with a minimal one.
-// Started now, in parallel with Electron's own boot; only the MCP auto-connect
-// below waits for it, so the window never does. Never rejects.
-const loginShellEnvReady = loadLoginShellEnv();
-
 app.whenReady().then(() => {
+  // Touch secure storage FIRST. On macOS the first `safeStorage` read can
+  // raise a keychain access dialog (always after the app's code signature
+  // changed) and blocks the main process until it is answered. Anything
+  // time-bounded must start after that, or its timer burns while the dialog
+  // is open: the login-shell load below hit its 5 s limit that way, and MCP
+  // stdio servers were then spawned without the user's PATH.
+  loadApiKey();
+
+  // Pull the user's login-shell environment (PATH, JAVA_HOME, …) into
+  // `process.env` — a Dock/Finder-launched app starts with a minimal one.
+  // Only the MCP auto-connect below waits for it, so the window never does.
+  // Never rejects.
+  const loginShellEnvReady = loadLoginShellEnv();
+
   // `session.defaultSession` is unavailable before ready — and this must be in
   // place before the first window issues its first request.
   installAppSecurity();
