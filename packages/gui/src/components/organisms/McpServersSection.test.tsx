@@ -303,10 +303,12 @@ describe('McpServersSection', () => {
       expect(mockMcpConnect).toHaveBeenCalledWith('a');
     });
 
-    it('shows the inline error caption and data-status="error" dot for error status', async () => {
+    it('shows the error in the retry tooltip (no inline caption) and data-status="error" dot for error status', async () => {
       seed({ servers: [serverA], statuses: new Map([['a', errorStatus]]) });
       await renderSection();;
-      expect(screen.getByTestId('mcp-error-caption')).toHaveTextContent('Command not found: mcp-wrapper');
+      expect(screen.queryByTestId('mcp-error-caption')).not.toBeInTheDocument();
+      fireEvent.mouseOver(screen.getByRole('button', { name: 'Retry Alpha' }));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Command not found: mcp-wrapper');
       expect(screen.getByTestId('mcp-status-dot-a')).toHaveAttribute('data-status', 'error');
     });
 

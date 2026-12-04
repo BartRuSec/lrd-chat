@@ -220,13 +220,21 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
       inputProps={{ 'aria-label': `Enable ${server.name}` }}
     />
     {status.status === 'error' && (
-      <IconButton
-        size="small"
-        aria-label={`Retry ${server.name}`}
-        onClick={() => onRetry(server.id)}
+      <Tooltip
+        title={status.error ?? 'Connection failed'}
+        placement="top"
+        slotProps={{ tooltip: { sx: { maxWidth: 360, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } } }}
       >
-        <RefreshIcon fontSize="small" />
-      </IconButton>
+        <IconButton
+          size="small"
+          color="warning"
+          aria-label={`Retry ${server.name}`}
+          data-testid={`mcp-retry-${server.id}`}
+          onClick={() => onRetry(server.id)}
+        >
+          <RefreshIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
     )}
     <IconButton
       size="small"
@@ -242,18 +250,6 @@ const McpServerRow: React.FC<McpServerRowProps> = ({
     >
       <DeleteIcon fontSize="small" />
     </IconButton>
-    {status.status === 'error' && status.error && (
-      <Typography
-        variant="caption"
-        color="error"
-        noWrap
-        title={status.error}
-        data-testid="mcp-error-caption"
-        sx={{ flexBasis: '100%', pl: 3.5 }}
-      >
-        {status.error}
-      </Typography>
-    )}
     {certChange && (
       <Box data-testid="mcp-cert-change" sx={{ flexBasis: '100%', pl: 3.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
         <Typography variant="caption" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>

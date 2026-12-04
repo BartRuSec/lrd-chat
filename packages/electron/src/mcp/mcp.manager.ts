@@ -6,7 +6,7 @@ import { MCP_CONNECT_TIMEOUT, MCP_TOOL_CALL_TIMEOUT, MCP_DEFAULT_TOOL_CALLS_PER_
 import type { LlmTool, McpServer, McpServerStatus, McpToolInfo } from '../types.js';
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { buildStdioEnv, expandHome } from './mcp.env.js';
-import { describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
+import { describeErrorChain, describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
 import { createPinningFetch, type PinningFetch } from './mcp.tls.js';
@@ -238,8 +238,10 @@ export class McpManager {
           entry.client = null;
           entry.tls = undefined;
           const certChange = tls?.change();
-          // Name + message only — never the config (it carries the API key).
-          log.warn(`MCP server "${config.name}" failed to connect: ${error instanceof Error ? error.message : String(error)}`);
+          // Name + error chain only — never the config (it carries the API key).
+          log.warn(`MCP server "${config.name}" failed to connect: ${describeMcpConnectError(error, config)}`, {
+            errorChain: describeErrorChain(error),
+          });
           this.setStatus(entry, {
             serverId: id,
             status: 'error',

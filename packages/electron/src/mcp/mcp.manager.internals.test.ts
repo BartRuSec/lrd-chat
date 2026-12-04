@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { McpServer } from '../types.js';
 import { MCP_TOOL_RESULT_CAP } from '@lrd-chat/shared/constants';
-import { describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
+import { describeErrorChain, describeMcpConnectError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
 
 const stdioConfig = (command: string): McpServer => ({
   id: 'srv-1',
@@ -45,10 +45,45 @@ describe('describeMcpConnectError', () => {
     expect(describeMcpConnectError(new Error('something else'), stdioConfig('x'))).toBe('something else');
   });
 
+  it('undici "fetch failed" → appends the network cause (message already carries the code)', () => {
+    const cause = Object.assign(new Error('connect ECONNREFUSED 192.168.1.5:8123'), { code: 'ECONNREFUSED' });
+    const error = Object.assign(new TypeError('fetch failed'), { cause });
+    expect(describeMcpConnectError(error, stdioConfig('x'))).toBe(
+      'fetch failed (connect ECONNREFUSED 192.168.1.5:8123)',
+    );
+  });
+
+  it('undici "fetch failed" with an AggregateError cause (empty message) → uses the first inner error', () => {
+    const inner = Object.assign(new Error('connect EHOSTUNREACH 192.168.1.5:8123'), { code: 'EHOSTUNREACH' });
+    const cause = Object.assign(new Error(''), { code: 'EHOSTUNREACH', errors: [inner] });
+    const error = Object.assign(new TypeError('fetch failed'), { cause });
+    expect(describeMcpConnectError(error, stdioConfig('x'))).toBe(
+      'fetch failed (connect EHOSTUNREACH 192.168.1.5:8123)',
+    );
+  });
+
   it('empty/whitespace command → no crash, still starts with "Command not found:"', () => {
     const error = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
     expect(describeMcpConnectError(error, stdioConfig(''))).toMatch(/^Command not found:/);
     expect(describeMcpConnectError(error, stdioConfig('   '))).toMatch(/^Command not found:/);
+  });
+});
+
+describe('describeErrorChain', () => {
+  it('lists the error and its causes outermost first, with codes', () => {
+    const cause = Object.assign(new Error('connect EHOSTUNREACH 192.168.1.4:7123'), { code: 'EHOSTUNREACH' });
+    const error = Object.assign(new TypeError('fetch failed'), { cause });
+    expect(describeErrorChain(error)).toEqual([
+      { name: 'TypeError', message: 'fetch failed' },
+      { name: 'Error', code: 'EHOSTUNREACH', message: 'connect EHOSTUNREACH 192.168.1.4:7123' },
+    ]);
+  });
+
+  it('handles non-Error values and caps the depth', () => {
+    expect(describeErrorChain('boom')).toEqual([{ name: 'string', message: 'boom' }]);
+    const loop: Error & { cause?: unknown } = new Error('loop');
+    loop.cause = loop;
+    expect(describeErrorChain(loop)).toHaveLength(5);
   });
 });
 

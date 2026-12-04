@@ -83,16 +83,20 @@ describe('McpServerRow', () => {
     expect(onDelete).toHaveBeenCalledWith('srv1');
   });
 
-  it('shows the error caption when status is error with a message', () => {
+  it('shows the full error in a tooltip on the (warning-colored) retry button, with no inline caption', async () => {
     const { utils } = renderRow(
       makeServer(),
-      { serverId: 'srv1', status: 'error', error: 'connect ECONNREFUSED' },
+      { serverId: 'srv1', status: 'error', error: 'fetch failed (connect ECONNREFUSED 192.168.1.4:7123)' },
     );
-    expect(screen.getByTestId('mcp-error-caption')).toHaveTextContent('connect ECONNREFUSED');
+    expect(screen.queryByTestId('mcp-error-caption')).toBeNull();
+    const retry = screen.getByLabelText('Retry File server');
+    expect(retry.className).toContain('colorWarning');
+    fireEvent.mouseOver(retry);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('connect ECONNREFUSED 192.168.1.4:7123');
     utils.unmount();
 
     renderRow();
-    expect(screen.queryByTestId('mcp-error-caption')).toBeNull();
+    expect(screen.queryByLabelText('Retry File server')).toBeNull();
   });
 
   it('truncates the name to a width-measured prefix when it overflows', () => {

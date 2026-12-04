@@ -53,7 +53,49 @@ export const describeMcpConnectError = (error: unknown, config: McpServer): stri
   if (untrustedCertCode(error)) {
     return 'The server\'s certificate is not trusted (self-signed or unknown issuer). Use "Trust and pin this certificate", or set Certificate trust to "Pin server key" in the server settings.';
   }
-  return message;
+  const detail = networkCauseDetail(error);
+  return detail && !message.includes(detail) ? `${message} (${detail})` : message;
+};
+
+/**
+ * undici reports every network failure as a bare `TypeError: fetch failed`;
+ * the actionable part (`ECONNREFUSED`, `ENOTFOUND`, `EHOSTUNREACH`, …) is in
+ * the `cause` chain. Returns `CODE: message` of the first cause that carries
+ * a code or message, or undefined when there is none. A Node
+ * `AggregateError` (several addresses tried) has an empty message, so its
+ * first inner error is used.
+ */
+const networkCauseDetail = (error: unknown): string | undefined => {
+  let current: unknown = error instanceof Error ? (error as Error & { cause?: unknown }).cause : undefined;
+  for (let depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    const { code, errors } = current as NodeJS.ErrnoException & { errors?: unknown[] };
+    const inner = Array.isArray(errors) && errors[0] instanceof Error ? errors[0] : undefined;
+    const text = current.message || inner?.message;
+    const label = code ?? (inner as NodeJS.ErrnoException | undefined)?.code;
+    if (label && text) return text.includes(label) ? text : `${label}: ${text}`;
+    if (label || text) return label ?? text;
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return undefined;
+};
+
+/**
+ * The error and its `cause` chain as plain `{name, code, message}` entries
+ * (outermost first, at most 5), for the log file. Only error identity and
+ * text — never the server config, which carries the API key.
+ */
+export const describeErrorChain = (error: unknown): Array<{ name: string; code?: string; message: string }> => {
+  const chain: Array<{ name: string; code?: string; message: string }> = [];
+  for (let current: unknown = error; chain.length < 5 && current !== undefined && current !== null; ) {
+    if (!(current instanceof Error)) {
+      chain.push({ name: typeof current, message: String(current) });
+      break;
+    }
+    const code = (current as NodeJS.ErrnoException).code;
+    chain.push({ name: current.name, ...(code ? { code } : {}), message: current.message });
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return chain;
 };
 
 /**
