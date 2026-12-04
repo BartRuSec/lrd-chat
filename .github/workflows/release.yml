@@ -26,6 +26,10 @@ jobs:
             APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
             APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
             CSC_NAME: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+            # Self-signed "BartRuSec" certificate (scripts/create-signing-cert.sh)
+            # for a stable app identity without an Apple certificate.
+            MAC_SIGN_P12_BASE64: ${{ secrets.MAC_SIGN_P12_BASE64 }}
+            MAC_SIGN_P12_PASSWORD: ${{ secrets.MAC_SIGN_P12_PASSWORD }}
           - os: windows-latest
             target: windows
             args: --win
@@ -53,6 +57,32 @@ jobs:
       - run: pnpm icons:generate
       - run: pnpm icons:validate
       - run: pnpm build
+      # Imports the self-signed certificate into a throwaway keychain and
+      # exports MAC_SIGN_IDENTITY for scripts/mac-sign.cjs. No secret -> no
+      # export, and the hook falls back to ad-hoc signing (e.g. in forks).
+      - name: Import signing certificate (macOS)
+        if: matrix.target == 'mac'
+        env:
+          MAC_SIGN_P12_BASE64: ${{ matrix.MAC_SIGN_P12_BASE64 }}
+          MAC_SIGN_P12_PASSWORD: ${{ matrix.MAC_SIGN_P12_PASSWORD }}
+        run: |
+          if [ -z "$MAC_SIGN_P12_BASE64" ]; then
+            echo "No MAC_SIGN_P12_BASE64 secret; falling back to ad-hoc signing."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/sign.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$MAC_SIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KEYCHAIN" -P "$MAC_SIGN_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/sign.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN" | awk '/BartRuSec/ {print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "BartRuSec identity not found in the imported certificate" >&2; exit 1; }
+          echo "MAC_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
       - name: Package application
         run: pnpm exec electron-builder --config packages/electron/electron-builder.yml ${{ matrix.args }}
         env:

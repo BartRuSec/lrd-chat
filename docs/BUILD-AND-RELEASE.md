@@ -20,7 +20,7 @@ Run `pnpm version:bump <patch|minor|major>`. It refuses to run on a dirty workin
 
 ## CI Secrets
 
-Unsigned builds work without secrets. Release signing can use `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Keep these secrets in GitHub Actions secrets and omit them for local unsigned builds. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
+Unsigned builds work without secrets. Release signing can use `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. macOS builds can also use an optional self-signed certificate through `MAC_SIGN_P12_BASE64` and `MAC_SIGN_P12_PASSWORD` (see `scripts/mac-sign.cjs`); without them the app is signed ad-hoc. Keep these secrets in GitHub Actions secrets and omit them for local unsigned builds. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
 
 ## Artifacts And Smoke Tests
 

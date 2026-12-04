@@ -8,3 +8,11 @@ release/
 test-results
 coverage/
 ctx/**
+
+# Self-signed macOS code-signing material (never commit; see scripts/create-signing-cert.sh)
+*.p12
+*.pfx
+*.pem
+.lrd-chat-signing/
+docs/local/
+CLAUDE.local.md
