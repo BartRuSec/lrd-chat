@@ -123,6 +123,23 @@ describe('fileToContentParts', () => {
     expect(text).toContain('Extraction failed: server disconnected.');
   });
 
+  it('announces where an image lives on disk, beside the image part', () => {
+    const parts = fileToContentParts(imgFile, { id: 'a', localPath: '/tmp/cat.png' });
+    expect(parts).toHaveLength(2);
+    expect(parts[0].type).toBe('image_url');
+    expect((parts[1] as { text: string }).text).toContain('On disk at: /tmp/cat.png');
+  });
+
+  it('adds no text part for an image without a known path', () => {
+    expect(fileToContentParts(imgFile, { id: 'a' })).toHaveLength(1);
+  });
+
+  it('puts the path on the OCR part instead of a third part', () => {
+    const parts = fileToContentParts(imgFile, { id: 'a', localPath: '/tmp/cat.png', extractedText: 'hi' });
+    expect(parts).toHaveLength(2);
+    expect((parts[1] as { text: string }).text).toContain('On disk at: /tmp/cat.png');
+  });
+
   it('never issues an instruction to the model', () => {
     const cases: Array<[FileData, PreparedAttachment | undefined]> = [
       [pdfFile, undefined],

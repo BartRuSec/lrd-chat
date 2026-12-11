@@ -485,11 +485,22 @@ export const useChatStore = create<ChatState>((set, get) => {
       // are still being written to this session.
       if (get().turns.has(message.sessionId)) return;
       try {
+        // Deleting the rows cascades to the attachment blobs, so read the
+        // bytes first. A failed read aborts before anything is deleted.
+        const restored: File[] = [];
+        for (const att of message.attachments ?? []) {
+          const blob = await eventsChannel().getFile(att.id);
+          if (!blob) throw new Error(`Attachment ${att.id} not found`);
+          restored.push(new File([blob.data as BlobPart], att.filename, { type: att.mimeType }));
+        }
         await eventsChannel().deleteMessagesFrom(message.sessionId, message.id);
         // The deleted rows leave the displayed list via the main process's
         // `messages` broadcast (the root bridge refetches) — no local slice.
         set((state) => ({
           composerDraft: { text: message.content, id: (state.composerDraft?.id ?? 0) + 1 },
+          // Replace, like the draft text: appending would stack the files of
+          // every consecutive revert.
+          pendingFiles: restored,
         }));
       } catch (e) {
         console.error('Failed to revert:', e);

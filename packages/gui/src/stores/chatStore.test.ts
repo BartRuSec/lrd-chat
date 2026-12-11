@@ -1198,6 +1198,57 @@ describe('Chat Store — revertToMessage', () => {
     expect(queryClient.getQueryData<Message[]>(messagesQueryKey('test-session'))).toHaveLength(3);
   });
 
+  it('restores attachments as pending files, reading the bytes before the delete', async () => {
+    const order: string[] = [];
+    vi.mocked(mockDb.getFile).mockImplementationOnce(async () => {
+      order.push('getFile');
+      return { data: new Uint8Array([1, 2, 3]), mime: 'image/png' };
+    });
+    vi.mocked(mockDb.deleteMessagesFrom).mockImplementationOnce(async () => {
+      order.push('delete');
+    });
+    useChatStore.setState({ pendingFiles: [] });
+
+    await useChatStore.getState().revertToMessage({
+      id: 'm1', sessionId: 'test-session', role: 'user', content: 'see', createdAt: 1,
+      attachments: [{ id: 'att-1', messageId: 'm1', filename: 'shot.png', mimeType: 'image/png', size: 3 }],
+    });
+
+    expect(order).toEqual(['getFile', 'delete']);
+    const files = useChatStore.getState().pendingFiles;
+    expect(files).toHaveLength(1);
+    expect(files[0].name).toBe('shot.png');
+    expect(files[0].type).toBe('image/png');
+  });
+
+  it('consecutive reverts replace the pending files instead of stacking them', async () => {
+    vi.mocked(mockDb.getFile).mockImplementation(async () => ({ data: new Uint8Array([1]), mime: 'image/png' }));
+    useChatStore.setState({ pendingFiles: [new File(['old'], 'old.png', { type: 'image/png' })] });
+    const msg = {
+      id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'see', createdAt: 1,
+      attachments: [{ id: 'att-1', messageId: 'm1', filename: 'shot.png', mimeType: 'image/png', size: 1 }],
+    };
+
+    await useChatStore.getState().revertToMessage(msg);
+    await useChatStore.getState().revertToMessage(msg);
+
+    const files = useChatStore.getState().pendingFiles;
+    expect(files.map((f) => f.name)).toEqual(['shot.png']);
+    vi.mocked(mockDb.getFile).mockReset();
+  });
+
+  it('does not delete anything when an attachment cannot be read', async () => {
+    vi.mocked(mockDb.getFile).mockResolvedValueOnce(null as never);
+    vi.mocked(mockDb.deleteMessagesFrom).mockClear();
+
+    await useChatStore.getState().revertToMessage({
+      id: 'm1', sessionId: 'test-session', role: 'user', content: 'see', createdAt: 1,
+      attachments: [{ id: 'att-1', messageId: 'm1', filename: 'shot.png', mimeType: 'image/png', size: 3 }],
+    });
+
+    expect(mockDb.deleteMessagesFrom).not.toHaveBeenCalled();
+  });
+
   it('a second revert with the SAME message text still produces a fresh draft (distinct id)', async () => {
     const msg = { id: 'm1', sessionId: 'test-session', role: 'user' as const, content: 'repeat', createdAt: 1 };
     seedCache([msg]);

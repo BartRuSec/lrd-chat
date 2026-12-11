@@ -101,7 +101,13 @@ export function fileToContentParts(
     if (prepared?.extractedText) {
       parts.push({
         type: 'text',
-        text: `[Image: ${file.name} — text extracted via ${prepared.extractedBy ?? 'a tool'}]\n${prepared.extractedText}`,
+        text: `[Image: ${file.name} — text extracted via ${prepared.extractedBy ?? 'a tool'}]${pathLine(prepared)}\n${prepared.extractedText}`,
+      });
+    } else if (prepared?.localPath) {
+      // The model sees the pixels but a tool needs a path to act on the file.
+      parts.push({
+        type: 'text',
+        text: `[Image: ${file.name} — ${file.mimeType}, ${size}]${pathLine(prepared)}`,
       });
     }
     return parts;
