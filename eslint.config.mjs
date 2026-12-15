@@ -15,13 +15,14 @@ import reactPlugins from 'eslint-plugin-react-hooks';
  *   own folder is flagged. `db/` is data-access infra, not a business
  *   module — its public surface is `db.ts` (connection) + `transaction.ts`
  *   (`withTransaction`); only `migrate`/`schema`/`migrations` are internal.
- * - Documented `.data` read exceptions (current violations, listed in the
- *   baseline — to be resolved in F4.2/F4.3):
- *     classification/classification.centroid.ts    -> categories/categories.data.ts, sessions/sessions.data.ts, messages/messages.data.ts
- *     classification/classification.calibration.ts -> categories/categories.data.ts, sessions/sessions.data.ts, messages/messages.data.ts
- *     categories/categories.ts                     -> sessions/sessions.data.ts
+ * - Documented `.data` read exceptions — deliberate and ENFORCED as scoped
+ *   allowances in the "documented `.data` read exceptions" blocks below (see
+ *   classification/AGENTS.md, mcp/AGENTS.md); they are not debt to resolve:
+ *     classification/**                            -> categories/categories.data.ts, sessions/sessions.data.ts, messages/messages.data.ts
  *     mcp/mcp.data.ts                              -> settings/settings.data.ts
  *     main.ts (composition root)                   -> mcp/mcp.data.ts
+ *   Unit tests (`*.test.ts`) may import any internal file; in module folders
+ *   they still may not import `ipc/`.
  * - `modules` -> `ipc/` IS enforced (added in F4.2b, once the last such
  *   import — the `ipc/ipc.notify.ts` notify cycle — was broken by moving the
  *   notifier to the `notify/` leaf). `ipc/` -> modules stays allowed;
@@ -81,6 +82,19 @@ const ELECTRON_INTERNAL_FILES = [
   group: [group],
   message: `${group.replace('**/', '')} is internal to its module — from outside, import the module entry (<m>.ts) or a *.types.ts file instead (F4.1 module boundary).`,
 }));
+
+/** `ELECTRON_INTERNAL_FILES` minus the internal files a scope is explicitly allowed to import (documented exceptions). */
+const internalFilesExcept = (...allowed) =>
+  ELECTRON_INTERNAL_FILES.filter((p) => !allowed.includes(p.group[0]));
+
+const NO_IPC_FROM_MODULES = {
+  group: ['**/ipc/**'],
+  message: 'Business modules must not import from ipc/ — ipc/ is the dumb registration layer; the data:changed broadcast lives in the notify/ leaf (F4.2b).',
+};
+
+const MODULE_FOLDER_TESTS = [
+  'ai', 'categories', 'classification', 'embeddings', 'files', 'mcp', 'messages', 'notify', 'sessions', 'settings', 'turns',
+].map((m) => `packages/electron/src/${m}/**/*.test.{ts,tsx}`);
 
 /** Atomic Design tiers compose downward only: atoms <- molecules <- organisms <- layouts. */
 const tierForbidden = (tiers) =>
@@ -147,6 +161,12 @@ export default tseslint.config(
     // modules depend on as an interface. `ipc/` -> modules stays allowed,
     // and main.ts (composition root) / preload.ts (build-entry shim) are
     // not business modules — hence scoped to the module folders only.
+    //
+    // NOTE: this block re-declares `no-restricted-imports`, so it MUST carry
+    // the F4.1 `ELECTRON_INTERNAL_FILES` patterns too — a flat-config block
+    // replaces the whole rule for its `files` scope, it does not merge
+    // patterns (the bug this comment replaces: F4.1 was silently off for
+    // every module folder). Same for the F4.2d block below.
     files: [
       'packages/electron/src/ai/**/*.{ts,tsx}',
       'packages/electron/src/categories/**/*.{ts,tsx}',
@@ -163,6 +183,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': ['warn', {
         patterns: [
+          ...ELECTRON_INTERNAL_FILES,
           {
             group: ['**/ipc/**'],
             message: 'Business modules must not import from ipc/ — ipc/ is the dumb registration layer; the data:changed broadcast lives in the notify/ leaf (F4.2b).',
@@ -185,6 +206,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': ['warn', {
         patterns: [
+          ...ELECTRON_INTERNAL_FILES,
           {
             group: ['**/sessions/**', '**/messages/**', '**/categories/**', '**/classification/**'],
             message: '`ai/` must not import a domain module (sessions/, messages/, categories/, classification/) — no domain knowledge lives in `ai/`; the owning domain module calls a generic capability here, never the reverse. Allowed imports: mcp/, settings/, and the leaves notify/ and logging/ (F4.2d).',
@@ -195,6 +217,56 @@ export default tseslint.config(
           },
         ],
       }],
+    },
+  },
+  {
+    // Documented `.data` read exceptions (see header; classification/AGENTS.md,
+    // mcp/AGENTS.md). Placed AFTER the module blocks — a later block replaces
+    // the whole rule for its scope — so each carries the ipc/ pattern too.
+    // classification/ reads the owning modules' persistence entry points
+    // directly (never their logic entries); mcp.data.ts composes settings.data's
+    // two `mcpServers` accessors.
+    files: ['packages/electron/src/classification/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['warn', {
+        patterns: [
+          ...internalFilesExcept(
+            '**/categories/categories.data.js',
+            '**/sessions/sessions.data.js',
+            '**/messages/messages.data.js',
+          ),
+          NO_IPC_FROM_MODULES,
+        ],
+      }],
+    },
+  },
+  {
+    files: ['packages/electron/src/mcp/mcp.data.ts'],
+    rules: {
+      'no-restricted-imports': ['warn', {
+        patterns: [...internalFilesExcept('**/settings/settings.data.js'), NO_IPC_FROM_MODULES],
+      }],
+    },
+  },
+  {
+    // main.ts is the composition root: it reads the persisted MCP servers at startup.
+    files: ['packages/electron/src/main.ts'],
+    rules: {
+      'no-restricted-imports': ['warn', { patterns: internalFilesExcept('**/mcp/mcp.data.js') }],
+    },
+  },
+  {
+    // Unit tests of a module's persistence layer (and cross-module fixtures)
+    // legitimately reach into internal files; only the ipc/ rule stays.
+    files: ['packages/electron/src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': 'off',
+    },
+  },
+  {
+    files: MODULE_FOLDER_TESTS,
+    rules: {
+      'no-restricted-imports': ['warn', { patterns: [NO_IPC_FROM_MODULES] }],
     },
   },
   {
@@ -227,9 +299,14 @@ export default tseslint.config(
     // cross-package import is the TYPE-ONLY `LRDChatAPI` re-export in
     // packages/gui/src/types/index.ts (`@lrd-chat/electron/preload`, the only
     // path the alias resolves); a value import from it is flagged (F4.4c).
+    //
+    // NOTE: this rule is the TSC flavour (`@typescript-eslint/no-restricted-imports`)
+    // precisely so it does NOT clobber the base `no-restricted-imports` set by
+    // the Atomic-tier blocks above — flat-config blocks replace a whole rule
+    // for their `files` scope, so a base-rule entry here would silently turn
+    // the tier rules off for every GUI file (the bug this comment replaces).
     files: ['packages/gui/src/**/*.{ts,tsx}', 'packages/gui/e2e/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': 'off',
       '@typescript-eslint/no-restricted-imports': ['warn', {
         patterns: [
           {

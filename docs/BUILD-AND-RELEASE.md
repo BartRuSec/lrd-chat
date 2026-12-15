@@ -14,6 +14,10 @@ Run `pnpm package:platform` for the current platform, or `pnpm package` to build
 
 Note: electron-builder can cross-build Windows and Linux targets from any host, but the macOS target (`--mac`) generally requires running on an actual Mac. `release.yml`'s per-OS CI matrix is what reliably produces all three.
 
+### Why three dependencies live in the root package.json
+
+Electron-builder collects production dependencies from the ROOT `package.json` manifest into the asar, so anything the built main-process bundles `require()` at runtime must be declared there. The only runtime-external packages are `better-sqlite3` (native module, `asarUnpack`ed), `@modelcontextprotocol/sdk` (externalized MCP client), and `@huggingface/transformers` (pulls the `asarUnpack`ed `onnxruntime-node`). Everything else is either rollup-bundled into `dist/main/main.js` / `dist/preload` (AI SDK, winston, … — declared in `packages/electron/`) or renderer-only (React, MUI, zustand, … — declared in `packages/gui/`). Verify after dependency changes with: `grep -oE 'require\("[^"./][^"]*"\)' dist/main/main.js dist/main/embeddingsWorker.js` and confirm each non-Node builtin resolves to a root production dependency.
+
 ## Versioning And Tags
 
 Run `pnpm version:bump <patch|minor|major>`. It refuses to run on a dirty working tree, bumps the version in the root, `packages/electron`, and `packages/gui` `package.json` files, runs the `release:verify` gate, then commits (`chore: bump version to X.Y.Z`) and tags (`vX.Y.Z`) locally. Push the branch and the tag yourself (`git push && git push origin vX.Y.Z`) to start the release build — pushing a `v*` tag starts native macOS, Windows, and Linux packaging and attaches the artifacts to the GitHub release.
