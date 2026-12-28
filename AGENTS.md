@@ -42,7 +42,6 @@ Stack: Electron 43, electron-vite 5 / Vite 5, React 18, MUI 6, zustand 5, better
 - `packages/electron/src/<module>/AGENTS.md` — Per-module spec for sessions/, categories/, messages/, mcp/, classification/, embeddings/, files/, ai/, settings/, turns/ — read before exploring that module's code; update in the same commit as any change to its public API/invariants.
 - `ctx/` — working orchestrator context for the **current** feature: read `ctx/plan.md` and `ctx/progress.md` before starting work. **Gitignored (local only).**
 - `ctx/arch/` — finished features, archived per-feature (history reference).
-- `.opencode/agents/` — agent definitions for the orchestrator workflow (planner → coder → critic → documentation); `small-feature` is the fast path for small changes (≤2 layers, no DB migration / new IPC) that skips `ctx/` entirely; the coder is the only agent that modifies source.
 - `.github/workflows/` — `validation.yml` (PR/main: install → icons → lint → typecheck → test → build), `release.yml` (tag `v*`: electron-builder mac/win/linux matrix).
 - `scripts/` — icon generation/validation.
 

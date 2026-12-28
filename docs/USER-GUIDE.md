@@ -2,7 +2,7 @@
 
 ## Overview
 
-LRD Chat is a desktop AI chat client that connects to a local AI backend using an OpenAI-compatible or Anthropic-compatible API (selected via the **API type** setting; e.g. the MTPLX proxy). It supports streaming AI responses, multiple concurrent chat sessions, and background generation with toast notifications.
+LRD Chat is a desktop AI chat client that connects to a local AI backend using an OpenAI-compatible or Anthropic-compatible API (selected via the **API type** setting). It supports streaming AI responses, multiple concurrent chat sessions, and background generation with toast notifications.
 
 ## Quick Start
 

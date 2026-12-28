@@ -96,7 +96,7 @@ npx electron . --remote-debugging-port=9222
 
 ## AI Endpoint
 
-The default AI endpoint is `http://localhost:8000/v1` (OpenAI-compatible, currently MTPLX proxy). This is configured in:
+The default AI endpoint is `http://localhost:8000/v1` (OpenAI-compatible; Anthropic-compatible is selectable via the **API type** setting). This is configured in:
 - `packages/shared/src/constants.ts` — `DEFAULT_API_ENDPOINT`
 - `packages/electron/src/ai/ai.probes.ts` / `ai.request.ts` — `DEFAULT_API_ENDPOINT`
 
@@ -141,7 +141,7 @@ pnpm typecheck:gui  # GUI only
 curl http://localhost:8000/v1/models
 
 # If endpoint is down, update Settings → API Endpoint to a working endpoint
-# or start the AI service (e.g., MTPLX proxy)
+# or start the AI service (e.g., a local OpenAI-compatible server)
 ```
 
 ### Thinking-model timeout (30-second limit)

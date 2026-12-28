@@ -588,7 +588,7 @@ App reload / SPA navigation
 
 ### AI Backend (OpenAI / Anthropic-compatible)
 
-- **Endpoint**: `http://localhost:8000/v1` (OpenAI-compatible by default, currently MTPLX proxy) — defined in `DEFAULT_API_ENDPOINT` (`packages/shared/src/constants.ts`)
+- **Endpoint**: `http://localhost:8000/v1` (OpenAI-compatible by default) — defined in `DEFAULT_API_ENDPOINT` (`packages/shared/src/constants.ts`)
 - **API type**: user-selectable in Settings — `openai` (default, `POST /v1/chat/completions`) or `anthropic` (Standard Messages API, `POST /v1/messages`); stored in the main-process settings (`apiType`), defaults to `DEFAULT_API_TYPE` (`'openai'`). The app talks to one endpoint; `apiType` only switches the request/response format and auth scheme
 - **Auth**: OpenAI — `Authorization: Bearer <apiKey>`; Anthropic — `x-api-key: <apiKey>` + `anthropic-version: <ANTHROPIC_VERSION>`
 - **Anthropic backend**: `@ai-sdk/anthropic` (`createAnthropic` in `ai/ai.request.ts`) owns the Messages-API request/response shape, SSE framing, and the streaming auth headers; `ai/ai.probes.ts` keeps a small hand-rolled `anthropicAuthHeaders` (`x-api-key` + `anthropic-version`) for the plain-HTTP connection probes, which have no `ai`-SDK equivalent
