@@ -24,7 +24,15 @@ Run `pnpm version:bump <patch|minor|major>`. It refuses to run on a dirty workin
 
 ## CI Secrets
 
-Unsigned builds work without secrets. Release signing can use `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. macOS builds can also use an optional self-signed certificate through `MAC_SIGN_P12_BASE64` and `MAC_SIGN_P12_PASSWORD` (see `scripts/mac-sign.cjs`); without them the app is signed ad-hoc. Keep these secrets in GitHub Actions secrets and omit them for local unsigned builds. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
+`release.yml` runs on `v*` tags. Every secret is optional: without any of them the build still succeeds (macOS is signed ad-hoc, Windows and Linux are unsigned). Set them under **Settings → Secrets and variables → Actions** (names only listed here, never commit values):
+
+| Secret | Used for |
+|---|---|
+| `MAC_SIGN_P12_BASE64`, `MAC_SIGN_P12_PASSWORD` | Optional self-signed macOS certificate (base64 `.p12` + its password); see `scripts/mac-sign.cjs` and `scripts/create-signing-cert.sh`. Keeps a stable app identity across releases. |
+| `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional Windows code-signing certificate. |
+| `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `NOTARY_TOKEN` | Optional Apple Developer ID signing and notarization. This project does not use them; they are supported by the workflow only for forks that have an Apple Developer account. |
+
+The publishing job uses the built-in `GITHUB_TOKEN` (the workflow requests `contents: write`); no extra token is needed. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
 
 ## Artifacts And Smoke Tests
 

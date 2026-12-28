@@ -5,6 +5,15 @@
   "private": true,
   "main": "dist/main/main.js",
   "author": "BartRuSec",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BartRuSec/lrd-chat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BartRuSec/lrd-chat/issues"
+  },
+  "homepage": "https://github.com/BartRuSec/lrd-chat#readme",
   "description": "LRD Chat — local AI chat app",
   "scripts": {
     "dev": "node scripts/dev.mjs",
