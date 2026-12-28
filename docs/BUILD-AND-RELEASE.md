@@ -30,7 +30,6 @@ Run `pnpm version:bump <patch|minor|major>`. It refuses to run on a dirty workin
 |---|---|
 | `MAC_SIGN_P12_BASE64`, `MAC_SIGN_P12_PASSWORD` | Optional self-signed macOS certificate (base64 `.p12` + its password); see `scripts/mac-sign.cjs` and `scripts/create-signing-cert.sh`. Keeps a stable app identity across releases. |
 | `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional Windows code-signing certificate. |
-| `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`, `NOTARY_TOKEN` | Optional Apple Developer ID signing and notarization. This project does not use them; they are supported by the workflow only for forks that have an Apple Developer account. |
 
 The publishing job uses the built-in `GITHUB_TOKEN` (the workflow requests `contents: write`); no extra token is needed. The local `package*` scripts set `CSC_IDENTITY_AUTO_DISCOVERY=false` so electron-builder doesn't try to auto-pick a signing identity from your login keychain (it otherwise scans and reports every certificate there, including expired ones from unrelated projects).
 
