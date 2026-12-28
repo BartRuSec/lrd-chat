@@ -20,3 +20,7 @@ CLAUDE.local.md
 # Local agent tooling
 .opencode/
 .claude/
+
+# Environment files
+.env
+.env.*
