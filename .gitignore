@@ -5,7 +5,7 @@ dist
 *.db-journal
 *.log
 release/
-test-results
+test-results/
 coverage/
 ctx/**
 
@@ -16,3 +16,7 @@ ctx/**
 .lrd-chat-signing/
 docs/local/
 CLAUDE.local.md
+
+# Local agent tooling
+.opencode/
+.claude/
