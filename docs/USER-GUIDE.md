@@ -150,7 +150,7 @@ When you switch sessions during AI generation:
 
 Click the **gear icon** (⚙) in the top navigation bar — next to the model selector — to open the Settings dialog. Close it with the **X** button, the **Escape** key, or by clicking outside.
 
-The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Attachments**, **Connection** (API endpoint, API type, API key, response timeout, Test connection), **Generation** (system prompt, temperature, max tokens, context window), and **Appearance** (color skin). Each field carries its own label inside its card.
+The Settings dialog is organized into bordered **section cards**: **MCP Servers** (top), **Attachments**, **Connection** (API endpoint, API type, API key — a secret, or tick **Expression** for `${env:NAME}` / `${file:/path}` read at every use — response timeout, Test connection), **Generation** (system prompt, temperature, max tokens, context window), and **Appearance** (color skin). Each field carries its own label inside its card.
 
 ### Configuration Options
 
@@ -254,7 +254,7 @@ Click **Add Server**. Enter a **Name** (required, 1–64 characters) and choose 
 | **stdio (command)** | A command line — an executable plus flags | `node /path/to/server.js --flag value` |
 | **stdio env vars** | Optional environment variables applied to the spawned process (server values win) | added via **Add variable** |
 | **http(s)** | A server URL (and optionally request headers) | `https://mcp.example.com/sse` |
-| **http(s) API key** | A per-server API key, sent as `Authorization: Bearer <key>` on every request | a hidden password field |
+| **http(s) API key** | A per-server API key, sent as `Authorization: Bearer <key>` on every request | a hidden password field, or tick **Expression** and enter `${env:NAME}` / `${file:/path}` |
 | **Tool call limit** | How many tool calls this server may run per chat turn — `0` = unlimited, default `8`, no maximum | `0` |
 
 Click **Add**. The server connects in the background; its status dot updates to green (connected) or red (error). Enabled servers **auto-connect on startup**.

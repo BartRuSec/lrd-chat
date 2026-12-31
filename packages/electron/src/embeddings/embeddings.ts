@@ -1,5 +1,6 @@
 import { defineEvents } from '@lrd-chat/shared/ipc';
 import type { EmbeddingsConfig, LocalEmbeddingModelStatus } from '../types.js';
+import { resolveApiKey } from '../secrets/secrets.js';
 import { embedTexts as embedTextsApi } from './embeddings.api.js';
 import { embedTextsLocal, isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTimeoutError } from './embeddings.local.js';
 import { LOCAL_EMBEDDING_DTYPE, LOCAL_EMBEDDING_MODELS } from '@lrd-chat/shared/constants';
@@ -42,8 +43,13 @@ export const resolveEmbeddings = (config: EmbeddingsConfig): ResolvedEmbeddings 
   }
   const model = config.embeddingsModel?.trim();
   if (config.apiType !== 'openai' || !model || !config.apiEndpoint) return null;
-  const { apiEndpoint, apiKey } = config;
-  return { key: `api:${model}`, embed: (texts) => embedTextsApi(texts, { apiEndpoint, apiKey, model }) };
+  const { apiEndpoint, apiKey, apiKeyExpression } = config;
+  return {
+    key: `api:${model}`,
+    // The key is resolved per call (an expression may point at a rotating file).
+    embed: async (texts) =>
+      embedTextsApi(texts, { apiEndpoint, apiKey: await resolveApiKey({ apiKey, apiKeyExpression }), model }),
+  };
 };
 
 export { isModelDownloaded, requestDownload, deleteModel, shutdown, EmbeddingsTimeoutError };

@@ -9,7 +9,7 @@ import { useChatStore } from '../../stores/chatStore';
 import { useCategories } from '../../hooks/useCategories';
 import { eventsChannel } from '../../utils/eventsChannel';
 import type { EndpointCheckResult, ApiType, EmbeddingsProvider, SettingsSnapshot } from '../../types';
-import { normalizeEndpoint, formatEndpointError } from '../../utils/endpoint';
+import { normalizeEndpoint, formatEndpointError, describeCheckFailure } from '../../utils/endpoint';
 import { validateAllSettings } from '../../utils/settingsValidation';
 import type { FieldErrors } from '../../utils/settingsValidation';
 import {
@@ -74,6 +74,7 @@ const SettingsPanelBody: React.FC<{
   const {
     apiEndpoint,
     apiKey,
+    apiKeyExpression,
     systemPrompt,
     temperature,
     maxTokens,
@@ -114,6 +115,8 @@ const SettingsPanelBody: React.FC<{
     setLastStoreApiKey(apiKey);
     setLocalApiKey(apiKey || '');
   }
+  // The explicit Expression alternative (`${env:…}` / `${file:…}`) — never derived from the literal key.
+  const [localApiKeyExpression, setLocalApiKeyExpression] = useState(apiKeyExpression || '');
   const [localEmbeddingsModel, setLocalEmbeddingsModel] = useState(embeddingsModel ?? '');
   const [localSystemPrompt, setLocalSystemPrompt] = useState(systemPrompt);
   // Both token fields are held as strings so the user can clear them entirely
@@ -189,12 +192,12 @@ const SettingsPanelBody: React.FC<{
     setIsTesting(true);
     const endpoint = normalizeEndpoint(localEndpoint);
     try {
-      const result = await eventsChannel().testConnection(endpoint, localApiKey, apiType);
+      const result = await eventsChannel().testConnection(endpoint, localApiKey, apiType, localApiKeyExpression.trim());
       setLastCheck(result);
       if (result.ok) {
         openSnackbar('Connected.', 'success');
       } else {
-        const message = result.errorKind ? formatEndpointError(result.errorKind) : 'Could not connect to the AI endpoint.';
+        const message = describeCheckFailure(result) ?? 'Could not connect to the AI endpoint.';
         openSnackbar(message, 'error');
       }
     } catch {
@@ -223,7 +226,9 @@ const SettingsPanelBody: React.FC<{
     // The shell mounts this body only after the first settings response, so
     // the API key field always starts from the restored (possibly empty)
     // value — no separate "loaded" flag needed here.
-    await updateSetting('apiKey', localApiKey);
+    // Never write the literal in Expression mode (it isn't even loaded there), and skip no-op writes — each one touches the keychain.
+    if (!localApiKeyExpression.trim() && localApiKey !== (apiKey || '')) await updateSetting('apiKey', localApiKey);
+    await updateSetting('apiKeyExpression', localApiKeyExpression.trim());
     await updateSetting('embeddingsModel', localEmbeddingsModel.trim());
     await updateSetting('systemPrompt', localSystemPrompt);
     await updateSetting('maxTokens', Number(localMaxTokens));
@@ -276,6 +281,7 @@ const SettingsPanelBody: React.FC<{
     void resetSettings();
     setLocalEndpoint(DEFAULT_API_ENDPOINT);
     setLocalApiKey('');
+    setLocalApiKeyExpression('');
     setLocalEmbeddingsModel('');
     setLocalSystemPrompt(DEFAULT_SYSTEM_PROMPT);
     setLocalMaxTokens('4096');
@@ -313,6 +319,10 @@ const SettingsPanelBody: React.FC<{
         onApiTypeChange={(t) => void handleApiTypeChange(t)}
         localApiKey={localApiKey}
         onApiKeyChange={setLocalApiKey}
+        localApiKeyExpression={localApiKeyExpression}
+        onApiKeyExpressionChange={setLocalApiKeyExpression}
+        apiKeyDefaultExpression={!apiKey}
+        onApiKeyExpressionCleared={() => void updateSetting('apiKeyExpression', '')}
         onApiKeyBlur={handleSaveOnBlur}
         localFirstChunkTimeout={localFirstChunkTimeout}
         onFirstChunkTimeoutChange={(v) => setLocalFirstChunkTimeout(toDigits(v))}

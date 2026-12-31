@@ -23,6 +23,10 @@
       "types": "./src/mcpConfigJson.ts",
       "default": "./src/mcpConfigJson.ts"
     },
+    "./secretExpression": {
+      "types": "./src/secretExpression.ts",
+      "default": "./src/secretExpression.ts"
+    },
     "./mcpValidation": {
       "types": "./src/mcpValidation.ts",
       "default": "./src/mcpValidation.ts"

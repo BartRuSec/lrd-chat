@@ -48,6 +48,7 @@ const {
   toSnapshot,
   SETTINGS_EVENTS,
   onConnectionSettingsChanged,
+  touchSecureStorage,
 } = await import('./settings.js');
 
 // The channel wrappers trigger a background re-probe through a module hook on
@@ -87,6 +88,16 @@ describe('settings (main-process owner)', () => {
       expect(result.apiKey).toBe('secret');
     });
 
+    it('fresh install (no apikey.enc): startup + reads never touch safeStorage / the keychain', () => {
+      mockSafeStorage.isEncryptionAvailable.mockClear();
+      mockSafeStorage.decryptString.mockClear();
+      touchSecureStorage();
+      getSettings();
+      updateSettings({ apiKey: '' });
+      expect(mockSafeStorage.isEncryptionAvailable).not.toHaveBeenCalled();
+      expect(mockSafeStorage.decryptString).not.toHaveBeenCalled();
+    });
+
     it('apiKey is undefined when no key file exists (never null)', () => {
       expect(getSettings().apiKey).toBeUndefined();
     });
@@ -112,6 +123,43 @@ describe('settings (main-process owner)', () => {
       expect(fs.readFileSync(apiKeyFile()).toString()).toBe('enc:secret');
       expect(state.settings['apiKey']).toBeUndefined();
       expect(getSettings().apiKey).toBe('secret');
+    });
+
+    it('persists apiKeyExpression as plain settings.json text and leaves apiKey untouched', () => {
+      updateSettings({ apiKey: 'secret' });
+      updateSettings({ apiKeyExpression: '${file:~/.keys/openai}' });
+      expect(state.settings['apiKeyExpression']).toBe('${file:~/.keys/openai}');
+      const result = getSettings();
+      // Raw for the renderer — the expression is never resolved here; the literal stays on disk, undecrypted.
+      expect(result.apiKeyExpression).toBe('${file:~/.keys/openai}');
+      expect(result.apiKey).toBeUndefined();
+      expect(fs.readFileSync(apiKeyFile()).toString()).toBe('enc:secret');
+    });
+
+    it('in Expression mode the keychain is not touched; Secret mode reads the literal again', () => {
+      fs.writeFileSync(apiKeyFile(), Buffer.from('enc:secret'));
+      updateSettings({ apiKeyExpression: '${env:X}' });
+      mockSafeStorage.decryptString.mockClear();
+      expect(getSettings().apiKey).toBeUndefined();
+      expect(mockSafeStorage.decryptString).not.toHaveBeenCalled();
+      updateSettings({ apiKeyExpression: '' });
+      expect(getSettings().apiKey).toBe('secret');
+    });
+
+    it('clearing apiKeyExpression with an empty string is allowed', () => {
+      updateSettings({ apiKeyExpression: '${env:X}' });
+      expect(updateSettings({ apiKeyExpression: '' }).apiKeyExpression).toBe('');
+    });
+
+    it('rejects an apiKeyExpression that is not exactly one expression', () => {
+      expect(() => updateSettings({ apiKeyExpression: 'sk-literal' })).toThrow('Invalid apiKeyExpression');
+      expect(() => updateSettings({ apiKeyExpression: 'Bearer ${env:X}' })).toThrow('Invalid apiKeyExpression');
+      expect(() => updateSettings({ apiKeyExpression: 5 as unknown as string })).toThrow('Invalid apiKeyExpression');
+    });
+
+    it('a literal apiKey that looks like an expression is stored and returned verbatim', () => {
+      updateSettings({ apiKey: '${env:HOME}' });
+      expect(getSettings().apiKey).toBe('${env:HOME}');
     });
 
     it('clearing apiKey removes the key file', () => {

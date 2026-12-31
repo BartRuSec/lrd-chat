@@ -1,4 +1,5 @@
 import { MCP_DEFAULT_TOOL_CALLS_PER_TURN } from './constants.js';
+import { parseExpression } from './secretExpression.js';
 
 export type McpTransportType = 'stdio' | 'http';
 
@@ -20,6 +21,8 @@ export interface ParsedMcpServerConfig {
   headers?: Record<string, string>;
   env?: Record<string, string>;
   apiKey?: string;
+  /** http: `${env:NAME}` / `${file:path}` — a separate field, never inferred from `apiKey`. */
+  apiKeyExpression?: string;
   allowAttachments?: boolean;
   maxToolCalls?: number;
   /** Connection timeout override, in milliseconds. Undefined → the global `MCP_CONNECT_TIMEOUT` default. */
@@ -153,6 +156,12 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
   if (body.apiKey !== undefined && typeof body.apiKey !== 'string') {
     return err('"apiKey" must be a string.');
   }
+  if (body.apiKeyExpression !== undefined && typeof body.apiKeyExpression !== 'string') {
+    return err('"apiKeyExpression" must be a string.');
+  }
+  if (typeof body.apiKeyExpression === 'string' && body.apiKeyExpression && 'error' in parseExpression(body.apiKeyExpression)) {
+    return err('"apiKeyExpression" must be ${env:NAME} or ${file:/path}.');
+  }
   if (body.allowAttachments !== undefined && typeof body.allowAttachments !== 'boolean') {
     return err('"allowAttachments" must be a boolean.');
   }
@@ -194,6 +203,7 @@ const parseServerBody = (body: JsonObject, name: string | undefined): McpConfigP
     ...(isStringRecord(body.headers) ? { headers: body.headers } : {}),
     ...(isStringRecord(body.env) ? { env: body.env } : {}),
     ...(typeof body.apiKey === 'string' ? { apiKey: body.apiKey } : {}),
+    ...(typeof body.apiKeyExpression === 'string' && body.apiKeyExpression ? { apiKeyExpression: body.apiKeyExpression } : {}),
     ...(typeof body.allowAttachments === 'boolean' ? { allowAttachments: body.allowAttachments } : {}),
     ...(typeof body.maxToolCalls === 'number' ? { maxToolCalls: body.maxToolCalls } : {}),
     ...(typeof body.timeout === 'number' ? { timeout: body.timeout } : {}),
@@ -222,6 +232,7 @@ export const serializeMcpServerConfig = (server: ParsedMcpServerConfig): Record<
     if (server.url !== undefined) out.url = server.url;
     if (server.headers !== undefined && Object.keys(server.headers).length > 0) out.headers = server.headers;
     if (server.apiKey) out.apiKey = server.apiKey;
+    if (server.apiKeyExpression) out.apiKeyExpression = server.apiKeyExpression;
     if (server.tlsTrust === 'pinned') {
       out.tlsTrust = 'pinned';
       if (server.pinnedKeySha256) out.pinnedKeySha256 = server.pinnedKeySha256;

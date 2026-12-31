@@ -19,6 +19,7 @@ const baselineChannel = {
   mcpStatus: async () => [],
   mcpAdd: mockMcpAdd,
   mcpUpdate: mockMcpUpdate,
+  checkApiKeyExpression: async () => ({ ok: true }),
 };
 
 const editServer: McpServerView = {
@@ -545,6 +546,23 @@ describe('McpServerForm', () => {
         apiKey: 'sk-123',
         maxToolCalls: 8,
       } satisfies NewMcpServerInput);
+    });
+
+    it('Expression mode submits apiKeyExpression separately and keeps the literal apiKey', async () => {
+      await renderForm();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Beta' } });
+      selectType('http(s)');
+      fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'http://beta:9000/mcp' } });
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-literal' } });
+      fireEvent.click(screen.getByRole('checkbox', { name: 'API key expression' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'API key expression' }), { target: { value: '${env:BETA_KEY}' } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      await waitFor(() => expect(mockMcpAdd).toHaveBeenCalledTimes(1));
+      const [input] = mockMcpAdd.mock.calls[0] as [NewMcpServerInput];
+      expect(input.apiKey).toBe('sk-literal');
+      expect(input.apiKeyExpression).toBe('${env:BETA_KEY}');
     });
 
     it('an empty (whitespace) apiKey is trimmed away from the input', async () => {

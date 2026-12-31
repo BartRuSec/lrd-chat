@@ -2,6 +2,7 @@ import { DEFAULT_CONTEXT_TOKENS, computeInputBudget, estimateTokens } from '@lrd
 import type { ChatMessage, Message } from '../types.js';
 import { generateCompletion, getModels } from '../ai/ai.js';
 import { getSettings } from '../settings/settings.js';
+import { resolveApiKey } from '../secrets/secrets.js';
 import { createLogger } from '../logging/logging.js';
 
 const log = createLogger('sessions');
@@ -144,7 +145,7 @@ export const generateSessionTitle = async (params: {
       mode === 'full' ? await fullTranscriptBudget() : INITIAL_TRANSCRIPT_TOKENS,
     );
     // Connection/model settings are main-process-owned — read them here.
-    const { apiEndpoint, selectedModel: model, systemPrompt, temperature, maxTokens, apiKey, apiType } = getSettings();
+    const { apiEndpoint, selectedModel: model, systemPrompt, temperature, maxTokens, apiKey, apiKeyExpression, apiType } = getSettings();
 
     const titleMessages: ChatMessage[] = [];
     if (systemPrompt) {
@@ -161,7 +162,7 @@ export const generateSessionTitle = async (params: {
       messages: titleMessages,
       apiEndpoint,
       model,
-      apiKey,
+      apiKey: await resolveApiKey({ apiKey, apiKeyExpression }),
       apiType,
       temperature: temperature ?? 0.3,
       maxTokens,

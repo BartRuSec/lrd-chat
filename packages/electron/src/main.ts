@@ -9,7 +9,7 @@ import { registerAllHandlers } from './ipc/ipc.registry.js';
 import { createBrowserWindowNotifier, registerConcreteNotifier } from './notify/notify.js';
 import { refreshConnectionState } from './ai/ai.js';
 import { settleAllTurns } from './turns/turns.js';
-import { loadApiKey, onConnectionSettingsChanged } from './settings/settings.js';
+import { touchSecureStorage, onConnectionSettingsChanged } from './settings/settings.js';
 import { closeDb } from './db/db.js';
 import { getAllMcpServers } from './mcp/mcp.data.js';
 import { recoverInterruptedGenerations } from './messages/messages.js';
@@ -269,13 +269,13 @@ app.disableHardwareAcceleration();
 installCrashHandlers();
 
 app.whenReady().then(() => {
-  // Touch secure storage FIRST. On macOS the first `safeStorage` read can
+  // Touch secure storage FIRST (only when the key is a stored secret — in Expression mode the keychain is never used). On macOS the first `safeStorage` read can
   // raise a keychain access dialog (always after the app's code signature
   // changed) and blocks the main process until it is answered. Anything
   // time-bounded must start after that, or its timer burns while the dialog
   // is open: the login-shell load below hit its 5 s limit that way, and MCP
   // stdio servers were then spawned without the user's PATH.
-  loadApiKey();
+  touchSecureStorage();
 
   // Pull the user's login-shell environment (PATH, JAVA_HOME, …) into
   // `process.env` — a Dock/Finder-launched app starts with a minimal one.

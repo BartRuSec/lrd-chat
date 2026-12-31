@@ -17,6 +17,7 @@ import {
 import type { McpServerStatus, McpServerView, McpTlsTrust, McpTransportType, NewMcpServerInput } from '../../types';
 import { useMcp } from '../../hooks/useMcp';
 import { validateMcpServerInput } from '@lrd-chat/shared/mcpValidation';
+import ApiKeyField from '../molecules/ApiKeyField';
 import KeyValueRows from '../molecules/KeyValueRows';
 import McpConnectionFields from '../molecules/McpConnectionFields';
 import McpJsonEditor from '../molecules/McpJsonEditor';
@@ -71,6 +72,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
   const [envRows, setEnvRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.env));
   const [headerRows, setHeaderRows] = useState<Array<{ key: string; value: string }>>(rowsFromRecord(server?.headers));
   const [apiKey, setApiKey] = useState(server?.apiKey ?? '');
+  const [apiKeyExpression, setApiKeyExpression] = useState(server?.apiKeyExpression ?? '');
   const [allowAttachments, setAllowAttachments] = useState(server?.allowAttachments !== false);
   // Per-server per-turn tool-call limit (0 = unlimited). String state; an
   // absent server value (add mode, or a pre-v8 row) prefills the default 8.
@@ -90,6 +92,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     headers?: string;
     maxToolCalls?: string;
     timeout?: string;
+    apiKeyExpression?: string;
   }>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -105,6 +108,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
     setEnvRows(rowsFromRecord(server?.env));
     setHeaderRows(rowsFromRecord(server?.headers));
     setApiKey(server?.apiKey ?? '');
+    setApiKeyExpression(server?.apiKeyExpression ?? '');
     setAllowAttachments(server?.allowAttachments !== false);
     setMaxToolCalls(String(server?.maxToolCalls ?? 8));
     setTimeoutInput(server?.timeout !== undefined ? String(server.timeout) : '');
@@ -163,6 +167,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       url: url.trim(),
       headers: Object.keys(filledHeaders).length > 0 ? filledHeaders : undefined,
       apiKey: apiKey.trim() || undefined,
+      apiKeyExpression: apiKeyExpression.trim() || undefined,
       allowAttachments,
       maxToolCalls: maxToolCallsValue,
       timeout: timeoutValue,
@@ -178,6 +183,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       setCommand(formatCommandLine(value.command ?? '', value.args));
       setUrl('');
       setApiKey('');
+      setApiKeyExpression('');
       setHeaderRows([]);
       setEnvRows(rowsFromRecord(value.env));
     } else {
@@ -185,6 +191,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
       setCommand('');
       setEnvRows([]);
       setApiKey(value.apiKey ?? '');
+      setApiKeyExpression(value.apiKeyExpression ?? '');
       setHeaderRows(rowsFromRecord(value.headers));
       setTlsTrust(value.tlsTrust ?? 'system');
       setPinnedKey(value.pinnedKeySha256);
@@ -262,6 +269,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
         headers: parsed.value.type === 'http' ? parsed.value.headers : undefined,
         env: parsed.value.type === 'stdio' ? parsed.value.env : undefined,
         apiKey: parsed.value.type === 'http' ? parsed.value.apiKey : undefined,
+        apiKeyExpression: parsed.value.type === 'http' ? parsed.value.apiKeyExpression : undefined,
         enabled,
         allowAttachments: parsed.value.allowAttachments,
         maxToolCalls: parsed.value.maxToolCalls,
@@ -355,6 +363,7 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
             ? Object.fromEntries(filledEnvRows.map((row) => [row.key, row.value]))
             : undefined,
         apiKey: type === 'http' ? apiKey.trim() || undefined : undefined,
+        apiKeyExpression: type === 'http' ? apiKeyExpression.trim() || undefined : undefined,
         allowAttachments,
         maxToolCalls: limitValue,
         timeout: timeoutValue,
@@ -459,13 +468,15 @@ const McpServerForm: React.FC<McpServerFormProps> = ({ onClose, server }) => {
 
               {type === 'http' && (
                 <>
-                  <TextField
+                  <ApiKeyField
+                    id="mcp-api-key"
                     label="API key"
-                    type="password"
-                    autoComplete="off"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    helperText='Sent as Authorization: Bearer <key> on every request.'
+                    secret={apiKey}
+                    onSecretChange={setApiKey}
+                    expression={apiKeyExpression}
+                    onExpressionChange={setApiKeyExpression}
+                    expressionError={errors.apiKeyExpression}
+                    secretHelperText="Sent as Authorization: Bearer <key> on every request."
                   />
                   <KeyValueRows
                     rows={headerRows}

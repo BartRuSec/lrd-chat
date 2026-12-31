@@ -131,7 +131,7 @@ vi.mock('./ai/ai.js', () => ({
 // calls `registerDebugSettingGetter` at module scope, which this suite's
 // `logging` mock does not provide).
 vi.mock('./settings/settings.js', () => ({
-  loadApiKey: mockLoadApiKey,
+  touchSecureStorage: mockLoadApiKey,
   onConnectionSettingsChanged: mockOnConnectionSettingsChanged,
 }));
 vi.mock('./db/db.js', () => ({ closeDb: mockCloseDb }));

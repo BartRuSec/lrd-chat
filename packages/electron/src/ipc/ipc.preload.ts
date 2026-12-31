@@ -159,8 +159,11 @@ const lrdChatApi = {
   // The main process reads its OWN apiEndpoint/apiKey/apiType from the
   // settings store (testConnection below is the one explicit-param call: it
   // probes unsaved draft values from the Settings panel).
-  testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType): Promise<EndpointCheckResult> =>
-    invoke('ai:testConnection', { apiEndpoint, apiKey, apiType }),
+  testConnection: (apiEndpoint: string, apiKey?: string, apiType?: ApiType, apiKeyExpression?: string): Promise<EndpointCheckResult> =>
+    invoke('ai:testConnection', { apiEndpoint, apiKey, apiKeyExpression, apiType }),
+  // Whether an `${env:…}` / `${file:…}` expression currently resolves — never returns the value.
+  checkApiKeyExpression: (expression: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
+    invoke('secrets:checkExpression', expression),
   // The main process's OWNED connection state (`{ status, models }`) — a
   // cheap cache read; `checkConnection` triggers a fresh probe and resolves
   // with the state once it settles.

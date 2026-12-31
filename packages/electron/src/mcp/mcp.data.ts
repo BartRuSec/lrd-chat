@@ -76,7 +76,7 @@ export const updateMcpServer = (id: string, input: NewMcpServerInput): McpServer
   const index = current.findIndex((s) => s.id === id);
   if (index === -1) return null;
   const updated = toStored(
-    { ...input, apiKey: input.apiKey || undefined, ...carriedPin(current[index], input) },
+    { ...input, apiKey: input.apiKey || undefined, apiKeyExpression: input.apiKeyExpression || undefined, ...carriedPin(current[index], input) },
     id,
     current[index].createdAt,
     Date.now(),

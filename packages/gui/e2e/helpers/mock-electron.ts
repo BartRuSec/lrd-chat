@@ -976,6 +976,11 @@ window.electron = {
     return this.mcpConnect(id);
   },
 
+  // ── API key expression check ──
+  checkApiKeyExpression() {
+    return Promise.resolve({ ok: true });
+  },
+
   // ── model list / connection probe ──
   testConnection(apiEndpoint, apiKey, apiType) {
     if (this.__testConnectionOk) {

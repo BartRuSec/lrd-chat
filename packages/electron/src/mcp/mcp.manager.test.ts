@@ -251,6 +251,36 @@ describe('McpManager', () => {
       );
     });
 
+    it('http: apiKeyExpression resolves at connect and wins over the literal apiKey', async () => {
+      process.env.LRD_TEST_MCP_KEY = 'from-env';
+      try {
+        await manager.connect(httpServer({ headers: undefined, apiKey: 'literal', apiKeyExpression: '${env:LRD_TEST_MCP_KEY}' }));
+      } finally {
+        delete process.env.LRD_TEST_MCP_KEY;
+      }
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL('https://mcp.example.com/sse'),
+        { requestInit: { headers: { Authorization: 'Bearer from-env' } } },
+      );
+    });
+
+    it('http: a literal apiKey that looks like an expression is sent verbatim', async () => {
+      await manager.connect(httpServer({ headers: undefined, apiKey: '${env:HOME}' }));
+      expect(StreamableHTTPClientTransport).toHaveBeenCalledWith(
+        new URL('https://mcp.example.com/sse'),
+        { requestInit: { headers: { Authorization: 'Bearer ${env:HOME}' } } },
+      );
+    });
+
+    it('http: an unresolvable apiKeyExpression → error status, no unauthenticated connect', async () => {
+      delete process.env.LRD_TEST_MISSING_KEY;
+      const callsBefore = vi.mocked(StreamableHTTPClientTransport).mock.calls.length;
+      const status = await manager.connect(httpServer({ headers: undefined, apiKeyExpression: '${env:LRD_TEST_MISSING_KEY}' }));
+      expect(status.status).toBe('error');
+      expect(status.error).toMatch(/Failed to resolve API key expression: environment variable LRD_TEST_MISSING_KEY is not set/);
+      expect(vi.mocked(StreamableHTTPClientTransport).mock.calls.length).toBe(callsBefore);
+    });
+
     it('http: system trust passes no custom fetch', async () => {
       await manager.connect(httpServer({ tlsTrust: 'system' }));
       const options = (vi.mocked(StreamableHTTPClientTransport).mock.calls.slice(-1)[0]?.[1] as unknown as Record<string, unknown>);

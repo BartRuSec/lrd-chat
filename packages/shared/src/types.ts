@@ -286,6 +286,8 @@ export interface McpServer {
   env?: Record<string, string>;
   /** http: API key — sent as `Authorization: Bearer <apiKey>` on every request. */
   apiKey?: string;
+  /** http: `${env:NAME}` / `${file:path}` — wins over `apiKey` when non-empty; resolved at connect. `apiKey` is never parsed. */
+  apiKeyExpression?: string;
   enabled: boolean;
   /**
    * Whether this server's tools may be used on attached files. Detection is

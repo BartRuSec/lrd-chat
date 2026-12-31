@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Box,
   TextField,
@@ -7,18 +7,15 @@ import {
   CircularProgress,
   FormControl,
   InputLabel,
-  InputAdornment,
-  IconButton,
   MenuItem,
   Select,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import Visibility from '@mui/icons-material/Visibility';
-import VisibilityOff from '@mui/icons-material/VisibilityOff';
 import type { ApiType, EndpointCheckResult } from '../../types';
-import { formatEndpointError } from '../../utils/endpoint';
+import { describeCheckFailure, formatEndpointError } from '../../utils/endpoint';
 import SettingsSection from '../atoms/SettingsSection';
 import InfoTooltip from '../atoms/InfoTooltip';
+import ApiKeyField from '../molecules/ApiKeyField';
 
 interface ConnectionSettingsSectionProps {
   localEndpoint: string;
@@ -28,6 +25,11 @@ interface ConnectionSettingsSectionProps {
   apiType: ApiType;
   onApiTypeChange: (apiType: ApiType) => void;
   localApiKey: string;
+  localApiKeyExpression: string;
+  onApiKeyExpressionChange: (value: string) => void;
+  onApiKeyExpressionCleared: () => void;
+  /** Start in Expression mode (no readable secret stored). */
+  apiKeyDefaultExpression?: boolean;
   onApiKeyChange: (value: string) => void;
   onApiKeyBlur: () => void;
   localFirstChunkTimeout: string;
@@ -51,6 +53,10 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   apiType,
   onApiTypeChange,
   localApiKey,
+  localApiKeyExpression,
+  onApiKeyExpressionChange,
+  onApiKeyExpressionCleared,
+  apiKeyDefaultExpression = false,
   onApiKeyChange,
   onApiKeyBlur,
   localFirstChunkTimeout,
@@ -60,10 +66,6 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
   onTest,
   lastCheck,
 }) => {
-  // Purely local UI state — masking is a display concern only, never
-  // persisted and never read outside this field.
-  const [showApiKey, setShowApiKey] = useState(false);
-
   return (
   <SettingsSection title="Connection">
     <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
@@ -99,41 +101,18 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
         <MenuItem value="anthropic">Anthropic</MenuItem>
       </Select>
     </FormControl>
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
-      <TextField
-        fullWidth
-        label="API Key"
-        id="api-key"
-        value={localApiKey}
-        onChange={(e) => onApiKeyChange(e.target.value)}
-        onBlur={() => onApiKeyBlur()}
-        variant="outlined"
-        size="small"
-        inputProps={{
-          type: showApiKey ? 'text' : 'password',
-          autoComplete: 'off',
-          spellCheck: false,
-        }}
-        InputProps={{
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton
-                aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-                onClick={() => setShowApiKey((prev) => !prev)}
-                edge="end"
-                size="small"
-              >
-                {showApiKey ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-              </IconButton>
-            </InputAdornment>
-          ),
-        }}
-        aria-describedby="api-key-help"
-      />
-      <Box sx={{ height: 40, display: 'flex', alignItems: 'center' }}>
-        <InfoTooltip title="Encrypted in your OS keychain; never shown or logged." />
-      </Box>
-    </Box>
+    <ApiKeyField
+      id="api-key"
+      label="API Key"
+      secret={localApiKey}
+      onSecretChange={onApiKeyChange}
+      expression={localApiKeyExpression}
+      onExpressionChange={onApiKeyExpressionChange}
+      onBlur={onApiKeyBlur}
+      onExpressionCleared={onApiKeyExpressionCleared}
+      defaultExpression={apiKeyDefaultExpression}
+      secretTooltip="Encrypted in your OS keychain; never shown or logged."
+    />
     <Box sx={{ display: 'flex', alignItems: 'flex-start', mb: 2 }}>
       <TextField
         fullWidth
@@ -164,7 +143,7 @@ const ConnectionSettingsSection: React.FC<ConnectionSettingsSectionProps> = ({
 
     {lastCheck && !lastCheck.ok && lastCheck.errorKind && (
       <Alert severity="error" sx={{ mb: 2 }} aria-live="polite">
-        {formatEndpointError(lastCheck.errorKind)}
+        {describeCheckFailure(lastCheck)}
       </Alert>
     )}
 
