@@ -282,7 +282,8 @@ describe('SettingsPanel', () => {
     // Awaiting the last write means every earlier one has landed too.
     await waitFor(() => expect(mockUpdateSetting).toHaveBeenCalledWith('maxTokens', 4096));
     expect(mockUpdateSetting).toHaveBeenCalledWith('apiEndpoint', DEFAULT_API_ENDPOINT);
-    expect(mockUpdateSetting).toHaveBeenCalledWith('apiKey', DEFAULT_API_ENDPOINT);
+    // An unchanged literal is not rewritten (each write touches the keychain).
+    expect(mockUpdateSetting).not.toHaveBeenCalledWith('apiKey', expect.anything());
     expect(mockUpdateSetting).toHaveBeenCalledWith('systemPrompt', 'You are a helpful assistant.');
   });
 
@@ -325,6 +326,10 @@ describe('SettingsPanel', () => {
     mockSettings.loaded = true;
     try {
       await renderSettled(<SettingsPanel />);
+      // No readable secret → Expression is the default (keychain untouched); Secret mode needs an explicit untick.
+      const expressionBox = screen.getByRole('checkbox', { name: 'API Key expression' });
+      expect(expressionBox).toBeChecked();
+      fireEvent.click(expressionBox);
       const apiKeyInput = document.getElementById('api-key') as HTMLInputElement;
       fireEvent.change(apiKeyInput, { target: { value: 'sk-new' } });
       fireEvent.blur(apiKeyInput);

@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   temperature: 0.7,
   maxTokens: 4096,
   selectedModel: '',
+  apiKeyExpression: '',
   apiType: DEFAULT_API_TYPE,
   firstChunkTimeoutSeconds: DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS,
   exposeAttachmentPaths: true,

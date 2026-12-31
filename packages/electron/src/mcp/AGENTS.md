@@ -35,6 +35,10 @@ workspace-hygiene helpers the agentic loop and the attachment pipeline need.
   (`isServerInputObject` — F3.4) before the field-level `validateMcpServerInput` runs.
   Server-returning handlers (`listServers`/`addServer`/`updateServer`/`importServers`) return
   `McpServerView` (= the full `McpServer`, `apiKey` included — it is edited like any other field).
+  HTTP servers also carry `apiKeyExpression` (`${env:NAME}` / `${file:path}`, plain text, wins over `apiKey`,
+  resolved by `secrets/`'s `resolveApiKey` inside `buildHttpHeaders` on every connect; a resolution failure
+  surfaces as the server's `error` status). `apiKey` is never parsed. JSON import/export carries it as its own
+  `apiKeyExpression` key — never inferred from `apiKey`; `validateMcpServerInput` rejects a malformed one.
   `exportServersJson()` runs `serializeAllServersJson` in the main process.
 - `MCP_EVENTS` — this module's own IPC channel/handler pairs, registered by `ipc/ipc.registry.ts`.
 

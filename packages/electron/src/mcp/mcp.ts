@@ -255,6 +255,7 @@ export const importServers = (contents: string): McpServerView[] => {
       headers: config.headers,
       env: config.env,
       apiKey: config.apiKey,
+      apiKeyExpression: config.apiKeyExpression,
       enabled: true,
       allowAttachments: config.allowAttachments,
       maxToolCalls: config.maxToolCalls,

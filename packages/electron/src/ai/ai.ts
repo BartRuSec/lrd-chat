@@ -10,6 +10,7 @@ import type { StreamEmit, ActiveTurn } from './ai.types.js';
 import { toModelMessages, buildLanguageModel, buildReasoningProviderOptions } from './ai.request.js';
 import { getModels, testConnection } from './ai.probes.js';
 import { getSettings } from '../settings/settings.js';
+import { resolveApiKey } from '../secrets/secrets.js';
 import { getConnectionState, checkConnection, refreshConnectionState } from './ai.connection.js';
 import { createLogger } from '../logging/logging.js';
 
@@ -65,7 +66,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
   const { sessionId, turnId, messages, reasoningEnabled } = params;
   // Connection/generation settings are main-process-owned — read them from
   // the settings store here, not per-call from the renderer.
-  const { apiEndpoint, temperature, maxTokens, selectedModel: model, apiKey, apiType, firstChunkTimeoutSeconds } = getSettings();
+  const { apiEndpoint, temperature, maxTokens, selectedModel: model, apiKey, apiKeyExpression, apiType, firstChunkTimeoutSeconds } = getSettings();
   const firstChunkSeconds = firstChunkTimeoutSeconds ?? DEFAULT_FIRST_CHUNK_TIMEOUT_SECONDS;
   // Type guard: a missing/legacy value defaults to openai (backward compat).
   const type: ApiType = apiType || DEFAULT_API_TYPE;
@@ -113,7 +114,7 @@ export const runStreamTurn = async (params: StreamTurnParams, send: (envelope: S
     // before this budget is ever reached.
     const roundBudget = computeTurnRoundBudget(mcpManager.getToolCallLimits());
 
-    const languageModel = buildLanguageModel(type, apiEndpoint, apiKey, model);
+    const languageModel = buildLanguageModel(type, apiEndpoint, await resolveApiKey({ apiKey, apiKeyExpression }), model);
 
     let reasoningStarted = false;
     let contentStarted = false;

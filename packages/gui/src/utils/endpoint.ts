@@ -17,6 +17,14 @@ export { isValidUrlFormat } from '@lrd-chat/shared/endpoint';
 export const normalizeEndpoint = (raw: string): string => (raw || '').replace(/\/+$/, '');
 
 /**
+ * The text for a failed connection check. Only an `auth-required` result carries a
+ * main-process `message` (an unresolvable API key expression — variable name / path,
+ * never a value); every other kind is formatted from its `errorKind` alone.
+ */
+export const describeCheckFailure = (result: { errorKind?: EndpointErrorKind; message?: string }): string | undefined =>
+  result.errorKind === 'auth-required' && result.message ? result.message : result.errorKind ? formatEndpointError(result.errorKind) : undefined;
+
+/**
  * Format a RECEIVED errorKind into a human string (display-only). Never
  * performs HTTP/status categorization. The output must never contain the API
  * key — there is no placeholder for it anywhere below (NF6 credential safety).

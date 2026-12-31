@@ -142,3 +142,20 @@ describe('disabledTools', () => {
     expect(validateMcpServerInput({ ...base, disabledTools: [1 as unknown as string] }).errors.disabledTools).toBeDefined();
   });
 });
+
+describe('validateMcpServerInput — apiKeyExpression', () => {
+  const http = { name: 'Web', type: 'http' as const, url: 'https://x.example/mcp' };
+
+  it('accepts ${env:…} and ${file:…}; empty/undefined is fine', () => {
+    expect(validateMcpServerInput({ ...http, apiKeyExpression: '${env:KEY}' }).valid).toBe(true);
+    expect(validateMcpServerInput({ ...http, apiKeyExpression: '${file:~/k}' }).valid).toBe(true);
+    expect(validateMcpServerInput({ ...http, apiKeyExpression: '' }).valid).toBe(true);
+    expect(validateMcpServerInput(http).valid).toBe(true);
+  });
+
+  it('rejects anything that is not exactly one expression', () => {
+    const r = validateMcpServerInput({ ...http, apiKeyExpression: 'sk-literal' });
+    expect(r.valid).toBe(false);
+    expect(r.errors.apiKeyExpression).toMatch(/\$\{env:NAME\}/);
+  });
+});

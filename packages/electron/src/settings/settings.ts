@@ -1,4 +1,5 @@
 import { defineEvents } from '@lrd-chat/shared/ipc';
+import { parseExpression } from '@lrd-chat/shared/secretExpression';
 import { MAX_FIRST_CHUNK_TIMEOUT_SECONDS } from '@lrd-chat/shared/constants';
 import { safeStorage } from 'electron';
 import * as fs from 'fs';
@@ -85,6 +86,12 @@ export function loadApiKey(): string | null {
   }
 }
 
+/** Startup keychain touch (see `main.ts`): a no-op in Expression mode, where the encrypted key is never read. */
+export const touchSecureStorage = (): void => {
+  if (readSettings().apiKeyExpression?.trim()) return;
+  loadApiKey();
+};
+
 export function saveApiKey(apiKey: string | undefined): void {
   const key = apiKey ?? '';
   const apiKeyFile = getApiKeyFile();
@@ -119,6 +126,7 @@ const SETTING_KEYS: ReadonlyArray<keyof AppSettings> = [
   'reasoningControlEnabled',
   'reasoningEnabled',
   'apiKey',
+  'apiKeyExpression',
   'embeddingsProvider',
   'localEmbeddingsModelId',
   'embeddingsModel',
@@ -231,15 +239,29 @@ const validateSettingsWrite = (partial: Partial<AppSettings>): void => {
           throw new Error('Invalid apiKey: must be a string');
         }
         break;
+      case 'apiKeyExpression':
+        if (typeof value !== 'string') {
+          throw new Error('Invalid apiKeyExpression: must be a string');
+        }
+        if (value.trim() && 'error' in parseExpression(value)) {
+          throw new Error('Invalid apiKeyExpression: must be ${env:NAME} or ${file:/path}');
+        }
+        break;
     }
   }
 };
 
-/** The full settings with the decrypted API key merged in (plaintext, in memory only — same guarantee as before: encrypted at rest, never in `settings.json`). */
-export const getSettings = (): AppSettings => ({
-  ...readSettings(),
-  apiKey: loadApiKey() ?? undefined,
-});
+/**
+ * The full settings with the decrypted API key merged in (plaintext, in memory
+ * only — encrypted at rest, never in `settings.json`). In Expression mode
+ * (`apiKeyExpression` non-empty) the key is NOT decrypted at all, so the OS
+ * keychain is never touched; the literal is read again only once the user
+ * switches back to Secret mode.
+ */
+export const getSettings = (): AppSettings => {
+  const stored = readSettings();
+  return { ...stored, apiKey: stored.apiKeyExpression?.trim() ? undefined : (loadApiKey() ?? undefined) };
+};
 
 /**
  * Merges a renderer partial over the stored settings. Known keys only
@@ -278,6 +300,7 @@ export const getEmbeddingsConfig = (): EmbeddingsConfig => {
     embeddingsModel: s.embeddingsModel,
     apiEndpoint: s.apiEndpoint,
     apiKey: s.apiKey,
+    apiKeyExpression: s.apiKeyExpression,
     apiType: s.apiType,
     matchThreshold: s.embeddingsMatchThreshold,
     matchMargin: s.embeddingsMatchMargin,
@@ -310,7 +333,7 @@ export const toSnapshot = (settings: AppSettings): SettingsSnapshot => {
 // to any of them invalidates the main process's cached connection state, so
 // the channel wrappers re-probe in the background (the check broadcasts
 // `models` when it settles).
-const CONNECTION_RELEVANT_KEYS: ReadonlyArray<keyof AppSettings> = ['apiEndpoint', 'apiKey', 'apiType'];
+const CONNECTION_RELEVANT_KEYS: ReadonlyArray<keyof AppSettings> = ['apiEndpoint', 'apiKey', 'apiKeyExpression', 'apiType'];
 
 const connectionSettingsChanged = (before: AppSettings, after: AppSettings): boolean =>
   CONNECTION_RELEVANT_KEYS.some((key) => before[key] !== after[key]);

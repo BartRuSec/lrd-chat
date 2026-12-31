@@ -60,6 +60,8 @@ export interface EmbeddingsConfig {
   /** 'api' mode: reused from the chat connection. */
   apiEndpoint?: string;
   apiKey?: string;
+  /** Wins over `apiKey` when non-empty — resolved lazily by `embeddings/` at embed time. */
+  apiKeyExpression?: string;
   apiType?: ApiType;
   /** Overrides `EMBEDDING_MATCH_FLOOR` for `pickBestCategory` — unset uses the default. */
   matchThreshold?: number;

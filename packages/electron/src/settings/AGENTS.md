@@ -35,6 +35,13 @@ persistence).
   the real listener exactly once at startup, before `registerAllHandlers()`,
   wiring it to `ai/ai.js`'s `refreshConnectionState()`. This hook is how the
   old settings→ai import edge was removed — see "Cross-module dependencies".
+- `apiKeyExpression` (setting) — explicit `${env:NAME}` / `${file:path}` alternative
+  to the literal `apiKey`; plain text in `settings.json` (a pointer, not a secret),
+  validated with `parseExpression` (empty string clears it; anything else must be
+  one whole expression). `getSettings()` returns it RAW, and in Expression mode does NOT decrypt `apiKey` at all (no keychain access; the literal stays in `apikey.enc` and is read again once Expression is unticked) —
+  resolution is the `secrets/` module's job, done by main-process consumers at use
+  time (see `secrets/AGENTS.md`); the renderer never gets a resolved value. It is
+  connection-relevant (re-probe on change) and part of `EmbeddingsConfig`.
 - `getEmbeddingsConfig(): EmbeddingsConfig` — maps `AppSettings` onto the
   existing `EmbeddingsConfig` (`embeddingsMatchThreshold` → `matchThreshold`,
   `embeddingsMatchMargin` → `matchMargin`) so `embeddings/` needs no change.

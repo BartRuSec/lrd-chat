@@ -96,11 +96,13 @@ export interface IpcInvokeMap {
   'settings:reset': { args: []; result: SettingsSnapshot };
   // ai
   'ai:testConnection': {
-    args: [params: { apiEndpoint: string; apiKey?: string; apiType?: ApiType }];
+    args: [params: { apiEndpoint: string; apiKey?: string; apiKeyExpression?: string; apiType?: ApiType }];
     result: EndpointCheckResult;
   };
   'ai:connectionState': { args: []; result: ConnectionState };
   'ai:checkConnection': { args: []; result: ConnectionState };
+  // secrets
+  'secrets:checkExpression': { args: [expression: string]; result: { ok: true } | { ok: false; reason: string } };
   // mcp
   'mcp:list': { args: []; result: McpServerView[] };
   'mcp:add': { args: [input: NewMcpServerInput]; result: McpServerView };

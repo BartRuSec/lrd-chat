@@ -363,3 +363,27 @@ describe('disabledTools', () => {
     expect(parse({ type: 'stdio', command: 'node a.js', disabledTools: [1] }).ok).toBe(false);
   });
 });
+
+describe('apiKeyExpression', () => {
+  it('round-trips as a separate field next to apiKey', () => {
+    const cfg: ParsedMcpServerConfig = { type: 'http', url: 'https://x', apiKey: 'sk-1', apiKeyExpression: '${env:KEY}' };
+    expect(serializeMcpServerConfig(cfg)).toMatchObject({ apiKey: 'sk-1', apiKeyExpression: '${env:KEY}' });
+    expect(ok(serializeSingleServerJson(cfg))).toMatchObject({ apiKey: 'sk-1', apiKeyExpression: '${env:KEY}' });
+  });
+
+  it('never infers an expression from a literal apiKey', () => {
+    const parsed = ok('{ "url": "https://x", "apiKey": "${env:KEY}" }');
+    expect(parsed.apiKey).toBe('${env:KEY}');
+    expect(parsed.apiKeyExpression).toBeUndefined();
+  });
+
+  it('rejects a malformed apiKeyExpression and a non-string one', () => {
+    expect(parseMcpServerConfigJson('{ "url": "https://x", "apiKeyExpression": "literal" }').ok).toBe(false);
+    expect(parseMcpServerConfigJson('{ "url": "https://x", "apiKeyExpression": 5 }').ok).toBe(false);
+  });
+
+  it('is exported in the all-servers document', () => {
+    const doc = serializeAllServersJson([{ name: 'A', type: 'http', url: 'https://x', apiKeyExpression: '${file:/k}' }]);
+    expect(JSON.parse(doc).mcpServers.A.apiKeyExpression).toBe('${file:/k}');
+  });
+});

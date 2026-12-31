@@ -13,6 +13,9 @@ const makeProps = () => ({
   localApiKey: 'key',
   onApiKeyChange: vi.fn(),
   onApiKeyBlur: vi.fn(),
+  localApiKeyExpression: '',
+  onApiKeyExpressionChange: vi.fn(),
+  onApiKeyExpressionCleared: vi.fn(),
   localFirstChunkTimeout: '300',
   onFirstChunkTimeoutChange: vi.fn(),
   onFirstChunkTimeoutBlur: vi.fn(),
@@ -81,5 +84,19 @@ describe('ConnectionSettingsSection', () => {
       />,
     );
     expect(screen.getByRole('alert')).toBeInTheDocument();
+  });
+
+  it('shows the Expression checkbox and switches the key field to an expression input', () => {
+    const props = { ...makeProps(), localApiKeyExpression: '${env:OPENAI_API_KEY}' };
+    render(<ConnectionSettingsSection {...props} />);
+    expect(screen.getByRole('checkbox', { name: 'API Key expression' })).toBeChecked();
+    expect(screen.queryByLabelText('API Key')).toBeNull();
+    fireEvent.change(screen.getByDisplayValue('${env:OPENAI_API_KEY}'), { target: { value: '${env:X}' } });
+    expect(props.onApiKeyExpressionChange).toHaveBeenCalledWith('${env:X}');
+  });
+
+  it('prefers the main-process message in the failed-check alert', () => {
+    render(<ConnectionSettingsSection {...makeProps()} lastCheck={{ ok: false, errorKind: 'auth-required', message: 'Failed to resolve API key expression: file not found: /k' }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('file not found: /k');
   });
 });

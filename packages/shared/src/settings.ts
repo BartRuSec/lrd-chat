@@ -42,6 +42,13 @@ export interface AppSettings {
    */
   apiKey?: string;
   /**
+   * Explicit alternative to `apiKey`: `${env:NAME}` or `${file:path}`, read in
+   * the main process at each use. When non-empty it wins over `apiKey` (which
+   * is left untouched so the user can switch back). Not a secret — plain text
+   * in `settings.json`. `apiKey` itself is NEVER parsed as an expression.
+   */
+  apiKeyExpression?: string;
+  /**
    * Which embeddings backend category auto-classification uses. Default
    * `'local'` — a downloaded on-device model, zero chat-connection
    * dependency. `'api'` reuses the chat connection's endpoint/key with a

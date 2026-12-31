@@ -9,6 +9,7 @@ import { FILE_EVENTS } from '../files/files.js';
 import { SESSION_EVENTS } from '../sessions/sessions.js';
 import { MCP_EVENTS } from '../mcp/mcp.js';
 import { SETTINGS_EVENTS } from '../settings/settings.js';
+import { SECRETS_EVENTS } from '../secrets/secrets.js';
 import { CATEGORY_EVENTS } from '../categories/categories.js';
 import { CLASSIFICATION_CATEGORY_EVENTS, centroidRebuildScheduler } from '../classification/classification.js';
 import { EMBEDDINGS_EVENTS, requestDownload } from '../embeddings/embeddings.js';
@@ -259,6 +260,7 @@ function registerSimpleHandlers(): void {
     ...SESSION_EVENTS,
     ...MCP_EVENTS,
     ...SETTINGS_EVENTS,
+    ...SECRETS_EVENTS,
   ]);
 }
 

@@ -1,6 +1,7 @@
 import type { Model, EndpointCheckResult, ApiType } from '../types.js';
 import { DEFAULT_API_ENDPOINT, DEFAULT_API_TYPE, FETCH_TIMEOUT, ANTHROPIC_VERSION } from '@lrd-chat/shared/constants';
 import { getSettings } from '../settings/settings.js';
+import { resolveApiKey } from '../secrets/secrets.js';
 
 /**
  * Private, genuinely separate concern from the rest of `ai/`: plain HTTP
@@ -95,7 +96,9 @@ const dedupeModels = (models: Model[]): Model[] => {
 export const getModels = async (): Promise<Model[]> => {
   try {
     // Main-process-owned settings — the renderer no longer sends its copy.
-    const { apiEndpoint, apiKey, apiType } = getSettings();
+    const settings = getSettings();
+    const { apiEndpoint, apiType } = settings;
+    const apiKey = await resolveApiKey(settings);
     const type: ApiType = apiType || DEFAULT_API_TYPE;
     const auth = type === 'anthropic' ? anthropicAuthHeaders(apiKey) : authHeaderMap(apiKey);
     const options: RequestInit = Object.keys(auth).length > 0 ? { headers: auth } : {};
@@ -112,7 +115,7 @@ export const getModels = async (): Promise<Model[]> => {
 
 // Authoritative capability probe (F3/F4/F6). The SOLE owner of HTTP-status →
 // errorKind categorization.
-export const testConnection = async ({ apiEndpoint, apiKey, apiType }: { apiEndpoint: string; apiKey?: string; apiType?: ApiType }): Promise<EndpointCheckResult> => {
+export const testConnection = async ({ apiEndpoint, apiKey: literalKey, apiKeyExpression, apiType }: { apiEndpoint: string; apiKey?: string; apiKeyExpression?: string; apiType?: ApiType }): Promise<EndpointCheckResult> => {
   // Type guard: a missing/legacy value defaults to openai (backward compat).
   const type: ApiType = apiType || DEFAULT_API_TYPE;
   // (a) URL parse — authoritative invalid-url. No fetch performed.
@@ -123,6 +126,13 @@ export const testConnection = async ({ apiEndpoint, apiKey, apiType }: { apiEndp
     return { ok: false, compatible: false, errorKind: 'invalid-url' };
   }
   void parsedUrl;
+  // An unresolvable expression is a credential problem, not a network one — report it as auth-required.
+  let apiKey: string | undefined;
+  try {
+    apiKey = await resolveApiKey({ apiKey: literalKey, apiKeyExpression });
+  } catch (error) {
+    return { ok: false, compatible: false, errorKind: 'auth-required', message: error instanceof Error ? error.message : String(error) };
+  }
   // Type-aware auth: Anthropic uses x-api-key + anthropic-version; OpenAI
   // uses Authorization: Bearer. The probe shape (GET /models) is identical.
   const headers: Record<string, string> = type === 'anthropic' ? anthropicAuthHeaders(apiKey) : authHeaderMap(apiKey);

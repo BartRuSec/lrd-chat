@@ -7,6 +7,7 @@ import type { LlmTool, McpServer, McpServerStatus, McpToolInfo } from '../types.
 import { parseCommandLine } from '@lrd-chat/shared/commandLine';
 import { buildStdioEnv, expandHome } from './mcp.env.js';
 import { describeErrorChain, describeMcpConnectError, isUntrustedCertError, withTimeout, formatToolResult } from './mcp.manager.internals.js';
+import { resolveApiKey } from '../secrets/secrets.js';
 import { notifier } from '../notify/notify.js';
 import { createLogger } from '../logging/logging.js';
 import { createPinningFetch, type PinningFetch } from './mcp.tls.js';
@@ -66,15 +67,18 @@ const buildStdioTransportConfig = (config: McpServer): { command: string; args: 
 
 /**
  * Builds the request headers for http transports: the server's custom
- * `headers` plus, when set, `Authorization: Bearer <apiKey>` — the API key
- * wins over any legacy custom `Authorization` header.
+ * `headers` plus, when a key is configured, `Authorization: Bearer <key>` — the
+ * key (literal `apiKey`, or the resolved `apiKeyExpression`, which wins) wins
+ * over any legacy custom `Authorization` header. Async: an expression is read
+ * at each connect. A resolution failure rejects (surfaced as the server's
+ * error status — never a silent unauthenticated connect).
  */
-const buildHttpHeaders = (config: McpServer): Record<string, string> => {
-  const headers: Record<string, string> = {
+export const buildHttpHeaders = async (config: McpServer): Promise<Record<string, string>> => {
+  const key = await resolveApiKey(config);
+  return {
     ...(config.headers ?? {}),
-    ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+    ...(key ? { Authorization: `Bearer ${key}` } : {}),
   };
-  return headers;
 };
 
 /**
@@ -188,7 +192,7 @@ export class McpManager {
                     env: buildStdioEnv(config, getMcpEnvBlocklist()),
                   })
                 : new StreamableHTTPClientTransport(new URL(config.url ?? ''), {
-                    requestInit: { headers: buildHttpHeaders(config) },
+                    requestInit: { headers: await buildHttpHeaders(config) },
                     ...(tls ? { fetch: tls.fetch } : {}),
                   });
             await client.connect(transport);
