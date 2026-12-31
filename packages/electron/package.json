@@ -1,7 +1,7 @@
 {
   "name": "@lrd-chat/electron",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "LRD Chat — local AI chat app with system tray",
   "author": "LRD Chat",
   "type": "module",
